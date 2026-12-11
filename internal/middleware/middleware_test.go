@@ -7,6 +7,7 @@ package middleware_test
 import (
 	"crypto/tls"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -211,5 +212,46 @@ func TestRequirePermissionAllowsAdmin(t *testing.T) {
 	}
 	if !ran {
 		t.Fatal("next handler did not run for an admin")
+	}
+}
+
+// failingResolver is a stub Resolver that always returns a non-nil
+// error, simulating a session-resolution failure (e.g. the database
+// is unreachable). No DB is needed.
+func failingResolver(t *testing.T) middleware.Resolver {
+	t.Helper()
+	return func(r *http.Request) (*auth.User, *sql.DB, error) {
+		return nil, nil, errors.New("resolver failure")
+	}
+}
+
+// TestRequireAuthResolverError500: a resolver error must fail closed
+// with 500 and never call next — it must not become a 302 or a
+// pass-through.
+func TestRequireAuthResolverError500(t *testing.T) {
+	ran := false
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	middleware.RequireAuth(failingResolver(t))(nextOK(&ran)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if ran {
+		t.Fatal("next handler ran after a resolver error")
+	}
+}
+
+// TestRequirePermissionResolverError500: same fail-closed guarantee
+// for the permission middleware.
+func TestRequirePermissionResolverError500(t *testing.T) {
+	ran := false
+	req := httptest.NewRequest(http.MethodGet, "/customers", nil)
+	rec := httptest.NewRecorder()
+	middleware.RequirePermission(failingResolver(t), "customers", "view")(nextOK(&ran)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if ran {
+		t.Fatal("next handler ran after a resolver error")
 	}
 }
