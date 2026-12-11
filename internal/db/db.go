@@ -14,10 +14,27 @@ import (
 //go:embed migrations/tenant/*.sql
 var tenantMigrations embed.FS
 
+//go:embed migrations/system/*.sql
+var systemMigrations embed.FS
+
 // Open opens the SQLite database at path, applies the connection pragmas
 // (journal_mode=WAL, synchronous=NORMAL, foreign_keys=ON, busy_timeout=5000)
 // and runs the embedded tenant migrations in order.
 func Open(path string) (*sql.DB, error) {
+	return open(path, tenantMigrations, "migrations/tenant", "tenant")
+}
+
+// OpenSystem opens the system SQLite database at path, applies the same
+// connection pragmas as Open, and runs only the embedded system
+// migrations in order.
+func OpenSystem(path string) (*sql.DB, error) {
+	return open(path, systemMigrations, "migrations/system", "system")
+}
+
+// open opens the SQLite database at path with the standard pragmas and
+// runs the migrations rooted at dir inside the embedded migrations
+// filesystem, using the shared migrate runner.
+func open(path string, migrations embed.FS, dir, label string) (*sql.DB, error) {
 	dsn := "file:" + path +
 		"?_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(NORMAL)" +
@@ -31,12 +48,12 @@ func Open(path string) (*sql.DB, error) {
 		sqldb.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	tenantDir, err := fs.Sub(tenantMigrations, "migrations/tenant")
+	migDir, err := fs.Sub(migrations, dir)
 	if err != nil {
 		sqldb.Close()
-		return nil, fmt.Errorf("tenant migrations directory: %w", err)
+		return nil, fmt.Errorf("%s migrations directory: %w", label, err)
 	}
-	if err := migrate(sqldb, tenantDir); err != nil {
+	if err := migrate(sqldb, migDir); err != nil {
 		sqldb.Close()
 		return nil, err
 	}
