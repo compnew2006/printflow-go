@@ -28,7 +28,7 @@ func TestOpenCreatesAuthTables(t *testing.T) {
 	}
 	defer sqldb.Close()
 	for table, wantCols := range map[string][]string{
-		"users":    {"id", "public_id", "login", "password_hash", "name", "role", "active", "created_at"},
+		"users":    {"id", "public_id", "login", "password_hash", "name", "role", "active", "created_at", "must_change"},
 		"sessions": {"id", "user_id", "token_hash", "expires_at", "created_at"},
 	} {
 		rows, err := sqldb.Query("SELECT name FROM pragma_table_info(?)", table)

@@ -1,0 +1,109 @@
+package tenant
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/db"
+)
+
+// slugPattern is the allowed shape of a tenant slug: 2-32 lowercase
+// letters, digits or dashes. Uppercase is rejected, so the reserved slug
+// 'system' can never be smuggled in with different casing.
+var slugPattern = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
+
+// Provision validates slug, creates dataDir/tenants/<slug>/ + uploads/,
+// opens the tenant DB with db.Open (full tenant migrations), seeds the
+// tenant admin user (bcrypt cost 12, must_change=1), and inserts the
+// tenant row into the system registry.
+//
+// The registry insert runs inside a transaction: any failure creating the
+// tenant files or seeding the admin rolls the row back, and the created
+// tenant directory is removed, so a failed provision leaves no partial
+// state. The password is only ever hashed, never logged or written to
+// any file.
+func Provision(systemDB *sql.DB, dataDir, name, slug, plan, adminLogin, adminPassword string) (Tenant, error) {
+	if slug == "system" || !slugPattern.MatchString(slug) {
+		return Tenant{}, fmt.Errorf("invalid tenant slug %q: must match ^[a-z0-9-]{2,32}$ and not be 'system'", slug)
+	}
+	hash, err := auth.HashPassword(adminPassword)
+	if err != nil {
+		return Tenant{}, fmt.Errorf("hash admin password: %w", err)
+	}
+
+	tx, err := systemDB.Begin()
+	if err != nil {
+		return Tenant{}, fmt.Errorf("begin tenant transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+		}
+	}()
+
+	var existing int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM tenants WHERE slug = ?", slug).Scan(&existing); err != nil {
+		return Tenant{}, fmt.Errorf("check duplicate slug: %w", err)
+	}
+	if existing > 0 {
+		return Tenant{}, fmt.Errorf("tenant slug %q already exists", slug)
+	}
+
+	res, err := tx.Exec(
+		"INSERT INTO tenants (slug, name, plan, status) VALUES (?, ?, ?, 'active')",
+		slug, name, plan,
+	)
+	if err != nil {
+		return Tenant{}, fmt.Errorf("insert tenant row: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Tenant{}, fmt.Errorf("tenant row id: %w", err)
+	}
+
+	tenantDir := filepath.Join(dataDir, "tenants", slug)
+	if err := os.MkdirAll(filepath.Join(tenantDir, "uploads"), 0o755); err != nil {
+		return Tenant{}, fmt.Errorf("create tenant directory: %w", err)
+	}
+	tdb, err := db.Open(filepath.Join(tenantDir, "app.db"))
+	if err != nil {
+		os.RemoveAll(tenantDir)
+		return Tenant{}, fmt.Errorf("open tenant database: %w", err)
+	}
+	defer tdb.Close()
+	publicID, err := newPublicID()
+	if err != nil {
+		os.RemoveAll(tenantDir)
+		return Tenant{}, fmt.Errorf("generate admin public id: %w", err)
+	}
+	if _, err := tdb.Exec(
+		"INSERT INTO users (public_id, login, password_hash, name, role, must_change) VALUES (?, ?, ?, ?, 'admin', 1)",
+		publicID, adminLogin, hash, adminLogin,
+	); err != nil {
+		os.RemoveAll(tenantDir)
+		return Tenant{}, fmt.Errorf("seed tenant admin: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		os.RemoveAll(tenantDir)
+		return Tenant{}, fmt.Errorf("commit tenant transaction: %w", err)
+	}
+	committed = true
+	return Tenant{ID: id, Slug: slug, Name: name, Plan: plan, Status: "active"}, nil
+}
+
+// newPublicID returns 16 random bytes, hex-encoded, for a users.public_id.
+func newPublicID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
