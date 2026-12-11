@@ -20,6 +20,26 @@ func TestHashAndCheck(t *testing.T) {
 	}
 }
 
+func TestHashSessionToken(t *testing.T) {
+	// SHA-256 hex: deterministic, 64 chars, never the raw token.
+	a := auth.HashSessionToken("some-token")
+	if a == "some-token" {
+		t.Fatal("hash equals the raw token")
+	}
+	if len(a) != 64 {
+		t.Fatalf("hash length = %d, want 64", len(a))
+	}
+	if _, err := hex.DecodeString(a); err != nil {
+		t.Fatalf("hash is not hex: %v", err)
+	}
+	if auth.HashSessionToken("some-token") != a {
+		t.Fatal("hash is not deterministic")
+	}
+	if auth.HashSessionToken("other-token") == a {
+		t.Fatal("different tokens hash the same")
+	}
+}
+
 func TestNewSessionToken(t *testing.T) {
 	a, err := auth.NewSessionToken()
 	if err != nil {
