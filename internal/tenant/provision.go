@@ -69,39 +69,53 @@ func Provision(systemDB *sql.DB, dataDir, name, slug, plan, adminLogin, adminPas
 	}
 
 	tenantDir := filepath.Join(dataDir, "tenants", slug)
+	// Record whether the directory pre-existed this call: cleanup below
+	// only removes what this call created, never pre-existing tenant data
+	// (e.g. a stale directory from a crashed provision or a lost registry
+	// row). Any stat error other than "does not exist" is treated as
+	// pre-existing, so an unreadable directory is never deleted blindly.
+	_, statErr := os.Stat(tenantDir)
+	created := os.IsNotExist(statErr)
+	cleanup := func() {
+		if created {
+			os.RemoveAll(tenantDir)
+		}
+	}
 	if err := os.MkdirAll(filepath.Join(tenantDir, "uploads"), 0o755); err != nil {
+		cleanup()
 		return Tenant{}, fmt.Errorf("create tenant directory: %w", err)
 	}
 	tdb, err := db.Open(filepath.Join(tenantDir, "app.db"))
 	if err != nil {
-		os.RemoveAll(tenantDir)
+		cleanup()
 		return Tenant{}, fmt.Errorf("open tenant database: %w", err)
 	}
 	defer tdb.Close()
 	publicID, err := newPublicID()
 	if err != nil {
-		os.RemoveAll(tenantDir)
+		cleanup()
 		return Tenant{}, fmt.Errorf("generate admin public id: %w", err)
 	}
 	if _, err := tdb.Exec(
 		"INSERT INTO users (public_id, login, password_hash, name, role, must_change) VALUES (?, ?, ?, ?, 'admin', 1)",
 		publicID, adminLogin, hash, adminLogin,
 	); err != nil {
-		os.RemoveAll(tenantDir)
+		cleanup()
 		return Tenant{}, fmt.Errorf("seed tenant admin: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		os.RemoveAll(tenantDir)
+		cleanup()
 		return Tenant{}, fmt.Errorf("commit tenant transaction: %w", err)
 	}
 	committed = true
 	return Tenant{ID: id, Slug: slug, Name: name, Plan: plan, Status: "active"}, nil
 }
 
-// newPublicID returns 16 random bytes, hex-encoded, for a users.public_id.
+// newPublicID returns 12 random bytes, hex-encoded to 24 chars, for a
+// users.public_id — the system-wide public-ID convention.
 func newPublicID() (string, error) {
-	var raw [16]byte
+	var raw [12]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}

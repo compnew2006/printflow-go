@@ -2,6 +2,9 @@ package tenant_test
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 
 	"printflow-go/internal/db"
@@ -40,6 +43,13 @@ func TestProvisionCreatesTenantDBAndAdmin(t *testing.T) {
 	if mustChange != 1 {
 		t.Fatal("tenant admin must_change != 1")
 	}
+	var publicID string
+	if err := tdb.QueryRow("SELECT public_id FROM users WHERE login='admin'").Scan(&publicID); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(publicID) {
+		t.Fatalf("admin public_id %q is not a 24-char lowercase hex string", publicID)
+	}
 }
 
 func TestProvisionRejectsBadSlugs(t *testing.T) {
@@ -60,5 +70,70 @@ func TestProvisionRejectsDuplicateSlug(t *testing.T) {
 	}
 	if _, err := tenant.Provision(sysdb, dir, "مطبعة أخرى", "fajr", "default", "admin", "S3cret-pass"); err == nil {
 		t.Fatal("duplicate slug accepted")
+	}
+	// The duplicate attempt must not delete the existing tenant's directory.
+	if _, err := os.Stat(filepath.Join(dir, "tenants", "fajr", "app.db")); err != nil {
+		t.Fatalf("duplicate provision removed existing tenant data: %v", err)
+	}
+}
+
+// TestProvisionMkdirFailureLeavesNoOrphan: when the tenant directory
+// cannot be created (here dataDir is a file, so MkdirAll fails), the
+// failed provision must not leave a tenants/<slug>/ directory behind.
+func TestProvisionMkdirFailureLeavesNoOrphan(t *testing.T) {
+	sysdb := openTestSystemDB(t)
+	dir := t.TempDir()
+	dataFile := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(dataFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenant.Provision(sysdb, dataFile, "مطبعة الفجر", "fajr", "default", "admin", "S3cret-pass"); err == nil {
+		t.Fatal("provision into a file dataDir succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(dataFile, "tenants", "fajr")); err == nil {
+		t.Fatal("failed provision left an orphan tenant directory")
+	}
+	var n int
+	if err := sysdb.QueryRow("SELECT COUNT(*) FROM tenants WHERE slug='fajr'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("failed provision left a registry row")
+	}
+}
+
+// TestProvisionFailureKeepsPreExistingDirectory: a tenant directory that
+// pre-existed the call (here with a corrupt app.db, so provisioning fails
+// opening the tenant database) must survive the failed re-provision —
+// only artifacts created by this call may be removed.
+func TestProvisionFailureKeepsPreExistingDirectory(t *testing.T) {
+	sysdb := openTestSystemDB(t)
+	dir := t.TempDir()
+	tenantDir := filepath.Join(dir, "tenants", "fajr")
+	if err := os.MkdirAll(filepath.Join(tenantDir, "uploads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(tenantDir, "uploads", "keep.txt")
+	if err := os.WriteFile(keep, []byte("live data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tenantDir, "app.db"), []byte("not a database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenant.Provision(sysdb, dir, "مطبعة الفجر", "fajr", "default", "admin", "S3cret-pass"); err == nil {
+		t.Fatal("provision over a corrupt tenant database succeeded")
+	}
+	if b, err := os.ReadFile(keep); err != nil || string(b) != "live data" {
+		t.Fatalf("failed re-provision deleted pre-existing tenant data: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tenantDir, "app.db")); err != nil {
+		t.Fatalf("failed re-provision deleted pre-existing app.db: %v", err)
+	}
+	var n int
+	if err := sysdb.QueryRow("SELECT COUNT(*) FROM tenants WHERE slug='fajr'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("failed provision left a registry row")
 	}
 }
