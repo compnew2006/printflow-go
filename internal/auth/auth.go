@@ -66,20 +66,46 @@ type User struct {
 
 // CreateSession creates a session row for userID lasting ttl and returns
 // the raw token (for the cookie). Only the SHA-256 hash of the token is
-// stored.
+// stored. A per-session CSRF token is generated at the same time and
+// stored in the row (sessions.csrf_token, migration 004); the logout
+// form renders it, and POST /logout validates the submitted value
+// against it.
 func CreateSession(sqldb *sql.DB, userID int64, ttl time.Duration) (string, error) {
 	token, err := NewSessionToken()
 	if err != nil {
 		return "", err
 	}
+	csrfToken, err := NewCSRFToken()
+	if err != nil {
+		return "", err
+	}
 	expiresAt := time.Now().UTC().Add(ttl).Format(time.RFC3339Nano)
 	if _, err := sqldb.Exec(
-		"INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
-		userID, HashSessionToken(token), expiresAt,
+		"INSERT INTO sessions (user_id, token_hash, csrf_token, expires_at) VALUES (?, ?, ?, ?)",
+		userID, HashSessionToken(token), csrfToken, expiresAt,
 	); err != nil {
 		return "", err
 	}
 	return token, nil
+}
+
+// SessionCSRFToken returns the per-session CSRF token stored for the
+// session identified by the raw token, or "" when there is no such
+// session. The empty result never validates (see ValidateCSRF), so a
+// missing or pre-migration session simply fails CSRF checks.
+func SessionCSRFToken(sqldb *sql.DB, token string) (string, error) {
+	var csrfToken string
+	err := sqldb.QueryRow(
+		"SELECT csrf_token FROM sessions WHERE token_hash = ?",
+		HashSessionToken(token),
+	).Scan(&csrfToken)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return csrfToken, nil
 }
 
 // DeleteSession deletes the session row for token, if any.

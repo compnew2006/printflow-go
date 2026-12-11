@@ -81,19 +81,25 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // Home is the protected landing page (GET /). It is a minimal placeholder
-// until the dashboard lands in a later task.
+// until the dashboard lands in a later task. The logout form carries the
+// per-session CSRF token from the sessions row.
 func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
+		csrfToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><title>PrintFlow</title></head>
 <body><main><h1>أهلاً %s</h1>
-<form method="post" action="/logout"><button type="submit">تسجيل الخروج</button></form>
+<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="%s"><button type="submit">تسجيل الخروج</button></form>
 </main></body>
 </html>
-`, html.EscapeString(user.Name))
+`, html.EscapeString(user.Name), html.EscapeString(csrfToken))
 	})(w, r)
 }
 
@@ -101,13 +107,26 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 // A successful login sets the pf_session cookie and redirects to /.
 // A failed login renders the form again with status 401 and the generic
 // failure message. No tenant slug field yet: MT3 adds it.
+//
+// CSRF: the pre-login form has no session yet, so it uses a double-submit
+// cookie. GET /login generates a fresh token, sets it as the pf_csrf
+// cookie, and renders the same value into the form's hidden field.
+// POST /login rejects a missing or mismatched token with 403 BEFORE any
+// authentication or lockout accounting, so a forged login cannot log the
+// victim into the attacker's account and cannot burn the lockout budget.
 func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		if user, err := auth.UserFromRequest(r, s.DB); err == nil && user != nil {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
-		renderLogin(w, "", http.StatusOK)
+		token, err := auth.NewCSRFToken()
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		setCSRFCookie(w, token)
+		renderLogin(w, "", http.StatusOK, token)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -115,19 +134,27 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		renderLogin(w, genericFailure, http.StatusBadRequest)
+		renderLogin(w, genericFailure, http.StatusBadRequest, "")
 		return
 	}
+	// CSRF first: a missing cookie, a missing field, or a mismatch is
+	// 403 before the lockout check, the password guard, or any DB query.
+	csrfCookie, err := r.Cookie(auth.CSRFCookieName)
+	if err != nil || !auth.ValidateCSRF(csrfCookie.Value, r.FormValue(auth.CSRFFormField)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	csrfToken := csrfCookie.Value
 	login := strings.TrimSpace(r.FormValue("login"))
 	password := r.FormValue("password")
 	key := lockoutKey(login, clientIP(r))
 	if s.isLocked(key) {
-		renderLogin(w, lockoutMessage, http.StatusTooManyRequests)
+		renderLogin(w, lockoutMessage, http.StatusTooManyRequests, csrfToken)
 		return
 	}
 	fail := func() {
 		s.recordFailure(key)
-		renderLogin(w, genericFailure, http.StatusUnauthorized)
+		renderLogin(w, genericFailure, http.StatusUnauthorized, csrfToken)
 	}
 	// Password guard: bcrypt silently truncates past 72 bytes, so an
 	// empty or over-long password can never be a real password. Reject
@@ -139,7 +166,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	var userID int64
 	var hash string
 	var active int
-	err := s.DB.QueryRow(
+	err = s.DB.QueryRow(
 		"SELECT id, password_hash, active FROM users WHERE login = ?", login,
 	).Scan(&userID, &hash, &active)
 	// err covers sql.ErrNoRows (unknown login): same generic failure, no
@@ -170,9 +197,28 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 // Logout revokes the current session (POST /logout) and clears the
 // cookie, then redirects to /login. The cookie is cleared even when
 // there is no session row to delete.
+//
+// CSRF: the submitted token is validated against the per-session token
+// stored in the sessions row BEFORE any session deletion, so a forged
+// logout cannot log the victim out. A missing session (or a session
+// created before the CSRF column existed) has no stored token, which
+// never validates, so such a POST is a 403 and the session survives.
 func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	storedToken, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" {
@@ -192,11 +238,41 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderLogin renders the login template with msg (empty for a plain
-// form) at the given status.
-func renderLogin(w http.ResponseWriter, msg string, status int) {
+// form) at the given status. csrfToken is the double-submit token to
+// render into the form's hidden field ("" when there is none, e.g. a
+// malformed POST — the user just reloads the form).
+func renderLogin(w http.ResponseWriter, msg string, status int, csrfToken string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = loginTemplate.Execute(w, struct{ Error string }{Error: msg})
+	_ = loginTemplate.Execute(w, struct {
+		Error     string
+		CSRFToken string
+	}{Error: msg, CSRFToken: csrfToken})
+}
+
+// setCSRFCookie sets the double-submit CSRF cookie for the login form.
+// HttpOnly: the token is rendered into the form server-side, so no
+// script needs to read it. One hour is ample for filling in a login form.
+func setCSRFCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.CSRFCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   3600,
+		Expires:  time.Now().Add(time.Hour),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// sessionCSRFToken returns the per-session CSRF token stored for the
+// session cookie on r, or "" when there is no cookie or no such session.
+func (s *Server) sessionCSRFToken(r *http.Request) (string, error) {
+	c, err := r.Cookie(auth.SessionCookieName)
+	if err != nil || c.Value == "" {
+		return "", nil
+	}
+	return auth.SessionCSRFToken(s.DB, c.Value)
 }
 
 // lockoutKey is the lockout counter key: one counter per login+IP.

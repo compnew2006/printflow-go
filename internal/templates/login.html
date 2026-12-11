@@ -19,6 +19,7 @@
 <h1>تسجيل الدخول</h1>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <form method="post" action="/login">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم المستخدم
 <input type="text" name="login" autocomplete="username" required autofocus>
 </label>

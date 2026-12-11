@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -51,18 +52,127 @@ func newTestServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	return httptest.NewServer(mux)
 }
 
-// postLogin posts credentials to /login without following redirects.
-func postLogin(t *testing.T, ts *httptest.Server, login, password string) *http.Response {
-	t.Helper()
-	form := url.Values{"login": {login}, "password": {password}}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+// noRedirectClient returns a client that does not follow redirects,
+// so tests can assert on 302 responses directly.
+func noRedirectClient() *http.Client {
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	resp, err := client.PostForm(ts.URL+"/login", form)
+}
+
+// extractCSRFToken returns the hidden csrf_token value rendered into a
+// form page (login or home).
+func extractCSRFToken(t *testing.T, body string) string {
+	t.Helper()
+	re := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`)
+	m := re.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no csrf_token hidden field in form")
+	}
+	return m[1]
+}
+
+// getLoginCSRF fetches GET /login and returns the pf_csrf double-submit
+// cookie and the hidden-field token rendered into the form.
+func getLoginCSRF(t *testing.T, ts *httptest.Server) (*http.Cookie, string) {
+	t.Helper()
+	resp, err := http.DefaultClient.Get(ts.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /login status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+	var cookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatal("GET /login set no pf_csrf cookie")
+	}
+	if cookie.Value == "" {
+		t.Fatal("pf_csrf cookie is empty")
+	}
+	return cookie, extractCSRFToken(t, string(body))
+}
+
+// getLogoutCSRF fetches GET / (protected home) with the session cookie
+// and returns the per-session CSRF token rendered into the logout form.
+func getLogoutCSRF(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) string {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	req.AddCookie(sessionCookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+	return extractCSRFToken(t, string(body))
+}
+
+// postForm posts url-encoded form with the given cookies, without
+// following redirects.
+func postForm(t *testing.T, url string, form url.Values, cookies []*http.Cookie) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	resp, err := noRedirectClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return resp
+}
+
+// postLogin posts credentials to /login without following redirects,
+// fetching the double-submit CSRF cookie and token from GET /login
+// first, like a real browser would.
+func postLogin(t *testing.T, ts *httptest.Server, login, password string) *http.Response {
+	t.Helper()
+	cookie, token := getLoginCSRF(t, ts)
+	form := url.Values{"login": {login}, "password": {password}, "csrf_token": {token}}
+	return postForm(t, ts.URL+"/login", form, []*http.Cookie{cookie})
+}
+
+// loginSession logs in and returns the pf_session cookie.
+func loginSession(t *testing.T, ts *httptest.Server) *http.Cookie {
+	t.Helper()
+	resp := postLogin(t, ts, "admin", testPassword)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST /login status = %d, want 302; body: %s", resp.StatusCode, body)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_session" {
+			return c
+		}
+	}
+	t.Fatal("POST /login set no pf_session cookie")
+	return nil
+}
+
+// sessionCount returns the number of rows in sessions.
+func sessionCount(t *testing.T, sqldb *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestLoginSetsCookieAndLogoutRevokes is the brief's acceptance test:
@@ -132,16 +242,11 @@ func TestLoginSetsCookieAndLogoutRevokes(t *testing.T) {
 		t.Fatalf("GET / with cookie status = %d, want 200", homeResp.StatusCode)
 	}
 
-	// Logout revokes the session and clears the cookie.
-	logoutReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/logout", nil)
-	logoutReq.AddCookie(sessionCookie)
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	logoutResp, err := client.Do(logoutReq)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Logout revokes the session and clears the cookie. The logout form
+	// carries the per-session CSRF token rendered by GET /.
+	logoutToken := getLogoutCSRF(t, ts, sessionCookie)
+	logoutForm := url.Values{"csrf_token": {logoutToken}}
+	logoutResp := postForm(t, ts.URL+"/logout", logoutForm, []*http.Cookie{sessionCookie})
 	defer logoutResp.Body.Close()
 	if logoutResp.StatusCode != http.StatusFound {
 		t.Fatalf("POST /logout status = %d, want 302", logoutResp.StatusCode)
@@ -169,7 +274,7 @@ func TestLoginSetsCookieAndLogoutRevokes(t *testing.T) {
 	// The old cookie no longer grants access.
 	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/", nil)
 	req.AddCookie(sessionCookie)
-	staleResp, err := client.Do(req)
+	staleResp, err := noRedirectClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,5 +400,126 @@ func TestUserFromRequest(t *testing.T) {
 	}
 	if user != nil {
 		t.Fatalf("UserFromRequest(expired session) = %+v, want nil", user)
+	}
+}
+
+// TestLoginCSRFProtection checks the double-submit CSRF guard on
+// POST /login: no token, a wrong token, or a token without its cookie
+// all get 403 before any authentication (and create no session, and do
+// not count toward lockout); a valid token proceeds to authentication.
+func TestLoginCSRFProtection(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+
+	creds := url.Values{"login": {"admin"}, "password": {testPassword}}
+
+	// No token at all.
+	resp := postForm(t, ts.URL+"/login", creds, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /login without CSRF token status = %d, want 403", resp.StatusCode)
+	}
+	if n := sessionCount(t, sqldb); n != 0 {
+		t.Fatalf("sessions after CSRF-less login = %d, want 0", n)
+	}
+
+	// Valid cookie, wrong form token.
+	cookie, token := getLoginCSRF(t, ts)
+	wrong := url.Values{"login": {"admin"}, "password": {testPassword}, "csrf_token": {"attacker-token"}}
+	resp = postForm(t, ts.URL+"/login", wrong, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /login with wrong CSRF token status = %d, want 403", resp.StatusCode)
+	}
+	if n := sessionCount(t, sqldb); n != 0 {
+		t.Fatalf("sessions after forged login = %d, want 0", n)
+	}
+
+	// Valid form token, no cookie.
+	validNoCookie := url.Values{"login": {"admin"}, "password": {testPassword}, "csrf_token": {token}}
+	resp = postForm(t, ts.URL+"/login", validNoCookie, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /login with token but no cookie status = %d, want 403", resp.StatusCode)
+	}
+
+	// Valid token proceeds past CSRF: a wrong password is a 401, not a 403.
+	badCreds := url.Values{"login": {"admin"}, "password": {"wrong-password"}, "csrf_token": {token}}
+	resp = postForm(t, ts.URL+"/login", badCreds, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /login with valid token, wrong password status = %d, want 401", resp.StatusCode)
+	}
+
+	// And the correct password still logs in afterwards: the 403s above
+	// did not count toward lockout.
+	resp = postLogin(t, ts, "admin", testPassword)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /login with valid token status = %d, want 302", resp.StatusCode)
+	}
+	if n := sessionCount(t, sqldb); n != 1 {
+		t.Fatalf("sessions after valid login = %d, want 1", n)
+	}
+}
+
+// TestLogoutCSRFProtection checks the per-session CSRF guard on
+// POST /logout: without a valid token the request gets 403 and the
+// session SURVIVES; with the token rendered by GET / the session is
+// deleted.
+func TestLogoutCSRFProtection(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+
+	sessionCookie := loginSession(t, ts)
+	if n := sessionCount(t, sqldb); n != 1 {
+		t.Fatalf("sessions after login = %d, want 1", n)
+	}
+
+	// No token at all: 403, session survives.
+	resp := postForm(t, ts.URL+"/logout", url.Values{}, []*http.Cookie{sessionCookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /logout without CSRF token status = %d, want 403", resp.StatusCode)
+	}
+	if n := sessionCount(t, sqldb); n != 1 {
+		t.Fatalf("sessions after CSRF-less logout = %d, want 1 (must survive)", n)
+	}
+
+	// Wrong token: 403, session survives.
+	wrong := url.Values{"csrf_token": {"attacker-token"}}
+	resp = postForm(t, ts.URL+"/logout", wrong, []*http.Cookie{sessionCookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /logout with wrong CSRF token status = %d, want 403", resp.StatusCode)
+	}
+	if n := sessionCount(t, sqldb); n != 1 {
+		t.Fatalf("sessions after forged logout = %d, want 1 (must survive)", n)
+	}
+
+	// The session still grants access after both rejected logouts.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	req.AddCookie(sessionCookie)
+	homeResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeResp.Body.Close()
+	if homeResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / after rejected logouts status = %d, want 200", homeResp.StatusCode)
+	}
+
+	// Valid per-session token: 302 and the session is deleted.
+	token := getLogoutCSRF(t, ts, sessionCookie)
+	valid := url.Values{"csrf_token": {token}}
+	resp = postForm(t, ts.URL+"/logout", valid, []*http.Cookie{sessionCookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /logout with valid CSRF token status = %d, want 302", resp.StatusCode)
+	}
+	if n := sessionCount(t, sqldb); n != 0 {
+		t.Fatalf("sessions after valid logout = %d, want 0", n)
 	}
 }
