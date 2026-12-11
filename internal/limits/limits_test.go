@@ -85,8 +85,20 @@ func createCountTable(t *testing.T, tenantDB *sql.DB, name string) {
 	}
 }
 
-// seedRows inserts n rows with created_at set to now (UTC, ISO format, the
-// same format the real tables use), so they count as "this month".
+// seedBranches inserts n branch rows (public_id, name) into the real
+// branches table (MT7). The migration-seeded default branch already
+// counts as one row.
+func seedBranches(t *testing.T, tenantDB *sql.DB, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if _, err := tenantDB.Exec(
+			"INSERT INTO branches (public_id, name) VALUES (?, ?)",
+			fmt.Sprintf("pub-branch-%d", i), fmt.Sprintf("Branch %d", i),
+		); err != nil {
+			t.Fatalf("seed branch %d: %v", i, err)
+		}
+	}
+}
 func seedRows(t *testing.T, tenantDB *sql.DB, table string, n int) {
 	t.Helper()
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -185,8 +197,11 @@ func TestInvoicesLastMonthNotCounted(t *testing.T) {
 
 func TestBranch4Rejected(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "branches")
-	seedRows(t, tenantDB, "branches", 3)
+	// The real branches table now exists (MT7 migration 015) and already
+	// holds the seeded default branch, so seed 2 more to reach the
+	// limit of 3 — no temp table is created. (The other count tests still
+	// use temp tables: their real tables do not exist yet.)
+	seedBranches(t, tenantDB, 2)
 	expectLimitError(t, limits.CheckBranches(tenantDB, defaultLimits()),
 		"للحد الأقصى لعدد الفروع (3)")
 }
