@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/db"
@@ -315,6 +316,72 @@ func TestLoginSessionStoresTenantSlug(t *testing.T) {
 	}
 	if slug != "bb" {
 		t.Fatalf("tenant session tenant_slug = %q, want %q", slug, "bb")
+	}
+}
+
+// TestPreMigrationSessionRedirectsToLogin (MT3 fix round 1, finding
+// 1): a pre-migration session (empty tenant_slug) on the protected home
+// page redirects to /login instead of returning 500.
+func TestPreMigrationSessionRedirectsToLogin(t *testing.T) {
+	env := newTenantEnv(t)
+
+	tdb, err := db.Open(env.dir + "/tenants/aa/app.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tdb.Close()
+	var adminID int64
+	if err := tdb.QueryRow("SELECT id FROM users WHERE login = 'admin-a'").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.CreateSession(tdb, adminID, "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, env.ts.URL+"/", nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("GET / with pre-migration session status = %d, want 302", resp.StatusCode)
+	}
+	loc, err := resp.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.Path != "/login" {
+		t.Fatalf("GET / with pre-migration session redirects to %q, want /login", loc.Path)
+	}
+}
+
+// TestLoginRefusesDeactivatedTenant (MT3 fix round 1, finding 3): a
+// tenant deactivated after its handle was cached (by an earlier
+// successful login) can no longer log in fresh — the login fails with
+// the generic 401.
+func TestLoginRefusesDeactivatedTenant(t *testing.T) {
+	env := newTenantEnv(t)
+
+	// First login succeeds and caches the tenant's DB handle.
+	loginSessionSlug(t, env.ts, "aa", "admin-a", "pass-a")
+	if _, err := env.sysdb.Exec("UPDATE tenants SET status = 'inactive' WHERE slug = 'aa'"); err != nil {
+		t.Fatal(err)
+	}
+	resp := postLoginSlug(t, env.ts, "aa", "admin-a", "pass-a")
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /login (deactivated tenant) status = %d, want 401; body: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "اسم المستخدم أو كلمة المرور غير صحيحة") {
+		t.Fatalf("POST /login (deactivated tenant) body lacks the generic failure message: %s", body)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_session" && c.Value != "" {
+			t.Fatal("POST /login (deactivated tenant) set a session cookie on failure")
+		}
 	}
 }
 

@@ -163,6 +163,163 @@ func TestTenantDBFromRequest(t *testing.T) {
 	}
 }
 
+// TestSessionDBPreMigrationSessionIsNoLiveSession (MT3 fix round 1,
+// finding 1): a session created before migration 005 stores an empty
+// tenant_slug. It must resolve to "no live session", never to an error:
+// expiry is checked before the slug, and an empty/mismatched slug is
+// not a live session. The same shape holds for the system branch.
+func TestSessionDBPreMigrationSessionIsNoLiveSession(t *testing.T) {
+	sysdb := openTestSystemDB(t)
+	dir := t.TempDir()
+	if _, err := tenant.Provision(sysdb, dir, "Tenant A", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := auth.HashPassword("super-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sysdb.Exec(
+		"INSERT INTO super_admins (public_id, login, password_hash, must_change) VALUES (?, ?, ?, 0)",
+		"0123456789abcdef01234567", "superadmin", hash,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	superID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := tenant.NewRegistry(sysdb, dir)
+
+	tdb, err := db.Open(filepath.Join(dir, "tenants", "aa", "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tdb.Close()
+	var adminID int64
+	if err := tdb.QueryRow("SELECT id FROM users WHERE login = 'admin-a'").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	noLive := func(name, token string) {
+		t.Helper()
+		gotDB, gotSlug, err := reg.SessionDB(token)
+		if err != nil || gotDB != nil || gotSlug != "" {
+			t.Fatalf("SessionDB(%s) = (%v, %q, %v), want (nil, \"\", nil)", name, gotDB, gotSlug, err)
+		}
+	}
+
+	// Live pre-migration tenant session (empty slug).
+	token, err := auth.CreateSession(tdb, adminID, "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noLive("live pre-migration tenant session", token)
+	// Expired pre-migration tenant session: expiry is checked first,
+	// so this is still "no live session", not an error.
+	if _, err := tdb.Exec("UPDATE sessions SET expires_at = '2000-01-01T00:00:00Z'"); err != nil {
+		t.Fatal(err)
+	}
+	noLive("expired pre-migration tenant session", token)
+
+	// Live pre-migration system session (empty slug).
+	superToken, err := auth.CreateSession(sysdb, superID, "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noLive("live pre-migration system session", superToken)
+	// Expired pre-migration system session.
+	if _, err := sysdb.Exec("UPDATE sessions SET expires_at = '2000-01-01T00:00:00Z'"); err != nil {
+		t.Fatal(err)
+	}
+	noLive("expired pre-migration system session", superToken)
+}
+
+// TestSessionDBSkipsUnopenableTenantDB (MT3 fix round 1, finding 2): a
+// tenant whose database cannot be opened must not break session
+// resolution for the other tenants — the scan continues past it, and
+// only a system DB error fails the lookup.
+func TestSessionDBSkipsUnopenableTenantDB(t *testing.T) {
+	sysdb := openTestSystemDB(t)
+	dir := t.TempDir()
+	if _, err := tenant.Provision(sysdb, dir, "Tenant A", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenant.Provision(sysdb, dir, "Tenant B", "bb", "default", "admin-b", "pass-b"); err != nil {
+		t.Fatal(err)
+	}
+	reg := tenant.NewRegistry(sysdb, dir)
+
+	tdb, err := db.Open(filepath.Join(dir, "tenants", "bb", "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tdb.Close()
+	var adminID int64
+	if err := tdb.QueryRow("SELECT id FROM users WHERE login = 'admin-b'").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.CreateSession(tdb, adminID, "bb", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Break tenant "aa" (sorts before "bb" in the scan) by deleting its
+	// database file.
+	if err := os.Remove(filepath.Join(dir, "tenants", "aa", "app.db")); err != nil {
+		t.Fatal(err)
+	}
+	gotDB, gotSlug, err := reg.SessionDB(token)
+	if err != nil {
+		t.Fatalf("SessionDB(bb session, aa DB missing) error: %v", err)
+	}
+	if gotDB == nil || gotSlug != "bb" {
+		t.Fatalf("SessionDB(bb session, aa DB missing) = (%v, %q), want (bb DB, \"bb\")", gotDB, gotSlug)
+	}
+	var login string
+	if err := gotDB.QueryRow("SELECT login FROM users WHERE role = 'admin'").Scan(&login); err != nil {
+		t.Fatal(err)
+	}
+	if login != "admin-b" {
+		t.Fatalf("resolved DB admin login = %q, want %q", login, "admin-b")
+	}
+
+	// An unknown token with a broken tenant DB is still "no live
+	// session", not an error.
+	unknown := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if gotDB, gotSlug, err := reg.SessionDB(unknown); err != nil || gotDB != nil || gotSlug != "" {
+		t.Fatalf("SessionDB(unknown token, aa DB missing) = (%v, %q, %v), want (nil, \"\", nil)", gotDB, gotSlug, err)
+	}
+}
+
+// TestRegistryRefusesCachedHandleAfterDeactivation (MT3 fix round 1,
+// finding 3): a tenant deactivated after its handle was cached must be
+// refused by DB() — the cached handle is revalidated against the
+// tenants table on every call, so a fresh login cannot succeed.
+func TestRegistryRefusesCachedHandleAfterDeactivation(t *testing.T) {
+	sysdb := openTestSystemDB(t)
+	dir := t.TempDir()
+	if _, err := tenant.Provision(sysdb, dir, "Tenant A", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	reg := tenant.NewRegistry(sysdb, dir)
+	if _, err := reg.DB("aa"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sysdb.Exec("UPDATE tenants SET status = 'inactive' WHERE slug = 'aa'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.DB("aa"); err == nil {
+		t.Fatal("DB(\"aa\") succeeded after deactivation, want error")
+	}
+	// Reactivating restores access through the same cached handle.
+	if _, err := sysdb.Exec("UPDATE tenants SET status = 'active' WHERE slug = 'aa'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.DB("aa"); err != nil {
+		t.Fatalf("DB(\"aa\") after reactivation: %v", err)
+	}
+}
+
 // TestRegistryRefusesMissingTenantFile: a registry row whose database
 // file is gone is an error, not a silently created fresh database.
 func TestRegistryRefusesMissingTenantFile(t *testing.T) {

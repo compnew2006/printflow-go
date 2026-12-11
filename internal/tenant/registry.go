@@ -45,17 +45,14 @@ func (r *Registry) SystemDB() *sql.DB {
 // path-like slugs are errors, and no file is created for them. A
 // registry row whose database file is missing is also an error — a
 // fresh empty database is never silently created in its place.
+//
+// The tenants-table lookup runs on every call, including cache hits:
+// a tenant deactivated after its handle was cached must be refused,
+// so a fresh login can never succeed through a stale cached handle.
 func (r *Registry) DB(slug string) (*sql.DB, error) {
 	if slug == "system" || !slugPattern.MatchString(slug) {
 		return nil, fmt.Errorf("invalid tenant slug %q", slug)
 	}
-	r.mu.Lock()
-	if sqldb, ok := r.dbs[slug]; ok {
-		r.mu.Unlock()
-		return sqldb, nil
-	}
-	r.mu.Unlock()
-
 	var n int
 	if err := r.systemDB.QueryRow(
 		"SELECT COUNT(*) FROM tenants WHERE slug = ? AND status = 'active'", slug,
@@ -65,6 +62,13 @@ func (r *Registry) DB(slug string) (*sql.DB, error) {
 	if n == 0 {
 		return nil, fmt.Errorf("unknown tenant %q", slug)
 	}
+	r.mu.Lock()
+	if sqldb, ok := r.dbs[slug]; ok {
+		r.mu.Unlock()
+		return sqldb, nil
+	}
+	r.mu.Unlock()
+
 	path := filepath.Join(r.dataDir, "tenants", slug, "app.db")
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("tenant database for %q is missing: %w", slug, err)
@@ -114,7 +118,12 @@ func (r *Registry) tenantSlugs() ([]string, error) {
 // DB in turn: sessions live in the database their user authenticated
 // against, and there is no cross-database session index yet, so the
 // scan is the price of that placement. With a handful of tenants this
-// is one cheap indexed lookup per database.
+// is one cheap indexed lookup per database. A tenant whose database
+// cannot be opened is skipped — a missing file cannot hold the
+// session — and only an error from the system DB itself fails the
+// lookup. Expiry is checked before the stored slug: a pre-migration
+// session (empty tenant_slug from before migration 005) is simply not a
+// live session, whether live or expired, never an error.
 func (r *Registry) SessionDB(token string) (*sql.DB, string, error) {
 	hash := auth.HashSessionToken(token)
 	var slug, expiresAt string
@@ -123,10 +132,10 @@ func (r *Registry) SessionDB(token string) (*sql.DB, string, error) {
 	).Scan(&slug, &expiresAt)
 	switch {
 	case err == nil:
-		if slug != "system" {
-			return nil, "", fmt.Errorf("system session carries unexpected tenant slug %q", slug)
-		}
 		if expired(expiresAt) {
+			return nil, "", nil
+		}
+		if slug != "system" {
 			return nil, "", nil
 		}
 		return r.systemDB, "system", nil
@@ -142,7 +151,9 @@ func (r *Registry) SessionDB(token string) (*sql.DB, string, error) {
 	for _, s := range slugs {
 		tdb, err := r.DB(s)
 		if err != nil {
-			return nil, "", err
+			// This tenant's database cannot be opened, so it cannot
+			// hold the session; keep scanning the other tenants.
+			continue
 		}
 		var rowSlug, rowExpires string
 		err = tdb.QueryRow(
@@ -154,10 +165,10 @@ func (r *Registry) SessionDB(token string) (*sql.DB, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("look up session in tenant %q: %w", s, err)
 		}
-		if rowSlug != s {
-			return nil, "", fmt.Errorf("session in tenant %q carries unexpected tenant slug %q", s, rowSlug)
-		}
 		if expired(rowExpires) {
+			return nil, "", nil
+		}
+		if rowSlug != s {
 			return nil, "", nil
 		}
 		return tdb, s, nil
