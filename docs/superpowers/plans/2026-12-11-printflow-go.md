@@ -4,7 +4,7 @@
 
 **Goal:** Re-implement the OneClick Print / PrintFlow demo as a Go + SQLite Arabic RTL web app that matches the original's behaviour where it was correct, and fixes its critical pricing bug, broken search, missing validation, unusable counters page, and all confirmed security gaps.
 
-**Architecture:** Single static Go binary, stdlib `net/http` + `html/template`, one SQLite file, server-side sessions + bcrypt + CSRF, all pricing/validation recomputed server-side, money in piasters (int64). Nine stages; each stage ends with a browser comparison checkpoint (done by the parent agent in a live browser — the implementer never claims a checkpoint passed without that evidence).
+**Architecture:** Single static Go binary, stdlib `net/http` + `html/template`, one SQLite file per tenant plus one system DB (Stage 1A, ADR-7), server-side sessions + bcrypt + CSRF, all pricing/validation recomputed server-side, money in piasters (int64). Nine stages plus Stage 1A, plus Stage 10 (best-practice features, added 2026-12-11 from GitHub research — runs after Stage 9, with Stage 9's hardening checklist re-executed at its exit); each stage ends with a browser comparison checkpoint (done by the parent agent in a live browser — the implementer never claims a checkpoint passed without that evidence).
 
 **Tech Stack:** Go 1.27.5 (pinned, SHA-256 linux-amd64 `174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`), `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`), `golang.org/x/crypto/bcrypt`, stdlib only otherwise. No framework, no ORM.
 
@@ -21,7 +21,19 @@
 - Public IDs in URLs are random 24-hex-char strings (`crypto/rand`); sequential integer PKs never appear in URLs.
 - Arabic UI copy in simple everyday Egyptian Arabic; RTL; currency ج.م; VAT 14% after discount.
 - No code before the owner approves the design doc; no production deploy in this plan.
+- Every store call takes the tenant DB handle selected from the session (Stage 1A, MT3); there is no global DB handle and no store reads a tenant slug from the request after login.
+- Every branch-scoped table carries `branch_id` (Stage 1A, MT7); a query without a branch filter for a non-cross-branch user is a bug, not a shortcut.
 - Each task: failing test first (RED), minimal code (GREEN), then commit. `gofmt -l` clean and `go vet ./...` clean before every commit.
+
+## GitHub workflow — one branch + one PR per task (owner order 2026-12-11 23:12 EET)
+
+- Repo: https://github.com/compnew2006/printflow-go (public). Base branch: `main`.
+- ONE branch + ONE PR per task/feature: a fresh branch off `main` (e.g. `feat/mt1-system-db`, `feat/mt4-limits`), TDD on that branch, commit, push, open a PR against `main`. The PR stays OPEN — never merge without the owner's explicit approval; the human is the final gate.
+- `feat/printflow-go-build` is FROZEN (no new tasks on it). Its work so far (Stage 0 Tasks 2–3 + MT1, plus the design/plan docs) went out as ONE foundation PR (see the ledger for its number); from Task 5 onward every task gets its own branch.
+- Stacking: until the foundation PR merges, new task branches are based on `feat/printflow-go-build` and their PR descriptions record the dependency ("Depends on foundation PR #N — review that first"). Once the owner merges the foundation PR, new branches base off `main` and stacked branches are rebased onto `main` by the coordinator. Never stack dependent work on an unmerged PR without recording the dependency in the PR description.
+- PR description must contain: what, why, tests run + results, the stage checkpoint, and exactly what the parent must verify in the browser for it.
+- Hourly publish: every open branch is pushed at least once an hour (a separate hourly cron also pushes and reports — keep the working tree clean and pushed so the cron never has to guess).
+- SDD flow change: the implementer works on the task branch, commits and pushes; the controller reviews the diff; the controller opens the PR only after the review is Approved. The implementer never opens or merges a PR.
 
 ## Review Focus
 
@@ -53,7 +65,10 @@ printflow-go/
   internal/templates/*.html          # embedded templates, layout + pages (RTL, no external fonts)
   internal/seed/seed.go              # demo seed data matching the audit figures
   static/style.css                   # embedded, no external assets
-  data/                              # gitignored: app.db + uploads/
+  data/                              # gitignored: system.db + tenants/<slug>/{app.db, uploads/}
+    # data/system.db               # tenants, plans, tenant_limits, super_admins (MT1)
+    # data/tenants/<slug>/app.db   # one tenant DB file per tenant (MT2)
+    # data/tenants/<slug>/uploads/ # that tenant's uploads only (MT5)
 ```
 
 ---
@@ -172,6 +187,399 @@ Expected: PASS.
 git add internal/db go.mod go.sum
 git commit -m "feat: sqlite open with WAL pragmas and migration runner"
 ```
+
+---
+
+## Stage 1A — Multi-tenancy (Tasks MT1–MT8)
+
+**Runs BEFORE Stage 1. No existing task is renumbered — the MT-numbers are the renumbering.** Stage 1 Tasks 4–9 run AFTER MT1–MT8, and every store they create takes a tenant DB handle (`*sql.DB`) selected from the session (MT3) instead of a single global DB. Task 9's seed admin is the **per-tenant** admin; the super-admin lives in the system DB and is seeded in MT2. Migration files are split by MT1 into `internal/db/migrations/system/` (system DB only) and `internal/db/migrations/tenant/` (every tenant DB); the tenant set keeps the numbers the later tasks reference (001_init, 002_auth, 003_catalog, …), and MT7 adds `tenant/015_branches.sql`.
+
+**Files created in this stage:**
+- `internal/db/migrations/system/001_system.sql` — tenants, plans, tenant_limits, super_admins
+- `internal/tenant/tenant.go`, `internal/tenant/registry.go`, `internal/tenant/provision.go`
+- `internal/limits/limits.go`, `internal/storage/storage.go`
+- `internal/workshop/workshop.go`, `internal/handler/workshop.go`, `internal/templates/workshop.html`
+- `internal/handler/admin_tenants.go`, `internal/templates/admin_tenants.html`
+
+### Task MT1: System DB + migration runner reused per file
+
+**Files:**
+- Create: `internal/db/migrations/system/001_system.sql`
+- Modify: `internal/db/db.go` (split embedded migrations into `system/` and `tenant/` dirs; one shared runner)
+- Test: `internal/db/db_system_test.go`
+
+**Interfaces:**
+- Consumes: `db.Open(path)` from Task 3.
+- Produces: `func OpenSystem(path string) (*sql.DB, error)` — same pragmas as `db.Open` (WAL, `foreign_keys=ON`, `busy_timeout=5000`), then runs only the `system/` migrations; `func Open(path string) (*sql.DB, error)` now runs only the `tenant/` migrations (same behaviour for tenant files). Shared unexported runner `func migrate(db *sql.DB, dir fs.FS) error` used by both. System tables: `tenants(id, slug UNIQUE, name, plan, status, created_at)`, `plans(name UNIQUE, max_users, max_customers, max_work_orders_month, max_invoices_month, max_branches, max_employees, max_storage_bytes, max_file_bytes)`, `tenant_limits(tenant_id, key, value, UNIQUE(tenant_id, key))`, `super_admins(id, public_id, login UNIQUE, password_hash, must_change, created_at)`; seed one plan row `default` with the spec defaults (5, 500, 500, 500, 3, 10, 1<<30, 20<<20). Slug `system` is reserved and can never be a tenant slug.
+
+- [ ] **Step 1: Write the failing test**
+
+```go
+func TestOpenSystemCreatesTenantsTables(t *testing.T) {
+    sqldb, err := db.OpenSystem(t.TempDir() + "/system.db")
+    if err != nil { t.Fatal(err) }
+    defer sqldb.Close()
+    var n int
+    if err := sqldb.QueryRow("SELECT COUNT(*) FROM plans WHERE name='default'").Scan(&n); err != nil { t.Fatal(err) }
+    if n != 1 { t.Fatalf("default plan rows=%d, want 1", n) }
+    if _, err := sqldb.Exec("INSERT INTO tenants(slug, name, plan, status) VALUES('system','x','default','active')"); err == nil {
+        t.Fatal("reserved slug 'system' accepted as tenant")
+    }
+}
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `go test ./internal/db/ -run TestOpenSystemCreatesTenantsTables -v`
+Expected: FAIL — `OpenSystem` not defined.
+
+- [ ] **Step 3: Implement `OpenSystem` + the split migration runner; `001_system.sql` creates the four tables and seeds the `default` plan row**
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `go test ./internal/db/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/db/migrations/system internal/db/db.go
+git commit -m "feat: system DB with tenants, plans and limits tables"
+```
+
+### Task MT2: Tenant provisioning — create tenant DB file, migrate, seed tenant admin
+
+**Files:**
+- Create: `internal/tenant/tenant.go`, `internal/tenant/provision.go`
+- Test: `internal/tenant/provision_test.go`
+
+**Interfaces:**
+- Consumes: `db.OpenSystem`, `db.Open` (tenant migrations), `auth.HashPassword` (Task 5 — MT2's seed step is written after Task 5 lands; if Task 5 is not done yet, stub the hash call behind the same signature and note it).
+- Produces: `type Tenant struct { ID int64; Slug, Name, Plan, Status string }`; `func Provision(systemDB *sql.DB, dataDir, name, slug, plan, adminLogin, adminPassword string) (Tenant, error)` — validates slug (`^[a-z0-9-]{2,32}$`, not `system`), creates `dataDir/tenants/<slug>/` + `uploads/`, opens the tenant DB with `db.Open` (full tenant migrations), seeds the tenant admin user (bcrypt cost 12, `must_change=1`, login/password from env at provision time), inserts the tenant row + the default branch "الفرع الرئيسي" (`id = 1`) into the tenant DB, all inside one system-DB transaction for the registry row (tenant file creation failure rolls back the row). Passwords never logged or written to any file.
+
+- [ ] **Step 1: Write the failing test**
+
+```go
+func TestProvisionCreatesTenantDBAndAdmin(t *testing.T) {
+    sysdb := openTestSystemDB(t)
+    dir := t.TempDir()
+    tn, err := tenant.Provision(sysdb, dir, "مطبعة الفجر", "fajr", "default", "admin", "S3cret-pass")
+    if err != nil { t.Fatal(err) }
+    if tn.Slug != "fajr" { t.Fatalf("slug=%q", tn.Slug) }
+    tdb, err := db.Open(dir + "/tenants/fajr/app.db")
+    if err != nil { t.Fatal(err) }
+    defer tdb.Close()
+    var mustChange int
+    if err := tdb.QueryRow("SELECT must_change FROM users WHERE login='admin'").Scan(&mustChange); err != nil { t.Fatal(err) }
+    if mustChange != 1 { t.Fatal("tenant admin must_change != 1") }
+}
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `go test ./internal/tenant/ -run TestProvisionCreatesTenantDBAndAdmin -v`
+Expected: FAIL — package not defined.
+
+- [ ] **Step 3: Implement `Provision` + `Tenant`; reject slug `system`, bad slug characters, and duplicate slugs with a clear error**
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `go test ./internal/tenant/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/tenant/tenant.go internal/tenant/provision.go
+git commit -m "feat: tenant provisioning with seeded admin"
+```
+
+### Task MT3: Tenant resolution on login (slug field) + per-tenant DB handle from the session
+
+**Files:**
+- Create: `internal/tenant/registry.go`
+- Modify: `internal/handler/auth.go` (Task 6 — login form gains the slug field), `internal/auth/auth.go` (session row gains `tenant_slug`)
+- Test: `internal/tenant/registry_test.go`, `internal/handler/auth_tenant_test.go`
+
+**Interfaces:**
+- Consumes: `db.Open`, `db.OpenSystem`, `tenant.Provision` (MT2), login/logout from Task 6.
+- Produces: `type Registry struct { mu sync.Mutex; dbs map[string]*sql.DB; dataDir string; systemDB *sql.DB }`; `func NewRegistry(systemDB *sql.DB, dataDir string) *Registry`; `func (r *Registry) DB(slug string) (*sql.DB, error)` — looks the slug up in `system.db` tenants first (unknown slug → error, never opens a path from user input), then lazy-opens `dataDir/tenants/<slug>/app.db` via `db.Open` and caches it; `func (r *Registry) SystemDB() *sql.DB`; login flow: (1) slug matched against `tenants` (super-admin uses reserved slug `system` → system DB only, never a tenant file); (2) password checked in the resolved DB; (3) session stores `tenant_slug` + `user_id`; every later handler resolves its DB via `TenantDBFromRequest(r, reg) (*sql.DB, error)` reading the slug from the session only. A session whose slug is `system` can never obtain a tenant DB handle.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestTenantACannotSeeTenantBCustomer(t *testing.T) {
+    // provision tenants "a" and "b"; seed customer "عميل ب" in B only
+    // log in as A's admin (slug "a"); GET /customers/<B-public-id> -> 404, body contains no "عميل ب"
+    // log in as B's admin; same URL -> 200
+}
+
+func TestLoginRejectsUnknownSlug(t *testing.T) {
+    // POST /login with slug "no-such-tenant" -> 401 with the same generic message as a wrong password
+}
+
+func TestRegistryRefusesUnregisteredSlug(t *testing.T) {
+    reg := tenant.NewRegistry(sysdb, dir)
+    if _, err := reg.DB("../../etc"); err == nil { t.Fatal("path-like slug opened a DB") }
+}
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `go test ./internal/tenant/ ./internal/handler/ -run 'TestTenantACannotSeeTenantBCustomer|TestLoginRejectsUnknownSlug|TestRegistryRefusesUnregisteredSlug' -v`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement the registry, the slug field on the login form/template, and `TenantDBFromRequest`; every store constructor takes the resolved `*sql.DB`**
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `go test ./internal/tenant/ ./internal/handler/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/tenant/registry.go internal/handler/auth.go internal/auth/auth.go
+git commit -m "feat: tenant resolution on login with per-tenant DB handles"
+```
+
+### Task MT4: Limits enforcement module — check-and-enforce for every limit
+
+**Files:**
+- Create: `internal/limits/limits.go`
+- Test: `internal/limits/limits_test.go`
+
+**Interfaces:**
+- Consumes: `tenant.Limits` (plan defaults + `tenant_limits` overrides from MT1), tenant DB handle (MT3).
+- Produces: `type Limits struct { MaxUsers, MaxCustomers, MaxWorkOrdersMonth, MaxInvoicesMonth, MaxBranches, MaxEmployees int; MaxStorageBytes, MaxFileBytes int64 }`; `func For(systemDB *sql.DB, tenantID int64) (Limits, error)` (plan row + per-key overrides, override wins); `func CheckUsers(db *sql.DB, lim Limits) error`, `CheckCustomers`, `CheckEmployees`, `CheckBranches`, `CheckWorkOrdersMonth`, `CheckInvoicesMonth` (counts rows created in the current calendar month by server local time, from `created_at`), `CheckFileSize(size int64, lim Limits) error`, `CheckStorage(dir string, newBytes int64, lim Limits) error` (real bytes on disk, MT5). Every error message is Egyptian Arabic and names the limit value, e.g. `"وصلت للحد الأقصى لعدد المستخدمين (5) — تواصل مع الإدارة لزيادة الحد"`. Count checks run inside `BEGIN IMMEDIATE` at the call site (documented in each caller) so two concurrent requests cannot both pass. Work orders and invoices are counted **separately** — two independent counters, two independent errors.
+
+- [ ] **Step 1: Write the failing tests (one per limit — all eight)**
+
+```go
+func TestSixthUserRejected(t *testing.T) {
+    // tenant DB with 5 users; CheckUsers -> error containing "الحد الأقصى لعدد المستخدمين (5)"
+}
+func TestCustomer501Rejected(t *testing.T) { /* 500 customers seeded; CheckCustomers errors with "(500)" */ }
+func TestWorkOrder501InMonthRejected(t *testing.T) { /* 500 work orders this month; CheckWorkOrdersMonth errors */ }
+func TestInvoice501InMonthRejected(t *testing.T) { /* 500 invoices this month; CheckInvoicesMonth errors with "(500)" */ }
+func TestBranch4Rejected(t *testing.T) { /* 3 branches; CheckBranches errors with "(3)" */ }
+func TestEmployee11Rejected(t *testing.T) { /* 10 employees; CheckEmployees errors with "(10)" */ }
+func TestOverQuotaUploadRejected(t *testing.T) { /* dir holds 1 GB; CheckStorage(dir, 1, lim) errors with "1 GB" */ }
+func TestOver20MBFileRejected(t *testing.T) { /* CheckFileSize(21<<20, lim) errors with "(20 MB)" */ }
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `go test ./internal/limits/ -v`
+Expected: FAIL — package not defined.
+
+- [ ] **Step 3: Implement `For` + all eight `Check*` functions with the exact Arabic messages from the spec's limits table**
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `go test ./internal/limits/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/limits
+git commit -m "feat: per-tenant limits enforcement with Arabic errors"
+```
+
+### Task MT5: Storage accounting — real bytes on disk, decrease on delete, reconciliation test
+
+**Files:**
+- Create: `internal/storage/storage.go`
+- Test: `internal/storage/storage_test.go`
+
+**Interfaces:**
+- Consumes: `limits.CheckStorage` contract (MT4).
+- Produces: `func DirSize(dir string) (int64, error)` (walks the dir with `filepath.WalkDir`, sums `FileInfo.Size()`, skips nothing, returns 0 for a missing dir); `func CheckQuota(dir string, newBytes, maxBytes int64) error` (accepts only when `DirSize(dir)+newBytes <= maxBytes`, error in Egyptian Arabic naming the limit). **Source of truth is real bytes on disk** — a `size_bytes` column in an `uploads` table may exist later as a cache only and must never decide an accept/reject. Rationale (recorded in the spec): in gowa-unified a `storage_quota_bytes` counter was never decremented on delete, so the quota stayed "full" forever; the disk cannot lie, and walking one tenant's upload dir (hundreds of files max on a local deploy) costs nothing measurable.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestDirSizeSumsFiles(t *testing.T) {
+    dir := t.TempDir()
+    os.WriteFile(dir+"/a.bin", make([]byte, 100), 0o600)
+    os.WriteFile(dir+"/b.bin", make([]byte, 250), 0o600)
+    if got, _ := storage.DirSize(dir); got != 350 { t.Fatalf("got %d, want 350", got) }
+}
+
+func TestReconciliationUploadDeleteReupload(t *testing.T) {
+    dir := t.TempDir()
+    // write a 600-byte file; CheckQuota(dir, 500, 1000) must FAIL (600+500 > 1000)
+    // delete the file; CheckQuota(dir, 500, 1000) must now PASS (0+500 <= 1000)
+    // write the 500-byte file; DirSize == 500
+}
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `go test ./internal/storage/ -v`
+Expected: FAIL — package not defined.
+
+- [ ] **Step 3: Implement `DirSize` + `CheckQuota`**
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `go test ./internal/storage/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/storage
+git commit -m "feat: storage accounting from real bytes on disk"
+```
+
+### Task MT6: Super-admin tenant management page (create tenant, set/override limits per tenant)
+
+**Files:**
+- Create: `internal/handler/admin_tenants.go`, `internal/templates/admin_tenants.html`
+- Test: `internal/handler/admin_tenants_test.go`
+
+**Interfaces:**
+- Consumes: `tenant.Provision` (MT2), `limits.For` (MT4), `Registry` (MT3).
+- Produces: `GET /admin/tenants` (super-admin only — slug `system` session, permission `superadmin`; any tenant session → 403); lists tenants with plan + status; `POST /admin/tenants` creates a tenant via `Provision` (name, slug, plan, admin login/password from the form; password never echoed back); `POST /admin/tenants/{slug}/limits` sets per-key overrides in `tenant_limits` (keys: max_users, max_customers, max_work_orders_month, max_invoices_month, max_branches, max_employees, max_storage_bytes, max_file_bytes); `POST /admin/tenants/{slug}/suspend` sets status `suspended` (login for that tenant then fails with the generic login message). Tenant deletion is **out of scope** for MT6 (recorded in the spec as later work); suspension only.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestSuperAdminCreatesTenant(t *testing.T) {
+    // POST /admin/tenants as super-admin with name/slug/plan/admin -> 302; tenant row exists; tenant DB file exists
+}
+func TestTenantAdminCannotOpenSuperAdminPage(t *testing.T) {
+    // GET /admin/tenants as a tenant admin -> 403
+}
+func TestLimitOverrideApplies(t *testing.T) {
+    // super-admin sets max_users=2 for tenant "a"; creating the 3rd user in "a" fails with "(2)"
+}
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `go test ./internal/handler/ -run 'TestSuperAdminCreatesTenant|TestTenantAdminCannotOpenSuperAdminPage|TestLimitOverrideApplies' -v`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement the three endpoints + template; wire `Provision` and the limits override write**
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `go test ./internal/handler/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/handler/admin_tenants.go internal/templates/admin_tenants.html
+git commit -m "feat: super-admin tenant management page"
+```
+
+### Task MT7: Branch model — branches table, branch-scoped queries, consolidated report
+
+**Files:**
+- Create: `internal/db/migrations/tenant/015_branches.sql`, `internal/store/branches.go`
+- Test: `internal/store/branches_test.go`
+
+**Interfaces:**
+- Consumes: tenant DB handle (MT3), `limits.CheckBranches` (MT4).
+- Produces: table `branches(id, public_id, name, address, phone, created_at)`; `func (s *Store) CreateBranch(ctx, name string) (Branch, error)` (enforces the branches limit first); `func (s *Store) ListBranches(ctx) ([]Branch, error)`; `type BranchScope struct { BranchID int64; CrossBranch bool }`; `func BranchScopeClause(sc BranchScope) (clause string, args []any)` — returns `"branch_id = ?"` + args when `!CrossBranch`, and `""` (no filter) when `CrossBranch` is true; `func (s *Store) BranchOrderCounts(ctx) (map[int64]int, int, error)` — order count per branch + tenant total (consolidated view for management). Rule for all later tasks: every branch-scoped table (`invoices`, `orders`, `wallets`, `movements`, branch stock) carries `branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(id)`; SQLite accepts an FK reference to a table created by a later-numbered migration (015 runs after 003–014) and enforces it at insert time, once all migrations have run — tests always run the full migration set, so this is safe. Customers are shared across branches (one record per tenant); branch-scoped balances are computed per branch from that branch's invoices/payments. Stock lives in `branch_stock(paper_id, branch_id, qty, UNIQUE(paper_id, branch_id))` (Task 14).
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestBranchScopeClause(t *testing.T) {
+    c, args := store.BranchScopeClause(store.BranchScope{BranchID: 2})
+    if c != "branch_id = ?" || len(args) != 1 || args[0] != int64(2) { t.Fatalf("got %q %v", c, args) }
+    c, _ = store.BranchScopeClause(store.BranchScope{CrossBranch: true})
+    if c != "" { t.Fatalf("cross-branch clause=%q, want empty", c) }
+}
+
+func TestBranchUserCannotSeeOtherBranchOrders(t *testing.T) {
+    // temp tenant DB with full migrations; test creates a minimal orders table
+    // (id, public_id, branch_id, title) — the real orders table arrives in Task 26
+    // and this test is re-pointed at it there. Insert one order per branch (1 and 2).
+    // ListOrdersScoped(ctx, BranchScope{BranchID: 1}) returns exactly the branch-1 order.
+    // ListOrdersScoped(ctx, BranchScope{CrossBranch: true}) returns both.
+}
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `go test ./internal/store/ -run 'TestBranchScopeClause|TestBranchUserCannotSeeOtherBranchOrders' -v`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement migration 015 + `CreateBranch`/`ListBranches`/`BranchScopeClause` + the scoped list helper used by the test; `CreateBranch` rejects the 4th branch via `limits.CheckBranches`**
+
+- [ ] **Step 4: Run tests to verify they pass; re-run the Task 26 integration version of the branch-visibility test once Task 26 lands**
+
+Run: `go test ./internal/store/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/db/migrations/tenant/015_branches.sql internal/store/branches.go
+git commit -m "feat: branch model with branch-scoped queries"
+```
+
+### Task MT8: Workshop ↔ management split — roles, view split, stage-transition endpoint
+
+**Files:**
+- Create: `internal/workshop/workshop.go`, `internal/handler/workshop.go`, `internal/templates/workshop.html`
+- Modify: `internal/auth/permissions.go` (add roles `workshop` and `management` + operation keys `workshop.view`, `workshop.transition`, `management.pricing.view`, `management.approve`; **live-updates delta 2026-12-11 adds role `designer` + keys `designer.view`, `designer.transition`, `CanSeePricing("designer") = false` — see ADR-8 in the design doc; MT8 not yet implemented, so no rework**)
+- Test: `internal/workshop/workshop_test.go`, `internal/handler/workshop_test.go`
+
+**Interfaces:**
+- Consumes: permission middleware (Task 7), sessions (Task 5).
+- Produces: `var Stages = []string{"جديد", "تصميم", "طباعة", "تشطيب", "جاهز للتسليم", "تم التسليم"}` (the one shared state machine — no second copy); `func ValidTransition(from, to string, role string) bool` — forward to the next stage allowed for role `workshop`; backward allowed only for role `management`; anything else false; `type OrderStageStore interface { GetOrderStage(ctx context.Context, publicID string) (stage string, err error); SetStage(ctx context.Context, publicID, stage string, byUser int64) error }`; `func TransitionHandler(store OrderStageStore) http.HandlerFunc` — `POST /work-orders/{publicID}/stage` (auth + CSRF + role `workshop` or `management`, validates the transition, 403 otherwise); `func CanSeePricing(role string) bool` (false for `workshop`, true for `management`/`admin`/`owner`); workshop template renders stages + machine + assignee only, never prices/profit/payments — enforced in the handler (the template receives no pricing fields at all, so a template bug cannot leak them). Task 26 implements `OrderStageStore` against the real orders table and wires this endpoint to it; the workshop view itself is served from the tracking list built in Task 26.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestValidTransitionForward(t *testing.T) {
+    if !workshop.ValidTransition("تصميم", "طباعة", "workshop") { t.Fatal("forward transition rejected") }
+    if workshop.ValidTransition("طباعة", "تصميم", "workshop") { t.Fatal("backward transition allowed for workshop") }
+    if !workshop.ValidTransition("طباعة", "تصميم", "management") { t.Fatal("backward transition rejected for management") }
+}
+func TestWorkshopViewHidesPricing(t *testing.T) {
+    // render workshop template with a fake order carrying price 174000; body must not contain "1740" or "الربح"
+}
+func TestManagementViewShowsPricing(t *testing.T) {
+    // render management view with the same order; body contains the price
+}
+func TestStageTransitionRequiresWorkshopRole(t *testing.T) {
+    // POST /work-orders/x/stage as a user without workshop.transition -> 403; with the role + fake store -> 200 and store recorded the new stage
+}
+func TestStageTransitionVisibleToManagement(t *testing.T) {
+    // fake store: after SetStage("طباعة"), GetOrderStage returns "طباعة" — the same row management reads
+}
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `go test ./internal/workshop/ ./internal/handler/ -run 'TestValidTransition|TestWorkshopView|TestManagementView|TestStageTransition' -v`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement `Stages`, `ValidTransition`, `CanSeePricing`, `TransitionHandler`, and the workshop template (no pricing fields in its data struct)**
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `go test ./internal/workshop/ ./internal/handler/ -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/workshop internal/handler/workshop.go internal/templates/workshop.html internal/auth/permissions.go
+git commit -m "feat: workshop-management role split and stage transitions"
+```
+
+**Stage 1A checkpoint (parent, live browser):** create two tenants (أ and ب) from `/admin/tenants`; log in as a user of tenant أ and request a customer of tenant ب by direct URL — must get 403/404 with no data leaked; trip each limit once and confirm its Arabic message (6th user, 501st customer, 501st work order in the month, 501st invoice in the month, 4th branch, 11th employee, over-1 GB upload, over-20 MB file); delete an uploaded file and re-upload an identical one — must succeed; as a branch-A user, confirm branch-B orders are invisible; open the workshop view — no prices anywhere. Record the result in the design doc's checkpoint table before Stage 1 starts.
+
+> **Dependency note for Stage 1 (Tasks 4–9):** Tasks 4–9 run AFTER MT1–MT8. Their stores take a tenant DB handle from `TenantDBFromRequest` (MT3); the `users`/`sessions` tables they create live in the tenant DB (migration `tenant/002_auth.sql`), the super-admin lives in the system DB (MT1/MT2), and Task 9's seed creates the **per-tenant** admin (login from env `PF_ADMIN_LOGIN`, password from env `PF_ADMIN_PASSWORD`, printed once, must-change flag) — the super-admin seed is MT2's, not Task 9's. Login (Task 6) includes the tenant slug field (MT3). Permissions (Task 32) include the `workshop`/`management` roles and `branches.cross` key (MT7/MT8).
 
 ---
 
@@ -408,6 +816,8 @@ git add internal/templates cmd/server internal/seed static
 git commit -m "feat: dashboard shell, routing and admin seed"
 ```
 
+> **دلتا 1A (MT1–MT8 تسري هنا):** بذرة Task 9 تنشئ **أدمن المستأجر** فقط (من `PF_ADMIN_LOGIN` / `PF_ADMIN_PASSWORD`، وتغيير إجباري)؛ السوبر-أدمن يعيش في `system.db` ويُزرع في MT2. الدخول (Task 6) يشمل حقل slug المستأجر (MT3)، وكل store في Tasks 4–9 يأخذ مقبض قاعدة المستأجر من الجلسة، لا قاعدة عامة.
+
 **Stage 1 checkpoint (parent, live browser):** open the original demo without login (it enters immediately) vs ours (must redirect to `/login`); log in, log out, then paste a direct page URL — ours must refuse. Record the result in the design doc's checkpoint table before Stage 2 starts.
 
 ---
@@ -584,6 +994,8 @@ git commit -m "feat: auto-suggest pieces per sheet with warning"
 **Interfaces:**
 - Produces: tables `papers(id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, UNIQUE(kind, gsm, width_mm, height_mm))`, `machines(id, public_id, name, plate_price, impression_price)`, `finishing_services(id, public_id, label, basis, rate)`; `func (s *Store) ListPapers(ctx) ([]Paper, error)`; duplicate paper insert returns a unique-constraint error (fix for B5).
 
+> **دلتا 1A (MT7):** المخزون فرعي — جدول `branch_stock(paper_id, branch_id, qty, UNIQUE(paper_id, branch_id))` يحمل الكمية لكل (صنف، فرع)؛ و`stock_sheets` في `papers` يبقى إجماليًا للعرض فقط ولا يُستخدم للخصم. النقل بين فرعين: `func (s *Store) TransferStock(ctx, paperID, fromBranchID, toBranchID int64, qty int) error` — خصم من المصدر + إضافة للهدف داخل معاملة واحدة، ويرفض عند نقص رصيد المصدر؛ اختبار `TestTransferStockRefusesInsufficient` يثبت الرفض. كل صف مخزون يحمل `branch_id` (MT7).
+
 - [ ] **Step 1: Write the failing test**
 
 ```go
@@ -651,6 +1063,8 @@ Expected: PASS.
 git add internal/db/migrations/004_invoices.sql internal/store/invoices.go
 git commit -m "feat: invoice drafts stored server-side with validation"
 ```
+
+> **دلتا 1A (MT7):** جدولا `invoices` و`invoice_lines` يحملان `branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(id)`؛ الفاتورة تُنشأ في فرع منشئها، وحد الفواتير/شهر (MT4) يُحسب على مستوى المستأجر كاملًا لا الفرع. إنشاء الفاتورة يفحص `limits.CheckInvoicesMonth` أولًا.
 
 ### Task 16: Work-order page (offset + digital tabs)
 
@@ -724,6 +1138,8 @@ Expected: PASS.
 git add internal/handler/invoices.go internal/templates/invoice.html
 git commit -m "feat: invoice view and finalise with ownership check"
 ```
+
+> **دلتا 1A (MT7):** عرض الفاتورة يفحص فرعها أيضًا — مستخدم فرع أ يطلب فاتورة فرع ب → 403 (نفس قاعدة MT7)، وحامل `branches.cross` يراها. اختبار `TestInvoiceViewRespectsBranch` يثبت ذلك.
 
 **Stage 3 checkpoint (parent, live browser):** try qty 0, empty name, qty −100, profit −50% in both systems — the original accepts them (bug), ours must reject each with a clear message; press Enter in the discount field — ours must keep the draft.
 
@@ -948,6 +1364,8 @@ git commit -m "feat: customers list, search and IDOR-safe profile"
 **Interfaces:**
 - Produces: tables `suppliers(id, public_id, name, phone, balance)` and `expenses(id, public_id, label, amount, wallet_id, spent_at, created_by)`; list pages with totals; expense create is POST + CSRF, amount > 0, wallet must exist and have sufficient balance (checked server-side in a transaction).
 
+> **دلتا 1A (MT7):** المصروف يرث فرعه من محفظته (`wallet_id` → محفظة تحمل `branch_id`)؛ لا عمود `branch_id` مستقل على المصروفات.
+
 - [ ] **Step 1: Write the failing test**
 
 ```go
@@ -984,6 +1402,8 @@ git commit -m "feat: suppliers and expenses"
 
 **Interfaces:**
 - Produces: tables `wallets(id, public_id, name, kind, opening_balance)`, `movements(id, wallet_id, kind, amount, label, created_at, created_by)`; `func (s *Store) WalletBalance(ctx, walletID int64) (money.Piaster, error)` computed as opening + in − out (never a stored balance column); movements list paginated 100/page; every invoice payment and expense writes a movement in the same transaction.
+
+> **دلتا 1A (MT7):** `wallets` و`movements` يحملان `branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(id)` — لكل فرع محفظة/محافظ خاصة به، وحركات فرع لا تظهر في فرع آخر إلا لحامل `branches.cross`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1031,6 +1451,8 @@ git commit -m "feat: treasury wallets with computed balances"
 
 **Interfaces:**
 - Produces: tables `stages(id, name, colour, position, UNIQUE(position))`, `orders(id, public_id, invoice_id, stage_id, assignee_id, due_date, created_at)`; seed stages: جديد، تصميم، طباعة، تشطيب، جاهز للتسليم، تم التسليم; `func (s *Store) OverdueOrders(ctx, today time.Time) ([]Order, error)` (due_date < today and stage != delivered); tracking list with `?late=1` filter.
+
+> **دلتا 1A (MT7/MT8):** جدول `orders` يحمل `branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(id)`؛ قائمة التتبع تطبّق `BranchScopeClause` (MT7) — مستخدم فرع أ لا يرى أوامر فرع ب، واختبار `TestBranchUserCannotSeeOtherBranchOrders` من MT7 يُعاد تشغيله هنا على جدول الأوامر الحقيقي (بدل الجدول المصغّر في MT7). كما ينفّذ الـ store واجهة `workshop.OrderStageStore` (MT8: `GetOrderStage`/`SetStage`) على جدول `orders` الحقيقي، وتُربط نقطة نهاية `POST /work-orders/{publicID}/stage` به هنا؛ عرض الورشة يُقدَّم من قائمة التتبع هذه بلا أي حقول تسعير.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1134,7 +1556,41 @@ git add internal/db/migrations/010_counters.sql internal/store/counters.go inter
 git commit -m "feat: machine counters bound to catalog machines"
 ```
 
-**Stage 6 checkpoint (parent, live browser):** overdue filter 16→5 in both; counters page — original dropdown empty, ours lists the 4 machines and completes one matching; employee performance counts must be non-zero for assigned employees.
+### Task L1: SSE hub + endpoint (live event stream)
+
+**Added 2026-12-11 by owner order (live updates, ADR-8 in the design doc). Runs in Stage 6, after Task 26.**
+
+**Files:**
+- Create: `internal/live/live.go`, `internal/handler/events.go`
+- Test: `internal/live/live_test.go`, `internal/handler/events_test.go`
+
+**Interfaces:**
+- Produces: `type Hub struct { mu sync.Mutex; subs map[string]map[chan Event]struct{} }` (key = `tenant_slug + "\x00" + order_public_id`; a second key form `tenant_slug + "\x00*"` for the tenant tracking feed); `func NewHub() *Hub`; `func (h *Hub) Subscribe(tenantSlug, orderPublicID string) (chan Event, func())`; `func (h *Hub) Publish(tenantSlug string, ev Event)` (non-blocking send — a slow subscriber never blocks a stage transition; its channel is dropped); `type Event struct { OrderPublicID, Stage, At string; ByUser int64 }`; `GET /events?order=<public_id>` (session auth; the tenant slug comes from the session only; unknown order or cross-tenant order → 404 generic; writes `Content-Type: text/event-stream`, `Cache-Control: no-cache`, heartbeat comment every 30s). No external dependency, no WebSocket.
+
+- [ ] **Step 1: Write the failing test** — two subscribers on the same order both receive the published event; a subscriber on another tenant's order receives nothing; publishing to a channel with no subscribers does not block.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/live/ -v`, expected FAIL).
+- [ ] **Step 3: Implement the hub + endpoint (auth + tenant scoping + heartbeat).**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/live/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: SSE hub and events endpoint"`).
+
+### Task L2: Publish on stage transition + live status fragments in all views
+
+**Added 2026-12-11 by owner order (live updates, ADR-8). Runs in Stage 6, after Task L1 and Task 26.**
+
+**Files:**
+- Modify: `internal/handler/workshop.go` (TransitionHandler publishes), `internal/templates/tracking.html`, `internal/templates/workshop.html`, `internal/templates/designer.html`, `internal/templates/dashboard.html` (management view fragment)
+- Test: `internal/handler/workshop_test.go` (transition publishes), `internal/handler/events_test.go` (end-to-end: transition → subscriber receives)
+
+**Interfaces:**
+- Produces: `TransitionHandler` (MT8/Task 26) calls `hub.Publish` after a successful `SetStage` — inside the same handler, so no transition can happen without its event; every order-status row in tracking / workshop / designer / management views carries `data-order-id="<public_id>"` and a tiny vanilla `EventSource` client (no library) that re-renders that row's stage cell in place on receiving its event; if `EventSource` is unavailable in the browser, the same fragment refreshes by polling every 15s (fallback only, same fragment endpoint `GET /orders/{publicID}/status-fragment`).
+
+- [ ] **Step 1: Write the failing test** — POST stage transition (workshop role, fake store) → a subscriber on that order's channel receives an event with the new stage; a subscriber on a different order receives nothing.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/handler/ -run 'TestStageTransitionPublishes' -v`, expected FAIL).
+- [ ] **Step 3: Implement publish-in-handler + `data-order-id` fragments + EventSource client + 15s polling fallback.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/handler/ ./internal/live/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: live stage updates in tracking, workshop, designer and management views"`).
+
+**Stage 6 checkpoint (parent, live browser):** overdue filter 16→5 in both; counters page — original dropdown empty, ours lists the 4 machines and completes one matching; employee performance counts must be non-zero for assigned employees; **live check: open the tracking list in one tab and the workshop view in another, move an order one stage in the workshop tab — the tracking tab's row must update without any manual refresh; repeat with the designer view for a تصميم → طباعة move.**
 
 ---
 
@@ -1557,9 +2013,169 @@ git commit -m "docs: full regression checklist and README"
 
 ---
 
+## Stage 10 — Best-practice features (Tasks F1–F10, P1 only)
+
+**Added 2026-12-11 by owner standing instruction (GitHub-first feature research — see design doc section "مميزات لم يذكرها المالك"). Runs AFTER Stage 9. No Stage 10 code until the parent confirms after Stage 1A. Same discipline as every stage: TDD (failing test first), one implementer + one reviewer per task, `gofmt` + `go vet` clean before every commit, browser checkpoint at the end (parent, live browser). The Stage 9 hardening checklist (light XSS/SQLi/IDOR/CSRF/upload re-run, no P0 open) is re-executed as part of Stage 10's exit criteria — Stage 10 adds new surface (portal links, notifications, uploads), so the Stage 9 sign-off does not carry forward unexamined. Total tasks become 59 (47 + 9 Stage 10 tasks + L1/L2/F10 live-updates tasks); the Self-Review below predates Stages 10 and the live-updates delta.**
+
+### Task F1: Customer portal (signed no-login link)
+
+**Files:**
+- Create: `internal/portal/portal.go`, `internal/handler/portal.go`, `internal/templates/portal.html`
+- Test: `internal/portal/portal_test.go`, `internal/handler/portal_test.go`
+
+**Interfaces:**
+- Produces: per-customer signed token (32 random bytes, hex, stored hashed, `expires_at` 30 days, single-purpose `portal`); `GET /p/{token}` renders that customer's quotes (approve), proofs, invoices (pay status), and jobs in production — nothing else, no other customer; token verification is constant-time; a used/revoked/expired token gets a generic 404. Portal template receives no prices of other customers and no admin data.
+
+- [ ] **Step 1: Write the failing test** — token for customer A renders A's invoice; token for A requesting B's invoice id returns 404; expired token returns 404.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/portal/ -v`, expected FAIL).
+- [ ] **Step 3: Implement token issue/verify + handler + template.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/portal/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git add internal/portal internal/handler/portal.go internal/templates/portal.html`, `git commit -m "feat: signed customer portal links"`).
+
+### Task F2: Proof approval workflow
+
+**Files:**
+- Create: `internal/db/migrations/tenant/016_proofs.sql`, `internal/store/proofs.go`
+- Test: `internal/store/proofs_test.go`
+
+**Interfaces:**
+- Produces: table `proofs(id, public_id, order_id, version, file_path, status, customer_note, created_at)`; `func (s *Store) SubmitProof(ctx, orderID, filePath) (Proof, error)` (version = max+1); `func (s *Store) DecideProof(ctx, proofID, approved bool, note string) error` — approval advances the order stage AND recomputes its due date from the approval date + the order's turnaround days; rejection keeps the stage and records the note; work-ticket render refuses to print when no proof is approved (`ErrNoApprovedProof`, hard block, not a warning).
+
+- [ ] **Step 1: Write the failing test** — approve proof v2 → order stage advances and due date moves; render ticket with no approved proof → error.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestProof' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 016 + store methods + due-date recompute.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: versioned proof approval with due-date recompute"`).
+
+### Task F3: Order-status notifications (WhatsApp via existing gateway + email) + follow-ups
+
+**Files:**
+- Create: `internal/notify/notify.go`, `internal/store/followups.go`
+- Test: `internal/notify/notify_test.go`, `internal/store/followups_test.go`
+
+**Interfaces:**
+- Produces: `type Notifier interface { Send(ctx, to, template, params) error }` (WhatsApp implementation calls the owner's existing Gowa gateway — no new provider, no credentials in code; a `LogNotifier` records messages in tests); notification on stage change to "جاهز للتسليم" and on invoice issue; `func (s *Store) FollowUps(ctx) ([]FollowUp, error)` — quiet quotes (no activity 7 days) and unchased invoices (overdue, no reminder sent) ranked by value descending. No message is ever sent from a test (fake notifier only).
+
+- [ ] **Step 1: Write the failing test** — stage change enqueues exactly one "جاهز للتسليم" message to the fake notifier; `FollowUps` returns the highest-value quiet quote first.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/notify/ ./internal/store/ -run 'TestNotify|TestFollowUps' -v`, expected FAIL).
+- [ ] **Step 3: Implement the interface + WhatsApp sender (gateway URL from env) + follow-up query.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/notify/ ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: order notifications and value-ranked follow-ups"`).
+
+### Task F4: Partial payments + aging buckets + customer statements
+
+**Files:**
+- Create: `internal/db/migrations/tenant/017_payments.sql`, `internal/store/payments.go`
+- Test: `internal/store/payments_test.go`
+
+**Interfaces:**
+- Produces: table `payments(id, public_id, invoice_id, branch_id, amount, method, paid_at)`; `func (s *Store) RecordPayment(ctx, invoiceID, amount money.Piaster) (balance money.Piaster, err error)` — amount > 0 and ≤ remaining balance (overpayment rejected); invoice balance = total − SUM(payments); `func (s *Store) AgingBuckets(ctx) (current, d30, d60, d90plus money.Piaster, err error)` by invoice due date; `func (s *Store) Statement(ctx, customerID) ([]StatementLine, error)` — chronological invoice/payment lines with running balance.
+
+- [ ] **Step 1: Write the failing test** — pay 500 of 124351 → balance 123851; overpay → error; aging buckets sum to total receivables.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestPayment|TestAging' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 017 + store methods.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: partial payments, aging buckets, statements"`).
+
+### Task F5: Purchase orders with partial receiving
+
+**Files:**
+- Create: `internal/db/migrations/tenant/018_purchase_orders.sql`, `internal/store/purchase_orders.go`
+- Test: `internal/store/purchase_orders_test.go`
+
+**Interfaces:**
+- Produces: tables `purchase_orders(id, public_id, supplier_id, branch_id, status, created_at)`, `purchase_order_lines(id, po_id, paper_id, qty_ordered, qty_received)`; `func (s *Store) ReceivePO(ctx, poID, lineID, qty int) error` — partial receiving allowed, cumulative received never exceeds ordered, PO status becomes `received` only when all lines are fully received; supplier confirmation reference recorded per PO.
+
+- [ ] **Step 1: Write the failing test** — receive 30 of 100 → line 30/100, PO still `partial`; receive 80 more → error (exceeds ordered).
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestPurchaseOrder' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 018 + store methods.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: purchase orders with partial receiving"`).
+
+### Task F6: Backup/restore + full export (CSV/JSON)
+
+**Files:**
+- Create: `internal/handler/backup.go`, `internal/export/export.go`
+- Test: `internal/export/export_test.go`
+
+**Interfaces:**
+- Produces: `GET /admin/backup` (super-admin or tenant admin, own tenant only) downloads a ZIP of the tenant's `app.db` + `uploads/`; `POST /admin/restore` accepts a ZIP produced by backup (validates the SQLite header and the schema version before replacing anything; restore of another tenant's file is rejected by slug check); `GET /export/customers.csv`, `/export/invoices.csv`, `/export/all.json` — business records only, never credentials or session rows, with the omitted-fields list stated in the JSON export itself (same rule as printshopcrm's export).
+
+- [ ] **Step 1: Write the failing test** — export JSON contains no `password_hash`; restore with a foreign tenant's backup → error, live data untouched.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/export/ -v`, expected FAIL).
+- [ ] **Step 3: Implement export + backup/restore handlers.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/export/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: backup/restore and business-record export"`).
+
+### Task F7: VAT tax report per period
+
+**Files:**
+- Create: `internal/store/tax_report.go`
+- Test: `internal/store/tax_report_test.go`
+
+**Interfaces:**
+- Produces: `func (s *Store) VATReport(ctx, from, to time.Time) (output, input, net money.Piaster, err error)` — output VAT = SUM(vat) on invoices in the period, input VAT = SUM(vat) on recorded supplier invoices/expenses flagged VAT-bearing in the period, net = output − input; periods are equal-length comparable (same rule as B6 fix in Task 30); report renders as a page + CSV.
+
+- [ ] **Step 1: Write the failing test** — seeded invoices with known VAT → output matches the hand-computed sum; empty period → zeros, not an error.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run TestVATReport -v`, expected FAIL).
+- [ ] **Step 3: Implement the report.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: VAT tax report per period"`).
+
+### Task F8: Shipment/delivery tracking
+
+**Files:**
+- Create: `internal/db/migrations/tenant/019_shipments.sql`, `internal/store/shipments.go`
+- Test: `internal/store/shipments_test.go`
+
+**Interfaces:**
+- Produces: table `shipments(id, public_id, order_id, branch_id, method, tracking_no, status, handed_to, created_at)` where method is `pickup` or `delivery`; `func (s *Store) AddShipment(ctx, orderID, method, trackingNo, handedTo string) (Shipment, error)`; `func (s *Store) CorrectShipment(ctx, shipmentID, status string, byUser int64) error` — corrections are auditable (old status kept in `shipment_events`); a tracking-number change never silently moves the job stage and never sends a message on its own.
+
+- [ ] **Step 1: Write the failing test** — add a delivery shipment with tracking no → listed on the order; correct its status → old status present in events, order stage unchanged.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestShipment' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 019 + store methods.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: shipment and delivery tracking"`).
+
+### Task F9: Barcode/QR job tracking
+
+**Files:**
+- Create: `internal/barcode/barcode.go`, `internal/handler/barcode.go`
+- Test: `internal/barcode/barcode_test.go`
+
+**Interfaces:**
+- Produces: `func ScanCode(publicID string) (kind string, id string, ok bool)` — parses `JOB-<24-hex>` (Code 128 content) and `PAY-<24-hex>` (scan-to-pay QR on invoices); `POST /scan` (workshop role) records a floor-scan event with server timestamp; measured labour minutes from scan events feed the costing input (a `LabourMinutes(orderID)` query, not an automatic price change — pricing stays server-computed, scans are measurements); invoice PDF/HTML carries a `PAY-` QR (rendered as text + QR image only when a QR library is vendored — if none is available, the code string is printed and the QR image is a documented follow-up, not a silent omission).
+
+- [ ] **Step 1: Write the failing test** — `ScanCode("JOB-<valid>")` → kind `job`; garbage input → not ok; two scans 45 minutes apart → `LabourMinutes` = 45.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/barcode/ -v`, expected FAIL).
+- [ ] **Step 3: Implement scan parsing + event recording + labour query + invoice code.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/barcode/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: barcode/QR job tracking with measured labour"`).
+
+### Task F10: Live portal status (SSE scoped to the customer token)
+
+**Added 2026-12-11 by owner order (live updates, ADR-8). Runs in Stage 10, after Task F1.**
+
+**Files:**
+- Modify: `internal/handler/portal.go`, `internal/templates/portal.html`
+- Test: `internal/handler/portal_test.go`
+
+**Interfaces:**
+- Produces: the portal page (`GET /p/{token}`, Task F1) subscribes to the same SSE stream (`GET /events?order=<public_id>&portal_token=<token>`) scoped to that customer's order token only — the subscriber receives events for that customer's orders and nothing else; the portal's order-status row re-renders in place on each event (same `data-order-id` fragment + vanilla `EventSource` client as L2, same 15s polling fallback); a tampered or foreign token gets no events and a generic 404.
+
+- [ ] **Step 1: Write the failing test** — portal subscriber with customer A's token receives A's order event; the same subscriber receives nothing when B's order transitions; a tampered token receives nothing.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/handler/ -run 'TestPortalLive' -v`, expected FAIL).
+- [ ] **Step 3: Implement token-scoped portal subscription + live fragment.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/handler/ ./internal/live/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: live status in customer portal"`).
+
+**Stage 10 checkpoint (parent, live browser):** open a portal link as the customer (approve a quote, view a job) and as a stranger with a tampered token (must get 404); approve a proof and confirm the due date moves; pay an invoice partially and confirm the balance and aging buckets; create a PO, receive it partially, and confirm the status; download a backup and the JSON export and confirm no credential fields; open the VAT report for a known period and confirm the sums; add a shipment and confirm the order stage did not move; scan a job code and confirm the labour minutes appear; **live portal check: with the portal open, move that order one stage from the workshop view — the portal's status must update without any manual refresh.** Then re-run the Stage 9 security checklist before sign-off.
+
+---
+
 ## Self-Review (against the spec)
 
-- **Spec coverage:** all 7 acceptance criteria have owning tasks — (1) Tasks 6–8, 32; (2) Tasks 10–11; (3) Tasks 12; (4) Tasks 22–23, 15–16; (5) Task 32; (6) Tasks 23, 34–35; (7) stage checkpoints after every stage. Every bug B1–B13 maps to a task (B1→11, B2→22–23, B3→15–16, B4→28, B5→14, B6→30, B7→29, B8→30, B9→27, B10→9/33, B11→ADR-6, B12→15, B13→10/15–16).
+- **Spec coverage:** all 8 acceptance criteria have owning tasks — (1) Tasks 6–8, 32; (2) Tasks 10–11; (3) Tasks 12; (4) Tasks 22–23, 15–16; (5) Task 32; (6) Tasks 23, 34–35; (7) stage checkpoints after every stage; (8) MT1–MT8 (tenant isolation + all eight limits + branch scoping + workshop/management split). Every bug B1–B13 maps to a task (B1→11, B2→22–23, B3→15–16, B4→28, B5→14, B6→30, B7→29, B8→30, B9→27, B10→9/33, B11→ADR-6, B12→15, B13→10/15–16).
 - **Step scan:** each step lets the implementer write exactly one thing — a named test with assertions, a named function with its signature, or a command with expected output. No "handle edge cases" lines remain.
 - **Type consistency:** `money.Piaster` (int64) is used everywhere money appears; `public_id` (string) is the only identifier in URLs; `pricing.Total` is the single pipeline all tabs feed; store methods take `ctx` first.
 - **Review Focus:** each of the five focus lines has a pinning test — negative inputs (Tasks 10, 15, 16, 24), finishing-in-total (Task 11), revoked permission (Task 32), malicious SVG (Tasks 34–35), Enter wiping the draft (Task 15, draft in DB).
@@ -1572,4 +2188,4 @@ Plan complete and saved to `~/workspace/printflow-go/docs/superpowers/plans/2026
 - **Subagent-driven** - A fresh subagent implements each task and a fresh reviewer checks it before the next one starts, then a whole-branch review at the end. Most thorough; costs a fresh context per task and per review.
 - **Native** - I implement every task myself in this session, the way this harness runs work, then one fresh reviewer on the most capable model checks the whole branch. Cheapest and fastest; no independent review until the end. Runs well with a mid-tier session model, since the plan carries the design.
 
-**For this plan I recommend Subagent-driven, because the 39 tasks share interfaces (pricing pipeline, store, middleware) where a shipped mistake in Stage 1–2 would silently corrupt every later stage, and the cost of a wrong total or a bypassed permission is real money and real customer data. Does the plan capture what you want, and which approach should we use?**
+**For this plan I recommend Subagent-driven, because the 47 tasks share interfaces (pricing pipeline, store, middleware, tenant registry) where a shipped mistake in Stage 1A–2 would silently corrupt every later stage, and the cost of a wrong total, a bypassed permission, or a cross-tenant leak is real money and real customer data. Does the plan capture what you want, and which approach should we use?**
