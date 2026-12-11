@@ -519,7 +519,7 @@ git commit -m "feat: branch model with branch-scoped queries"
 
 **Files:**
 - Create: `internal/workshop/workshop.go`, `internal/handler/workshop.go`, `internal/templates/workshop.html`
-- Modify: `internal/auth/permissions.go` (add roles `workshop` and `management` + operation keys `workshop.view`, `workshop.transition`, `management.pricing.view`, `management.approve`)
+- Modify: `internal/auth/permissions.go` (add roles `workshop` and `management` + operation keys `workshop.view`, `workshop.transition`, `management.pricing.view`, `management.approve`; **live-updates delta 2026-12-11 adds role `designer` + keys `designer.view`, `designer.transition`, `CanSeePricing("designer") = false` — see ADR-8 in the design doc; MT8 not yet implemented, so no rework**)
 - Test: `internal/workshop/workshop_test.go`, `internal/handler/workshop_test.go`
 
 **Interfaces:**
@@ -1546,7 +1546,41 @@ git add internal/db/migrations/010_counters.sql internal/store/counters.go inter
 git commit -m "feat: machine counters bound to catalog machines"
 ```
 
-**Stage 6 checkpoint (parent, live browser):** overdue filter 16→5 in both; counters page — original dropdown empty, ours lists the 4 machines and completes one matching; employee performance counts must be non-zero for assigned employees.
+### Task L1: SSE hub + endpoint (live event stream)
+
+**Added 2026-12-11 by owner order (live updates, ADR-8 in the design doc). Runs in Stage 6, after Task 26.**
+
+**Files:**
+- Create: `internal/live/live.go`, `internal/handler/events.go`
+- Test: `internal/live/live_test.go`, `internal/handler/events_test.go`
+
+**Interfaces:**
+- Produces: `type Hub struct { mu sync.Mutex; subs map[string]map[chan Event]struct{} }` (key = `tenant_slug + "\x00" + order_public_id`; a second key form `tenant_slug + "\x00*"` for the tenant tracking feed); `func NewHub() *Hub`; `func (h *Hub) Subscribe(tenantSlug, orderPublicID string) (chan Event, func())`; `func (h *Hub) Publish(tenantSlug string, ev Event)` (non-blocking send — a slow subscriber never blocks a stage transition; its channel is dropped); `type Event struct { OrderPublicID, Stage, At string; ByUser int64 }`; `GET /events?order=<public_id>` (session auth; the tenant slug comes from the session only; unknown order or cross-tenant order → 404 generic; writes `Content-Type: text/event-stream`, `Cache-Control: no-cache`, heartbeat comment every 30s). No external dependency, no WebSocket.
+
+- [ ] **Step 1: Write the failing test** — two subscribers on the same order both receive the published event; a subscriber on another tenant's order receives nothing; publishing to a channel with no subscribers does not block.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/live/ -v`, expected FAIL).
+- [ ] **Step 3: Implement the hub + endpoint (auth + tenant scoping + heartbeat).**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/live/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: SSE hub and events endpoint"`).
+
+### Task L2: Publish on stage transition + live status fragments in all views
+
+**Added 2026-12-11 by owner order (live updates, ADR-8). Runs in Stage 6, after Task L1 and Task 26.**
+
+**Files:**
+- Modify: `internal/handler/workshop.go` (TransitionHandler publishes), `internal/templates/tracking.html`, `internal/templates/workshop.html`, `internal/templates/designer.html`, `internal/templates/dashboard.html` (management view fragment)
+- Test: `internal/handler/workshop_test.go` (transition publishes), `internal/handler/events_test.go` (end-to-end: transition → subscriber receives)
+
+**Interfaces:**
+- Produces: `TransitionHandler` (MT8/Task 26) calls `hub.Publish` after a successful `SetStage` — inside the same handler, so no transition can happen without its event; every order-status row in tracking / workshop / designer / management views carries `data-order-id="<public_id>"` and a tiny vanilla `EventSource` client (no library) that re-renders that row's stage cell in place on receiving its event; if `EventSource` is unavailable in the browser, the same fragment refreshes by polling every 15s (fallback only, same fragment endpoint `GET /orders/{publicID}/status-fragment`).
+
+- [ ] **Step 1: Write the failing test** — POST stage transition (workshop role, fake store) → a subscriber on that order's channel receives an event with the new stage; a subscriber on a different order receives nothing.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/handler/ -run 'TestStageTransitionPublishes' -v`, expected FAIL).
+- [ ] **Step 3: Implement publish-in-handler + `data-order-id` fragments + EventSource client + 15s polling fallback.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/handler/ ./internal/live/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: live stage updates in tracking, workshop, designer and management views"`).
+
+**Stage 6 checkpoint (parent, live browser):** overdue filter 16→5 in both; counters page — original dropdown empty, ours lists the 4 machines and completes one matching; employee performance counts must be non-zero for assigned employees; **live check: open the tracking list in one tab and the workshop view in another, move an order one stage in the workshop tab — the tracking tab's row must update without any manual refresh; repeat with the designer view for a تصميم → طباعة move.**
 
 ---
 
@@ -1969,9 +2003,9 @@ git commit -m "docs: full regression checklist and README"
 
 ---
 
-## Stage 10 — Best-practice features (Tasks F1–F9, P1 only)
+## Stage 10 — Best-practice features (Tasks F1–F10, P1 only)
 
-**Added 2026-12-11 by owner standing instruction (GitHub-first feature research — see design doc section "مميزات لم يذكرها المالك"). Runs AFTER Stage 9. No Stage 10 code until the parent confirms after Stage 1A. Same discipline as every stage: TDD (failing test first), one implementer + one reviewer per task, `gofmt` + `go vet` clean before every commit, browser checkpoint at the end (parent, live browser). The Stage 9 hardening checklist (light XSS/SQLi/IDOR/CSRF/upload re-run, no P0 open) is re-executed as part of Stage 10's exit criteria — Stage 10 adds new surface (portal links, notifications, uploads), so the Stage 9 sign-off does not carry forward unexamined. Total tasks become 56 (47 + 9); the Self-Review below predates Stage 10.**
+**Added 2026-12-11 by owner standing instruction (GitHub-first feature research — see design doc section "مميزات لم يذكرها المالك"). Runs AFTER Stage 9. No Stage 10 code until the parent confirms after Stage 1A. Same discipline as every stage: TDD (failing test first), one implementer + one reviewer per task, `gofmt` + `go vet` clean before every commit, browser checkpoint at the end (parent, live browser). The Stage 9 hardening checklist (light XSS/SQLi/IDOR/CSRF/upload re-run, no P0 open) is re-executed as part of Stage 10's exit criteria — Stage 10 adds new surface (portal links, notifications, uploads), so the Stage 9 sign-off does not carry forward unexamined. Total tasks become 59 (47 + 9 Stage 10 tasks + L1/L2/F10 live-updates tasks); the Self-Review below predates Stages 10 and the live-updates delta.**
 
 ### Task F1: Customer portal (signed no-login link)
 
@@ -2108,7 +2142,24 @@ git commit -m "docs: full regression checklist and README"
 - [ ] **Step 4: Run test to verify it passes** (`go test ./internal/barcode/ ./internal/handler/ -v`, expected PASS).
 - [ ] **Step 5: Commit** (`git commit -m "feat: barcode/QR job tracking with measured labour"`).
 
-**Stage 10 checkpoint (parent, live browser):** open a portal link as the customer (approve a quote, view a job) and as a stranger with a tampered token (must get 404); approve a proof and confirm the due date moves; pay an invoice partially and confirm the balance and aging buckets; create a PO, receive it partially, and confirm the status; download a backup and the JSON export and confirm no credential fields; open the VAT report for a known period and confirm the sums; add a shipment and confirm the order stage did not move; scan a job code and confirm the labour minutes appear. Then re-run the Stage 9 security checklist before sign-off.
+### Task F10: Live portal status (SSE scoped to the customer token)
+
+**Added 2026-12-11 by owner order (live updates, ADR-8). Runs in Stage 10, after Task F1.**
+
+**Files:**
+- Modify: `internal/handler/portal.go`, `internal/templates/portal.html`
+- Test: `internal/handler/portal_test.go`
+
+**Interfaces:**
+- Produces: the portal page (`GET /p/{token}`, Task F1) subscribes to the same SSE stream (`GET /events?order=<public_id>&portal_token=<token>`) scoped to that customer's order token only — the subscriber receives events for that customer's orders and nothing else; the portal's order-status row re-renders in place on each event (same `data-order-id` fragment + vanilla `EventSource` client as L2, same 15s polling fallback); a tampered or foreign token gets no events and a generic 404.
+
+- [ ] **Step 1: Write the failing test** — portal subscriber with customer A's token receives A's order event; the same subscriber receives nothing when B's order transitions; a tampered token receives nothing.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/handler/ -run 'TestPortalLive' -v`, expected FAIL).
+- [ ] **Step 3: Implement token-scoped portal subscription + live fragment.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/handler/ ./internal/live/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: live status in customer portal"`).
+
+**Stage 10 checkpoint (parent, live browser):** open a portal link as the customer (approve a quote, view a job) and as a stranger with a tampered token (must get 404); approve a proof and confirm the due date moves; pay an invoice partially and confirm the balance and aging buckets; create a PO, receive it partially, and confirm the status; download a backup and the JSON export and confirm no credential fields; open the VAT report for a known period and confirm the sums; add a shipment and confirm the order stage did not move; scan a job code and confirm the labour minutes appear; **live portal check: with the portal open, move that order one stage from the workshop view — the portal's status must update without any manual refresh.** Then re-run the Stage 9 security checklist before sign-off.
 
 ---
 
