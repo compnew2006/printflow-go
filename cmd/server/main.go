@@ -44,6 +44,7 @@ func main() {
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("/change-password", srv.ChangePassword)
 
 	// Listen first (not ListenAndServe) so PORT=0 works and the real
 	// bound address can be printed.

@@ -60,6 +60,7 @@ func newTenantEnv(t *testing.T) *tenantEnv {
 	mux.HandleFunc("/admin/tenants", srv.AdminTenants)
 	mux.HandleFunc("/admin/tenants/{slug}/limits", srv.AdminTenantLimits)
 	mux.HandleFunc("/admin/tenants/{slug}/suspend", srv.AdminTenantSuspend)
+	mux.HandleFunc("/change-password", srv.ChangePassword)
 	mux.HandleFunc("/__test/whoami", whoamiHandler(reg))
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
@@ -385,6 +386,275 @@ func TestLoginRefusesDeactivatedTenant(t *testing.T) {
 		if c.Name == "pf_session" && c.Value != "" {
 			t.Fatal("POST /login (deactivated tenant) set a session cookie on failure")
 		}
+	}
+}
+
+// getHome calls GET / with the session cookie without following
+// redirects and returns its status and Location header.
+func getHome(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	if sessionCookie != nil {
+		req.AddCookie(sessionCookie)
+	}
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+// getChangePassword calls GET /change-password with the session cookie
+// without following redirects and returns its status and body.
+func getChangePassword(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/change-password", nil)
+	if sessionCookie != nil {
+		req.AddCookie(sessionCookie)
+	}
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+// getChangePasswordCSRF fetches GET /change-password and returns the
+// per-session CSRF token rendered into the form.
+func getChangePasswordCSRF(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) string {
+	t.Helper()
+	status, body := getChangePassword(t, ts, sessionCookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET /change-password status = %d, want 200; body: %s", status, body)
+	}
+	return extractCSRFToken(t, body)
+}
+
+// postChangePassword posts the change-password form without following
+// redirects.
+func postChangePassword(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie, current, newPw, confirm, csrfToken string) *http.Response {
+	t.Helper()
+	form := url.Values{
+		"current_password": {current},
+		"new_password":     {newPw},
+		"confirm_password": {confirm},
+		"csrf_token":       {csrfToken},
+	}
+	return postForm(t, ts.URL+"/change-password", form, []*http.Cookie{sessionCookie})
+}
+
+// mustChangeFlag reads users.must_change (tenant DB) or
+// super_admins.must_change (system DB) for a login.
+func mustChangeFlag(t *testing.T, sqldb *sql.DB, table, login string) int {
+	t.Helper()
+	var flag int
+	if err := sqldb.QueryRow(
+		"SELECT must_change FROM "+table+" WHERE login = ?", login,
+	).Scan(&flag); err != nil {
+		t.Fatal(err)
+	}
+	return flag
+}
+
+// TestMustChangeBlocksHomeUntilChanged is the FIX-3 brief's acceptance
+// test: a seeded tenant admin (must_change=1) cannot reach the home
+// page until the password is changed. The flow is: log in, GET /
+// redirects to /change-password, the form renders, a mismatched
+// confirmation (and a wrong current password) fail with an error and
+// leave the user blocked, logout stays possible while blocked, a valid
+// change redirects to / and unblocks the home page, and the flag is
+// cleared in the tenant DB.
+func TestMustChangeBlocksHomeUntilChanged(t *testing.T) {
+	env := newTenantEnv(t)
+
+	// Provision seeds the tenant admin with must_change=1.
+	tdb, err := env.reg.DB("aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flag := mustChangeFlag(t, tdb, "users", "admin-a"); flag != 1 {
+		t.Fatalf("seeded admin-a must_change = %d, want 1", flag)
+	}
+
+	cookie := loginSessionSlug(t, env.ts, "aa", "admin-a", "pass-a")
+
+	// Blocked from the home page: 302 to /change-password.
+	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/change-password" {
+		t.Fatalf("GET / as must-change admin status = %d Location = %q, want 302 to /change-password", status, loc)
+	}
+
+	// The change-password form renders with all three fields.
+	status, body := getChangePassword(t, env.ts, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET /change-password status = %d, want 200; body: %s", status, body)
+	}
+	for _, field := range []string{`name="current_password"`, `name="new_password"`, `name="confirm_password"`, `name="csrf_token"`} {
+		if !strings.Contains(body, field) {
+			t.Fatalf("GET /change-password body lacks %s; body: %s", field, body)
+		}
+	}
+	csrfToken := extractCSRFToken(t, body)
+
+	// Mismatched confirmation: error, still blocked, flag still set.
+	resp := postChangePassword(t, env.ts, cookie, "pass-a", "new-admin-pass-1", "different-confirm", csrfToken)
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /change-password (mismatched confirmation) status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "مش متطابقين") {
+		t.Fatalf("POST /change-password (mismatched confirmation) body lacks the mismatch error: %s", respBody)
+	}
+	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/change-password" {
+		t.Fatalf("GET / after failed change status = %d Location = %q, want 302 to /change-password", status, loc)
+	}
+	if flag := mustChangeFlag(t, tdb, "users", "admin-a"); flag != 1 {
+		t.Fatalf("must_change after failed change = %d, want 1", flag)
+	}
+
+	// Wrong current password: error, still blocked, flag still set.
+	resp = postChangePassword(t, env.ts, cookie, "wrong-current", "new-admin-pass-1", "new-admin-pass-1", csrfToken)
+	respBody, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /change-password (wrong current password) status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "كلمة المرور الحالية غير صحيحة") {
+		t.Fatalf("POST /change-password (wrong current password) body lacks the error: %s", respBody)
+	}
+	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/change-password" {
+		t.Fatalf("GET / after wrong-current change status = %d Location = %q, want 302 to /change-password", status, loc)
+	}
+
+	// Logout stays possible while blocked, using the per-session token
+	// rendered on the change-password page (the home page, which
+	// renders the logout form, is unreachable while blocked).
+	logoutForm := url.Values{"csrf_token": {csrfToken}}
+	logoutResp := postForm(t, env.ts.URL+"/logout", logoutForm, []*http.Cookie{cookie})
+	logoutResp.Body.Close()
+	if logoutResp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /logout while must-change status = %d, want 302", logoutResp.StatusCode)
+	}
+	if loc := logoutResp.Header.Get("Location"); loc != "/login" {
+		t.Fatalf("POST /logout while must-change Location = %q, want /login", loc)
+	}
+	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/login" {
+		t.Fatalf("GET / after logout status = %d Location = %q, want 302 to /login", status, loc)
+	}
+
+	// Log back in (still must_change=1, password unchanged) and change
+	// the password for real.
+	cookie = loginSessionSlug(t, env.ts, "aa", "admin-a", "pass-a")
+	csrfToken = getChangePasswordCSRF(t, env.ts, cookie)
+	resp = postChangePassword(t, env.ts, cookie, "pass-a", "new-admin-pass-1", "new-admin-pass-1", csrfToken)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /change-password (valid) status = %d, want 302", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/" {
+		t.Fatalf("POST /change-password (valid) Location = %q, want /", loc)
+	}
+	if status, _ := getHome(t, env.ts, cookie); status != http.StatusOK {
+		t.Fatalf("GET / after valid change status = %d, want 200", status)
+	}
+	if flag := mustChangeFlag(t, tdb, "users", "admin-a"); flag != 0 {
+		t.Fatalf("must_change after valid change = %d, want 0", flag)
+	}
+
+	// The old password no longer logs in; the new one does.
+	resp = postLoginSlug(t, env.ts, "aa", "admin-a", "pass-a")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /login with old password status = %d, want 401", resp.StatusCode)
+	}
+	cookie = loginSessionSlug(t, env.ts, "aa", "admin-a", "new-admin-pass-1")
+	if status, _ := getHome(t, env.ts, cookie); status != http.StatusOK {
+		t.Fatalf("GET / with new password status = %d, want 200", status)
+	}
+}
+
+// TestMustChangeEnforcedForSuperAdmin is the FIX-3 brief's acceptance
+// test for the super-admin: the same must-change flow against the
+// system DB (slug "system"), with the flag cleared in super_admins.
+func TestMustChangeEnforcedForSuperAdmin(t *testing.T) {
+	env := newTenantEnv(t)
+
+	// The env seeds the super-admin with must_change=0; flip it on for
+	// this test so the first-login flow is exercised.
+	if _, err := env.sysdb.Exec("UPDATE super_admins SET must_change = 1 WHERE login = 'superadmin'"); err != nil {
+		t.Fatal(err)
+	}
+	if flag := mustChangeFlag(t, env.sysdb, "super_admins", "superadmin"); flag != 1 {
+		t.Fatalf("superadmin must_change = %d, want 1", flag)
+	}
+
+	cookie := loginSessionSlug(t, env.ts, "system", "superadmin", "super-secret")
+
+	// Blocked from the home page: 302 to /change-password.
+	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/change-password" {
+		t.Fatalf("GET / as must-change super-admin status = %d Location = %q, want 302 to /change-password", status, loc)
+	}
+
+	// The change-password form renders.
+	csrfToken := getChangePasswordCSRF(t, env.ts, cookie)
+
+	// Mismatched confirmation: error, still blocked, flag still set.
+	resp := postChangePassword(t, env.ts, cookie, "super-secret", "new-super-pass-1", "different-confirm", csrfToken)
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /change-password (mismatched confirmation) status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "مش متطابقين") {
+		t.Fatalf("POST /change-password (mismatched confirmation) body lacks the mismatch error: %s", respBody)
+	}
+	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/change-password" {
+		t.Fatalf("GET / after failed change status = %d Location = %q, want 302 to /change-password", status, loc)
+	}
+	if flag := mustChangeFlag(t, env.sysdb, "super_admins", "superadmin"); flag != 1 {
+		t.Fatalf("must_change after failed change = %d, want 1", flag)
+	}
+
+	// Valid change: 302 to /, home reachable, flag cleared in the
+	// system DB (and no tenant DB was touched).
+	resp = postChangePassword(t, env.ts, cookie, "super-secret", "new-super-pass-1", "new-super-pass-1", csrfToken)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /change-password (valid) status = %d, want 302", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/" {
+		t.Fatalf("POST /change-password (valid) Location = %q, want /", loc)
+	}
+	if status, _ := getHome(t, env.ts, cookie); status != http.StatusOK {
+		t.Fatalf("GET / after valid change status = %d, want 200", status)
+	}
+	if flag := mustChangeFlag(t, env.sysdb, "super_admins", "superadmin"); flag != 0 {
+		t.Fatalf("must_change after valid change = %d, want 0", flag)
+	}
+	for _, slug := range []string{"aa", "bb"} {
+		tdb, err := env.reg.DB(slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if flag := mustChangeFlag(t, tdb, "users", "admin-"+slug[:1]); flag != 1 {
+			// Tenant admins are untouched by the super-admin's change.
+			t.Fatalf("tenant %q admin must_change = %d, want 1 (untouched)", slug, flag)
+		}
+	}
+
+	// The old super-admin password no longer logs in; the new one does.
+	resp = postLoginSlug(t, env.ts, "system", "superadmin", "super-secret")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /login with old super-admin password status = %d, want 401", resp.StatusCode)
+	}
+	cookie = loginSessionSlug(t, env.ts, "system", "superadmin", "new-super-pass-1")
+	if status, _ := getHome(t, env.ts, cookie); status != http.StatusOK {
+		t.Fatalf("GET / with new super-admin password status = %d, want 200", status)
 	}
 }
 

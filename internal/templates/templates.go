@@ -10,3 +10,6 @@ var LoginHTML string
 
 //go:embed admin_tenants.html
 var AdminTenantsHTML string
+
+//go:embed change_password.html
+var ChangePasswordHTML string
