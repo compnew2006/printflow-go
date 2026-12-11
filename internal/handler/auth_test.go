@@ -627,3 +627,55 @@ func TestLogoutCSRFProtection(t *testing.T) {
 		t.Fatalf("sessions after valid logout = %d, want 0", n)
 	}
 }
+
+// TestLoginCSRF403ShowsArabicPageWithLoginLink checks the login CSRF
+// failure page (FIX-2b): a POST /login with a wrong CSRF token (or no
+// pf_csrf cookie) still gets 403, but the body must be an Arabic RTL
+// HTML page with a link back to the login form — not the bare English
+// word "forbidden" on a white page (Instinct follow-up: his image 1).
+func TestLoginCSRF403ShowsArabicPageWithLoginLink(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+
+	creds := url.Values{"login": {"admin"}, "password": {testPassword}}
+
+	// Case 1: no pf_csrf cookie at all.
+	resp := postForm(t, ts.URL+"/login", creds, nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	checkLoginCSRF403Page(t, resp, string(body), "no CSRF cookie")
+
+	// Case 2: valid cookie, wrong form token.
+	cookie, _ := getLoginCSRF(t, ts)
+	wrong := url.Values{"login": {"admin"}, "password": {testPassword}, "csrf_token": {"attacker-token"}}
+	resp = postForm(t, ts.URL+"/login", wrong, []*http.Cookie{cookie})
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	checkLoginCSRF403Page(t, resp, string(body), "wrong CSRF token")
+}
+
+// checkLoginCSRF403Page asserts the login CSRF-failure page contract:
+// status 403, HTML content type, an Arabic message, a link back to
+// /login, and no bare "forbidden" page.
+func checkLoginCSRF403Page(t *testing.T, resp *http.Response, body, label string) {
+	t.Helper()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /login (%s) status = %d, want 403", label, resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("POST /login (%s) Content-Type = %q, want \"text/html; charset=utf-8\"", label, ct)
+	}
+	if strings.TrimSpace(body) == "forbidden" {
+		t.Errorf("POST /login (%s) body is the bare \"forbidden\" text", label)
+	}
+	if !strings.Contains(body, "<html") {
+		t.Errorf("POST /login (%s) body is not HTML: %q", label, body)
+	}
+	if !strings.Contains(body, "انتهت صلاحية النموذج") {
+		t.Errorf("POST /login (%s) body has no Arabic expiry message: %q", label, body)
+	}
+	if !strings.Contains(body, `href="/login"`) {
+		t.Errorf("POST /login (%s) body has no link back to /login: %q", label, body)
+	}
+}

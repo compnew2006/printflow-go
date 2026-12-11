@@ -229,7 +229,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	// 403 before the lockout check, the password guard, or any DB query.
 	csrfCookie, err := r.Cookie(auth.CSRFCookieName)
 	if err != nil || !auth.ValidateCSRF(csrfCookie.Value, r.FormValue(auth.CSRFFormField)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderLoginCSRF403(w)
 		return
 	}
 	csrfToken := csrfCookie.Value
@@ -356,6 +356,26 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/login", http.StatusFound)
+}
+
+// renderLoginCSRF403 renders the login CSRF-failure page (FIX-2b): a
+// proper Arabic RTL HTML page with status 403 and a link back to the
+// login form, so a stale form never strands the user on a bare white
+// page saying "forbidden". The page is fully static — no user input,
+// login, password, or token value is ever rendered here. Login POST
+// CSRF failure ONLY: the logout 403s and every other error path are
+// untouched.
+func renderLoginCSRF403(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(`<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><title>انتهت صلاحية النموذج</title></head>
+<body><main><h1>انتهت صلاحية النموذج — ارجع لصفحة الدخول وحاول تاني</h1>
+<p><a href="/login">رجوع لصفحة الدخول</a></p>
+</main></body>
+</html>
+`))
 }
 
 // renderLogin renders the login template with msg (empty for a plain
