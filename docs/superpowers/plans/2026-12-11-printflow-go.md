@@ -4,7 +4,7 @@
 
 **Goal:** Re-implement the OneClick Print / PrintFlow demo as a Go + SQLite Arabic RTL web app that matches the original's behaviour where it was correct, and fixes its critical pricing bug, broken search, missing validation, unusable counters page, and all confirmed security gaps.
 
-**Architecture:** Single static Go binary, stdlib `net/http` + `html/template`, one SQLite file per tenant plus one system DB (Stage 1A, ADR-7), server-side sessions + bcrypt + CSRF, all pricing/validation recomputed server-side, money in piasters (int64). Nine stages plus Stage 1A; each stage ends with a browser comparison checkpoint (done by the parent agent in a live browser — the implementer never claims a checkpoint passed without that evidence).
+**Architecture:** Single static Go binary, stdlib `net/http` + `html/template`, one SQLite file per tenant plus one system DB (Stage 1A, ADR-7), server-side sessions + bcrypt + CSRF, all pricing/validation recomputed server-side, money in piasters (int64). Nine stages plus Stage 1A, plus Stage 10 (best-practice features, added 2026-12-11 from GitHub research — runs after Stage 9, with Stage 9's hardening checklist re-executed at its exit); each stage ends with a browser comparison checkpoint (done by the parent agent in a live browser — the implementer never claims a checkpoint passed without that evidence).
 
 **Tech Stack:** Go 1.27.5 (pinned, SHA-256 linux-amd64 `174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`), `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`), `golang.org/x/crypto/bcrypt`, stdlib only otherwise. No framework, no ORM.
 
@@ -1966,6 +1966,149 @@ git commit -m "docs: full regression checklist and README"
 ```
 
 **Stage 9 checkpoint (parent, live browser):** a full walk of all 15 pages in both systems with the checklist; a light re-run of the security tests (reflected XSS, SQLi, IDOR, CSRF, upload) against ours; no P0 open before the owner signs off.
+
+---
+
+## Stage 10 — Best-practice features (Tasks F1–F9, P1 only)
+
+**Added 2026-12-11 by owner standing instruction (GitHub-first feature research — see design doc section "مميزات لم يذكرها المالك"). Runs AFTER Stage 9. No Stage 10 code until the parent confirms after Stage 1A. Same discipline as every stage: TDD (failing test first), one implementer + one reviewer per task, `gofmt` + `go vet` clean before every commit, browser checkpoint at the end (parent, live browser). The Stage 9 hardening checklist (light XSS/SQLi/IDOR/CSRF/upload re-run, no P0 open) is re-executed as part of Stage 10's exit criteria — Stage 10 adds new surface (portal links, notifications, uploads), so the Stage 9 sign-off does not carry forward unexamined. Total tasks become 56 (47 + 9); the Self-Review below predates Stage 10.**
+
+### Task F1: Customer portal (signed no-login link)
+
+**Files:**
+- Create: `internal/portal/portal.go`, `internal/handler/portal.go`, `internal/templates/portal.html`
+- Test: `internal/portal/portal_test.go`, `internal/handler/portal_test.go`
+
+**Interfaces:**
+- Produces: per-customer signed token (32 random bytes, hex, stored hashed, `expires_at` 30 days, single-purpose `portal`); `GET /p/{token}` renders that customer's quotes (approve), proofs, invoices (pay status), and jobs in production — nothing else, no other customer; token verification is constant-time; a used/revoked/expired token gets a generic 404. Portal template receives no prices of other customers and no admin data.
+
+- [ ] **Step 1: Write the failing test** — token for customer A renders A's invoice; token for A requesting B's invoice id returns 404; expired token returns 404.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/portal/ -v`, expected FAIL).
+- [ ] **Step 3: Implement token issue/verify + handler + template.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/portal/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git add internal/portal internal/handler/portal.go internal/templates/portal.html`, `git commit -m "feat: signed customer portal links"`).
+
+### Task F2: Proof approval workflow
+
+**Files:**
+- Create: `internal/db/migrations/tenant/016_proofs.sql`, `internal/store/proofs.go`
+- Test: `internal/store/proofs_test.go`
+
+**Interfaces:**
+- Produces: table `proofs(id, public_id, order_id, version, file_path, status, customer_note, created_at)`; `func (s *Store) SubmitProof(ctx, orderID, filePath) (Proof, error)` (version = max+1); `func (s *Store) DecideProof(ctx, proofID, approved bool, note string) error` — approval advances the order stage AND recomputes its due date from the approval date + the order's turnaround days; rejection keeps the stage and records the note; work-ticket render refuses to print when no proof is approved (`ErrNoApprovedProof`, hard block, not a warning).
+
+- [ ] **Step 1: Write the failing test** — approve proof v2 → order stage advances and due date moves; render ticket with no approved proof → error.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestProof' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 016 + store methods + due-date recompute.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: versioned proof approval with due-date recompute"`).
+
+### Task F3: Order-status notifications (WhatsApp via existing gateway + email) + follow-ups
+
+**Files:**
+- Create: `internal/notify/notify.go`, `internal/store/followups.go`
+- Test: `internal/notify/notify_test.go`, `internal/store/followups_test.go`
+
+**Interfaces:**
+- Produces: `type Notifier interface { Send(ctx, to, template, params) error }` (WhatsApp implementation calls the owner's existing Gowa gateway — no new provider, no credentials in code; a `LogNotifier` records messages in tests); notification on stage change to "جاهز للتسليم" and on invoice issue; `func (s *Store) FollowUps(ctx) ([]FollowUp, error)` — quiet quotes (no activity 7 days) and unchased invoices (overdue, no reminder sent) ranked by value descending. No message is ever sent from a test (fake notifier only).
+
+- [ ] **Step 1: Write the failing test** — stage change enqueues exactly one "جاهز للتسليم" message to the fake notifier; `FollowUps` returns the highest-value quiet quote first.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/notify/ ./internal/store/ -run 'TestNotify|TestFollowUps' -v`, expected FAIL).
+- [ ] **Step 3: Implement the interface + WhatsApp sender (gateway URL from env) + follow-up query.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/notify/ ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: order notifications and value-ranked follow-ups"`).
+
+### Task F4: Partial payments + aging buckets + customer statements
+
+**Files:**
+- Create: `internal/db/migrations/tenant/017_payments.sql`, `internal/store/payments.go`
+- Test: `internal/store/payments_test.go`
+
+**Interfaces:**
+- Produces: table `payments(id, public_id, invoice_id, branch_id, amount, method, paid_at)`; `func (s *Store) RecordPayment(ctx, invoiceID, amount money.Piaster) (balance money.Piaster, err error)` — amount > 0 and ≤ remaining balance (overpayment rejected); invoice balance = total − SUM(payments); `func (s *Store) AgingBuckets(ctx) (current, d30, d60, d90plus money.Piaster, err error)` by invoice due date; `func (s *Store) Statement(ctx, customerID) ([]StatementLine, error)` — chronological invoice/payment lines with running balance.
+
+- [ ] **Step 1: Write the failing test** — pay 500 of 124351 → balance 123851; overpay → error; aging buckets sum to total receivables.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestPayment|TestAging' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 017 + store methods.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: partial payments, aging buckets, statements"`).
+
+### Task F5: Purchase orders with partial receiving
+
+**Files:**
+- Create: `internal/db/migrations/tenant/018_purchase_orders.sql`, `internal/store/purchase_orders.go`
+- Test: `internal/store/purchase_orders_test.go`
+
+**Interfaces:**
+- Produces: tables `purchase_orders(id, public_id, supplier_id, branch_id, status, created_at)`, `purchase_order_lines(id, po_id, paper_id, qty_ordered, qty_received)`; `func (s *Store) ReceivePO(ctx, poID, lineID, qty int) error` — partial receiving allowed, cumulative received never exceeds ordered, PO status becomes `received` only when all lines are fully received; supplier confirmation reference recorded per PO.
+
+- [ ] **Step 1: Write the failing test** — receive 30 of 100 → line 30/100, PO still `partial`; receive 80 more → error (exceeds ordered).
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestPurchaseOrder' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 018 + store methods.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: purchase orders with partial receiving"`).
+
+### Task F6: Backup/restore + full export (CSV/JSON)
+
+**Files:**
+- Create: `internal/handler/backup.go`, `internal/export/export.go`
+- Test: `internal/export/export_test.go`
+
+**Interfaces:**
+- Produces: `GET /admin/backup` (super-admin or tenant admin, own tenant only) downloads a ZIP of the tenant's `app.db` + `uploads/`; `POST /admin/restore` accepts a ZIP produced by backup (validates the SQLite header and the schema version before replacing anything; restore of another tenant's file is rejected by slug check); `GET /export/customers.csv`, `/export/invoices.csv`, `/export/all.json` — business records only, never credentials or session rows, with the omitted-fields list stated in the JSON export itself (same rule as printshopcrm's export).
+
+- [ ] **Step 1: Write the failing test** — export JSON contains no `password_hash`; restore with a foreign tenant's backup → error, live data untouched.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/export/ -v`, expected FAIL).
+- [ ] **Step 3: Implement export + backup/restore handlers.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/export/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: backup/restore and business-record export"`).
+
+### Task F7: VAT tax report per period
+
+**Files:**
+- Create: `internal/store/tax_report.go`
+- Test: `internal/store/tax_report_test.go`
+
+**Interfaces:**
+- Produces: `func (s *Store) VATReport(ctx, from, to time.Time) (output, input, net money.Piaster, err error)` — output VAT = SUM(vat) on invoices in the period, input VAT = SUM(vat) on recorded supplier invoices/expenses flagged VAT-bearing in the period, net = output − input; periods are equal-length comparable (same rule as B6 fix in Task 30); report renders as a page + CSV.
+
+- [ ] **Step 1: Write the failing test** — seeded invoices with known VAT → output matches the hand-computed sum; empty period → zeros, not an error.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run TestVATReport -v`, expected FAIL).
+- [ ] **Step 3: Implement the report.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: VAT tax report per period"`).
+
+### Task F8: Shipment/delivery tracking
+
+**Files:**
+- Create: `internal/db/migrations/tenant/019_shipments.sql`, `internal/store/shipments.go`
+- Test: `internal/store/shipments_test.go`
+
+**Interfaces:**
+- Produces: table `shipments(id, public_id, order_id, branch_id, method, tracking_no, status, handed_to, created_at)` where method is `pickup` or `delivery`; `func (s *Store) AddShipment(ctx, orderID, method, trackingNo, handedTo string) (Shipment, error)`; `func (s *Store) CorrectShipment(ctx, shipmentID, status string, byUser int64) error` — corrections are auditable (old status kept in `shipment_events`); a tracking-number change never silently moves the job stage and never sends a message on its own.
+
+- [ ] **Step 1: Write the failing test** — add a delivery shipment with tracking no → listed on the order; correct its status → old status present in events, order stage unchanged.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/store/ -run 'TestShipment' -v`, expected FAIL).
+- [ ] **Step 3: Implement migration 019 + store methods.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/store/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: shipment and delivery tracking"`).
+
+### Task F9: Barcode/QR job tracking
+
+**Files:**
+- Create: `internal/barcode/barcode.go`, `internal/handler/barcode.go`
+- Test: `internal/barcode/barcode_test.go`
+
+**Interfaces:**
+- Produces: `func ScanCode(publicID string) (kind string, id string, ok bool)` — parses `JOB-<24-hex>` (Code 128 content) and `PAY-<24-hex>` (scan-to-pay QR on invoices); `POST /scan` (workshop role) records a floor-scan event with server timestamp; measured labour minutes from scan events feed the costing input (a `LabourMinutes(orderID)` query, not an automatic price change — pricing stays server-computed, scans are measurements); invoice PDF/HTML carries a `PAY-` QR (rendered as text + QR image only when a QR library is vendored — if none is available, the code string is printed and the QR image is a documented follow-up, not a silent omission).
+
+- [ ] **Step 1: Write the failing test** — `ScanCode("JOB-<valid>")` → kind `job`; garbage input → not ok; two scans 45 minutes apart → `LabourMinutes` = 45.
+- [ ] **Step 2: Run test to verify it fails** (`go test ./internal/barcode/ -v`, expected FAIL).
+- [ ] **Step 3: Implement scan parsing + event recording + labour query + invoice code.**
+- [ ] **Step 4: Run test to verify it passes** (`go test ./internal/barcode/ ./internal/handler/ -v`, expected PASS).
+- [ ] **Step 5: Commit** (`git commit -m "feat: barcode/QR job tracking with measured labour"`).
+
+**Stage 10 checkpoint (parent, live browser):** open a portal link as the customer (approve a quote, view a job) and as a stranger with a tampered token (must get 404); approve a proof and confirm the due date moves; pay an invoice partially and confirm the balance and aging buckets; create a PO, receive it partially, and confirm the status; download a backup and the JSON export and confirm no credential fields; open the VAT report for a known period and confirm the sums; add a shipment and confirm the order stage did not move; scan a job code and confirm the labour minutes appear. Then re-run the Stage 9 security checklist before sign-off.
 
 ---
 
