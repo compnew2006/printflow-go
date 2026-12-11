@@ -114,6 +114,39 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 		t.Fatalf("GET /: Location = %q, want /login", loc.Path)
 	}
 
+	// GET /favicon.ico -> 204, no Set-Cookie (FIX-2: the browser's
+	// automatic favicon fetch must not rotate the login CSRF token).
+	resp, err = http.Get(base + "/favicon.ico")
+	if err != nil {
+		t.Fatalf("GET /favicon.ico: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("GET /favicon.ico: status = %d, want 204", resp.StatusCode)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			t.Fatalf("GET /favicon.ico: set a pf_csrf cookie, want none")
+		}
+	}
+
+	// GET /no-such-path -> 404, not the login page.
+	resp, err = noRedirect.Get(base + "/no-such-path")
+	if err != nil {
+		t.Fatalf("GET /no-such-path: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /no-such-path body: %v", err)
+	}
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /no-such-path: status = %d, want 404", resp.StatusCode)
+	}
+	if strings.Contains(string(body), `<form method="post" action="/login">`) {
+		t.Fatalf("GET /no-such-path: body contains the login form, want a plain 404")
+	}
+
 	// The server must still be running: it must not have exited on its own.
 	select {
 	case err := <-exited:

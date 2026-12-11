@@ -41,12 +41,14 @@ func openTestDB(t *testing.T) *sql.DB {
 }
 
 // newTestServer builds a mux with the auth routes wired as the real
-// server will wire them.
+// server wires them in cmd/server/main.go (exact-match home, explicit
+// favicon 204, unknown paths 404).
 func newTestServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	t.Helper()
 	srv := handler.New(sqldb)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", srv.Home)
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 	return httptest.NewServer(mux)
@@ -348,7 +350,109 @@ func TestLoginLockoutAfterFiveFailures(t *testing.T) {
 	}
 }
 
-// TestUserFromRequest checks the session lookup helper directly: a valid
+// TestFaviconDoesNotRotateLoginCSRF is the FIX-2 regression test for
+// Instinct finding 2 [P0]: a browser's automatic /favicon.ico request
+// after loading /login must not rotate the login CSRF token. The
+// favicon request gets a bare 204 (no Set-Cookie), so a POST /login
+// carrying the ORIGINAL token still authenticates (401 for bad
+// credentials, not 403 for a stale token).
+func TestFaviconDoesNotRotateLoginCSRF(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+
+	cookie, token := getLoginCSRF(t, ts)
+
+	// The browser's automatic favicon fetch, like a real browser would
+	// make after loading /login (it sends the cookies for the origin).
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/favicon.ico", nil)
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("GET /favicon.ico status = %d, want 204", resp.StatusCode)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			t.Fatalf("GET /favicon.ico set a pf_csrf cookie (%q), want none", c.Value)
+		}
+	}
+
+	// The ORIGINAL token must still be valid: bad credentials are a 401
+	// (generic failure), not a 403 (stale CSRF token).
+	form := url.Values{"login": {"admin"}, "password": {"wrong-password"}, "csrf_token": {token}}
+	resp = postForm(t, ts.URL+"/login", form, []*http.Cookie{cookie})
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /login with original token status = %d, want 401; body: %s", resp.StatusCode, body)
+	}
+}
+
+// TestLoginGETReusesCSRFToken checks that GET /login reuses the
+// existing pf_csrf cookie value instead of minting a fresh token on
+// every GET, so a form rendered in a first tab stays valid after a
+// second tab (or a redirect) loads /login again.
+func TestLoginGETReusesCSRFToken(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+
+	cookie, token := getLoginCSRF(t, ts)
+
+	// A second GET /login carrying the cookie from the first must render
+	// the SAME token, and must re-set the SAME cookie value.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/login", nil)
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("second GET /login status = %d, want 200", resp.StatusCode)
+	}
+	if got := extractCSRFToken(t, string(body)); got != token {
+		t.Fatalf("second GET /login rendered token %q, want the first token %q", got, token)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" && c.Value != token {
+			t.Fatalf("second GET /login set pf_csrf cookie %q, want %q", c.Value, token)
+		}
+	}
+}
+
+// TestUnknownPathIs404WithoutCSRF checks that an unknown path gets the
+// mux default 404: not the login page, not a redirect, and no pf_csrf
+// cookie.
+func TestUnknownPathIs404WithoutCSRF(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+
+	resp, err := noRedirectClient().Get(ts.URL + "/no-such-path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /no-such-path status = %d, want 404", resp.StatusCode)
+	}
+	if strings.Contains(string(body), `<form method="post" action="/login">`) {
+		t.Fatal("GET /no-such-path body contains the login form, want a plain 404")
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			t.Fatalf("GET /no-such-path set a pf_csrf cookie (%q), want none", c.Value)
+		}
+	}
+}
+
 // cookie resolves to the user, an unknown token resolves to nothing, and
 // an expired session resolves to nothing.
 func TestUserFromRequest(t *testing.T) {

@@ -35,7 +35,13 @@ func main() {
 	srv := handler.NewWithRegistry(reg)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", srv.Home)
+	// Home matches ONLY "/" (Go 1.22+ exact-match pattern): the plain
+	// "/" pattern is a catch-all, so unmatched paths (including the
+	// browser's automatic /favicon.ico) would land on Home and its
+	// redirect to /login — rotating the login CSRF token and breaking
+	// a form already open in the browser (Instinct finding 2 [P0]).
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 
