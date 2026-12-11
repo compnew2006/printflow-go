@@ -10,8 +10,10 @@
 // CheckWorkOrdersMonth, CheckInvoicesMonth) must run inside a
 // BEGIN IMMEDIATE transaction at the call site: the count and the following
 // insert have to be atomic, otherwise two concurrent requests can both see
-// room and both insert, overshooting the limit. The Check* functions
-// themselves take the already-opened *sql.DB and only read the count.
+// room and both insert, overshooting the limit. The Check* functions take
+// a Querier, which is satisfied by both *sql.DB and *sql.Tx — callers pass
+// their open transaction so the count runs inside it, on the same
+// connection as the insert.
 //
 // Work orders and invoices are counted separately: two independent
 // counters, two independent errors.
@@ -43,9 +45,18 @@ type Limits struct {
 	MaxFileBytes       int64
 }
 
+// Querier is the minimal query surface a count check needs. It is
+// satisfied by both *sql.DB and *sql.Tx, so callers pass their
+// BEGIN IMMEDIATE transaction and the count runs inside it.
+type Querier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 // For returns the effective limits for tenantID: the tenant's plan row
 // plus per-key overrides from tenant_limits, where an override wins over
-// the plan default. It returns an error for an unknown tenant or plan.
+// the plan default. It returns an error for an unknown tenant or plan,
+// and for an override row whose key is not one of the known plan-column
+// names — an unknown key fails loudly instead of being silently ignored.
 func For(systemDB *sql.DB, tenantID int64) (Limits, error) {
 	var plan string
 	err := systemDB.QueryRow("SELECT plan FROM tenants WHERE id = ?", tenantID).Scan(&plan)
@@ -94,8 +105,10 @@ func For(systemDB *sql.DB, tenantID int64) (Limits, error) {
 			lim.MaxStorageBytes = value
 		case "max_file_bytes":
 			lim.MaxFileBytes = value
-			// Unknown keys are ignored: a typo in an override must not break
-			// limits for the whole tenant.
+		default:
+			// Fail loud: a mistyped or stale override key must not be
+			// silently dropped while plan defaults apply instead.
+			return Limits{}, fmt.Errorf("limits: unknown override key %q for tenant %d", key, tenantID)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -105,8 +118,9 @@ func For(systemDB *sql.DB, tenantID int64) (Limits, error) {
 }
 
 // CheckUsers rejects creating another user when the tenant already has
-// MaxUsers users. Call inside BEGIN IMMEDIATE at the call site.
-func CheckUsers(db *sql.DB, lim Limits) error {
+// MaxUsers users. Pass the caller's BEGIN IMMEDIATE transaction so the
+// count and the following insert are atomic.
+func CheckUsers(db Querier, lim Limits) error {
 	count, err := countRows(db, "users")
 	if err != nil {
 		return err
@@ -118,8 +132,9 @@ func CheckUsers(db *sql.DB, lim Limits) error {
 }
 
 // CheckCustomers rejects creating another customer when the tenant already
-// has MaxCustomers customers. Call inside BEGIN IMMEDIATE at the call site.
-func CheckCustomers(db *sql.DB, lim Limits) error {
+// has MaxCustomers customers. Pass the caller's BEGIN IMMEDIATE
+// transaction so the count and the following insert are atomic.
+func CheckCustomers(db Querier, lim Limits) error {
 	count, err := countRows(db, "customers")
 	if err != nil {
 		return err
@@ -131,8 +146,9 @@ func CheckCustomers(db *sql.DB, lim Limits) error {
 }
 
 // CheckEmployees rejects creating another employee when the tenant already
-// has MaxEmployees employees. Call inside BEGIN IMMEDIATE at the call site.
-func CheckEmployees(db *sql.DB, lim Limits) error {
+// has MaxEmployees employees. Pass the caller's BEGIN IMMEDIATE
+// transaction so the count and the following insert are atomic.
+func CheckEmployees(db Querier, lim Limits) error {
 	count, err := countRows(db, "employees")
 	if err != nil {
 		return err
@@ -144,8 +160,9 @@ func CheckEmployees(db *sql.DB, lim Limits) error {
 }
 
 // CheckBranches rejects creating another branch when the tenant already
-// has MaxBranches branches. Call inside BEGIN IMMEDIATE at the call site.
-func CheckBranches(db *sql.DB, lim Limits) error {
+// has MaxBranches branches. Pass the caller's BEGIN IMMEDIATE transaction
+// so the count and the following insert are atomic.
+func CheckBranches(db Querier, lim Limits) error {
 	count, err := countRows(db, "branches")
 	if err != nil {
 		return err
@@ -159,8 +176,9 @@ func CheckBranches(db *sql.DB, lim Limits) error {
 // CheckWorkOrdersMonth rejects creating another work order when the tenant
 // already has MaxWorkOrdersMonth work orders created in the current
 // calendar month (server local time, from created_at). Counted separately
-// from invoices. Call inside BEGIN IMMEDIATE at the call site.
-func CheckWorkOrdersMonth(db *sql.DB, lim Limits) error {
+// from invoices. Pass the caller's BEGIN IMMEDIATE transaction so the
+// count and the following insert are atomic.
+func CheckWorkOrdersMonth(db Querier, lim Limits) error {
 	count, err := countRowsThisMonth(db, "work_orders")
 	if err != nil {
 		return err
@@ -174,8 +192,9 @@ func CheckWorkOrdersMonth(db *sql.DB, lim Limits) error {
 // CheckInvoicesMonth rejects creating another invoice when the tenant
 // already has MaxInvoicesMonth invoices created in the current calendar
 // month (server local time, from created_at). Counted separately from work
-// orders. Call inside BEGIN IMMEDIATE at the call site.
-func CheckInvoicesMonth(db *sql.DB, lim Limits) error {
+// orders. Pass the caller's BEGIN IMMEDIATE transaction so the count
+// and the following insert are atomic.
+func CheckInvoicesMonth(db Querier, lim Limits) error {
 	count, err := countRowsThisMonth(db, "invoices")
 	if err != nil {
 		return err
@@ -212,7 +231,7 @@ func CheckStorage(dir string, newBytes int64, lim Limits) error {
 // countRows returns the number of rows in table. The table name is always
 // a fixed literal from the Check* functions above, never user input, so
 // it is safe to interpolate; every value in the query is a bound parameter.
-func countRows(db *sql.DB, table string) (int, error) {
+func countRows(db Querier, table string) (int, error) {
 	var count int
 	err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count)
 	if err != nil {
@@ -225,7 +244,7 @@ func countRows(db *sql.DB, table string) (int, error) {
 // current calendar month by server local time. created_at is stored as a
 // UTC ISO timestamp, so the 'localtime' modifier converts it before the
 // month comparison.
-func countRowsThisMonth(db *sql.DB, table string) (int, error) {
+func countRowsThisMonth(db Querier, table string) (int, error) {
 	var count int
 	err := db.QueryRow(
 		"SELECT COUNT(*) FROM " + table +

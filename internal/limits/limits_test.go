@@ -274,3 +274,56 @@ func TestForUnknownTenant(t *testing.T) {
 		t.Fatal("expected error for unknown tenant, got nil")
 	}
 }
+
+// TestCheckInsideTransactionSeesOwnWrites proves the fix for review
+// finding 1: a Check* call must work inside a *sql.Tx and see the
+// transaction's own uncommitted writes, so a caller can pass its
+// BEGIN IMMEDIATE transaction and the count check and the insert are
+// atomic. A Check* on the *sql.DB would run on a different pooled
+// connection and miss the uncommitted insert.
+func TestCheckInsideTransactionSeesOwnWrites(t *testing.T) {
+	tenantDB := openTenantDB(t)
+	seedUsers(t, tenantDB, 4)
+
+	tx, err := tenantDB.Begin()
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(
+		"INSERT INTO users (public_id, login, password_hash, name, role) VALUES (?, ?, ?, ?, ?)",
+		"pub-4", "user4", "hash", "User 4", "cashier",
+	); err != nil {
+		t.Fatalf("insert 5th user in tx: %v", err)
+	}
+	// The check inside the transaction must see all 5 users and reject.
+	expectLimitError(t, limits.CheckUsers(tx, defaultLimits()),
+		"للحد الأقصى لعدد المستخدمين (5)")
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit tx: %v", err)
+	}
+}
+
+// TestForUnknownOverrideKeyRejected proves the fix for review finding 2:
+// an override row with a key that is not one of the known plan-column
+// names must fail loudly, not be silently ignored.
+func TestForUnknownOverrideKeyRejected(t *testing.T) {
+	systemDB := openSystemDB(t)
+	if _, err := systemDB.Exec(
+		"INSERT INTO tenants (slug, name, plan) VALUES (?, ?, ?)", "acme", "Acme", "default",
+	); err != nil {
+		t.Fatalf("insert tenant: %v", err)
+	}
+	if _, err := systemDB.Exec(
+		`INSERT INTO tenant_limits (tenant_id, "key", value) VALUES (?, ?, ?)`, 1, "max_nope", 10,
+	); err != nil {
+		t.Fatalf("insert bogus override: %v", err)
+	}
+	_, err := limits.For(systemDB, 1)
+	if err == nil {
+		t.Fatal("expected error for unknown override key max_nope, got nil")
+	}
+	if !strings.Contains(err.Error(), "max_nope") {
+		t.Fatalf("error should name the unknown key, got %q", err.Error())
+	}
+}
