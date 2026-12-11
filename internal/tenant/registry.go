@@ -39,6 +39,14 @@ func (r *Registry) SystemDB() *sql.DB {
 	return r.systemDB
 }
 
+// DataDir returns the directory tenant databases live under
+// (dataDir/tenants/<slug>/app.db). Admin handlers need it to provision
+// new tenants (MT6); the registry remains the single source of truth
+// for the layout.
+func (r *Registry) DataDir() string {
+	return r.dataDir
+}
+
 // DB returns the cached database handle for slug, lazily opening
 // dataDir/tenants/<slug>/app.db via db.Open. The slug must be a
 // registered, active tenant: unknown, inactive, malformed, or

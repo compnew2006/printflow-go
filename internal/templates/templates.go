@@ -7,3 +7,6 @@ import _ "embed"
 
 //go:embed login.html
 var LoginHTML string
+
+//go:embed admin_tenants.html
+var AdminTenantsHTML string
