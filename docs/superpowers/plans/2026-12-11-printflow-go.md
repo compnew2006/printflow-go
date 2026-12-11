@@ -25,6 +25,16 @@
 - Every branch-scoped table carries `branch_id` (Stage 1A, MT7); a query without a branch filter for a non-cross-branch user is a bug, not a shortcut.
 - Each task: failing test first (RED), minimal code (GREEN), then commit. `gofmt -l` clean and `go vet ./...` clean before every commit.
 
+## GitHub workflow — one branch + one PR per task (owner order 2026-12-11 23:12 EET)
+
+- Repo: https://github.com/compnew2006/printflow-go (public). Base branch: `main`.
+- ONE branch + ONE PR per task/feature: a fresh branch off `main` (e.g. `feat/mt1-system-db`, `feat/mt4-limits`), TDD on that branch, commit, push, open a PR against `main`. The PR stays OPEN — never merge without the owner's explicit approval; the human is the final gate.
+- `feat/printflow-go-build` is FROZEN (no new tasks on it). Its work so far (Stage 0 Tasks 2–3 + MT1, plus the design/plan docs) went out as ONE foundation PR (see the ledger for its number); from Task 5 onward every task gets its own branch.
+- Stacking: until the foundation PR merges, new task branches are based on `feat/printflow-go-build` and their PR descriptions record the dependency ("Depends on foundation PR #N — review that first"). Once the owner merges the foundation PR, new branches base off `main` and stacked branches are rebased onto `main` by the coordinator. Never stack dependent work on an unmerged PR without recording the dependency in the PR description.
+- PR description must contain: what, why, tests run + results, the stage checkpoint, and exactly what the parent must verify in the browser for it.
+- Hourly publish: every open branch is pushed at least once an hour (a separate hourly cron also pushes and reports — keep the working tree clean and pushed so the cron never has to guess).
+- SDD flow change: the implementer works on the task branch, commits and pushes; the controller reviews the diff; the controller opens the PR only after the review is Approved. The implementer never opens or merges a PR.
+
 ## Review Focus
 
 - Negative/zero quantities, negative profit %, discount larger than the subtotal, discount entered as text — the calculator must reject or clamp server-side with a clear message, never silently accept.
