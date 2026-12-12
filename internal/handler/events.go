@@ -39,7 +39,11 @@
 // feed for customers, frames drop by_user (an internal id), the
 // response carries the portal no-store headers (the URL is a
 // credential), and the token is re-validated on every heartbeat so
-// revocation/expiry closes an open stream.
+// revocation/expiry closes an open stream. Concurrent streams are
+// capped per token (acquirePortalStream in portal.go): past the cap
+// the answer is the same generic portal 404, and the client falls
+// back to polling. Session-authenticated streams are not capped
+// here.
 package handler
 
 import (
@@ -53,6 +57,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/live"
+	"printflow-go/internal/portal"
 	"printflow-go/internal/store"
 )
 
@@ -61,11 +66,23 @@ import (
 // GET /events?order=<public_id>&portal_token=<token> (Task F10).
 func (s *Server) Events(w http.ResponseWriter, r *http.Request) {
 	if _, isPortal := r.URL.Query()["portal_token"]; isPortal {
+		rawToken := r.URL.Query().Get("portal_token")
 		slug, stillValid, ok := s.resolvePortalLiveOrder(w, r,
-			r.URL.Query().Get("portal_token"), r.URL.Query().Get("order"))
+			rawToken, r.URL.Query().Get("order"))
 		if !ok {
 			return
 		}
+		// Bound held streams per token (keyed by hash, never the
+		// raw token): past the cap the answer is the same generic
+		// portal 404 as a dead token — no stream, no oracle — and
+		// the client falls back to polling. The deferred release
+		// frees the slot on disconnect/stream close.
+		release, ok := s.acquirePortalStream(portal.HashToken(rawToken))
+		if !ok {
+			portalNotFound(w)
+			return
+		}
+		defer release()
 		s.serveEventStream(w, r, eventStream{
 			slug: slug, orderID: r.URL.Query().Get("order"),
 			portal: true, stillValid: stillValid,

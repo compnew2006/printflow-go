@@ -43,7 +43,17 @@
 // reads. last_used_at writes are throttled to one per token per
 // hour (store.TouchPortalToken) so a live link cannot force a write
 // per request. If scan volume ever matters, the fix is a reverse-
-// proxy / edge rate limit on /p/*, not an in-app lockout.
+// proxy / edge rate limit on /p/*, not an in-app lockout. Held
+// connections are bounded separately (Task F10 fix round): the live
+// /events?portal_token= stream is capped per token
+// (maxPortalStreamsPerToken concurrent streams, excess gets the
+// same generic 404 and the client falls back to polling), so one
+// valid link cannot hold unlimited goroutines/tickers/connections
+// or force unbounded heartbeat DB queries — that is a per-token
+// bound, not a global or per-IP one. Note reverse-proxy access
+// logs will record the /events?portal_token= query string (like
+// the /p/<token> path): treat portal URLs as credentials in log
+// handling.
 package handler
 
 import (
@@ -52,6 +62,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"printflow-go/internal/auth"
@@ -447,6 +458,50 @@ func (s *Server) resolvePortalLiveOrder(w http.ResponseWriter, r *http.Request, 
 			portal.Verify(rawToken, row.TokenHash, row.Purpose, row.ExpiresAt, row.RevokedAt, time.Now())
 	}
 	return slug, stillValid, true
+}
+
+// maxPortalStreamsPerToken bounds the concurrent live SSE streams
+// one portal token may hold (Task F10 fix round). Every held stream
+// costs a goroutine, a heartbeat ticker, a connection and one DB
+// query per heartbeat (the stillValid re-validation), so without a
+// server-side bound anyone holding one valid link could open
+// unlimited streams. 16 is well above the client's own 4-row cap,
+// leaving room for the same link open in several tabs/devices,
+// while still bounding what one link can hold. Excess requests get
+// the same generic portal 404 as a dead token — no distinguishable
+// response — and the client already falls back to polling.
+const maxPortalStreamsPerToken = 16
+
+// acquirePortalStream claims one of the token's concurrent-stream
+// slots, keyed by the token HASH (the raw token is never stored or
+// logged). ok=false means the token is already at the cap; the
+// caller answers the generic portal 404 and opens no stream. The
+// returned release frees the slot exactly once (idempotent) and
+// deletes the counter at zero so the map cannot leak entries; the
+// caller defers it for the life of the stream, so disconnect or
+// stream close always decrements.
+func (s *Server) acquirePortalStream(tokenHash string) (release func(), ok bool) {
+	s.portalStreamsMu.Lock()
+	defer s.portalStreamsMu.Unlock()
+	if s.portalStreams == nil {
+		s.portalStreams = make(map[string]int)
+	}
+	if s.portalStreams[tokenHash] >= maxPortalStreamsPerToken {
+		return nil, false
+	}
+	s.portalStreams[tokenHash]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.portalStreamsMu.Lock()
+			defer s.portalStreamsMu.Unlock()
+			if s.portalStreams[tokenHash] <= 1 {
+				delete(s.portalStreams, tokenHash)
+			} else {
+				s.portalStreams[tokenHash]--
+			}
+		})
+	}, true
 }
 
 // portalManagementStore is the shared gate for issue/revoke: auth

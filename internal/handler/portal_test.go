@@ -977,6 +977,107 @@ func TestPortalLiveStreamClosesOnRevoke(t *testing.T) {
 	}
 }
 
+// TestPortalLiveStreamCapPerToken: one valid portal link cannot hold
+// unlimited SSE streams server-side (each stream is a goroutine, a
+// ticker, a connection and a heartbeat DB query). The per-token cap
+// (16 concurrent streams; the client itself opens at most 4) rejects
+// the excess with the same generic portal 404 — no new
+// distinguishable response, the client already falls back to polling
+// — while earlier streams keep receiving events, a different token
+// is unaffected, and closing one stream frees a slot for a new one.
+func TestPortalLiveStreamCapPerToken(t *testing.T) {
+	const capStreams = 16 // mirrors maxPortalStreamsPerToken in portal.go
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	b := seedPortalCustomer(t, sqldb, "عميل بيتا", "بند بيتا", 1, 222200, 70000)
+	orderA := portalOrderPublicID(t, sqldb, a.invoice.ID)
+	orderB := portalOrderPublicID(t, sqldb, b.invoice.ID)
+
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+	tokenA := issuePortalToken(t, ts, admin, a.customer.PublicID)
+	tokenB := issuePortalToken(t, ts, admin, b.customer.PublicID)
+	pathA := "/events?order=" + orderA + "&portal_token=" + tokenA
+
+	streams := make([]*sseClient, 0, capStreams)
+	for i := 0; i < capStreams; i++ {
+		c := openEvents(t, ts, pathA, nil)
+		if c.resp.StatusCode != http.StatusOK {
+			t.Fatalf("portal stream %d/%d = %d, want 200", i+1, capStreams, c.resp.StatusCode)
+		}
+		if first := c.frame(t); !strings.HasPrefix(first, ":") {
+			t.Fatalf("portal stream %d first frame = %q, want the initial comment", i+1, first)
+		}
+		streams = append(streams, c)
+	}
+
+	// The excess stream gets the generic portal 404, byte-identical
+	// to a dead token's, and no event stream.
+	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("0", 64))
+	// Status first, body second: if the cap is missing this request
+	// opens a live stream whose body never ends, and reading it
+	// would hang the test instead of failing it.
+	excessResp, err := noRedirectClient().Get(ts.URL + pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer excessResp.Body.Close()
+	if excessResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("excess portal stream = %d, want generic 404", excessResp.StatusCode)
+	}
+	excessBody, err := io.ReadAll(excessResp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, header := string(excessBody), excessResp.Header
+	if body != genericBody {
+		t.Fatalf("excess portal stream 404 body differs from generic portal 404:\n%q\nvs\n%q", body, genericBody)
+	}
+	if strings.Contains(header.Get("Content-Type"), "text/event-stream") {
+		t.Fatal("excess portal stream opened an event stream past the cap")
+	}
+
+	// A different token is unaffected by A's cap.
+	other := openEvents(t, ts, "/events?order="+orderB+"&portal_token="+tokenB, nil)
+	if other.resp.StatusCode != http.StatusOK {
+		t.Fatalf("other token's portal stream = %d, want 200 (cap is per token)", other.resp.StatusCode)
+	}
+	if first := other.frame(t); !strings.HasPrefix(first, ":") {
+		t.Fatalf("other token's first frame = %q, want the initial comment", first)
+	}
+
+	// Earlier streams still receive events.
+	csrf := getLogoutCSRF(t, ts, admin)
+	if status := postLiveStage(t, ts, admin, csrf, orderA, "تصميم"); status != http.StatusSeeOther {
+		t.Fatalf("transition A جديد→تصميم = %d, want 303", status)
+	}
+	payload := streams[0].stageFrame(t)
+	if payload["order_public_id"] != orderA || payload["stage"] != "تصميم" {
+		t.Fatalf("capped token's first stream payload = %v, want A's order %s stage تصميم", payload, orderA)
+	}
+
+	// Closing one stream frees its slot: a new stream for the same
+	// token succeeds (the server notices the disconnect
+	// asynchronously, so poll briefly instead of sleeping fixed).
+	streams[0].resp.Body.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c := openEvents(t, ts, pathA, nil)
+		if c.resp.StatusCode == http.StatusOK {
+			if first := c.frame(t); !strings.HasPrefix(first, ":") {
+				t.Fatalf("replacement stream first frame = %q, want the initial comment", first)
+			}
+			break
+		}
+		c.resp.Body.Close()
+		if time.Now().After(deadline) {
+			t.Fatalf("new portal stream still = %d 5s after closing one of %d (slot not freed)",
+				c.resp.StatusCode, capStreams)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestPortalLiveJSClient: the shared vanilla client has a portal
 // mode — token from the /p/<token> path, token-scoped EventSource
 // streams for the first rows, fragment re-read under

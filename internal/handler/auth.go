@@ -99,6 +99,16 @@ type Server struct {
 	// snapshotting them, and two restores never interleave.
 	backupMu sync.Mutex
 
+	// portalStreams counts the live portal SSE streams currently
+	// held per portal token, keyed by token HASH (never the raw
+	// token), so one portal link cannot hold unlimited streams
+	// server-side (Task F10 fix round; see acquirePortalStream in
+	// portal.go). Entries are deleted when their count reaches
+	// zero; the map is created lazily so a struct-literal Server
+	// works too.
+	portalStreamsMu sync.Mutex
+	portalStreams   map[string]int
+
 	// uploadMu serialises the storage-quota check + file store +
 	// link-row insert (Task 35) so two concurrent uploads cannot
 	// both pass CheckStorage against the same free bytes; upload
