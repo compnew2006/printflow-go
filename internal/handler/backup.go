@@ -22,7 +22,11 @@
 //     management.pricing.view + reports.export) plus the screen key
 //     of the data (customers.view / invoices.view / reports.view),
 //     branch-scoped unless branches.cross. Management holds these by
-//     default; employee/workshop/designer do not.
+//     default; employee/workshop/designer do not. all.json carries
+//     every table, so it additionally requires every screen switch
+//     and every operation switch gating an exported table
+//     (allJSONOperationGates) — a revoked invoices.view cannot be
+//     bypassed through the full export.
 //
 // Backup consistency (Instinct safety rule): app.db in the ZIP is
 // a VACUUM INTO snapshot — a transactionally consistent copy taken
@@ -47,7 +51,12 @@
 // (unknown/future schema rejected; an older backup is migrated
 // forward in staging, live untouched if that fails), at least one
 // active owner/admin user (a restore must not lock the tenant
-// out), and no session row naming another tenant. Only then, under
+// out), and no session row naming another tenant. After the
+// migrate-forward, the staged sqlite_master must equal a freshly
+// migrated database's exactly (type/name/tbl_name/sql — a crafted
+// extra trigger/view/table or altered definition is refused even
+// with a genuine manifest) and every users.role must be a known
+// tenant role (no crafted super_admin). Only then, under
 // backupMu+uploadMu, the DB file is swapped through the registry
 // (old handle checkpointed+closed, pre-restore file kept until the
 // uploads swap also lands, rollback on failure) and the uploads
@@ -549,6 +558,15 @@ func (s *Server) restoreTenant(r *http.Request, bc backupContext, user *auth.Use
 	if err := clearSessionsAndCheckpoint(stagedDB); err != nil {
 		return refuseRestore("ملف قاعدة البيانات في النسخة مش سليم — الاستعادة اترفضت وبياناتك زي ما هي")
 	}
+	// Post-migration crafted-DB check (fix round F6): the staged
+	// schema must now be EXACTLY the schema a freshly migrated
+	// database has — an extra/altered table, index, view or
+	// trigger (e.g. one that promotes a user on the next insert)
+	// is refused — and every user role must be a known tenant
+	// role (a crafted super_admin row would hold every key).
+	if err := validateMigratedStagedDB(r.Context(), stagedDB, stageDir); err != nil {
+		return err
+	}
 	// The staged DB must sit directly in the tenant dir for the
 	// registry's atomic rename.
 	finalStaged := filepath.Join(bc.tenantDir, ".restore-"+randomHex()+".db")
@@ -761,6 +779,104 @@ func validateStagedDB(ctx context.Context, path string, manifest backupManifest,
 	return nil
 }
 
+// schemaObject is one sqlite_master row: the identity of a table,
+// index, view or trigger. rootpage is deliberately excluded — it
+// legitimately differs between a lived-in database and a fresh
+// one; type/name/tbl_name/sql are the schema itself.
+type schemaObject struct {
+	typ     string
+	name    string
+	tblName string
+	sql     sql.NullString
+}
+
+func readSchemaObjects(ctx context.Context, sqldb *sql.DB) ([]schemaObject, error) {
+	rows, err := sqldb.QueryContext(ctx,
+		"SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var objects []schemaObject
+	for rows.Next() {
+		var obj schemaObject
+		if err := rows.Scan(&obj.typ, &obj.name, &obj.tblName, &obj.sql); err != nil {
+			return nil, err
+		}
+		objects = append(objects, obj)
+	}
+	return objects, rows.Err()
+}
+
+// validateMigratedStagedDB runs after the staged database has been
+// migrated forward in staging (fix round F6). The pre-migration
+// checks prove the manifest/migration list match; they cannot see
+// a crafted database whose migration list is genuine but whose
+// schema carries extra objects — a trigger that promotes a user,
+// a view shadowing a table, an altered table definition. So the
+// staged sqlite_master (type/name/tbl_name/sql) must equal a
+// freshly migrated database's exactly: any extra, missing or
+// altered object is a refusal. Every users.role must also be a
+// known tenant role — super_admin lives only in system.db and
+// holds every permission key, so a crafted tenant row with that
+// role (or any unknown role) is refused. Live data is untouched:
+// this all happens in the staging directory before the swap.
+func validateMigratedStagedDB(ctx context.Context, stagedPath, stageDir string) error {
+	staged, err := db.OpenExisting(stagedPath)
+	if err != nil {
+		return refuseRestore("ملف قاعدة البيانات في النسخة مش قابل للفتح — الاستعادة اترفضت")
+	}
+	defer staged.Close()
+	stagedObjects, err := readSchemaObjects(ctx, staged)
+	if err != nil {
+		return refuseRestore("مخطط قاعدة البيانات في النسخة مش سليم — الاستعادة اترفضت وبياناتك زي ما هي")
+	}
+
+	// The expected schema: a brand-new database migrated by this
+	// build, created inside the staging directory and removed
+	// with it.
+	expectedPath := filepath.Join(stageDir, "expected-schema.db")
+	expected, err := db.Open(expectedPath)
+	if err != nil {
+		return fmt.Errorf("restore expected-schema database: %w", err)
+	}
+	expectedObjects, err := readSchemaObjects(ctx, expected)
+	closeErr := expected.Close()
+	if err != nil {
+		return fmt.Errorf("restore read expected schema: %w", err)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("restore close expected-schema database: %w", closeErr)
+	}
+	if len(stagedObjects) != len(expectedObjects) {
+		return refuseRestore("مخطط قاعدة البيانات في النسخة مختلف عن مخطط النظام — الاستعادة اترفضت وبياناتك زي ما هي")
+	}
+	for i := range expectedObjects {
+		if stagedObjects[i] != expectedObjects[i] {
+			return refuseRestore("مخطط قاعدة البيانات في النسخة مختلف عن مخطط النظام — الاستعادة اترفضت وبياناتك زي ما هي")
+		}
+	}
+
+	roleRows, err := staged.QueryContext(ctx, "SELECT DISTINCT role FROM users")
+	if err != nil {
+		return refuseRestore("مستخدمين النسخة مش سليمين — الاستعادة اترفضت وبياناتك زي ما هي")
+	}
+	defer roleRows.Close()
+	for roleRows.Next() {
+		var role string
+		if err := roleRows.Scan(&role); err != nil {
+			return refuseRestore("مستخدمين النسخة مش سليمين — الاستعادة اترفضت وبياناتك زي ما هي")
+		}
+		if !auth.ValidRole(role) {
+			return refuseRestore("النسخة فيها مستخدم بدور مش معروف — الاستعادة اترفضت وبياناتك زي ما هي")
+		}
+	}
+	if err := roleRows.Err(); err != nil {
+		return refuseRestore("مستخدمين النسخة مش سليمين — الاستعادة اترفضت وبياناتك زي ما هي")
+	}
+	return nil
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -902,17 +1018,56 @@ func (s *Server) ExportInvoicesCSV(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
+// allJSONOperationGates are the operation switches gating data in
+// the full export whose pages are not screen switches (fix round
+// F6: requiring only the 16 screens let a revoked invoices.view be
+// bypassed through all.json). Audited against every exported
+// table in internal/export:
+//   - invoices/invoice_lines/payments: invoices.view
+//   - purchase_orders/purchase_order_lines: purchase_orders.view
+//   - notifications: followups.view
+//   - portal_tokens: customers.portal (the portal section gate)
+//   - proofs: designer.view; orders: workshop.view + designer.view
+//     (the tracking board's role views)
+//   - activity_log: activity.export (it is an export of the log;
+//     activity.view itself is a screen switch, already required)
+//
+// The remaining exported tables are gated by screen switches
+// (customers/suppliers/treasury/expenses/employees/counters/
+// quotations/assets/inventory for papers+stock/uploads/tracking/
+// users+permissions/reports), by management.pricing.view +
+// reports.export (exportContext), or have no view gate of their
+// own (branches/stages — branches.cross is scope, not a view gate,
+// and branch scope already filters the export).
+var allJSONOperationGates = []struct{ screen, op string }{
+	{"invoices", "view"},
+	{"purchase_orders", "view"},
+	{"followups", "view"},
+	{"customers", "portal"},
+	{"designer", "view"},
+	{"workshop", "view"},
+	{"activity", "export"},
+}
+
 // ExportAllJSON serves GET /export/all.json: every allowlisted
 // business table in branch scope, omitted fields stated in the
 // document, never credentials or sessions.
 func (s *Server) ExportAllJSON(w http.ResponseWriter, r *http.Request) {
 	// The full export contains every screen's data (salaries,
-	// treasury, users), so a revoked screen switch blocks it:
-	// every screen view key is required, not just reports.view.
+	// treasury, users, invoices, purchase orders, …), so a revoked
+	// switch blocks it: every screen view key AND every operation
+	// switch gating an exported table is required, not just
+	// reports.view.
 	s.serveExport(w, r, "reports", "view", "all.json", "application/json; charset=utf-8",
 		func(w http.ResponseWriter, r *http.Request, bc backupContext) bool {
 			for _, sw := range auth.ScreenSwitches {
 				if !requirePermission(w, r, bc.sqldb, sw.Screen, sw.Operation,
+					"مش مسموح لك تصدّر كل البيانات — فيه شاشات مقفولة عليك") {
+					return false
+				}
+			}
+			for _, gate := range allJSONOperationGates {
+				if !requirePermission(w, r, bc.sqldb, gate.screen, gate.op,
 					"مش مسموح لك تصدّر كل البيانات — فيه شاشات مقفولة عليك") {
 					return false
 				}

@@ -365,3 +365,172 @@ func TestBackupRestoreExportFlow(t *testing.T) {
 		}
 	}
 }
+
+// Fix round F6 blocking 1: all.json contains invoices, purchase
+// orders, notifications, portal tokens, proofs and orders, whose
+// pages are gated by OPERATION switches (not screen switches).
+// Revoking any of those switches must block the full export —
+// a revoked invoices.view must not be bypassed via all.json.
+func TestAllJSONRevokedOperationSwitches(t *testing.T) {
+	h := newBackupHarness(t)
+	aaDB := seedBackupTenant(t, h)
+	manager := h.loginTenant(t, "aa", "manager-aa")
+	if status, body := h.get(t, "/export/all.json", manager); status != http.StatusOK {
+		t.Fatalf("manager all.json = %d, want 200; body: %s", status, body)
+	}
+	for _, key := range []struct{ screen, op string }{
+		{"invoices", "view"},
+		{"purchase_orders", "view"},
+		{"followups", "view"},
+		{"customers", "portal"},
+		{"designer", "view"},
+		{"workshop", "view"},
+		{"activity", "export"},
+	} {
+		if _, err := aaDB.Exec(
+			`INSERT INTO permissions (user_id, screen, operation, allowed)
+			 SELECT id, ?, ?, 0 FROM users WHERE login = 'manager-aa'`,
+			key.screen, key.op); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := h.get(t, "/export/all.json", manager); status != http.StatusForbidden {
+			t.Fatalf("manager all.json with %s.%s revoked = %d, want 403", key.screen, key.op, status)
+		}
+		if _, err := aaDB.Exec(
+			`DELETE FROM permissions WHERE screen = ? AND operation = ?
+			  AND user_id = (SELECT id FROM users WHERE login = 'manager-aa')`,
+			key.screen, key.op); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := h.get(t, "/export/all.json", manager); status != http.StatusOK {
+			t.Fatalf("manager all.json after restoring %s.%s = %d, want 200", key.screen, key.op, status)
+		}
+	}
+	// The named case in isolation: revoked invoices.view blocks
+	// all.json but not an export whose data it does not gate.
+	if _, err := aaDB.Exec(
+		`INSERT INTO permissions (user_id, screen, operation, allowed)
+		 SELECT id, 'invoices', 'view', 0 FROM users WHERE login = 'manager-aa'`); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := h.get(t, "/export/all.json", manager); status != http.StatusForbidden {
+		t.Fatalf("manager all.json with invoices.view revoked = %d, want 403", status)
+	}
+	if status, _ := h.get(t, "/export/customers.csv", manager); status != http.StatusOK {
+		t.Fatalf("manager customers.csv with invoices.view revoked = %d, want 200", status)
+	}
+	if status, _ := h.get(t, "/export/invoices.csv", manager); status != http.StatusForbidden {
+		t.Fatalf("manager invoices.csv with invoices.view revoked = %d, want 403", status)
+	}
+}
+
+// rebuildBackupZip returns backupZip with app.db mutated by mutate
+// (applied to a standalone copy, checkpointed back into the file).
+func rebuildBackupZip(t *testing.T, backupZip []byte, mutate func(t *testing.T, sqldb *sql.DB)) []byte {
+	t.Helper()
+	entries := zipEntries(t, backupZip)
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	if err := os.WriteFile(dbPath, entries["app.db"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sqldb, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(t, sqldb)
+	if _, err := sqldb.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	crafted, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries["app.db"] = crafted
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// Fix round F6 blocking 2: a crafted backup DB — extra trigger, or
+// a user promoted to a non-tenant role (super_admin holds every
+// permission key) — must be refused 422 with live data untouched,
+// even though its manifest, slug and migration list all match.
+func TestRestoreCraftedTriggerAndRoleRefused(t *testing.T) {
+	h := newBackupHarness(t)
+	aaDB := seedBackupTenant(t, h)
+	owner := h.loginTenant(t, "aa", "admin-aa")
+	status, backupZip := h.get(t, "/admin/backup", owner)
+	if status != http.StatusOK {
+		t.Fatalf("owner backup = %d; body: %s", status, backupZip)
+	}
+	csrf := getLogoutCSRF(t, h.ts, owner)
+
+	craftedTrigger := rebuildBackupZip(t, backupZip, func(t *testing.T, sqldb *sql.DB) {
+		if _, err := sqldb.Exec(
+			`CREATE TRIGGER crafted_evil AFTER INSERT ON customers
+			 BEGIN
+			   UPDATE users SET role = 'super_admin' WHERE login = 'employee-aa';
+			 END`); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if status, body := h.restore(t, owner, csrf, true, craftedTrigger); status != http.StatusUnprocessableEntity {
+		t.Fatalf("crafted-trigger restore = %d, want 422; body: %s", status, body)
+	}
+
+	craftedRole := rebuildBackupZip(t, backupZip, func(t *testing.T, sqldb *sql.DB) {
+		if _, err := sqldb.Exec(
+			"UPDATE users SET role = 'super_admin' WHERE login = 'employee-aa'"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if status, body := h.restore(t, owner, csrf, true, craftedRole); status != http.StatusUnprocessableEntity {
+		t.Fatalf("crafted-role restore = %d, want 422; body: %s", status, body)
+	}
+
+	// Live tenant untouched by both refusals: customer still there,
+	// no trigger installed, employee role unchanged, owner session
+	// still valid.
+	var customers, triggers int
+	var role string
+	if err := aaDB.QueryRow("SELECT COUNT(*) FROM customers").Scan(&customers); err != nil || customers != 1 {
+		t.Fatalf("live customers = %d, err %v; want 1", customers, err)
+	}
+	if err := aaDB.QueryRow(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'").Scan(&triggers); err != nil {
+		t.Fatal(err)
+	}
+	// Only the schema's own triggers may exist; the crafted one not.
+	var crafted int
+	if err := aaDB.QueryRow(
+		"SELECT COUNT(*) FROM sqlite_master WHERE name = 'crafted_evil'").Scan(&crafted); err != nil || crafted != 0 {
+		t.Fatalf("live crafted_evil triggers = %d, err %v; want 0", crafted, err)
+	}
+	if err := aaDB.QueryRow(
+		"SELECT role FROM users WHERE login = 'employee-aa'").Scan(&role); err != nil || role != "employee" {
+		t.Fatalf("live employee role = %q, err %v; want employee", role, err)
+	}
+	if status, _ := h.get(t, "/export/customers.csv", owner); status != http.StatusOK {
+		t.Fatalf("owner session after refused restores = %d, want 200", status)
+	}
+	// And the untouched original backup still restores cleanly
+	// (the schema comparison must not refuse a genuine backup).
+	if status, body := h.restore(t, owner, csrf, true, backupZip); status != http.StatusOK {
+		t.Fatalf("genuine restore after crafted refusals = %d, want 200; body: %s", status, body)
+	}
+}
