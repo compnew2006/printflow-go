@@ -85,9 +85,10 @@ func (s *Server) treasuryStore(w http.ResponseWriter, r *http.Request) (*store.S
 	return st, sqldb, true
 }
 
-// treasuryScope is the branch scope for the session user: their own
-// branch, or every branch when they hold branches.cross.
-func treasuryScope(w http.ResponseWriter, r *http.Request, sqldb *sql.DB) (store.BranchScope, bool) {
+// sessionBranchScope is the branch scope for the session user: their
+// own branch, or every branch when they hold branches.cross. Shared
+// by the treasury (Task 25) and tracking (Task 26) pages.
+func sessionBranchScope(w http.ResponseWriter, r *http.Request, sqldb *sql.DB) (store.BranchScope, bool) {
 	user := UserFromContext(r)
 	cross, err := auth.HasPermission(sqldb, user, "branches", "cross")
 	if err != nil {
@@ -145,7 +146,7 @@ func (s *Server) TreasuryList(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		sc, ok := treasuryScope(w, r, sqldb)
+		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
 		}
@@ -166,7 +167,7 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		sc, ok := treasuryScope(w, r, sqldb)
+		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
 		}
@@ -216,7 +217,7 @@ func (s *Server) TreasuryMovementCreate(w http.ResponseWriter, r *http.Request) 
 		if !ok {
 			return
 		}
-		sc, ok := treasuryScope(w, r, sqldb)
+		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
 		}

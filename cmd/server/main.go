@@ -97,6 +97,12 @@ func main() {
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 	mux.HandleFunc("/change-password", srv.ChangePassword)
+	// Tracking (Task 26): the dashboard tile target — role views over
+	// real orders, the MT8 stage-transition endpoint live, and stage
+	// settings (management/admin only, enforced in the handler).
+	mux.HandleFunc("GET /work-orders", srv.TrackingList)
+	mux.HandleFunc("POST /work-orders/{publicID}/stage", srv.WorkOrderStageTransition)
+	mux.HandleFunc("POST /stages/{stageID}", srv.StageSettingsUpdate)
 	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)

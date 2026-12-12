@@ -236,9 +236,11 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 
 // Finalise locks a draft invoice: status becomes 'finalised', the
 // invoice number is assigned (next integer per tenant, as text — audit
-// numbers were plain integers), and an activity_log entry records the
-// actor — all in ONE transaction, so a failure anywhere leaves the
-// draft untouched with no number burned and no orphan log entry.
+// numbers were plain integers), an activity_log entry records the
+// actor, and the invoice's work order is created (Task 26, stage
+// جديد, branch inherited, idempotent) — all in ONE transaction, so a
+// failure anywhere leaves the draft untouched with no number burned,
+// no orphan log entry, and no orphan order.
 //
 // The transition itself is a guarded UPDATE ... WHERE status='draft',
 // atomic under SQLite's write lock: a concurrent finalise of the same
@@ -318,6 +320,13 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 		logPublicID, userID, inv.PublicID, inv.BranchID,
 	); err != nil {
 		return Invoice{}, fmt.Errorf("write activity log: %w", err)
+	}
+	// Task 26: the finalised invoice's work order is created in the
+	// same transaction (stage جديد, branch inherited, idempotent via
+	// NOT EXISTS + the partial UNIQUE index on orders.invoice_id), so
+	// a finalise can never commit without its order or with two.
+	if err := ensureOrderForInvoiceTx(ctx, tx, invoiceID); err != nil {
+		return Invoice{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Invoice{}, fmt.Errorf("commit finalise: %w", err)

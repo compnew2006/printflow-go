@@ -157,24 +157,21 @@ func BranchScopeClause(sc BranchScope) (clause string, args []any) {
 	return "branch_id = ?", []any{sc.BranchID}
 }
 
-// Order is a minimal work order: only the fields the branch-visibility
-// test needs. The real orders table (with stages, pricing, customer,
-// assignee) arrives in Task 26, which re-points ListOrdersScoped and
-// BranchOrderCounts at it and replaces this minimal shape — do not grow
-// this struct here.
+// Order is the branch-visibility shape of a work order: identity and
+// branch only. The full tracking row is TrackingOrder (Task 26,
+// tracking.go); this stays minimal so the MT7 visibility test pins
+// exactly the branch rule.
 type Order struct {
 	ID       int64
 	PublicID string
 	BranchID int64
-	Title    string
 }
 
 // ListOrdersScoped returns the orders visible under sc: only BranchID's
-// orders for a branch scope, every order for a cross-branch scope.
-// Until Task 26 this reads the minimal in-test orders table; Task 26
-// re-points it at the real orders table.
+// orders for a branch scope, every order for a cross-branch scope,
+// from the real orders table (Task 26).
 func (s *Store) ListOrdersScoped(ctx context.Context, sc BranchScope) ([]Order, error) {
-	query := "SELECT id, public_id, branch_id, title FROM orders"
+	query := "SELECT id, public_id, branch_id FROM orders"
 	var args []any
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
 		query += " WHERE " + clause
@@ -189,7 +186,7 @@ func (s *Store) ListOrdersScoped(ctx context.Context, sc BranchScope) ([]Order, 
 	var orders []Order
 	for rows.Next() {
 		var o Order
-		if err := rows.Scan(&o.ID, &o.PublicID, &o.BranchID, &o.Title); err != nil {
+		if err := rows.Scan(&o.ID, &o.PublicID, &o.BranchID); err != nil {
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
 		orders = append(orders, o)
@@ -201,9 +198,8 @@ func (s *Store) ListOrdersScoped(ctx context.Context, sc BranchScope) ([]Order, 
 }
 
 // BranchOrderCounts is the consolidated management view: the order count
-// per branch plus the tenant total (the sum across branches). Until
-// Task 26 this counts the minimal in-test orders table; Task 26
-// re-points it at the real orders table.
+// per branch plus the tenant total (the sum across branches), from the
+// real orders table (Task 26).
 func (s *Store) BranchOrderCounts(ctx context.Context) (map[int64]int, int, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT branch_id, COUNT(*) FROM orders GROUP BY branch_id",

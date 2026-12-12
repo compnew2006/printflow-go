@@ -1,0 +1,283 @@
+// Tracking list + live stage endpoint (Stage 6, Task 26): closes
+// Instinct blocker 4 — the workshop/management order views go live on
+// real orders.
+//
+//   - GET /work-orders (the dashboard tile target): orders with stage,
+//     due date and overdue flag (متأخر N يوم), ?late=1 filter,
+//     branch-scoped unless branches.cross. Role views per MT8:
+//     workshop/designer see NO prices anywhere on the page (the total
+//     is never even put in the page data for them); management sees
+//     customer + invoice total. The gate is workshop.CanSeePricing.
+//   - POST /work-orders/{publicID}/stage: the MT8 TransitionHandler
+//     wired to the real store, branch-scoped so another branch's
+//     order is 404 exactly like an unknown one. MT8 check order is
+//     preserved inside TransitionHandler; success is 303 PRG back to
+//     the tracking list.
+//   - POST /stages/{stageID}: stage rename/reorder/colour,
+//     management/admin only (management.approve — the existing
+//     permission pattern), CSRF-checked like every POST.
+package handler
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"html/template"
+	"log"
+	"net/http"
+	"strconv"
+	"time"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+	"printflow-go/internal/workshop"
+)
+
+var trackingTemplate = template.Must(template.New("tracking").Parse(templates.TrackingHTML))
+
+// stageOption is one transition-form option: the canonical
+// workshop.Stages name is posted, the display (possibly renamed) name
+// is shown.
+type stageOption struct {
+	Canonical string
+	Display   string
+}
+
+// trackingRow is one tracking-list row. Total is populated ONLY when
+// the role may see pricing (workshop.CanSeePricing); for
+// workshop/designer it stays empty and the template renders no price
+// column at all.
+type trackingRow struct {
+	PublicID       string
+	InvoiceNumber  string
+	CustomerName   string
+	Stage          string
+	CanonicalStage string
+	StageColour    string
+	DueDate        string
+	AssigneeName   string
+	Overdue        bool
+	OverdueDays    int
+	HasInvoice     bool
+	Total          string
+}
+
+type trackingPage struct {
+	Error           string
+	LateOnly        bool
+	ShowPricing     bool
+	CanManageStages bool
+	Orders          []trackingRow
+	StageOptions    []stageOption
+	Stages          []store.Stage
+	CSRFToken       string
+}
+
+// trackingStore builds the tenant store for the session (403 Arabic
+// for a system session, 500 otherwise), same session→tenant
+// resolution as every other tenant page.
+func (s *Server) trackingStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
+	st, sqldb, err := s.workOrderStore(r)
+	if errors.Is(err, errSystemSession) {
+		http.Error(w, "أوامر الشغل للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+		return nil, nil, false
+	}
+	if err != nil {
+		log.Printf("tracking store: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	return st, sqldb, true
+}
+
+// canManageStages reports whether user may edit stage settings:
+// management/admin only, via the management.approve key (management
+// holds it, admins hold everything — the existing permission pattern).
+func canManageStages(sqldb *sql.DB, user *auth.User) bool {
+	ok, err := auth.HasPermission(sqldb, user, "management", "approve")
+	return err == nil && ok
+}
+
+// TrackingList serves GET /work-orders and GET /work-orders?late=1.
+func (s *Server) TrackingList(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, sqldb, ok := s.trackingStore(w, r)
+		if !ok {
+			return
+		}
+		sc, ok := sessionBranchScope(w, r, sqldb)
+		if !ok {
+			return
+		}
+		s.renderTracking(w, r, st, sqldb, sc, http.StatusOK, "")
+	})(w, r)
+}
+
+// renderTracking renders the tracking list at status. Pricing data is
+// only put into the page when workshop.CanSeePricing(role) — for
+// workshop/designer the totals never leave the store row.
+func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, status int, errMsg string) {
+	user := UserFromContext(r)
+	lateOnly := r.URL.Query().Get("late") == "1"
+	today := time.Now().Format("2006-01-02")
+	orders, err := st.ListOrders(r.Context(), sc, lateOnly, today)
+	if err != nil {
+		log.Printf("list orders: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	stages, err := st.ListStages(r.Context())
+	if err != nil {
+		log.Printf("list stages: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	token, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	showPricing := workshop.CanSeePricing(user.Role)
+	page := trackingPage{
+		Error:           errMsg,
+		LateOnly:        lateOnly,
+		ShowPricing:     showPricing,
+		CanManageStages: canManageStages(sqldb, user),
+		Stages:          stages,
+		CSRFToken:       token,
+	}
+	// Transition options in canonical state-machine order, labelled
+	// with the display names.
+	displayByID := make(map[int64]string, len(stages))
+	for _, stage := range stages {
+		displayByID[stage.ID] = stage.Name
+	}
+	for i, canonical := range workshop.Stages {
+		display := displayByID[int64(i+1)]
+		if display == "" {
+			display = canonical
+		}
+		page.StageOptions = append(page.StageOptions, stageOption{
+			Canonical: canonical, Display: display,
+		})
+	}
+	for _, o := range orders {
+		row := trackingRow{
+			PublicID:       o.PublicID,
+			InvoiceNumber:  o.InvoiceNumber,
+			CustomerName:   o.CustomerName,
+			Stage:          o.Stage,
+			CanonicalStage: o.CanonicalStage,
+			StageColour:    o.StageColour,
+			DueDate:        o.DueDate,
+			AssigneeName:   o.AssigneeName,
+			Overdue:        o.Overdue,
+			OverdueDays:    o.OverdueDays,
+			HasInvoice:     o.HasInvoice,
+		}
+		if showPricing && o.HasInvoice {
+			row.Total = money.Piaster(o.TotalPiasters).String()
+		}
+		page.Orders = append(page.Orders, row)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = trackingTemplate.Execute(w, page)
+}
+
+// scopedStageStore wraps the real store with the caller's branch
+// scope for the transition endpoint: an order outside the scope reads
+// exactly like an unknown one (sql.ErrNoRows → 404 in
+// TransitionHandler), so the MT8 check order is unchanged and another
+// branch's order can neither be seen nor moved.
+type scopedStageStore struct {
+	st *store.Store
+	sc store.BranchScope
+}
+
+func (s scopedStageStore) visible(ctx context.Context, publicID string) bool {
+	if s.sc.CrossBranch {
+		return true
+	}
+	branchID, err := s.st.OrderBranch(ctx, publicID)
+	return err == nil && branchID == s.sc.BranchID
+}
+
+func (s scopedStageStore) GetOrderStage(ctx context.Context, publicID string) (string, error) {
+	if !s.visible(ctx, publicID) {
+		return "", sql.ErrNoRows
+	}
+	return s.st.GetOrderStage(ctx, publicID)
+}
+
+func (s scopedStageStore) SetStage(ctx context.Context, publicID, stage string, byUser int64) error {
+	if !s.visible(ctx, publicID) {
+		return sql.ErrNoRows
+	}
+	return s.st.SetStage(ctx, publicID, stage, byUser)
+}
+
+// WorkOrderStageTransition serves POST /work-orders/{publicID}/stage:
+// the MT8 TransitionHandler behind RequireAuth (the wrapper its
+// contract requires — it reads the user via UserFromContext), wired
+// to the session tenant's real store, branch-scoped.
+func (s *Server) WorkOrderStageTransition(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, sqldb, ok := s.trackingStore(w, r)
+		if !ok {
+			return
+		}
+		sc, ok := sessionBranchScope(w, r, sqldb)
+		if !ok {
+			return
+		}
+		s.TransitionHandler(scopedStageStore{st: st, sc: sc})(w, r)
+	})(w, r)
+}
+
+// StageSettingsUpdate serves POST /stages/{stageID} with
+// name, colour and position. Management/admin only; validation
+// failures re-render the tracking page at 422 with the Arabic error.
+func (s *Server) StageSettingsUpdate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, ok := s.trackingStore(w, r)
+		if !ok {
+			return
+		}
+		if !canManageStages(sqldb, user) {
+			http.Error(w, "إعدادات المراحل للإدارة بس", http.StatusForbidden)
+			return
+		}
+		sc, ok := sessionBranchScope(w, r, sqldb)
+		if !ok {
+			return
+		}
+		stageID, err := strconv.ParseInt(r.PathValue("stageID"), 10, 64)
+		if err != nil {
+			http.Error(w, "المرحلة غير موجودة", http.StatusNotFound)
+			return
+		}
+		position, err := strconv.Atoi(r.FormValue("position"))
+		if err != nil {
+			s.renderTracking(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+				"ترتيب المرحلة لازم يكون رقم")
+			return
+		}
+		if err := st.UpdateStage(r.Context(), stageID,
+			r.FormValue("name"), r.FormValue("colour"), position); err != nil {
+			if errors.Is(err, store.ErrStageNotFound) {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			s.renderTracking(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		http.Redirect(w, r, "/work-orders", http.StatusSeeOther)
+	})(w, r)
+}
