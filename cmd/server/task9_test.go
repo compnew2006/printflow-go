@@ -173,8 +173,8 @@ func TestSeedCommandSeedsTenantAdminAndExits(t *testing.T) {
 	).Scan(&role, &mustChange); err != nil {
 		t.Fatalf("query seeded admin: %v", err)
 	}
-	if role != "admin" || mustChange != 1 {
-		t.Errorf("seeded admin role/must_change = %q/%d, want admin/1", role, mustChange)
+	if role != "owner" || mustChange != 1 {
+		t.Errorf("seeded admin role/must_change = %q/%d, want owner/1 (tenant creator owns the tenant)", role, mustChange)
 	}
 
 	// Duplicate login -> exit 1, clear error, no password reset.

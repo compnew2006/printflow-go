@@ -149,6 +149,10 @@ func (s *Server) InvoiceView(w http.ResponseWriter, r *http.Request) {
 }
 
 // InvoiceFinalise serves POST /invoices/{publicID}/finalise.
+// Intended (review-32, confirmed): management holds invoices.finalise
+// by default alongside management.approve, so a management user may
+// finalise another user's invoice — management approval authority
+// covers closing others' invoices, not just viewing them.
 func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)

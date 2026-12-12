@@ -125,3 +125,30 @@ count seeds link explicitly.
 
 Verification: `gofmt -l .` clean, `go vet ./...` clean, full
 `go test ./...` green (all packages; handler 204s).
+
+## Fix round 1 (review-32 blocking lockout)
+
+Both coordinator rulings implemented:
+1. Tenant creator seeded as role `owner` (`tenant.Provision` +
+   `seed.SeedTenantAdmin`; super-admin system unchanged), so an owner
+   always exists and only an owner creating owners is reachable.
+   Existing tenants: migration `027_owner_bootstrap.sql` promotes the
+   earliest admin to owner iff the tenant has no owner (fresh DBs /
+   owner-present tenants untouched; tested).
+2. Permissions POST lockout guard: `store.SetUserPermissions` counts,
+   inside the transaction after the upserts, users capable of
+   `users.permissions` (active owner, or active admin without an
+   explicit deny — an explicit grant to a non-admin does not count,
+   since the POST also requires owner/admin role); zero capable →
+   `ErrLastPermissionAdmin`, rolled back, handler renders 422 Arabic.
+   Tested: sole-admin self-deny refused + still capable, two-admin
+   one-deny allowed, last-capable deny refused, owner-present deny
+   allowed.
+
+Management finalising others' invoices documented as intended
+(`management.approve` + `invoices.finalise` by default) in
+`handler.InvoiceFinalise` — no behaviour change.
+
+Tests: gofmt/vet clean; targeted seed/tenant/db/store/handler green;
+full suite green except the two stale `admin`-seed expectations,
+updated to `owner` and re-run green individually.

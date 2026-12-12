@@ -22,6 +22,15 @@ import (
 // ErrUserNotFound: no user with that public id in this tenant.
 var ErrUserNotFound = errors.New("المستخدم غير موجود")
 
+// ErrLastPermissionAdmin: the change would leave zero users able to
+// administer permissions (lockout guard, review-32). Capable means
+// an active owner (deny-immune), or an active admin whose effective
+// users.permissions is not denied (role default, or an explicit
+// grant row). An explicit grant to a non-admin does NOT count: the
+// permissions POST also requires the owner/admin role, so such a
+// user could never actually administer.
+var ErrLastPermissionAdmin = errors.New("مش هينفع — كده مش هيبقى في حد يقدر يعدّل الصلاحيات خالص والمطبعة هتتقفل على كده. خلّي أدمن تاني أو المالك يقدر يعدّل الأول")
+
 // ErrDuplicateLogin: the login is already taken in this tenant.
 var ErrDuplicateLogin = errors.New("اسم الدخول ده مستخدم قبل كده — اختار اسم دخول تاني")
 
@@ -222,7 +231,11 @@ func scanTenantUser(sc userScanner) (TenantUser, error) {
 // the handler's full form submits every switch (seen + perm), a
 // partial submit touches only what it names. The change and its
 // activity row commit together; enforcement reads these rows on the
-// target's very next request (auth.HasPermission).
+// target's very next request (auth.HasPermission). Lockout guard:
+// a change leaving zero users capable of users.permissions (see
+// ErrLastPermissionAdmin) is refused and rolled back — checked
+// inside the transaction, after the upserts, so the count is the
+// post-change state and concurrent edits cannot both slip through.
 func (s *Store) SetUserPermissions(ctx context.Context, actorID, actorBranchID int64, publicID string, switches map[string]bool) error {
 	type kv struct {
 		screen, op string
@@ -262,6 +275,21 @@ func (s *Store) SetUserPermissions(ctx context.Context, actorID, actorBranchID i
 		); err != nil {
 			return fmt.Errorf("upsert permission %s.%s: %w", p.screen, p.op, err)
 		}
+	}
+	var capable int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM users u
+		 WHERE u.active = 1 AND (
+		   u.role = 'owner'
+		   OR (u.role = 'admin' AND NOT EXISTS (
+		     SELECT 1 FROM permissions p
+		     WHERE p.user_id = u.id AND p.screen = 'users'
+		       AND p.operation = 'permissions' AND p.allowed = 0)))`,
+	).Scan(&capable); err != nil {
+		return fmt.Errorf("count permission admins: %w", err)
+	}
+	if capable == 0 {
+		return ErrLastPermissionAdmin
 	}
 	if actorID > 0 {
 		if err := s.LogTx(ctx, tx, actorID, "user.permissions", "user", publicID, actorBranchID); err != nil {

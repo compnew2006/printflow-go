@@ -23,8 +23,9 @@ func openTenant(t *testing.T) *sql.DB {
 }
 
 // TestSeedTenantAdminCreatesFirstAdmin: seeding a fresh tenant DB
-// creates the admin with role "admin" (the exact role MT2's Provision
-// uses), must_change=1, a random 24-hex public_id, and a bcrypt hash
+// creates the tenant creator with role "owner" (the exact role
+// tenant.Provision seeds — the creator owns the tenant, so an owner
+// always exists and deny rows can never lock user admin out), must_change=1, a random 24-hex public_id, and a bcrypt hash
 // that verifies against the seed password (never stored in plain).
 func TestSeedTenantAdminCreatesFirstAdmin(t *testing.T) {
 	tdb := openTenant(t)
@@ -41,8 +42,8 @@ func TestSeedTenantAdminCreatesFirstAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query seeded admin: %v", err)
 	}
-	if role != "admin" {
-		t.Errorf("role = %q, want \"admin\" (same as tenant.Provision)", role)
+	if role != "owner" {
+		t.Errorf("role = %q, want \"owner\" (same as tenant.Provision)", role)
 	}
 	if mustChange != 1 {
 		t.Errorf("must_change = %d, want 1 (forced change at first login)", mustChange)

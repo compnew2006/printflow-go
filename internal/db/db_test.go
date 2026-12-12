@@ -58,3 +58,69 @@ func TestOpenCreatesAuthTables(t *testing.T) {
 		}
 	}
 }
+
+// Migration 027: an existing tenant with no owner gets its earliest
+// admin promoted to owner (the tenant creator); a tenant that already
+// has an owner is untouched.
+func TestMigration027PromotesEarliestAdmin(t *testing.T) {
+	path := t.TempDir() + "/t.db"
+	sqldb, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-027 tenant: two admins, no owner.
+	for _, u := range [][3]string{
+		{"0123456789abcdef01234561", "first", "admin"},
+		{"0123456789abcdef01234562", "second", "admin"},
+	} {
+		if _, err := sqldb.Exec(
+			"INSERT INTO users (public_id, login, password_hash, name, role) VALUES (?, ?, 'x', ?, ?)",
+			u[0], u[1], u[1], u[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := sqldb.Exec("DELETE FROM schema_migrations WHERE version LIKE '027%'"); err != nil {
+		t.Fatal(err)
+	}
+	sqldb.Close()
+
+	sqldb, err = db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqldb.Close()
+	roles := map[string]string{}
+	rows, err := sqldb.Query("SELECT login, role FROM users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var login, role string
+		if err := rows.Scan(&login, &role); err != nil {
+			t.Fatal(err)
+		}
+		roles[login] = role
+	}
+	if roles["first"] != "owner" || roles["second"] != "admin" {
+		t.Fatalf("roles = %v, want first=owner second=admin", roles)
+	}
+
+	// Owner already present: re-running 027 promotes nobody else.
+	if _, err := sqldb.Exec("DELETE FROM schema_migrations WHERE version LIKE '027%'"); err != nil {
+		t.Fatal(err)
+	}
+	sqldb.Close()
+	sqldb, err = db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqldb.Close()
+	var owners int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM users WHERE role='owner'").Scan(&owners); err != nil {
+		t.Fatal(err)
+	}
+	if owners != 1 {
+		t.Fatalf("owners = %d, want 1 (existing owner untouched)", owners)
+	}
+}

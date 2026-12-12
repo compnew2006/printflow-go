@@ -13,6 +13,10 @@
 // owner's branch/link. An admin may edit their own switches —
 // revoking their own users.view blocks GET /users for them, and the
 // admin-only permissions POST (not gated on users.view) restores it.
+// Lockout guard (review-32): a change leaving zero users capable of
+// users.permissions is refused 422 (store.ErrLastPermissionAdmin);
+// together with the tenant creator being seeded as owner, user
+// administration can never lock itself out permanently.
 package handler
 
 import (
@@ -277,6 +281,10 @@ func (s *Server) UserPermissionsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := st.SetUserPermissions(r.Context(), actor.ID, sessionBranchID(actor),
 			target.PublicID, switches); err != nil {
+			if errors.Is(err, store.ErrLastPermissionAdmin) {
+				s.renderUsers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
+				return
+			}
 			if strings.Contains(err.Error(), "غير معروف") {
 				s.renderUsers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
 				return

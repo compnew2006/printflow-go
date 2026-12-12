@@ -499,3 +499,60 @@ func TestDualContextKeysResolved(t *testing.T) {
 		t.Fatal("canonical auth.WithUser not readable via both accessors")
 	}
 }
+
+// Lockout guard (review-32 blocking): the sole admin denying their own
+// users.permissions must be refused 422 and stay capable; with two
+// admins, denying one is allowed but denying the last capable one is
+// refused. (openTestDB seeds exactly one admin, no owner.)
+func TestPermissionsPostRefusesLockout(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newUsersServer(t, sqldb)
+	admin := loginSession(t, ts)
+	_, body, _ := getCustomers(t, ts, "/users", admin)
+	csrf := extractCSRFToken(t, body)
+	adminPub := publicIDByLogin(t, sqldb, "admin")
+	deny := func(pub string) (int, string) {
+		st, b, _ := postCustomerForm(t, ts, "/users/"+pub+"/permissions", url.Values{
+			"csrf_token": {csrf}, "seen": {"users.permissions"},
+		}, admin)
+		return st, b
+	}
+
+	// Sole admin self-deny: refused, still capable afterwards.
+	if st, b := deny(adminPub); st != http.StatusUnprocessableEntity {
+		t.Fatalf("sole admin self-deny users.permissions = %d, want 422; body: %s", st, b)
+	}
+	if st, _, _ := getCustomers(t, ts, "/users", admin); st != http.StatusOK {
+		t.Fatalf("GET /users after refused deny = %d, want 200 (still capable)", st)
+	}
+	// Still capable of the permissions POST itself (a harmless grant).
+	st, b, _ := postCustomerForm(t, ts, "/users/"+adminPub+"/permissions", url.Values{
+		"csrf_token": {csrf}, "seen": {"users.permissions"}, "perm": {"users.permissions"},
+	}, admin)
+	if st != http.StatusSeeOther {
+		t.Fatalf("permissions POST after refused deny = %d, want 303; body: %s", st, b)
+	}
+
+	// Two admins: denying one is allowed…
+	seedRoleUser(t, sqldb, "0123456789abcdef01234563", "admin2", "admin")
+	admin2Pub := publicIDByLogin(t, sqldb, "admin2")
+	if st, b := deny(admin2Pub); st != http.StatusSeeOther {
+		t.Fatalf("deny one of two admins = %d, want 303; body: %s", st, b)
+	}
+	// …but now admin is the last capable one: self-deny refused again.
+	if st, b := deny(adminPub); st != http.StatusUnprocessableEntity {
+		t.Fatalf("deny last capable admin = %d, want 422; body: %s", st, b)
+	}
+	// An explicit grant to a non-admin does not count as capable
+	// (the POST also requires owner/admin role), so still refused.
+	seedRoleUser(t, sqldb, "0123456789abcdef01234564", "emp9", "employee")
+	setPermissionRow(t, sqldb, "emp9", "users", "permissions", 1)
+	if st, b := deny(adminPub); st != http.StatusUnprocessableEntity {
+		t.Fatalf("deny with only employee grant left = %d, want 422; body: %s", st, b)
+	}
+	// With an owner present, denying the admin is fine.
+	seedRoleUser(t, sqldb, "0123456789abcdef01234565", "boss", "owner")
+	if st, b := deny(adminPub); st != http.StatusSeeOther {
+		t.Fatalf("deny admin with owner present = %d, want 303; body: %s", st, b)
+	}
+}
