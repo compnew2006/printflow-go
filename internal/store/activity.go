@@ -20,14 +20,21 @@ import (
 // NEVER log secrets: no passwords, tokens, or hashes — action codes
 // and public ids only.
 //
-// Failure policy (documented choice): writers inside a store
-// transaction (LogTx — finalise, customer/quotation delete, quotation
-// convert, stage transition) fail the whole transaction when the log
-// insert fails, so an action is never silently unaudited. Handlers
-// that log after a successful create (no shared transaction exists)
-// log the failure server-side and still answer success — the action
-// already committed, and failing the request would invite a duplicate
-// retry; the server log keeps the loss from being silent.
+// Failure policy: EVERY audited business mutation writes its log row
+// inside the same store transaction (LogTx — finalise, deletes,
+// convert, stage transition, and the creates: customer, asset,
+// employee, expense, quotation, wallet, treasury movement, counter
+// reading). A log insert failure fails the whole transaction, so an
+// action is never silently unaudited and never half-committed.
+// Creates take the actor on their input struct (ActorID, or the
+// existing CreatedBy/RecordedBy); actor 0 means a seed/bootstrap/test
+// caller with no session user and skips the log row (the users.go
+// NewUser pattern) — handlers always pass the session user.
+// The only non-transactional writers left are auth login/logout
+// (LogActivityDB): there is no business transaction to join — the
+// session row is created/deleted by the auth layer, and failing a
+// login/logout because the audit insert failed would lock the user
+// out / strand a live session; those failures are server-logged.
 
 // ActivityPageSize is the fixed page size of ListActivity (50/page).
 const ActivityPageSize = 50
@@ -71,17 +78,13 @@ type activityExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// Log writes one activity row outside any caller transaction.
-// branchID <= 0 defaults to the default branch (1), matching the
-// column default.
-func (s *Store) Log(ctx context.Context, userID int64, action, table, recordID string, branchID int64) error {
-	return logActivity(ctx, s.db, userID, action, table, recordID, branchID)
-}
-
-// LogActivityDB is Log against a bare tenant DB handle, for the auth
-// handlers: login/logout resolve the tenant DB directly and have no
-// Store (and no limits) yet. Tenant DBs only — the system DB has no
-// activity_log table.
+// LogActivityDB writes one activity row outside any transaction,
+// against a bare tenant DB handle. It exists ONLY for the auth
+// handlers (login/logout — see the failure policy above); business
+// mutations must use LogTx inside their own transaction. There is
+// deliberately no Store.Log: a log-after-commit helper is how the
+// creates lost atomicity. branchID <= 0 defaults to branch 1.
+// Tenant DBs only — the system DB has no activity_log table.
 func LogActivityDB(ctx context.Context, db *sql.DB, userID int64, action, table, recordID string, branchID int64) error {
 	return logActivity(ctx, db, userID, action, table, recordID, branchID)
 }
@@ -90,6 +93,16 @@ func LogActivityDB(ctx context.Context, db *sql.DB, userID int64, action, table,
 // action and its audit row commit or roll back together.
 func (s *Store) LogTx(ctx context.Context, tx *sql.Tx, userID int64, action, table, recordID string, branchID int64) error {
 	return logActivity(ctx, tx, userID, action, table, recordID, branchID)
+}
+
+// logCreateTx writes a create's activity row inside the create's own
+// transaction. actorID <= 0 (seed/bootstrap/test, no session user)
+// skips the row, matching CreateUser's ActorID rule.
+func (s *Store) logCreateTx(ctx context.Context, tx *sql.Tx, actorID int64, action, table, recordID string, branchID int64) error {
+	if actorID <= 0 {
+		return nil
+	}
+	return s.LogTx(ctx, tx, actorID, action, table, recordID, branchID)
 }
 
 func logActivity(ctx context.Context, q activityExecer, userID int64, action, table, recordID string, branchID int64) error {

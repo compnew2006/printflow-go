@@ -115,9 +115,10 @@ func (s *Server) AssetCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		created, err := st.AddAsset(r.Context(), store.FixedAsset{
+		_, err := st.AddAsset(r.Context(), store.FixedAsset{
 			Name: name, Value: value, AcquiredAt: acquiredAt,
 			BranchID: sessionBranchID(user),
+			ActorID:  user.ID,
 		})
 		if err != nil {
 			// The user-facing failures (blank name, negative value)
@@ -133,7 +134,6 @@ func (s *Server) AssetCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, valueRaw, acquiredAt)
 			return
 		}
-		logActivityAfter(r, st, user.ID, "asset.create", "asset", created.PublicID, created.BranchID)
 		http.Redirect(w, r, "/assets", http.StatusSeeOther)
 	})(w, r)
 }

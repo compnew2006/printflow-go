@@ -151,7 +151,7 @@ func TestActivityBranchScopeAndPagination(t *testing.T) {
 
 	// 50/page: seed 55 more branch-1 rows (59 branch-1 total).
 	for i := 0; i < 55; i++ {
-		if err := st.Log(ctx, 1, "counter.record", "counter",
+		if err := store.LogActivityDB(ctx, db, 1, "counter.record", "counter",
 			fmt.Sprintf("cnt%03d", i), 1); err != nil {
 			t.Fatalf("Log %d: %v", i, err)
 		}

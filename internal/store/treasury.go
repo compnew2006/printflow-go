@@ -49,6 +49,9 @@ type Wallet struct {
 	Balance        money.Piaster // computed: opening + in - out
 	BranchID       int64
 	CreatedAt      string
+	// ActorID is create-input only: who creates the wallet, for the
+	// in-transaction activity log. 0 skips the log row.
+	ActorID int64
 }
 
 // Movement is one ledger entry against a wallet. BranchID is inherited
@@ -95,7 +98,12 @@ func (s *Store) AddWallet(ctx context.Context, w Wallet) (Wallet, error) {
 	if err != nil {
 		return Wallet{}, fmt.Errorf("generate wallet public id: %w", err)
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Wallet{}, fmt.Errorf("begin add wallet: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO wallets (public_id, name, kind, opening_balance, branch_id)
 		 VALUES (?, ?, ?, ?, ?)`,
 		publicID, w.Name, w.Kind, int64(w.OpeningBalance), w.BranchID,
@@ -110,10 +118,16 @@ func (s *Store) AddWallet(ctx context.Context, w Wallet) (Wallet, error) {
 	w.ID = id
 	w.PublicID = publicID
 	w.Balance = w.OpeningBalance
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT created_at FROM wallets WHERE id = ?", id,
 	).Scan(&w.CreatedAt); err != nil {
 		return Wallet{}, fmt.Errorf("read wallet created_at: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, w.ActorID, "wallet.create", "wallet", publicID, w.BranchID); err != nil {
+		return Wallet{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Wallet{}, fmt.Errorf("commit add wallet: %w", err)
 	}
 	return w, nil
 }
@@ -224,6 +238,21 @@ func (s *Store) AddMovement(ctx context.Context, walletID int64, m Movement) (Mo
 	m, err = addMovementTx(ctx, tx, walletID, m)
 	if err != nil {
 		return Movement{}, err
+	}
+	// Movements have no public id of their own; the wallet's is the
+	// record the movement belongs to (same fields the handler used to
+	// log after the commit). AddMovementTx deliberately does NOT log:
+	// its caller owns the transaction and its audit row.
+	if m.CreatedBy > 0 {
+		var walletPublicID string
+		if err := tx.QueryRowContext(ctx,
+			"SELECT public_id FROM wallets WHERE id = ?", walletID,
+		).Scan(&walletPublicID); err != nil {
+			return Movement{}, fmt.Errorf("movement wallet public id: %w", err)
+		}
+		if err := s.LogTx(ctx, tx, m.CreatedBy, "treasury.movement.create", "wallet", walletPublicID, m.BranchID); err != nil {
+			return Movement{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Movement{}, fmt.Errorf("commit add movement: %w", err)

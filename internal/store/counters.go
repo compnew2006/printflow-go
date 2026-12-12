@@ -136,7 +136,12 @@ func (s *Store) RecordCounter(ctx context.Context, machineID, value, waste, reco
 	if err != nil {
 		return CounterReading{}, fmt.Errorf("generate counter public id: %w", err)
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return CounterReading{}, fmt.Errorf("begin record counter: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO machine_counters
 		   (public_id, machine_id, counter_value, waste_sheets, recorded_by, branch_id)
 		 SELECT ?, ?, ?, ?, ?, ?
@@ -152,7 +157,7 @@ func (s *Store) RecordCounter(ctx context.Context, machineID, value, waste, reco
 	}
 	if affected == 0 {
 		var latest int64
-		if err := s.db.QueryRowContext(ctx,
+		if err := tx.QueryRowContext(ctx,
 			"SELECT COALESCE(MAX(counter_value), 0) FROM machine_counters WHERE machine_id = ? AND branch_id = ?",
 			machineID, branchID,
 		).Scan(&latest); err != nil {
@@ -170,10 +175,16 @@ func (s *Store) RecordCounter(ctx context.Context, machineID, value, waste, reco
 		ID: id, PublicID: publicID, MachineID: machineID, MachineName: machineName,
 		Value: value, Waste: waste, RecordedBy: recordedBy, BranchID: branchID,
 	}
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT recorded_at FROM machine_counters WHERE id = ?", id,
 	).Scan(&reading.RecordedAt); err != nil {
 		return CounterReading{}, fmt.Errorf("read counter recorded_at: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, recordedBy, "counter.record", "counter", publicID, branchID); err != nil {
+		return CounterReading{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return CounterReading{}, fmt.Errorf("commit record counter: %w", err)
 	}
 	return reading, nil
 }

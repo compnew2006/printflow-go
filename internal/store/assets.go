@@ -45,6 +45,9 @@ type FixedAsset struct {
 	AcquiredAt string
 	BranchID   int64
 	CreatedAt  string
+	// ActorID is create-input only: who records the asset, for the
+	// in-transaction activity log. 0 skips the log row.
+	ActorID int64
 }
 
 // AddAsset inserts one fixed asset, refusing a blank name and a
@@ -65,9 +68,14 @@ func (s *Store) AddAsset(ctx context.Context, a FixedAsset) (FixedAsset, error) 
 	if err != nil {
 		return FixedAsset{}, fmt.Errorf("generate asset public id: %w", err)
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return FixedAsset{}, fmt.Errorf("begin add asset: %w", err)
+	}
+	defer tx.Rollback()
 	var res interface{ LastInsertId() (int64, error) }
 	if strings.TrimSpace(a.AcquiredAt) == "" {
-		r, err := s.db.ExecContext(ctx,
+		r, err := tx.ExecContext(ctx,
 			`INSERT INTO fixed_assets (public_id, name, value, branch_id)
 			 VALUES (?, ?, ?, ?)`,
 			publicID, a.Name, int64(a.Value), a.BranchID,
@@ -77,7 +85,7 @@ func (s *Store) AddAsset(ctx context.Context, a FixedAsset) (FixedAsset, error) 
 		}
 		res = r
 	} else {
-		r, err := s.db.ExecContext(ctx,
+		r, err := tx.ExecContext(ctx,
 			`INSERT INTO fixed_assets (public_id, name, value, acquired_at, branch_id)
 			 VALUES (?, ?, ?, ?, ?)`,
 			publicID, a.Name, int64(a.Value), strings.TrimSpace(a.AcquiredAt), a.BranchID,
@@ -93,10 +101,16 @@ func (s *Store) AddAsset(ctx context.Context, a FixedAsset) (FixedAsset, error) 
 	}
 	a.ID = id
 	a.PublicID = publicID
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT acquired_at, created_at FROM fixed_assets WHERE id = ?", id,
 	).Scan(&a.AcquiredAt, &a.CreatedAt); err != nil {
 		return FixedAsset{}, fmt.Errorf("read asset timestamps: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, a.ActorID, "asset.create", "asset", publicID, a.BranchID); err != nil {
+		return FixedAsset{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return FixedAsset{}, fmt.Errorf("commit add asset: %w", err)
 	}
 	return a, nil
 }

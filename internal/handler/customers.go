@@ -149,7 +149,10 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
-		created, err := st.AddCustomer(r.Context(), store.Customer{Name: name, Phone: phone})
+		_, err := st.AddCustomer(r.Context(), store.Customer{
+			Name: name, Phone: phone,
+			ActorID: user.ID, ActorBranchID: sessionBranchID(user),
+		})
 		if err != nil {
 			// The user-facing failures — blank name and the customers
 			// limit — already carry Egyptian Arabic messages; anything
@@ -163,7 +166,6 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
 			return
 		}
-		logActivityAfter(r, st, user.ID, "customer.create", "customer", created.PublicID, sessionBranchID(user))
 		// Post/Redirect/Get back to the list, keeping the search the
 		// user was looking at (B2) when there was one.
 		target := "/customers"

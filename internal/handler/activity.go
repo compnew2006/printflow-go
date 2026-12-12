@@ -129,18 +129,10 @@ func (s *Server) activityStore(w http.ResponseWriter, r *http.Request) (*store.S
 	return st, sqldb, true
 }
 
-// logActivityAfter records a just-committed create in the activity
-// log. There is no shared transaction with the create (the store
-// methods predate the log and take no user), so a log failure is
-// written to the server log and the request still succeeds: the
-// action already committed, and failing now would invite a duplicate
-// retry. In-transaction writers (LogTx) fail their transaction
-// instead — see store/activity.go.
-func logActivityAfter(r *http.Request, st *store.Store, userID int64, action, table, recordID string, branchID int64) {
-	if err := st.Log(r.Context(), userID, action, table, recordID, branchID); err != nil {
-		log.Printf("activity log %s %s/%s: %v", action, table, recordID, err)
-	}
-}
+// Audited creates write their activity row inside the store
+// transaction (LogTx — see store/activity.go for the failure policy);
+// there is deliberately no log-after-commit helper left. Only auth
+// login/logout log outside a transaction (LogActivityDB in auth.go).
 
 // ActivityPage serves GET /activity?from=&to=&user=&action=&table=&q=&page=.
 // Gate (Task 32): the pricing role rule AND the activity.view switch.
