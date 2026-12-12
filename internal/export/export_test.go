@@ -169,6 +169,8 @@ func TestInvoicesCSVRecomputedTotalsAndBranchScope(t *testing.T) {
 // bare "balance" a reader would take for the reconciled debt. The
 // raw opening value itself is preserved (record fidelity: with the
 // exported invoices/payments it reconstructs the reconciled debt).
+// The key rename is a format change, so format_version is 2 (v1
+// exported the same value as customers.balance).
 func TestExportCustomerBalanceLabelledOpening(t *testing.T) {
 	sqldb := seedExportDB(t)
 	var buf bytes.Buffer
@@ -183,10 +185,14 @@ func TestExportCustomerBalanceLabelledOpening(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Tables map[string][]map[string]any `json:"tables"`
+		FormatVersion int                         `json:"format_version"`
+		Tables        map[string][]map[string]any `json:"tables"`
 	}
 	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
 		t.Fatal(err)
+	}
+	if doc.FormatVersion != 2 {
+		t.Fatalf("format_version = %d, want 2 (customers.balance renamed to opening_balance)", doc.FormatVersion)
 	}
 	customers := doc.Tables["customers"]
 	if len(customers) != 1 {

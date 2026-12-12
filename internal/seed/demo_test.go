@@ -249,12 +249,36 @@ func TestSeedDemoNilDB(t *testing.T) {
 
 // TestSeedCustomerReconciledDebt: the audit debt figures are the
 // customers' RECONCILED balances (opening + finalised invoice
-// grands − payments — the list/profile formula), not the opening
-// column alone. The seed attaches 16 finalised unpaid invoices, so
-// opening balances are adjusted down by each customer's seeded
-// grands; reconciled per customer equals the audit figure and the
-// positive reconciled total is exactly 6,027,000 (60,270 EGP).
+// grands − payments — the list formula; profile reconciled in
+// PR #95), not the opening column alone. The seed attaches 16
+// finalised unpaid invoices, so opening balances are adjusted
+// down by each customer's seeded
+// grands; EACH customer's reconciled balance is pinned to its
+// audit figure below (not just the total — a compensating pair of
+// errors must not pass), and the positive reconciled total is
+// exactly 6,027,000 (60,270 EGP).
 func TestSeedCustomerReconciledDebt(t *testing.T) {
+	// Audit reconciled debt per customer, piasters, in seed order.
+	want := []struct {
+		name       string
+		reconciled int64
+	}{
+		{"كافيه روستري", 2986420},
+		{"عميل تجريبي 02", 450000},
+		{"عميل تجريبي 03", 380000},
+		{"عميل تجريبي 04", 320000},
+		{"عميل تجريبي 05", 275000},
+		{"عميل تجريبي 06", 255580},
+		{"عميل تجريبي 07", 240000},
+		{"عميل تجريبي 08", 210000},
+		{"عميل تجريبي 09", 185000},
+		{"عميل تجريبي 10", 160000},
+		{"عميل تجريبي 11", 145000},
+		{"عميل تجريبي 12", 130000},
+		{"عميل تجريبي 13", 115000},
+		{"عميل تجريبي 14", 95000},
+		{"عميل تجريبي 15", 80000},
+	}
 	tdb := openTenant(t)
 	if err := seed.SeedDemo(tdb); err != nil {
 		t.Fatalf("SeedDemo: %v", err)
@@ -282,14 +306,15 @@ func TestSeedCustomerReconciledDebt(t *testing.T) {
 		if err := rows.Scan(&name, &reconciled); err != nil {
 			t.Fatal(err)
 		}
-		n++
-		if reconciled <= 0 {
-			t.Errorf("customer %q reconciled balance = %d, want the positive audit figure", name, reconciled)
-		} else {
-			positiveTotal += reconciled
+		if n < len(want) {
+			if name != want[n].name || reconciled != want[n].reconciled {
+				t.Errorf("customer #%d = %q reconciled %d, want %q / audit %d",
+					n, name, reconciled, want[n].name, want[n].reconciled)
+			}
 		}
-		if name == "كافيه روستري" && reconciled != 2986420 {
-			t.Errorf("كافيه روستري reconciled = %d, want audit 2986420", reconciled)
+		n++
+		if reconciled > 0 {
+			positiveTotal += reconciled
 		}
 	}
 	if err := rows.Err(); err != nil {

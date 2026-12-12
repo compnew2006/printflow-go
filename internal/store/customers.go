@@ -25,7 +25,7 @@ import (
 // (customers.balance — invoices/payments never update it), while
 // SearchCustomers returns the RECONCILED balance in the viewer's
 // branch scope (opening + finalised invoice grands − payments, the
-// profile-header formula).
+// profile-header formula — profile reconciled in PR #95).
 type Customer struct {
 	ID        int64
 	PublicID  string
@@ -119,10 +119,14 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 // InvoiceTotals rule via invoiceGrandExpr) of the customer's
 // finalised invoices in scope, minus payments against the
 // customer's invoices in scope — exactly opening + the statement's
-// final running balance (Statement in payments.go), so the list,
-// the profile header and the total debt can never disagree. The
-// branch filter is on the invoice's branch, as in Statement. The
-// returned args bind the expression's placeholders in order.
+// final running balance (Statement in payments.go), so the list
+// and the total debt can never disagree (and neither can the
+// profile header, reconciled to this formula in PR #95). The
+// branch filter is on the invoice's branch, as in Statement; the
+// opening term is unfiltered — it has no branch attribution, so a
+// branch-scoped figure carries the full tenant opening (see
+// TotalCustomerDebt: never sum branch totals). The returned args
+// bind the expression's placeholders in order.
 func customerReconciledExpr(sc BranchScope) (string, []any) {
 	branch := ""
 	var branchArgs []any
@@ -255,7 +259,12 @@ func (s *Store) CustomerByPublicID(ctx context.Context, publicID string) (Custom
 // customer's favour and does not offset what other customers owe. A
 // cross-branch scope is the tenant total (the dashboard receivables
 // figure); a branch scope counts only that branch's invoices and
-// payments, matching the list rows beside it.
+// payments, matching the list rows beside it — but the OPENING
+// balance has no branch attribution (customers are tenant-shared),
+// so every branch-scoped total includes the FULL tenant opening.
+// Branch totals must therefore never be summed across branches:
+// that would count the opening once per branch. Only the
+// cross-branch scope is a summable tenant total.
 func (s *Store) TotalCustomerDebt(ctx context.Context, sc BranchScope) (money.Piaster, error) {
 	reconciled, args := customerReconciledExpr(sc)
 	var total int64

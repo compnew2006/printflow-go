@@ -14,10 +14,11 @@ import (
 // figures exactly (money is int64 piasters everywhere):
 //
 //   - 15 customers, RECONCILED debt total 6,027,000 (60,270 EGP) —
-//     opening + finalised invoice grands − payments, the
-//     list/profile formula — including the one audit-named row
-//     كافيه روستري / 01276543210 / 2,986,420; every other name/phone
-//     is clearly fake (عميل تجريبي NN, 010000000NN). The seed also
+//     opening + finalised invoice grands − payments, the list
+//     formula (profile reconciled in PR #95) — including the one
+//     audit-named row كافيه روستري / 01276543210 / 2,986,420; every
+//     other name/phone is clearly fake (عميل تجريبي NN,
+//     010000000NN). The seed also
 //     attaches 16 finalised unpaid invoices (grands totalling
 //     8,282,100), so each customer's OPENING balance is their audit
 //     debt minus their seeded grands (the wallets' adjustment,

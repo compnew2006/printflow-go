@@ -17,7 +17,8 @@
 // UI-created customer starts at 0; store.AddCustomer keeps the field
 // for seeding/import only. List row balances and the total debt are
 // reconciled in the viewer's branch scope (opening + finalised
-// invoice grands − payments), matching the profile header.
+// invoice grands − payments), matching the profile header
+// (profile reconciled in PR #95).
 package handler
 
 import (
@@ -310,8 +311,8 @@ func (s *Server) loadViewableCustomer(w http.ResponseWriter, r *http.Request, st
 // q on a rejected POST) in the input and the pagination URLs. Row
 // balances and the total debt are the RECONCILED figures in the
 // viewer's branch scope (opening + finalised grands − payments, the
-// profile-header formula), so the list can never disagree with a
-// profile opened from it.
+// profile-header formula — profile reconciled in PR #95), so the
+// list can never disagree with a profile opened from it.
 func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string) {
 	sc, ok := sessionBranchScope(w, r, sqldb)
 	if !ok {

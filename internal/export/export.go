@@ -22,7 +22,11 @@
 // opening_balance — never a bare "balance" a reader would take for
 // the reconciled debt (opening + finalised grands − payments,
 // reconstructable from the exported invoices/payments). The raw
-// opening value is preserved for record fidelity.
+// opening value is preserved for record fidelity. That key rename
+// is why format_version is 2: v1 exported the same value as
+// customers.balance. (The backup ZIP is a separate format —
+// manifest + app.db snapshot — and restore never reads this JSON,
+// so the rename cannot affect backup/restore compatibility.)
 //
 // All reads run in one read-only transaction: a deferred BEGIN in
 // WAL mode is a consistent snapshot that never blocks writers
@@ -45,6 +49,12 @@ import (
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 )
+
+// formatVersion is the AllJSON document format this build writes.
+// v2 renamed customers.balance to customers.opening_balance (the
+// value is the opening balance only; see the package comment); v1
+// used the bare key. Any future key rename/removal bumps this.
+const formatVersion = 2
 
 // OmittedFields is the exact list of data the business export
 // deliberately does not contain. AllJSON embeds it verbatim.
@@ -138,7 +148,7 @@ func AllJSON(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, slug stri
 	}
 	doc := map[string]any{
 		"format":         "printflow-business-export",
-		"format_version": 1,
+		"format_version": formatVersion,
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 		"tenant_slug":    slug,
 		"branch_scope": map[string]any{

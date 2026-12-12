@@ -399,11 +399,13 @@ func TestCustomerCreateAtLimitIs422(t *testing.T) {
 // TestCustomersListBalanceReconciledBranchScope: list balances are
 // NOT the opening balance alone — each row is opening + finalised
 // invoices (grand, VAT included) − payments in the viewer's branch
-// scope (the profile-header formula), drafts excluded, and the
-// total debt is the sum of POSITIVE reconciled balances in scope
-// (a reconciled-credit customer never offsets another's debt). A
-// branch viewer sees only their branch's portion; a cross-branch
-// viewer sees tenant totals.
+// scope (the profile-header formula — profile reconciled in
+// PR #95), drafts excluded, and the total debt is the sum of
+// POSITIVE reconciled balances in scope (a reconciled-credit
+// customer never offsets another's debt). A branch viewer sees
+// their branch's invoices/payments plus the full tenant opening
+// (it has no branch attribution); a cross-branch viewer sees
+// tenant totals.
 func TestCustomersListBalanceReconciledBranchScope(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedRoleUser(t, sqldb, "0123456789abcdef01234523", "emp-listbal", "employee") // branch 1, no branches.cross
