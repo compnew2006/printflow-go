@@ -141,6 +141,17 @@ func TestWorkOrderPageShowsElevenTabsNineDisabled(t *testing.T) {
 	if got := strings.Count(body, "disabled"); got < 9 {
 		t.Fatalf("disabled attributes = %d, want at least 9", got)
 	}
+	// Finishing basis renders in Arabic, never the raw catalog code.
+	for _, want := range []string{"(للنسخة)", "(للفرخ/وجه)"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page missing Arabic finishing basis %q; body: %s", want, body)
+		}
+	}
+	for _, banned := range []string{"(per_piece)", "(per_face)", "(per_sheet)"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("page leaks raw finishing basis %q", banned)
+		}
+	}
 }
 
 func TestWorkOrderRejectsNegativeQty(t *testing.T) {
@@ -345,7 +356,10 @@ func TestWorkOrderDigitalRejectsBadMoney(t *testing.T) {
 }
 
 // Pieces-per-sheet suggestion + the 1005-sheet trap warning: entering
-// 1 pc/sheet for an A4 item on a 70×100 sheet (fits 8) must warn.
+// 1 pc/sheet for an A4 item on a 70×100 sheet must warn. The raw
+// imposition fit is 9 (3×3 straight) — the interim suggestion, equal
+// to Task 13's SuggestPieces ruling; shop practice 8 is NOT what the
+// code suggests. Both numbers are pinned exactly, not by substring.
 func TestWorkOrderSuggestsPiecesAndWarns(t *testing.T) {
 	sqldb := openTestDB(t)
 	ts := newWorkOrderServer(t, sqldb)
@@ -364,8 +378,51 @@ func TestWorkOrderSuggestsPiecesAndWarns(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST status = %d, want 200; body: %s", resp.StatusCode, respBody)
 	}
-	if !strings.Contains(string(respBody), "تحذير") || !strings.Contains(string(respBody), "8") {
-		t.Fatalf("response must warn and suggest 8 pcs/sheet; body: %s", respBody)
+	for _, want := range []string{
+		"المقترح لمقاس الشغلانة على الفرخ ده: 9 نسخة في الفرخ",
+		"تحذير: كاتب نسخة واحدة في الفرخ، والمقاس يركب 9 نسخة في الفرخ",
+	} {
+		if !strings.Contains(string(respBody), want) {
+			t.Fatalf("response must pin exact suggestion/warning %q; body: %s", want, respBody)
+		}
+	}
+}
+
+// Extreme digital inputs must not wrap int64 in pricing.Total: the caps
+// compose (tier price ~1e11 piasters × 10,000,000 sheets × 1000% profit)
+// into a wrapped-positive after-profit that would be silently stored.
+// The handler must reject the composition with 422 and leave the draft
+// unchanged.
+func TestWorkOrderDigitalRejectsOverflowComposition(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := url.Values{
+		"csrf_token":   {extractCSRFToken(t, body)},
+		"tab":          {"digital"},
+		"label":        {"شغلانة ضخمة"},
+		"qty":          {"10000000"},
+		"item_w_cm":    {"32"},
+		"item_h_cm":    {"45"},
+		"paper_w_cm":   {"32"},
+		"paper_h_cm":   {"45"},
+		"tier_min_1":   {"1"},
+		"tier_max_1":   {"10000000"},
+		"tier_price_1": {"999999999.99"},
+		"profit_pct":   {"1000"},
+	}
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST extreme digital status = %d, want 422; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "كبيرة") {
+		t.Fatalf("422 body must explain the numbers are too large; body: %s", respBody)
+	}
+	if n := draftLineCount(t, sqldb); n != 0 {
+		t.Fatalf("draft lines = %d, want 0 (draft unchanged)", n)
 	}
 }
 

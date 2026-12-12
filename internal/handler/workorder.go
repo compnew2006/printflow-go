@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -128,10 +129,7 @@ func (s *Server) WorkOrderNew(w http.ResponseWriter, r *http.Request) {
 		// reuse it, so the lines survive reloads.
 		draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, true)
 		if err != nil {
-			// The only expected failure is the invoices/month limit,
-			// whose message is already Egyptian Arabic: show the page
-			// with it instead of a bare 500.
-			s.renderWorkOrder(w, r, st, sqldb, 0, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
 		}
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "", "", "", "")
@@ -170,13 +168,17 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 		// untouched and creates nothing.
 		priced, validationErr := priceWorkOrderLine(r, sqldb)
 		if validationErr != "" {
-			draftID, _ := s.currentDraft(r.Context(), st, sqldb, user.ID, false)
+			draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, false)
+			if err != nil {
+				s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
+				return
+			}
 			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, validationErr, "", "", "")
 			return
 		}
 		draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, true)
 		if err != nil {
-			s.renderWorkOrder(w, r, st, sqldb, 0, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
 		}
 		if err := st.AddLine(r.Context(), draftID, store.LineInput{
@@ -185,12 +187,29 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 			UnitPrice:   priced.afterProfit,
 			PricingJSON: priced.pricingJSON,
 		}); err != nil {
-			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+			s.renderWorkOrderStoreError(w, r, st, sqldb, draftID, err)
 			return
 		}
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "",
 			"اتضافت الشغلانة للمسودة", priced.suggestion, priced.warning)
 	})(w, r)
+}
+
+// renderWorkOrderStoreError renders a draft-create/AddLine failure
+// without leaking raw internal error text to the page. The one
+// user-facing failure — the invoices/month limit, whose message is
+// already Egyptian Arabic («الحد الأقصى…») — keeps its message at 422;
+// anything else is logged server-side and shown as a generic Arabic
+// 500. (AddLine's own Arabic validation errors are unreachable from
+// here: label/qty/unit-price are validated before the call.)
+func (s *Server) renderWorkOrderStoreError(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, draftID int64, err error) {
+	if strings.Contains(err.Error(), "الحد الأقصى") {
+		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+		return
+	}
+	log.Printf("work order: %v", err)
+	s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusInternalServerError,
+		"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "", "")
 }
 
 // workOrderStore builds the store for the session's tenant: slug →
@@ -390,6 +409,58 @@ func listDraftLines(ctx context.Context, sqldb *sql.DB, draftID int64) ([]woLine
 	return lines, rows.Err()
 }
 
+// maxWorkOrderCost caps one line's cost at 1e14 piasters (1e12 EGP) —
+// far above any real print job, far below int64 overflow. The input
+// caps alone compose badly (digital tier price ~1e11 piasters ×
+// 10,000,000 sheets ≈ 1e18 cost, then pricing.Total multiplies cost ×
+// profitPct up to 1000 and wraps int64, possibly to a silently stored
+// positive). With cost ≤ maxWorkOrderCost, cost × profitPct ≤ 1e17
+// and after-profit ≤ 1.1e15, so Total can never wrap.
+const maxWorkOrderCost = money.Piaster(100_000_000_000_000)
+
+const tooLargeMsg = "الأرقام كبيرة زيادة عن اللزوم — راجع الكمية والسعر ونسبة الربح وحاول تاني"
+
+// rateExceedsCap reports whether rate × multiplier alone would exceed
+// maxWorkOrderCost, decided by division so the check itself cannot
+// overflow. It runs BEFORE the pricing package multiplies, so no
+// intermediate product can wrap either. Non-positive rates/multipliers
+// are the pricing package's validation errors, not this bound's.
+func rateExceedsCap(rate money.Piaster, multiplier int) bool {
+	if rate <= 0 || multiplier <= 0 {
+		return false
+	}
+	return int64(rate) > int64(maxWorkOrderCost)/int64(multiplier)
+}
+
+// finishingExceedsCap applies rateExceedsCap to each selected finishing
+// service at its basis multiplier (per_piece × qty, per_sheet/per_face
+// × sheets, flat × 1). Unknown bases fall through to the pricing
+// package's error.
+func finishingExceedsCap(finishing []pricing.FinishingService, qty, sheets int) bool {
+	for _, f := range finishing {
+		multiplier := 0
+		switch f.Basis {
+		case "per_piece":
+			multiplier = qty
+		case "per_sheet", "per_face":
+			multiplier = sheets
+		case "flat":
+			multiplier = 1
+		}
+		if rateExceedsCap(f.Rate, multiplier) {
+			return true
+		}
+	}
+	return false
+}
+
+// costExceedsCap is the post-pricing backstop: components each within
+// the cap can still sum past it (and a negative cost can only mean a
+// wrapped product).
+func costExceedsCap(cost money.Piaster) bool {
+	return cost < 0 || cost > maxWorkOrderCost
+}
+
 // pricedLine is one validated, server-priced job ready for AddLine.
 type pricedLine struct {
 	label       string
@@ -488,6 +559,15 @@ func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPc
 			return pricedLine{}, "النسخ في الفرخ لازم تكون أكبر من صفر"
 		}
 	}
+	// Bound the cost composition before any multiplication can wrap
+	// (catalog prices × sheets/colours, then Total's cost × profit).
+	sheets := (qty+pieces-1)/pieces + waste
+	if rateExceedsCap(money.Piaster(paperPrice), sheets) ||
+		rateExceedsCap(money.Piaster(platePrice), colours) ||
+		rateExceedsCap(money.Piaster(impressionPrice), colours) ||
+		finishingExceedsCap(finishing, qty, sheets) {
+		return pricedLine{}, tooLargeMsg
+	}
 	breakdown, err := pricing.OffsetCost(pricing.OffsetInput{
 		Qty: qty, PiecesPerSheet: pieces, WasteSheets: waste, Colours: colours,
 		PaperPrice: money.Piaster(paperPrice), PlatePrice: money.Piaster(platePrice),
@@ -495,6 +575,9 @@ func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPc
 	})
 	if err != nil {
 		return pricedLine{}, "فيه قيمة مش صح في حساب الأوفست — راجع الأرقام وحاول تاني"
+	}
+	if costExceedsCap(breakdown.TotalCost) {
+		return pricedLine{}, tooLargeMsg
 	}
 	afterProfit, _, _, _, err := pricing.Total(breakdown.TotalCost, profitPct, 0, 0)
 	if err != nil {
@@ -566,12 +649,35 @@ func priceDigitalLine(r *http.Request, label string, qty, profitPct int, finishi
 	if len(tiers) == 0 {
 		return pricedLine{}, "اكتب شريحة سعر واحدة على الأقل لسعر الفرخ"
 	}
+	// Bound the cost composition before any multiplication can wrap:
+	// tier price × sheets (then Total's cost × profit) is exactly the
+	// composition that used to overflow int64 at the input caps. Only
+	// the tier that would apply (first covering the sheet count, as
+	// DigitalCost picks) is bounded; a non-fitting item or uncovered
+	// sheet count keeps DigitalCost's own error below.
+	if pieces := pricing.Imposition(itemW, itemH, paperW, paperH); pieces > 0 {
+		sheets := (qty + pieces - 1) / pieces
+		for _, tier := range tiers {
+			if sheets >= tier.MinSheets && sheets <= tier.MaxSheets {
+				if rateExceedsCap(tier.PricePerSheet, sheets) {
+					return pricedLine{}, tooLargeMsg
+				}
+				break
+			}
+		}
+		if finishingExceedsCap(finishing, qty, sheets) {
+			return pricedLine{}, tooLargeMsg
+		}
+	}
 	breakdown, err := pricing.DigitalCost(pricing.DigitalInput{
 		Qty: qty, ItemW: itemW, ItemH: itemH, PaperW: paperW, PaperH: paperH,
 		Tiers: tiers, Finishing: finishing,
 	})
 	if err != nil {
 		return pricedLine{}, "الحساب مش راكب — اتأكد إن مقاس الشغلانة يركب على الورق وإن فيه شريحة سعر بتغطي عدد الفروخ"
+	}
+	if costExceedsCap(breakdown.Total) {
+		return pricedLine{}, tooLargeMsg
 	}
 	afterProfit, _, _, _, err := pricing.Total(breakdown.Total, profitPct, 0, 0)
 	if err != nil {

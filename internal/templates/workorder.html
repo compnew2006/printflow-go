@@ -83,7 +83,7 @@
 </div>
 <fieldset>
 <legend>التشطيب</legend>
-{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.Basis}})</label>
+{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
 {{end}}</fieldset>
 <button type="submit">ضيف للمسودة</button>
 </form>
@@ -131,7 +131,7 @@
 </fieldset>
 <fieldset>
 <legend>التشطيب</legend>
-{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.Basis}})</label>
+{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
 {{end}}</fieldset>
 <button type="submit">ضيف للمسودة</button>
 </form>
