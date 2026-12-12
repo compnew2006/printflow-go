@@ -71,10 +71,13 @@ func TestDashboardRequiresAuth(t *testing.T) {
 	if n := strings.Count(html, `class="kpi-card"`); n != 4 {
 		t.Errorf("dashboard has %d KPI cards, want 4", n)
 	}
-	// KPI values are honest zeros until their stages land (no faked
-	// numbers, no querying tables that do not exist yet).
-	if n := strings.Count(html, `class="kpi-value">0<`); n != 4 {
-		t.Errorf("dashboard has %d zero KPI values, want 4:\n%s", n, html)
+	// KPI values are real aggregates (Task 38): on an empty tenant DB
+	// the money cards read 0.00 and the count cards read 0.
+	if n := strings.Count(html, `class="kpi-value">0.00<`); n != 2 {
+		t.Errorf("dashboard has %d zero money KPI values, want 2:\n%s", n, html)
+	}
+	if n := strings.Count(html, `class="kpi-value">0<`); n != 2 {
+		t.Errorf("dashboard has %d zero count KPI values, want 2:\n%s", n, html)
 	}
 
 	// All 15 navigation tiles, label + planned module href. The tile
@@ -110,5 +113,58 @@ func TestDashboardRequiresAuth(t *testing.T) {
 	// The logout form still carries the per-session CSRF token.
 	if token := extractCSRFToken(t, html); token == "" {
 		t.Error("dashboard logout form has an empty csrf_token")
+	}
+}
+
+// TestDashboardKPIsAreReal (Task 38 parked minor): the 4 KPI cards
+// read the tenant DB — today's finalised sales, this month's work
+// orders, customers' outstanding balances, out-of-stock branch
+// papers — instead of the honest zeros from before their tables
+// existed. Draft invoices and negative balances do not count.
+func TestDashboardKPIsAreReal(t *testing.T) {
+	sqldb := openTestDB(t)
+	seed := []string{
+		`INSERT INTO invoices (id, public_id, number, status, created_by, branch_id)
+		 VALUES (1, 'kpiinv000000000000000001', '1', 'finalised', 1, 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (1, 'فلاير', 1, 124351, 124351, 1)`,
+		`INSERT INTO invoices (id, public_id, status, created_by, branch_id)
+		 VALUES (2, 'kpiinv000000000000000002', 'draft', 1, 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (2, 'مسودة', 1, 99900, 99900, 1)`,
+		`INSERT INTO orders (public_id, stage_id, branch_id) VALUES ('kpiord000000000000000001', 1, 1)`,
+		`INSERT INTO customers (public_id, name, balance) VALUES ('kpicus000000000000000001', 'مدين', 150000)`,
+		`INSERT INTO customers (public_id, name, balance) VALUES ('kpicus000000000000000002', 'دائن', -5000)`,
+		`INSERT INTO papers (id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet)
+		 VALUES (1, 'kpipap000000000000000001', 'كوشيه', 150, 700, 1000, 600)`,
+		`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (1, 1, 0)`,
+	}
+	for _, q := range seed {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	req.AddCookie(loginSession(t, ts))
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	html := string(body)
+	for _, want := range []string{
+		`class="kpi-value">1243.51<`, // مبيعات النهاردة (finalised only)
+		`class="kpi-value">1<`,       // أوامر شغل الشهر / تنبيهات نقص المخزون
+		`class="kpi-value">1500.00<`, // مستحقات العملاء (positive only)
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboard lacks KPI %q:\n%s", want, html)
+		}
+	}
+	if n := strings.Count(html, `class="kpi-value">1<`); n != 2 {
+		t.Errorf("dashboard has %d KPI values of 1, want 2 (orders + stock alerts):\n%s", n, html)
 	}
 }

@@ -124,3 +124,38 @@ func TestMigration027PromotesEarliestAdmin(t *testing.T) {
 		t.Fatalf("owners = %d, want 1 (existing owner untouched)", owners)
 	}
 }
+
+// TestTransactionsBeginImmediate (Task 38): _txlock=immediate makes
+// every transaction take the write lock at BEGIN, so check-then-write
+// sequences (limits) cannot race a second writer between the check
+// and the insert. Proof: a transaction that has only read still
+// blocks a writer on another connection (deferred would not, in WAL).
+func TestTransactionsBeginImmediate(t *testing.T) {
+	path := t.TempDir() + "/t.db"
+	a, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	b.SetMaxOpenConns(1)
+	if _, err := b.Exec("PRAGMA busy_timeout=200"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := a.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM users").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec("INSERT INTO branches (public_id, name) VALUES ('txlock000000000000000001', 'فرع')"); err == nil {
+		t.Fatal("second writer succeeded while first tx open: BEGIN is not IMMEDIATE")
+	}
+}

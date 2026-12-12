@@ -131,12 +131,12 @@ func scopedWallet(r *http.Request, st *store.Store, sc store.BranchScope, public
 // isTreasuryUserError reports whether err is one of the store's Arabic
 // user-facing refusals (422), as opposed to an internal failure (500).
 func isTreasuryUserError(err error) bool {
-	if errors.Is(err, store.ErrWalletNotFound) || errors.Is(err, store.ErrInsufficientWalletBalance) {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "مطلوب") || strings.Contains(msg, "أكبر من صفر") ||
-		strings.Contains(msg, "داخل أو خارج") || strings.Contains(msg, "بالسالب")
+	// Typed sentinels only (Task 38): validation refusals carry
+	// store.ErrValidation, so rewording an Arabic message cannot
+	// silently reclassify a 422 as a 500.
+	return errors.Is(err, store.ErrWalletNotFound) ||
+		errors.Is(err, store.ErrInsufficientWalletBalance) ||
+		errors.Is(err, store.ErrValidation)
 }
 
 // TreasuryList serves GET /treasury?page= (treasury.view).

@@ -1,10 +1,17 @@
 package handler
 
 import (
+	"database/sql"
+	"fmt"
 	"html/template"
+	"log"
 	"net/http"
 
+	"printflow-go/internal/auth"
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
+	"printflow-go/internal/workshop"
 )
 
 // dashboardTemplate is the dashboard shell: layout.html (header,
@@ -23,8 +30,8 @@ type kpiCard struct {
 }
 
 // dashboardTile is one navigation tile: an Arabic label linking to
-// the module's planned path. The targets 404 until their stages
-// build them — that is expected for this shell, not a regression.
+// the module's path (all modules are built; /products is the one
+// tile whose page is still pending).
 type dashboardTile struct {
 	Label string
 	Href  string
@@ -50,33 +57,76 @@ var dashboardTiles = []dashboardTile{
 	{"المستخدمون والصلاحيات", "/users"},
 }
 
-// dashboardKPIs returns the 4 KPI cards. Data honesty rule: the
-// underlying tables do not exist in the tenant schema yet, so every
-// card renders an honest 0 and NO query is issued — querying a
-// nonexistent table would 500 the dashboard, and inventing a number
-// would fake data. Each stage that creates the table replaces its
-// card's 0 with a real aggregate computed from the tenant DB:
+// dashboardKPIs returns the 4 KPI cards computed from the tenant DB
+// (Task 38: the tables exist now, so the honest zeros are replaced
+// by real aggregates):
 //
-//   - مبيعات النهاردة (today's sales): Stage 3 (work orders/invoices)
-//     populates this from the invoices table.
-//   - أوامر شغل الشهر (this month's work orders): Stage 3 populates
-//     this from the work-orders table.
-//   - مستحقات العملاء (customers' outstanding balances): Stage 5
-//     (customers/treasury) populates this from customer balances.
-//   - تنبيهات نقص المخزون (low-stock alerts): Stage 3 Task 14
-//     (papers/branch_stock) populates this from branch stock.
-func dashboardKPIs() []kpiCard {
+//   - مبيعات النهاردة: today's finalised invoice lines (server-local
+//     day), branch-scoped unless branches.cross.
+//   - أوامر شغل الشهر: work orders created this server-local month,
+//     branch-scoped likewise.
+//   - مستحقات العملاء: sum of positive customer balances (customers
+//     are tenant-wide by design; a negative balance is money owed TO
+//     the customer and never offsets another's debt).
+//   - تنبيهات نقص المخزون: branch_stock rows at qty 0 in scope (no
+//     reorder threshold exists in the schema, so "out of stock" is
+//     the honest alert; inventing a threshold would fake it).
+//
+// Pricing cards (sales, outstanding) are masked as "—" for roles
+// that may not see pricing (workshop/designer). A query failure —
+// e.g. a super-admin session whose system DB has no tenant tables —
+// renders "—" for that card, never a faked 0 and never a 500.
+func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCard {
+	branch := func(col string) (string, []any) {
+		if sc.CrossBranch {
+			return "", nil
+		}
+		return " AND " + col + " = ?", []any{sc.BranchID}
+	}
+	moneyCard := func(label, query string, args ...any) kpiCard {
+		if !workshop.CanSeePricing(user.Role) {
+			return kpiCard{Label: label, Value: "—"}
+		}
+		var v int64
+		if err := sqldb.QueryRow(query, args...).Scan(&v); err != nil {
+			log.Printf("dashboard KPI %s: %v", label, err)
+			return kpiCard{Label: label, Value: "—"}
+		}
+		return kpiCard{Label: label, Value: money.Piaster(v).String()}
+	}
+	countCard := func(label, query string, args ...any) kpiCard {
+		var v int64
+		if err := sqldb.QueryRow(query, args...).Scan(&v); err != nil {
+			log.Printf("dashboard KPI %s: %v", label, err)
+			return kpiCard{Label: label, Value: "—"}
+		}
+		return kpiCard{Label: label, Value: fmt.Sprintf("%d", v)}
+	}
+	salesWhere, salesArgs := branch("i.branch_id")
+	ordersWhere, ordersArgs := branch("branch_id")
+	stockWhere, stockArgs := branch("branch_id")
 	return []kpiCard{
-		{Label: "مبيعات النهاردة", Value: "0"},     // Stage 3: invoices
-		{Label: "أوامر شغل الشهر", Value: "0"},     // Stage 3: work orders
-		{Label: "مستحقات العملاء", Value: "0"},     // Stage 5: customer balances
-		{Label: "تنبيهات نقص المخزون", Value: "0"}, // Stage 3 Task 14: branch stock
+		moneyCard("مبيعات النهاردة",
+			`SELECT COALESCE(SUM(l.line_total),0) FROM invoice_lines l
+			 JOIN invoices i ON i.id = l.invoice_id
+			 WHERE i.status = 'finalised'
+			   AND date(i.created_at,'localtime') = date('now','localtime')`+salesWhere,
+			salesArgs...),
+		countCard("أوامر شغل الشهر",
+			`SELECT COUNT(*) FROM orders
+			 WHERE strftime('%Y-%m',created_at,'localtime') = strftime('%Y-%m','now','localtime')`+ordersWhere,
+			ordersArgs...),
+		moneyCard("مستحقات العملاء",
+			`SELECT COALESCE(SUM(balance),0) FROM customers WHERE balance > 0`),
+		countCard("تنبيهات نقص المخزون",
+			`SELECT COUNT(*) FROM branch_stock WHERE qty = 0`+stockWhere,
+			stockArgs...),
 	}
 }
 
 // renderDashboard renders the dashboard shell for userName with the
 // per-session CSRF token in the layout's logout form.
-func renderDashboard(w http.ResponseWriter, userName, csrfToken string) {
+func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrfToken string, sc store.BranchScope) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = dashboardTemplate.ExecuteTemplate(w, "layout", struct {
 		Title     string
@@ -86,9 +136,9 @@ func renderDashboard(w http.ResponseWriter, userName, csrfToken string) {
 		Tiles     []dashboardTile
 	}{
 		Title:     "لوحة التحكم",
-		Name:      userName,
+		Name:      user.Name,
 		CSRFToken: csrfToken,
-		KPIs:      dashboardKPIs(),
+		KPIs:      dashboardKPIs(sqldb, user, sc),
 		Tiles:     dashboardTiles,
 	})
 }

@@ -101,6 +101,9 @@ func main() {
 		_, _ = w.Write([]byte(static.LiveJS))
 	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
+	// robots.txt (Task 38): default deny-all; PRINTFLOW_ROBOTS_ALLOW
+	// opens crawling for a public marketing site only.
+	mux.Handle("GET /robots.txt", middleware.Robots(cfg.RobotsAllow))
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 	mux.HandleFunc("/change-password", srv.ChangePassword)
@@ -214,11 +217,13 @@ func main() {
 	// SecurityHeaders (Task 7, wired in Task 9 — Instinct Stage 1A
 	// blocker 2) is the outermost wrap so EVERY normal-run response
 	// carries CSP / X-Frame-Options / nosniff, including redirects,
-	// 404s, and CSRF rejections. Inside it, router-wide CSRF
+	// 404s, and CSRF rejections. Inside it, Recover + ErrorPages
+	// (Task 38: panic and generic 404/500 become the generic Arabic
+	// error page, nothing internal leaks), then router-wide CSRF
 	// (Task 8): every POST must carry a valid token. RequireCSRF
 	// acts only on POST, so wrapping the whole mux is safe — GETs
 	// (including /favicon.ico) pass through untouched.
-	if err := http.Serve(listener, middleware.SecurityHeaders(srv.RequireCSRF(mux))); err != nil {
+	if err := http.Serve(listener, middleware.SecurityHeaders(middleware.Recover(middleware.ErrorPages(srv.RequireCSRF(mux))))); err != nil {
 		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
 		os.Exit(1)
 	}

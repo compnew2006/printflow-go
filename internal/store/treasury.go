@@ -82,14 +82,14 @@ const walletBalanceExpr = `w.opening_balance + COALESCE((
 func (s *Store) AddWallet(ctx context.Context, w Wallet) (Wallet, error) {
 	w.Name = strings.TrimSpace(w.Name)
 	if w.Name == "" {
-		return Wallet{}, fmt.Errorf("اسم المحفظة مطلوب")
+		return Wallet{}, validationErrorf("اسم المحفظة مطلوب")
 	}
 	w.Kind = strings.TrimSpace(w.Kind)
 	if w.Kind == "" {
-		return Wallet{}, fmt.Errorf("نوع المحفظة مطلوب")
+		return Wallet{}, validationErrorf("نوع المحفظة مطلوب")
 	}
 	if w.OpeningBalance < 0 {
-		return Wallet{}, fmt.Errorf("الرصيد الافتتاحي ما ينفعش يكون بالسالب")
+		return Wallet{}, validationErrorf("الرصيد الافتتاحي ما ينفعش يكون بالسالب")
 	}
 	if w.BranchID <= 0 {
 		w.BranchID = 1
@@ -212,14 +212,14 @@ func (s *Store) WalletBalance(ctx context.Context, walletID int64) (money.Piaste
 // path: kind in/out, amount > 0, non-blank label (trimmed in place).
 func validateMovement(m *Movement) error {
 	if m.Kind != MovementIn && m.Kind != MovementOut {
-		return fmt.Errorf("نوع الحركة لازم يكون داخل أو خارج")
+		return validationErrorf("نوع الحركة لازم يكون داخل أو خارج")
 	}
 	if m.Amount <= 0 {
-		return fmt.Errorf("مبلغ الحركة لازم يكون أكبر من صفر")
+		return validationErrorf("مبلغ الحركة لازم يكون أكبر من صفر")
 	}
 	m.Label = strings.TrimSpace(m.Label)
 	if m.Label == "" {
-		return fmt.Errorf("وصف الحركة مطلوب")
+		return validationErrorf("وصف الحركة مطلوب")
 	}
 	return nil
 }
