@@ -64,7 +64,7 @@
 </thead>
 <tbody>
 {{range .Quotations}}<tr><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Total}}</td><td>{{.ValidUntil}}</td><td>{{.DisplayStatus}}</td>
-<td>{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label><input type="checkbox" name="confirm" value="1" style="display:inline;width:auto"> تأكيد الحذف</label> <button type="submit">احذف</button></form>{{end}}</td></tr>
+<td>{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button type="submit">احذف</button></form>{{end}}</td></tr>
 {{else}}<tr><td colspan="6">مفيش عروض أسعار في الحالة دي</td></tr>
 {{end}}</tbody>
 </table>
