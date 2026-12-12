@@ -94,6 +94,11 @@ type Server struct {
 	mu     sync.Mutex
 	failed map[string][]time.Time
 
+	// backupMu serialises backup and restore (Task F6) against each
+	// other: a restore never swaps files under a backup that is
+	// snapshotting them, and two restores never interleave.
+	backupMu sync.Mutex
+
 	// uploadMu serialises the storage-quota check + file store +
 	// link-row insert (Task 35) so two concurrent uploads cannot
 	// both pass CheckStorage against the same free bytes; upload

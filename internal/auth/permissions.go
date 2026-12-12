@@ -126,7 +126,7 @@ var OperationSwitches = []Switch{
 	{"purchase_orders", "view", "أوامر الشراء (عرض)", true, ""},               // Task F5: GET /purchase-orders
 	{"purchase_orders", "create", "إنشاء أمر شراء", true, ""},                 // Task F5: POST /purchase-orders
 	{"purchase_orders", "receive", "استلام أمر شراء (جزئي / كامل)", true, ""}, // Task F5: POST /purchase-orders/{id}/receive
-	{"activity", "export", "تصدير سجل النشاط", false, "تصدير سجل النشاط لسه ما اتبناش — مفيش نقطة تصدير أصلًا (مش جزء من مرحلة الطباعة/التصدير اللي خلصت) — المفتاح محفوظ وهيتفعّل كامل لما يتبني"},
+	{"activity", "export", "تصدير سجل النشاط", true, ""},                      // Task F6: GET /export/all.json carries activity_log and requires this key
 }
 
 // AllSwitches returns the full catalogue: 16 screens + 36 operations.

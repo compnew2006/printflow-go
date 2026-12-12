@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -29,6 +30,32 @@ func Open(path string) (*sql.DB, error) {
 // migrations in order.
 func OpenSystem(path string) (*sql.DB, error) {
 	return open(path, systemMigrations, "migrations/system", "system")
+}
+
+// OpenExisting opens an existing SQLite database at path WITHOUT
+// running migrations (Task F6 restore validation): the caller
+// inspects the file exactly as it arrived — header, integrity,
+// schema version — before deciding whether it may replace a live
+// tenant database. Migrating first would hide a future/foreign
+// schema behind our own migrations. foreign_keys and busy_timeout
+// match Open; journal mode is left as the file declares it, so a
+// standalone snapshot file is not rewritten by being inspected.
+func OpenExisting(path string) (*sql.DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("existing database: %w", err)
+	}
+	dsn := "file:" + path +
+		"?_pragma=foreign_keys(ON)" +
+		"&_pragma=busy_timeout(5000)"
+	sqldb, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open existing database: %w", err)
+	}
+	if err := sqldb.Ping(); err != nil {
+		sqldb.Close()
+		return nil, fmt.Errorf("ping existing database: %w", err)
+	}
+	return sqldb, nil
 }
 
 // open opens the SQLite database at path with the standard pragmas and

@@ -267,6 +267,18 @@ func main() {
 	mux.HandleFunc("/admin/tenants", srv.AdminTenants)
 	mux.HandleFunc("/admin/tenants/{slug}/limits", srv.AdminTenantLimits)
 	mux.HandleFunc("/admin/tenants/{slug}/suspend", srv.AdminTenantSuspend)
+	// Backup/restore + business export (Stage 10, Task F6):
+	// owner/admin-only own-tenant ZIP backup (consistent VACUUM
+	// INTO snapshot + uploads) and validated restore (CSRF via the
+	// router-wide RequireCSRF, which grants the restore-sized body
+	// cap only to a proven tenant owner/admin session, plus the
+	// in-handler check and confirm=1); management-gated,
+	// branch-scoped CSV/JSON business export with no credentials.
+	mux.HandleFunc("GET /admin/backup", srv.AdminBackup)
+	mux.HandleFunc("POST /admin/restore", srv.AdminRestore)
+	mux.HandleFunc("GET /export/customers.csv", srv.ExportCustomersCSV)
+	mux.HandleFunc("GET /export/invoices.csv", srv.ExportInvoicesCSV)
+	mux.HandleFunc("GET /export/all.json", srv.ExportAllJSON)
 
 	// Listen first (not ListenAndServe) so PORT=0 works and the real
 	// bound address can be printed.

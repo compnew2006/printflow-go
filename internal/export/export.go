@@ -1,0 +1,328 @@
+// Package export writes a tenant's business records as CSV/JSON
+// (Stage 10, Task F6).
+//
+// The export is an explicit allowlist of tables and columns — never
+// SELECT * — so a future credential column cannot leak by being
+// added to a table: it is exported only when someone adds it here on
+// purpose. Credentials and session material are never exported:
+// users.password_hash, the whole sessions table, and
+// portal_tokens.token_hash stay out, and the JSON export states the
+// full omitted-fields list in the document itself (OmittedFields),
+// so a reader of the file knows exactly what it does not contain.
+//
+// Branch isolation mirrors the pages: branch-scoped tables are
+// filtered to the caller's branch unless the caller holds
+// branches.cross (store.BranchScope); customers and suppliers are
+// tenant-shared by design (MT7, no branch_id) and export whole;
+// expenses inherit their wallet's branch (wallet-less expenses are
+// cross-branch only, exactly like the reports/expenses pages).
+//
+// All reads run in one read-only transaction: a deferred BEGIN in
+// WAL mode is a consistent snapshot that never blocks writers
+// (the DSN's _txlock=immediate applies to write transactions only;
+// the driver skips it for ReadOnly). Money stays integer piasters
+// in JSON (money_unit says so) and is formatted as EGP decimals in
+// CSV via money.Piaster, never float.
+package export
+
+import (
+	"context"
+	"database/sql"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
+)
+
+// OmittedFields is the exact list of data the business export
+// deliberately does not contain. AllJSON embeds it verbatim.
+var OmittedFields = []string{
+	"users.password_hash (credential — never exported)",
+	"users.must_change (credential state)",
+	"sessions (whole table: token_hash, csrf_token, expiry — never exported)",
+	"portal_tokens.token_hash (bearer credential hash — never exported)",
+	"uploads.stored_name (random on-disk name; files travel in the backup ZIP, not the export)",
+	"proofs.file_path (random on-disk name; files travel in the backup ZIP, not the export)",
+	"notifications.recipient (customer phone already in customers; not duplicated)",
+	"notifications.error (gateway diagnostics, may name internal endpoints)",
+	"schema_migrations (schema bookkeeping; the backup manifest carries the version)",
+	"sqlite_sequence (internal AUTOINCREMENT bookkeeping)",
+}
+
+// tableSpec is one allowlisted table: the exact columns exported
+// and how branch scope filters it. scopeKind: "" = tenant-shared
+// (no filter), "branch" = branch_id column, "expense" = inherit
+// wallet branch, "po_line" = inherit purchase-order branch.
+type tableSpec struct {
+	name      string
+	columns   []string
+	scopeKind string
+}
+
+var tableSpecs = []tableSpec{
+	{"branches", []string{"id", "public_id", "name", "address", "phone", "created_at"}, ""},
+	{"papers", []string{"id", "public_id", "kind", "gsm", "width_mm", "height_mm", "price_per_sheet", "stock_sheets"}, ""},
+	{"machines", []string{"id", "public_id", "name", "plate_price", "impression_price"}, ""},
+	{"finishing_services", []string{"id", "public_id", "label", "basis", "rate"}, ""},
+	{"branch_stock", []string{"paper_id", "branch_id", "qty"}, "branch"},
+	{"customers", []string{"id", "public_id", "name", "phone", "balance", "created_at"}, ""},
+	{"suppliers", []string{"id", "public_id", "name", "phone", "balance", "created_at"}, ""},
+	{"wallets", []string{"id", "public_id", "name", "kind", "opening_balance", "branch_id", "created_at"}, "branch"},
+	{"movements", []string{"id", "wallet_id", "kind", "amount", "label", "branch_id", "created_at", "created_by"}, "branch"},
+	{"expenses", []string{"id", "public_id", "label", "amount", "wallet_id", "spent_at", "created_by", "created_at"}, "expense"},
+	{"stages", []string{"id", "name", "colour", "position"}, ""},
+	{"orders", []string{"id", "public_id", "invoice_id", "stage_id", "assignee_id", "due_date", "branch_id", "ready_for_delivery", "turnaround_days", "created_at"}, "branch"},
+	{"employees", []string{"id", "public_id", "name", "salary", "work_start", "work_end", "friday_off", "overtime_x1_5", "grace_minutes", "branch_id", "user_id", "created_at"}, "branch"},
+	{"machine_counters", []string{"id", "public_id", "machine_id", "recorded_at", "counter_value", "waste_sheets", "recorded_by", "branch_id"}, "branch"},
+	{"quotations", []string{"id", "public_id", "number", "customer_id", "customer_name", "total", "valid_until", "status", "branch_id", "created_by", "created_at"}, "branch"},
+	{"fixed_assets", []string{"id", "public_id", "name", "value", "acquired_at", "branch_id", "created_at"}, "branch"},
+	{"invoices", []string{"id", "public_id", "number", "customer_id", "status", "created_by", "created_at", "branch_id"}, "branch"},
+	{"invoice_lines", []string{"id", "invoice_id", "label", "qty", "unit_price", "line_total", "pricing_json", "branch_id"}, "branch"},
+	{"payments", []string{"id", "public_id", "invoice_id", "branch_id", "amount", "method", "wallet_id", "paid_at", "created_by", "created_at"}, "branch"},
+	{"purchase_orders", []string{"id", "public_id", "supplier_id", "branch_id", "status", "confirmation_ref", "created_by", "created_at"}, "branch"},
+	{"purchase_order_lines", []string{"id", "public_id", "po_id", "paper_id", "qty_ordered", "qty_received", "unit_price"}, "po_line"},
+	{"uploads", []string{"id", "public_id", "kind", "original_name", "ext", "size_bytes", "order_id", "invoice_id", "paper_id", "branch_id", "created_by", "created_at"}, "branch"},
+	{"proofs", []string{"id", "public_id", "order_id", "version", "original_name", "ext", "size_bytes", "status", "customer_note", "branch_id", "created_by", "decided_at", "created_at"}, "branch"},
+	{"portal_tokens", []string{"id", "public_id", "customer_id", "purpose", "branch_id", "expires_at", "revoked_at", "last_used_at", "created_by", "created_at"}, "branch"},
+	{"notifications", []string{"id", "public_id", "template", "entity", "entity_public_id", "status", "branch_id", "created_by", "created_at"}, "branch"},
+	{"activity_log", []string{"id", "public_id", "user_id", "action", "entity", "entity_public_id", "branch_id", "created_at"}, "branch"},
+	{"users", []string{"id", "public_id", "login", "name", "role", "active", "branch_id", "created_at"}, ""},
+	{"permissions", []string{"user_id", "screen", "operation", "allowed"}, ""},
+}
+
+// AllJSON writes the full business-record export for one tenant as
+// JSON: format metadata, the omitted-fields list, the branch scope
+// the export was taken under, and every allowlisted table's rows.
+// slug is the session tenant slug ("" in legacy single-DB mode),
+// recorded for provenance only — it never selects data; db does.
+func AllJSON(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, slug string, w io.Writer) error {
+	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("export begin: %w", err)
+	}
+	defer tx.Rollback()
+
+	tables := make(map[string][]map[string]any, len(tableSpecs))
+	for _, spec := range tableSpecs {
+		rows, err := exportTable(ctx, tx, spec, sc)
+		if err != nil {
+			return err
+		}
+		tables[spec.name] = rows
+	}
+	doc := map[string]any{
+		"format":         "printflow-business-export",
+		"format_version": 1,
+		"exported_at":    time.Now().UTC().Format(time.RFC3339),
+		"tenant_slug":    slug,
+		"branch_scope": map[string]any{
+			"cross_branch": sc.CrossBranch,
+			"branch_id":    sc.BranchID,
+		},
+		"money_unit":     "integer piasters (قرش); 100 piasters = 1 EGP",
+		"omitted_fields": OmittedFields,
+		"tables":         tables,
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return fmt.Errorf("export encode: %w", err)
+	}
+	return nil
+}
+
+// exportTable reads one allowlisted table under the branch scope.
+// Table and column names come only from tableSpecs (static), never
+// from input; the branch id is a bound parameter.
+func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.BranchScope) ([]map[string]any, error) {
+	cols := make([]string, len(spec.columns))
+	for i, c := range spec.columns {
+		cols[i] = "t." + c
+	}
+	query := "SELECT " + strings.Join(cols, ", ") + " FROM " + spec.name + " t"
+	var args []any
+	if !sc.CrossBranch {
+		switch spec.scopeKind {
+		case "branch":
+			query += " WHERE t.branch_id = ?"
+			args = append(args, sc.BranchID)
+		case "expense":
+			// Expenses inherit the wallet's branch; wallet-less
+			// expenses are cross-branch only (reports rule).
+			query += " JOIN wallets w ON w.id = t.wallet_id WHERE w.branch_id = ?"
+			args = append(args, sc.BranchID)
+		case "po_line":
+			query += " JOIN purchase_orders po ON po.id = t.po_id WHERE po.branch_id = ?"
+			args = append(args, sc.BranchID)
+		}
+	}
+	query += " ORDER BY t.rowid"
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("export %s: %w", spec.name, err)
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		values := make([]any, len(spec.columns))
+		ptrs := make([]any, len(spec.columns))
+		for i := range values {
+			ptrs[i] = &values[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, fmt.Errorf("export %s scan: %w", spec.name, err)
+		}
+		row := make(map[string]any, len(spec.columns))
+		for i, c := range spec.columns {
+			row[c] = jsonValue(values[i])
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("export %s: %w", spec.name, err)
+	}
+	return out, nil
+}
+
+// jsonValue converts a scanned SQLite value to a JSON-safe value:
+// TEXT may arrive as []byte from the driver; numbers and NULL pass
+// through as int64/float64/nil.
+func jsonValue(v any) any {
+	if b, ok := v.([]byte); ok {
+		return string(b)
+	}
+	return v
+}
+
+// CustomersCSV writes the tenant's customers (tenant-shared, MT7 —
+// no branch filter exists for them) as CSV with a UTF-8 BOM for
+// Excel, formula-injection-safe text cells, and the balance
+// formatted as EGP decimals.
+func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
+	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("export customers begin: %w", err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx,
+		`SELECT public_id, name, phone, balance, created_at
+		   FROM customers ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("export customers: %w", err)
+	}
+	defer rows.Close()
+
+	if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+		return err
+	}
+	cw := csv.NewWriter(w)
+	if err := cw.Write([]string{"الرقم التعريفي", "الاسم", "الهاتف", "الرصيد (جنيه)", "تاريخ الإنشاء"}); err != nil {
+		return err
+	}
+	for rows.Next() {
+		var publicID, name, phone, createdAt string
+		var balance int64
+		if err := rows.Scan(&publicID, &name, &phone, &balance, &createdAt); err != nil {
+			return fmt.Errorf("export customers scan: %w", err)
+		}
+		rec := []string{
+			csvTextCell(publicID), csvTextCell(name), csvTextCell(phone),
+			money.Piaster(balance).String(), csvTextCell(createdAt),
+		}
+		if err := cw.Write(rec); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("export customers: %w", err)
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// InvoicesCSV writes invoices in the caller's branch scope with
+// totals recomputed from the lines (qty × unit_price — a tampered
+// stored line_total cannot move them, audit B13), VAT at
+// store.InvoiceVATPercent rounded half-up exactly like
+// store.InvoiceTotals, and paid/remaining from payments.
+func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.Writer) error {
+	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("export invoices begin: %w", err)
+	}
+	defer tx.Rollback()
+	query := `SELECT i.public_id, COALESCE(i.number, ''), i.status,
+	                 COALESCE(c.name, ''), COALESCE(b.name, ''),
+	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0),
+	                 COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id = i.id), 0),
+	                 i.created_at
+	            FROM invoices i
+	            LEFT JOIN customers c ON c.id = i.customer_id
+	            LEFT JOIN branches b ON b.id = i.branch_id`
+	var args []any
+	if !sc.CrossBranch {
+		query += " WHERE i.branch_id = ?"
+		args = append(args, sc.BranchID)
+	}
+	query += " ORDER BY i.id"
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("export invoices: %w", err)
+	}
+	defer rows.Close()
+
+	if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+		return err
+	}
+	cw := csv.NewWriter(w)
+	header := []string{"الرقم التعريفي", "رقم الفاتورة", "الحالة", "العميل", "الفرع",
+		"قبل الضريبة (جنيه)", "الضريبة (جنيه)", "الإجمالي (جنيه)", "المدفوع (جنيه)", "المتبقي (جنيه)", "تاريخ الإنشاء"}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for rows.Next() {
+		var publicID, number, status, customer, branch, createdAt string
+		var subtotal, paid int64
+		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &paid, &createdAt); err != nil {
+			return fmt.Errorf("export invoices scan: %w", err)
+		}
+		vat := money.RoundHalfUp(subtotal*store.InvoiceVATPercent, 100)
+		grand := subtotal + vat
+		rec := []string{
+			csvTextCell(publicID), csvTextCell(number), csvTextCell(status),
+			csvTextCell(customer), csvTextCell(branch),
+			money.Piaster(subtotal).String(), money.Piaster(vat).String(),
+			money.Piaster(grand).String(), money.Piaster(paid).String(),
+			money.Piaster(grand - paid).String(), csvTextCell(createdAt),
+		}
+		if err := cw.Write(rec); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("export invoices: %w", err)
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// csvTextCell neutralises spreadsheet formula injection in a text
+// cell (same rule as the reports CSV in handler/export.go): a
+// leading =, +, -, @, tab or CR after any leading spaces gets an
+// apostrophe prefix so the cell displays as text.
+func csvTextCell(s string) string {
+	trimmed := strings.TrimLeft(s, " ")
+	if trimmed == "" {
+		return s
+	}
+	switch trimmed[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
