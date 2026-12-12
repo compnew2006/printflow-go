@@ -1,6 +1,6 @@
 # HANDOFF — PrintFlow Go (ذاكرة المشروع)
 
-> **هذا الملف هو ذاكرة المشروع الكاملة.** أي وكيل ذكاء اصطناعي يكمل بعدي يقرأ هذا الملف أولًا، ثم التصميم والخطة، قبل ما يكتب سطر كود أو يسأل المالك أي سؤال. آخر تحديث: **2026-12-11 ~23:40 EET** (متحقق من الحالة الحية: `git log` + `gh pr list --state all` + سجل التقدم `.superpowers/sdd/.../progress.md`).
+> **هذا الملف هو ذاكرة المشروع الكاملة.** أي وكيل ذكاء اصطناعي يكمل بعدي يقرأ هذا الملف أولًا، ثم التصميم والخطة، قبل ما يكتب سطر كود أو يسأل المالك أي سؤال. آخر تحديث: **2026-12-12 ~00:45 EET** (متحقق من الحالة الحية: `git log` + `gh pr list --state all` + سجل التقدم `.superpowers/sdd/.../progress.md` + تقارير المراجعات).
 >
 > المالك: **نعماني مصطفى محمد (Noiemany Mostafa Mohamed)** — ينادى «نعماني». التواصل بالعربية المصرية البسيطة اليومية، مش خليجي ومش مصطلحات محاسبية/تقنية في الشرح. هو يسمي Muse «مستشاره» مش «مساعده».
 
@@ -93,41 +93,65 @@
 
 - **أي ميزة لم يذكرها، ابحث في GitHub أولًا وطبّق best practice** (أمر 23:00). البحث تم جزئيًا: أقرب مشروع في العالم `ColeLundstrom/printshopcrm` (16 نجمة، Node + SQLite، **AGPL-3.0** — نستعير نموذج التسعير فقط)؛ قوالب Go: `inkyvoxel/go-spark` (0 نجمة، MIT، نستعير نمط الجلسات) و`mildronize/my-template` (13 نجمة، MIT). **الحكم: بناء من الصفر.** المميزات الإضافية (P1/P2) مسجلة في التصميم كمرحلة 10 (F1–F10) — منها بوابة عميل بروابط موقعة (F10: حالة لحظية بنطاق التوكن)، إشعارات واتساب عبر بوابة Gowa الموجودة، نسخ احتياطي/تصدير CSV/JSON. **لا كود للمرحلة 10 قبل تأكيد الأب بعد المرحلة 1A.**
 - **التحديث الحي لحالة الطلب إلزامي** (أمر 23:06) — انظر ADR-8.
-- **النشر على GitHub كل ساعة + تقرير كل ساعة + كل خاصية = PR جديد** (أمر 23:12). آلية: cron باسم `printflow-go-hourly-report` (كل ساعة، يرفع الفروع ويبعت تقرير عربي قصير في شات PrintFlow الجانبي). المنسق يبقي الشجرة نضيفة ومدفوعة عشان الـ cron ميضطرش يخمّن.
+- **النشر على GitHub + تقرير بعد كل PR** (أمر 23:12، عدّله المالك 12 Dec: التقرير بعد فتح كل PR بدل كل ساعة). آلية: cron باسم `printflow-go-hourly-report` (كان كل ساعة؛ التقرير الآن بعد كل PR يفتح). المنسق يبقي الشجرة نضيفة ومدفوعة عشان الـ cron ميضطرش يخمّن.
 - **الاستقلالية + حلقة Instinct** (أمر 23:37 — يلغي قاعدة «لا دمج بلا موافقة المالك»): المشروع يمشي بين Muse وInstinct على واتساب **من غير الرجوع للمالك في أي قرار**. المنسق يبني ويدمج، وInstinct يراجع ويختبر في مساحته ويرسل توصيات وعيوبًا وفجوات وثغرات. cron باسم `printflow-instinct-review-30m` (كل 30 دقيقة) يرسل لـ Instinct الدمجات الجديدة للاختبار ويعيد تقييماته. أي ملاحظة تصل (عبر الأب أو الـ cron) تُحوَّل لمواصفة وتُدخل كـ PR خاص بها (PR واحد لكل إصلاح، TDD، نفس السير) — من غير انتظار المالك.
 
 ## 9. سير العمل (GitHub + PRs)
 
 - **فرع + PR لكل مهمة/خاصية** ضد `main`. وصف الـ PR لازم يحتوي: ماذا، لماذا، الاختبارات ونتائجها، نقطة التفتيش، وما الذي يجب أن يتحقق منه الأب في المتصفح.
 - **الدمج (أمر 23:37 — يلغي «لا دمج بلا موافقة المالك»):** المنسق يدمج الـ PR بعد (أ) مراجعة معتمدة + اختبارات خضراء، و(ب) مراجعة Instinct أو مرور 30 دقيقة بلا اعتراض مانع منه؛ ويسجل الأساس في الـ PR. لا دمج أبدًا مع اختبار فاشل أو ملاحظة Critical غير معالجة.
-- **قاعدة التكديس (stacking):** الأساس اندمج (PR #1)، فالفروع الجديدة من `main`. الفرع الوحيد المتكدس حاليًا هو `feat/task6-login` (PR #5 المفتوح) وتحته `feat/mt3-registry` (قيد التنفيذ)؛ بعد دمج #5 يضيق diff الـ PR التالي تلقائيًا، ولا rebase إلا عند تعارض.
+- **قاعدة التكديس (stacking):** كل فرع مهمة متكدس على رأس آخر فرع غير مندمج؛ بعد دمج فرع يضيق diff الـ PR التالي تلقائيًا، ولا rebase إلا عند تعارض. الدمج يتم بالترتيب عادةً — **لكن حدث انحراف في الترتيب: PR #13–#17 اندمجت بينما #11 (FIX-3) و#12 (FIX-4) ما زالا مفتوحين** (انظر §10: فجوة في main) — لا تفترض أن main يحتوي كل ما سبق رقم PR؛ تحقق دائمًا بـ `git merge-base --is-ancestor`.
 - **الفرع `feat/printflow-go-build` مجمّد** — لا مهام جديدة عليه.
 - **سير SDD:** المنفذ يعمل على فرع المهمة، يلتزم، يدفع؛ المراقب يراجع الـ diff؛ المراقب يفتح الـ PR فقط بعد موافقة المراجعة، **ويدمجه** بعد استيفاء شرطي الدمج أعلاه. المنفذ لا يفتح ولا يدمج PR أبدًا.
 - **نقطة تفتيش المتصفح بعد كل مرحلة** — يعملها الأب (المنسق الفرعي لا يملك متصفحًا حيًا). لا تُغلق مرحلة بلا توقيع نقطة تفتيشها. المنفذ لا يدّعي أبدًا أن نقطة تفتيش نجحت بلا دليل من الأب.
 
-## 10. التقدم حتى الآن (2026-12-11 ~23:40 EET)
+## 10. التقدم حتى الآن (2026-12-12 ~00:45 EET)
+
+**المرحلة 1A مكتملة كودًا** (MT1–MT8 + MT5D + Tasks 5/6/7 + FIX-1–4) — كل المهام رُوجعت واعتُمدت. **توقف الآن لتقرير نقطة تفتيش المرحلة 1A للأب**؛ Tasks 4، 8، 9 (باقي المرحلة 1) تبدأ بعد تأكيد الأب على التفتيش (قاعدة السجل سطر 29–30: الأب قد يشغّل التفتيش بعد Tasks 8–9 لو واجهة الدخول مش جاهزة — القرار للأب).
 
 | البند | الحالة |
 |---|---|
 | المرحلة 0 — Task 1 (تثبيت Go 1.27.5) | ✅ مكتمل (بلا commits — مهمة بيئة) |
-| Task 2 (موديول + config) | ✅ مكتمل — commits `6656174..ef0fe1e`، مراجعة نضيفة |
-| Task 3 (SQLite + WAL + ترحيلات) | ✅ مكتمل — commits `3348d9b..54d075f`، مراجعة نضيفة |
-| MT1 (قاعدة النظام: tenants/plans/limits) | ✅ مكتمل — commits `857fd39..be05b61`، مراجعة نضيفة |
-| Task 5 (bcrypt + جداول الجلسات) | ✅ مكتمل — commits `e362749..f0becdb`، مراجعة نضيفة |
-| MT2 (إنشاء المستأجر + أدمن البذرة) | ✅ مكتمل — commits `f0becdb..e870329`، مراجعة نضيفة بعد جولة إصلاح 1/5 (3 ملاحظات Important عولجت: public_id 24 حرفًا، تنظيف MkdirAll، تنظيف آمن لا يحذف مجلدًا موجودًا) |
-| Task 6 (دخول/خروج + جلسات + lockout + CSRF) | ✅ مكتمل — commits `e870329..b701690`، مراجعة نضيفة بعد جولة إصلاح 1/5 (CSRF على login/logout — نُقلت بدائيات Task 8 للأمام، migration `004_sessions_csrf_token.sql`) |
-| **PR #1** — «Stage 0 foundation + MT1 system DB (Tasks 2, 3, MT1)» | ✅ **مدموج** 2026-12-11 21:37 UTC (بأمر المالك) |
-| **PR #2** — «docs: project memory file (HANDOFF.md)» | ✅ **مدموج** 2026-12-11 21:37 UTC |
-| **PR #3** — «Task 5: bcrypt passwords and session tables» | ✅ **مدموج** 2026-12-11 21:37 UTC (بأمر المالك) |
-| **PR #4** — «MT2: tenant provisioning with seeded admin» | ✅ **مدموج** 2026-12-11 21:37 UTC (بأمر المالك) |
-| **PR #5** — «Task 6: login/logout with server sessions, lockout and CSRF» | 🟡 **مفتوح** — من `feat/task6-login` إلى `main`؛ أول عنصر طُلب من Instinct مراجعته؛ الدمج بعد مراجعته أو مرور 30 دقيقة بلا اعتراض مانع (أمر 23:37) |
-| MT3 (حل المستأجر عند الدخول + مقبض قاعدة من الجلسة) | 🔄 **قيد التنفيذ** — الفرع `feat/mt3-registry` (متكدس على `feat/task6-login`)؛ لا تلمس شجرة عمله — المنسق هو اللي يكمله |
-| ترتيب التنفيذ المعتمد | Task 2، Task 3، MT1، Task 5، MT2، Task 6، **MT3**، MT4، MT5، MT6، Task 7، MT7، MT8 — ثم توقف لتقرير نقطة تفتيش المرحلة 1A. Tasks 4، 8، 9 بعد تأكيد الأب (ملاحظة: Task 8 تضيّق لـ router-wide wiring لأن بدائيات CSRF نُقلت لـ Task 6) |
-| المراحل | 0 ✅، 1A 🔄، 1 (Tasks 4–9) ⏳، 2–9 ⏳، 10 (مميزات best-practice F1–F10 + L1/L2) ⏳ — الإجمالي 59 مهمة |
-| الـ cron كل ساعة | ✅ `printflow-go-hourly-report` — يعمل |
-| حلقة Instinct | ✅ `printflow-instinct-review-30m` (كل 30 دقيقة) — يرسل لـ Instinct الدمجات الجديدة ويعيد تقييماته |
+| Task 2 (موديول + config) | ✅ مكتمل — مراجعة نضيفة |
+| Task 3 (SQLite + WAL + ترحيلات) | ✅ مكتمل — مراجعة نضيفة |
+| MT1 (قاعدة النظام: tenants/plans/limits) | ✅ مكتمل — مراجعة نضيفة |
+| Task 5 (bcrypt + جداول الجلسات) | ✅ مكتمل — مراجعة نضيفة |
+| MT2 (إنشاء المستأجر + أدمن البذرة) | ✅ مكتمل — مراجعة نضيفة بعد جولة إصلاح 1/5 |
+| Task 6 (دخول/خروج + جلسات + lockout + CSRF) | ✅ مكتمل — مراجعة نضيفة بعد جولة إصلاح 1/5 (CSRF على login/logout) |
+| MT3 (حل المستأجر عند الدخول + مقبض قاعدة من الجلسة) | ✅ مكتمل — مراجعة نضيفة بعد جولة إصلاح 1/5 |
+| MT4 (تنفيذ الحدود — كل حد باختبار فاشل أولًا) | ✅ مكتمل — مراجعة نضيفة بعد جولة إصلاح 1/5 (واجهة `Querier` لـ Tx، خطأ على مفاتيح override مجهولة) |
+| MT5 (محاسبة تخزين ببايتات حقيقية، تنقص عند الحذف) | ✅ مكتمل — مراجعة نضيفة (ملاحظة Important واحدة عولجت كـ MT5D) |
+| MT5D (توحيد محاسبة التخزين — `limits.CheckStorage` يفوّض لـ `storage`) | ✅ مكتمل — مراجعة Approved، بلا Critical/Important (3 ملاحظات Minor مؤجلة للمرحلة 9) |
+| FIX-1 (تشغيل HTTP فعليًا من `cmd/server` + توصيل login/logout/home) | ✅ مكتمل — مراجعة Approved (تقييم Instinct P0) |
+| FIX-2 (مسار `/` دقيق + توكن CSRF ثابت عند favicon) + FIX-2b (صفحة 403 عربية برابط عودة للدخول) | ✅ مكتمل — مراجعة Approved (تقييم Instinct P0 + متابعة الصور) |
+| FIX-3 (فرض تغيير كلمة المرور عند أول دخول) | ⚠️ **مكتمل كودًا ومراجعةً (Approved) لكن PR #11 ما زال مفتوحًا — غير مندمج في main** (انظر الفجوة أدناه) |
+| FIX-4 (خروج صادق 500 عند فشل الإبطال + Secure على HTTPS + lockout محدود) | ⚠️ **مكتمل كودًا ومراجعةً (Approved) لكن PR #12 ما زال مفتوحًا — غير مندمج في main** (انظر الفجوة أدناه) |
+| MT6 (صفحة سوبر أدمن لإدارة المستأجرين: إنشاء + حدود + إيقاف) | ✅ مكتمل — مراجعة Approved (4 ملاحظات Minor مؤجلة) |
+| Task 7 (هيدرات أمان + auth/permission middleware) | ✅ مكتمل — مراجعة طلبت إصلاحًا، جولة 1/5 عالجته (اختبارا 500 عند خطأ الـ Resolver)، إعادة مراجعة: كل الملاحظات عولجت |
+| MT7 (نموذج الفروع + استعلامات بنطاق الفرع + تقرير موحد) | ✅ مكتمل — مراجعة طلبت إصلاحًا (ادعاء ذرّية كاذب في تعليق)، جولة 1/5 نفذت `INSERT … SELECT … WHERE COUNT < ?` المُحكَم + اختبار تزامن، جولة 2/5 ثبّتت الاختبار المتذبذب (retry على `SQLITE_BUSY_SNAPSHOT`)، إعادة مراجعة: كل الملاحظات عولجت |
+| MT8 (تقسيم ورشة ↔ إدارة ↔ مصمم + انتقالات المراحل) | ✅ مكتمل — مراجعة Approved (PR #18 مفتوح — آخر مهمة في المرحلة 1A) |
+| **PRs #1–#10، #13–#17** | ✅ **مدموجة** في `main` (آخرها #17، merge commit `5ad889e`) |
+| **PR #11 (FIX-3)، PR #12 (FIX-4)** | 🟡 **مفتوحتان، غير مندمجتين** — اندمجت #13–#17 من حولهما |
+| **PR #18 (MT8)** | 🟡 **مفتوح** — فُتح بلا body (عبر الأب/الـ cron)؛ المنسق ملأ الـ body والعنوان |
+| المراحل | 0 ✅، **1A ✅ (كودًا — بانتظار تفتيش المتصفح)**، 1 (Tasks 4–9) ⏳، 2–9 ⏳، 10 (مميزات best-practice F1–F10 + L1/L2) ⏳ — الإجمالي 59 مهمة |
+| الـ cron | ✅ `printflow-go-hourly-report` (التقرير الآن بعد كل PR يفتح — أمر المالك 12 Dec)؛ ✅ `printflow-instinct-review-30m` (كل 30 دقيقة) |
 
-**ملاحظات معلّقة من المراجعات (تُطوى في تصليب المرحلة 9 — Task 38 — إلا لو مهمة MT لمست نفس الكود أولًا):** اختبار Task 3 يتحقق من `journal_mode=wal` فقط (وسّعه لـ foreign_keys/synchronous/busy_timeout + إعادة فتح idempotent)؛ DSN مبني بدمج نص خام (استخدم net/url)؛ لا `SetMaxOpenConns(1)`؛ لا اختبار ترحيل متعدد العبارات؛ خطأ migrate غير ملفوف؛ سباق check-then-act في `isApplied`؛ `Open` لا يعمل `MkdirAll` لمجلد الأب. MT1: لا `OR IGNORE` في seed (أضف اختبار إعادة فتح)؛ `tenant_limits.key` كلمة محجوزة في SQLite — ضعها بين علامتي تنصيص `"key"` في كل الاستعلامات المستقبلية.
+### ⚠️ فجوة في main الآن (مهم — لا تفترضها مغلقة)
+اندمجت PRs #13–#17 بينما #11 و#12 ما زالا مفتوحين، فـ **`main` حاليًا بلا تنفيذ إجبار تغيير كلمة المرور عند أول دخول (FIX-3، P0 من تقييم Instinct) وبلا إصلاحات FIX-4 (خروج صادق، Secure cookies، lockout محدود، P1)** — الكود موجود ومُراجَع ومقبول في فرعيهما فقط (`feat/fix3-must-change`، `feat/fix4-logout-secure-lockout`). قبل أي نشر أو تفتيش متصفح يعتمد على هاتين الخاصيتين، لازم دمج #11 ثم #12 (بالترتيب الأصلي) أو إعادة تكديسهما على `main` الحالي.
+
+### نقطة تفتيش المرحلة 1A (للأب — متصفح حي)
+مستأجران أ وب من `/admin/tenants`؛ دخول كمستخدم من أ وطلب عميل من ب برابط مباشر → 403/404 بلا تسرب بيانات؛ تجربة كل حد مرة برسالة العربي (مستخدم 6، عميل 501، أمر شغل 501/شهر، فاتورة 501/شهر، فرع 4، موظف 11، رفع فوق 1 GB، ملف فوق 20 MB)؛ حذف ملف مرفوع ثم إعادة رفع مثله → ينجح؛ مستخدم فرع أ لا يرى أوامر فرع ب؛ عرض الورشة بلا أسعار. + فحصا Chrome من FIX-1/FIX-2 (تشغيل السيرفر بالأمر العادي، فتح `/login`، الانتظار، الدخول — لازم ينجح رغم طلب favicon). تُسجَّل النتيجة في جدول تفتيش التصميم قبل بدء المرحلة 1.
+
+### قرارات وقواعد جديدة سُجلت أثناء المرحلة 1A (اقرأها قبل المهام التالية)
+- **قواعد التوصيل (ملزمة، من مراجعة Task 7):** (أ) لا تُغلَّف أي routes بـ `RequirePermission` لمستخدمين غير أدمن حتى تهبط Task 32/MT8 — كل غير-أدمن يأخذ 403 حتى ذلك الحين؛ (ب) مفتاحا السياق المزدوجان (`middleware.UserFromContext` مقابل `handler.UserFromContext`) لازم يُحسما **قبل** توصيل أول route (خطر panic بـ nil-user — `handler.Home` يقرأ `user.Name`)؛ (ج) التوصيل يحتاج `Resolver` واعٍ بالسجل من `handler.Server` (يجمع `resolveUser` + `sessionDB` غير المصدَّرين).
+- **MT7:** الإدخال المُحكَم `INSERT … SELECT … WHERE COUNT < MaxBranches` هو نمط الحماية من تجاوز الحدود المتزامن؛ نفس سباق الـ deferred-tx موجود في MT4 وMT6 (`createUserChecked`) — تقييم `_txlock=immediate` في DSN لكل إنشاءات الحدود في تصليب المرحلة 9 (Task 38)، بلا تغيير DSN الآن. عيب إنتاجي مؤجل: إنشاء فرع متزامن عند الحد قد يرجع «database is locked» خام بدل رسالة الحد الودودة (الحد نفسه لا يُتجاوز أبدًا).
+- **MT8:** الرجوع لمرحلة سابقة = أي مرحلة أقدم (التصميم: «مرحلة سابقة»)، التقدم للأمام = المرحلة التالية مباشرة فقط؛ `owner` **غير معرَّف** كدور مخزّن — يفشل مغلقًا في `HasPermission` (Task 32 لازم تعرّفه قبل إنشاء أي مستخدم owner)؛ `ready_for_delivery` يملكه Task 26 (يُضبط داخل `SetStage` عند جاهز للتسليم ويُمسح عند الرجوع عنه)؛ لا SSE حتى L1/L2 في المرحلة 6.
+- **MT6:** `users.branch_id` / `branches.cross` لم تُضف — ملك Task 32؛ `BranchScope` هو بدائية التنفيذ.
+- **Task 26 لازم:** ينفذ `OrderStageStore` على جدول الأوامر الحقيقي، يوصّل `TransitionHandler` خلف `handler.Server.RequireAuth`، يخدم عرض الورشة من قائمة التتبع (نموذج انتقال + توكن CSRF)، يعيد توجيه اختبار رؤية الفروع من MT7 للجدول الحقيقي ويعيد تشغيله بصيغة تكامل.
+- **MT5D:** محاسبة التخزين موحدة — مشي واحد + منسّق واحد في `internal/storage`؛ خطأ الـ walk يأتي الآن ببادئة `storage:` مش `limits:` (مسار نادر — يُوثَّق).
+- **Task 7:** الهيدرات + الـ middleware غير موصولة بأي route بعد (الـ `main` لا يخدم HTTP حتى FIX-1/Task 9)؛ HSTS مربوط بـ `r.TLS != nil` (لا `config.TLS` في الريبو أصلًا)؛ `RequireAuth`/`RequirePermission` تأخذان `Resolver` مش `*sql.DB` (جلسة واحدة لا تعرف أي قاعدة تحمل التوكن في وضع متعدد المستأجرين).
+
+**ملاحظات معلّقة من المراجعات (تُطوى في تصليب المرحلة 9 — Task 38 — إلا لو مهمة لمست نفس الكود أولًا):** اختبار Task 3 يتحقق من `journal_mode=wal` فقط (وسّعه لـ foreign_keys/synchronous/busy_timeout + إعادة فتح idempotent)؛ DSN مبني بدمج نص خام (استخدم net/url)؛ لا `SetMaxOpenConns(1)`؛ لا اختبار ترحيل متعدد العبارات؛ خطأ migrate غير ملفوف؛ سباق check-then-act في `isApplied`؛ `Open` لا يعمل `MkdirAll` لمجلد الأب. MT1: لا `OR IGNORE` في seed (أضف اختبار إعادة فتح)؛ `tenant_limits.key` كلمة محجوزة في SQLite — ضعها بين علامتي تنصيص `"key"` في كل الاستعلامات المستقبلية. MT5D: بادئة خطأ الـ walk تغيرت (`limits:` → `storage:`)؛ اختبارا تثبيت التخزين ليسا دليل RED؛ `FormatBytes` المصدَّرة توسّع API حزمة `storage`. MT6: `setTenantLimits` يقرأ `r.Form` مش `r.PostForm`؛ ادعاء تسرب فارغ على body الـ 403؛ صفحة CSRF 403 عادية مش العربية؛ خطأ Execute للقالب متجاهَل. Task 7: عدّاد الاختبارات 8 مش 9 في middleware؛ `PermissionKey` بلا مستدعٍ إنتاجي بعد (Task 32 تستعمله أو تلاحظه)؛ `seedUser` يثبّت `public_id` واحدًا (يشتق من الـ login لو أُعيد استعماله). MT7: تقرير MT7 بالغ في إثبات الـ FK (لا اختبار سلبي)؛ `Branch` المُرجعة بلا `CreatedAt`. MT8: عدّاد edge cases 32 مش 34؛ الرجوع للخلف للأدمن/الإدارة غير مختبَر عبر HTTP؛ خطأ `ParseForm` يرجع 403 مش 400؛ `management.html` يكرر `workshop.html`.
 
 ## 11. خريطة الملفات (وقت الكتابة)
 
@@ -135,27 +159,28 @@
 printflow-go/
 ├── HANDOFF.md                  # هذا الملف — ذاكرة المشروع
 ├── docs/superpowers/specs/2026-12-11-printflow-go-design.md
-├── docs/superpowers/plans/2026-12-11-printflow-go.md
+├── docs/superpowers/plans/2026-12-11-printflow-go.md   # 59 مهمة
 ├── .superpowers/sdd/2026-12-11-printflow-go/
 │   ├── progress.md             # سجل التقدم — اقرأه دائمًا قبل المتابعة
 │   ├── delta-report.md
 │   ├── task-*-brief.md / task-*-report.md
-│   └── review-*.diff
-├── cmd/server/main.go
+│   └── review-*.diff / review-*-report.md
+├── cmd/server/main.go          # يخدم HTTP فعليًا (FIX-1) + login/logout/home (الـ routes الكاملة في Task 9)
 ├── internal/config/config.go
 ├── internal/db/db.go           # Open + WAL + migration runner
-├── internal/db/db_test.go / db_system_test.go
 ├── internal/db/migrations/system/001_system.sql
-├── internal/db/migrations/tenant/001_init.sql
-├── internal/db/migrations/tenant/002_auth.sql
-├── internal/db/migrations/tenant/003_users_must_change.sql
-├── internal/db/migrations/tenant/004_sessions_csrf_token.sql
-├── internal/auth/auth.go / csrf.go / auth_test.go / csrf_test.go   # bcrypt + جلسات + CSRF
-├── internal/handler/auth.go / auth_test.go   # دخول/خروج + lockout (المسارات لم تُوصَّل بعد في main.go)
-├── internal/tenant/tenant.go / provision.go   # إنشاء المستأجر
-├── internal/templates/login.html / templates.go
+├── internal/db/migrations/tenant/001_init.sql … 015_branches.sql
+├── internal/auth/auth.go / csrf.go / permissions.go   # bcrypt + جلسات + CSRF + roleKeys (MT8)
+├── internal/handler/auth.go / admin_tenants.go / workshop.go   # دخول/خروج + lockout + سوبر أدمن + انتقالات
+├── internal/middleware/middleware.go   # SecurityHeaders + RequireAuth/RequirePermission (Resolver)
+├── internal/tenant/tenant.go / provision.go / registry.go   # إنشاء المستأجر + حل الجلسة
+├── internal/limits/limits.go   # تنفيذ الحدود الثمانية (Querier لـ DB/Tx)
+├── internal/storage/storage.go # محاسبة التخزين (بايتات حقيقية) — المشي الواحد
+├── internal/store/branches.go  # الفروع + BranchScope + إدخال مُحكَم ضد تجاوز الحد
+├── internal/workshop/workshop.go # آلة الحالات الست + ValidTransition + CanSeePricing
+├── internal/templates/login.html / admin_tenants.html / workshop.html / management.html
 ├── go.mod / go.sum
-└── (لاحقًا) internal/handler/*.go (باقي الصفحات)، internal/store/*.go، static/style.css
+└── (لاحقًا) internal/store/*.go (باقي المتاجر)، static/style.css
 ```
 
 ## 12. كيف تكمل (checklist للوكيل التالي)
