@@ -39,6 +39,7 @@ const (
 
 var cleanSVG = []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect x="0" y="0" width="100" height="50" fill="none" stroke="black"/></svg>`)
 var scriptSVG = []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>`)
+var externalRefSVG = []byte(`<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/track.png"/></svg>`)
 var tinyPNG = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0}
 
 // uploadEnv is a registry-mode server with tenant "aa" (owner +
@@ -296,6 +297,29 @@ func TestUploadScriptSVGRejected(t *testing.T) {
 	}
 	if got := env.uploadRows(t); got != 0 {
 		t.Fatalf("upload rows after script-svg rejection = %d, want 0", got)
+	}
+}
+
+// TestUploadExternalRefSVGRejected: a die-cut SVG referencing an
+// external image is 422 with the embed-the-images Arabic message and
+// stores nothing — the pipeline order (Validate → SanitizeSVG →
+// Store) means the refusal lands before anything is written, even
+// though the download itself is an attachment with nosniff (a
+// downloaded file opened in a viewer/editor would still fetch it).
+func TestUploadExternalRefSVGRejected(t *testing.T) {
+	env := newUploadEnv(t)
+	status, body, _ := env.uploadDieCut(t, "emp1", uploadOrderBranch1, "cut.svg", externalRefSVG)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("external-ref svg upload = %d, want 422; body: %s", status, body)
+	}
+	if !strings.Contains(body, "ضمّن") {
+		t.Fatalf("external-ref svg body missing embed-the-images message: %s", body)
+	}
+	if got := env.storedFiles(t); len(got) != 0 {
+		t.Fatalf("files on disk after external-ref rejection = %v, want none", got)
+	}
+	if got := env.uploadRows(t); got != 0 {
+		t.Fatalf("upload rows after external-ref rejection = %d, want 0", got)
 	}
 }
 

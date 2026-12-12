@@ -23,6 +23,21 @@
 //     handler or a javascript: href in one is hostile or broken, and
 //     silently rewriting a customer's cut file could change the cut.
 //     Rejection tells the user to re-export a clean file.
+//   - External references are rejected too. Deviation note: external
+//     http(s) hrefs were originally allowed byte-for-byte on the theory
+//     that authenticated attachment download + nosniff + never inlining
+//     made them inert. That protects our origin, not the person who
+//     downloads the file: opened in a viewer or editor, the SVG fetches
+//     its external hrefs, CSS url(...) targets and @imports — tracking
+//     beacons and content that can change after upload. So the only
+//     references allowed are internal #fragment refs and embedded
+//     data:image/png|jpeg|gif rasters. A linked-raster Illustrator
+//     export (image href="photo.jpg") is therefore rejected, with an
+//     Arabic message telling the user to embed the images (Embed) and
+//     re-export. Namespace URIs (xmlns="http://www.w3.org/2000/svg")
+//     and the bare DOCTYPE's DTD identifier are identifiers, not
+//     fetched references, and stay allowed, as does a URL mentioned
+//     in <text>.
 //   - Store writes under the caller-supplied per-tenant uploads
 //     directory (data/tenants/<slug>/uploads/, outside the web root)
 //     with a random 16-byte hex name, directory 0700, file 0600,
@@ -277,9 +292,11 @@ var dangerousElements = map[string]bool{
 	"link":          true,
 }
 
-// hrefLikeAttrs are attributes whose value is a URL a browser would
-// navigate to or load; a javascript:/vbscript:/data:text/html value in
-// any of them is script execution when the SVG is rendered.
+// hrefLikeAttrs are attributes whose value is a URL a browser or
+// editor would navigate to or load (<image>, <use>, <feImage>, <a>,
+// <mpath>, <cursor>, gradients, ... all reach their target through
+// one of these, xlink:href included via its local name). Every value
+// must be an internal #fragment or an embedded raster — see checkRef.
 var hrefLikeAttrs = map[string]bool{
 	"href":       true, // includes xlink:href (local name)
 	"src":        true,
@@ -290,19 +307,46 @@ var hrefLikeAttrs = map[string]bool{
 	"background": true,
 	"cite":       true,
 	"longdesc":   true,
+	"manifest":   true,
+	"codebase":   true,
+	"classid":    true,
+	"archive":    true,
+	"usemap":     true,
+	"profile":    true,
+	"icon":       true,
+	"dynsrc":     true,
+	"lowsrc":     true,
+	// xml:base (local name "base") rebases even #fragment refs onto
+	// an external document, so it is held to the same policy.
+	"base": true,
+}
+
+// listURLAttrs hold a list of URLs (srcset candidates, ping targets)
+// rather than one reference; parsing the list safely around data:
+// URIs (which contain commas) is not worth it for die-cut files, so
+// any non-empty value is rejected outright.
+var listURLAttrs = map[string]bool{
+	"srcset":      true,
+	"imagesrcset": true,
+	"ping":        true,
 }
 
 // SanitizeSVG parses data as XML and REJECTS it (returns an
-// ErrUnsafeSVG UploadError) if it contains anything script-capable:
-// <script>, <foreignObject>, <iframe> and other embedding elements,
-// on*= event-handler attributes, javascript:/vbscript: or
-// data:text/html / data:image/svg+xml URLs in href-like attributes
-// (including entity-encoded or whitespace-padded forms — the XML
-// parser decodes entities before we see the value), SMIL animation of
-// href to a script URL, a DOCTYPE with an internal subset, or an
-// xml-stylesheet processing
-// instruction. Malformed XML and a non-<svg> root are also rejected:
-// fail closed.
+// ErrUnsafeSVG UploadError) if it contains anything script-capable
+// or any external reference: <script>, <foreignObject>, <iframe> and
+// other embedding elements, on*= event-handler attributes,
+// javascript:/vbscript: or data:text/html / data:image/svg+xml URLs,
+// http:/https:/file:/ftp:/protocol-relative/relative-file references
+// in href-like attributes (including entity-encoded, tab-split or
+// whitespace-padded forms — the XML parser decodes entities before
+// we see the value), CSS @import or url(...) to anything but a
+// #fragment / embedded raster in <style> or a style/presentation
+// attribute, SMIL animation of an href-like attribute to anything
+// but a #fragment / embedded raster, a DOCTYPE with an internal
+// subset, or an xml-stylesheet processing instruction. Malformed XML
+// and a non-<svg> root are also rejected: fail closed. See the
+// package doc for why external references are rejected even though
+// downloads are attachments.
 //
 // Rejection instead of stripping is deliberate (see package doc). A
 // clean SVG is returned unchanged, byte for byte.
@@ -335,6 +379,11 @@ func SanitizeSVG(data []byte) ([]byte, error) {
 
 	rootSeen := false
 	inStyle := 0
+	// A <style> element's text is accumulated whole before it is
+	// checked: the decoder may split CharData at entities, comments
+	// or CDATA boundaries, and "@imp" + "ort ..." must not slip past
+	// a per-token substring check.
+	var styleText strings.Builder
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -358,6 +407,9 @@ func SanitizeSVG(data []byte) ([]byte, error) {
 				return nil, unsafeSVGError()
 			}
 			if name == "style" {
+				if inStyle == 0 {
+					styleText.Reset()
+				}
 				inStyle++
 			}
 			if err := checkAttrs(name, t.Attr); err != nil {
@@ -366,15 +418,16 @@ func SanitizeSVG(data []byte) ([]byte, error) {
 		case xml.EndElement:
 			if strings.ToLower(t.Name.Local) == "style" && inStyle > 0 {
 				inStyle--
+				if inStyle == 0 {
+					if err := checkCSS(styleText.String()); err != nil {
+						return nil, err
+					}
+					styleText.Reset()
+				}
 			}
 		case xml.CharData:
 			if inStyle > 0 {
-				css := strings.ToLower(string(t))
-				if strings.Contains(css, "@import") ||
-					strings.Contains(css, "javascript:") ||
-					strings.Contains(css, "expression(") {
-					return nil, unsafeSVGError()
-				}
+				styleText.Write(t)
 			}
 		case xml.ProcInst:
 			// xml-stylesheet can pull an external XSLT; the plain
@@ -423,20 +476,35 @@ func unsafeSVGError() error {
 		"ملف الـ SVG ده فيه محتوى غير آمن (سكربت أو روابط تنفيذية) — صدّره من جديد ملف قص نضيف وحاول تاني")
 }
 
-// checkAttrs inspects one element's attributes for event handlers and
-// script URLs. Attribute local names are used, so xlink:href is seen
-// as "href" whatever prefix or namespace the file declares.
+// externalSVGError is the refusal for an external (or unsupported
+// embedded) reference. The message names the actual fix for the
+// common case — a linked-raster Illustrator export — instead of a
+// generic "unsafe" the user cannot act on.
+func externalSVGError() error {
+	return newUploadError(ErrUnsafeSVG,
+		"ملف الـ SVG ده فيه صور أو روابط خارجية مربوطة من برّه الملف أو محتوى مضمّن غير مدعوم — ضمّن الصور جوه الملف نفسه بصيغة PNG أو JPG أو GIF (Embed) وصدّره من جديد وحاول تاني")
+}
+
+// checkAttrs inspects one element's attributes for event handlers,
+// external/script references and CSS fetches. Attribute local names
+// are used, so xlink:href is seen as "href" whatever prefix or
+// namespace the file declares.
 func checkAttrs(element string, attrs []xml.Attr) error {
-	// SMIL: <animate attributeName="href" values="javascript:...">
+	// SMIL: <animate attributeName="href" values="https://...">
 	// rewrites the href at render time, so the target attribute and
-	// the animated values have to be checked together.
-	animatesHref := false
-	if element == "animate" || element == "set" || element == "animatetransform" {
+	// the animated values have to be checked together — against the
+	// full external-reference policy, not only script URLs.
+	animatesRef := false
+	switch element {
+	case "animate", "set", "animatetransform", "animatemotion", "animatecolor":
 		for _, a := range attrs {
 			if strings.EqualFold(a.Name.Local, "attributeName") {
 				target := strings.ToLower(strings.TrimSpace(a.Value))
-				if target == "href" || target == "xlink:href" {
-					animatesHref = true
+				if i := strings.LastIndex(target, ":"); i >= 0 {
+					target = target[i+1:] // xlink:href -> href
+				}
+				if hrefLikeAttrs[target] {
+					animatesRef = true
 				}
 			}
 		}
@@ -446,31 +514,280 @@ func checkAttrs(element string, attrs []xml.Attr) error {
 		if len(name) > 2 && strings.HasPrefix(name, "on") && isAllLetters(name[2:]) {
 			return unsafeSVGError()
 		}
-		if hrefLikeAttrs[name] && isScriptURL(a.Value) {
-			return unsafeSVGError()
+		if listURLAttrs[name] && strings.TrimSpace(a.Value) != "" {
+			return externalSVGError()
 		}
-		if name == "style" {
-			// Broader than isScriptURL: url( javascript:...) with
-			// spacing, and the old IE expression() vector.
-			v := strings.ToLower(a.Value)
-			if strings.Contains(v, "javascript:") ||
-				strings.Contains(v, "vbscript:") ||
-				strings.Contains(v, "expression(") {
-				return unsafeSVGError()
+		if hrefLikeAttrs[name] {
+			if err := checkRef(a.Value); err != nil {
+				return err
 			}
 		}
-		if animatesHref {
+		if name == "style" {
+			if err := checkCSS(a.Value); err != nil {
+				return err
+			}
+		} else if len(cssURLTargets(normalizeCSS(a.Value))) > 0 {
+			// Presentation attributes and friends: fill="url(...)",
+			// clip-path, mask, filter, marker-*, and SMIL values
+			// animating any of those. A url(...) anywhere in an
+			// attribute value must point inside the file.
+			if err := checkCSS(a.Value); err != nil {
+				return err
+			}
+		}
+		if animatesRef {
 			switch name {
-			case "values", "to", "from", "by":
+			case "values":
 				for _, v := range strings.Split(a.Value, ";") {
-					if isScriptURL(v) {
-						return unsafeSVGError()
+					if err := checkRef(v); err != nil {
+						return err
 					}
+				}
+			case "to", "from", "by":
+				if err := checkRef(a.Value); err != nil {
+					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// checkRef applies the reference policy to one URL value: allowed is
+// an empty value, an internal #fragment, or an embedded
+// data:image/png|jpeg|gif raster. Everything else — http:, https:,
+// file:, ftp:, any other scheme, protocol-relative //host, a
+// relative or absolute file path, an unsupported data: type — is an
+// external reference and rejected; script-capable values
+// (javascript:, vbscript:, data:text/html, data:image/svg+xml) get
+// the unsafe refusal instead. Normalisation mirrors a browser's URL
+// parsing: tab/newline characters inside the value are stripped and
+// leading/trailing whitespace and control characters ignored, so
+// "  ht<TAB>tps://..." and entity-encoded forms (already decoded by
+// the XML parser) cannot hide the scheme. Case is ignored.
+func checkRef(value string) error {
+	v := strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, value)
+	v = strings.Trim(v, " \x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f")
+	lower := strings.ToLower(v)
+	if v == "" || strings.HasPrefix(v, "#") || isAllowedDataImage(lower) {
+		return nil
+	}
+	switch {
+	case strings.HasPrefix(lower, "javascript:"),
+		strings.HasPrefix(lower, "vbscript:"),
+		strings.HasPrefix(lower, "data:text/html"),
+		strings.HasPrefix(lower, "data:image/svg+xml"),
+		strings.HasPrefix(lower, "data:application/xhtml"):
+		return unsafeSVGError()
+	}
+	return externalSVGError()
+}
+
+// isAllowedDataImage reports whether lower (an already-lowercased URL
+// value) is an embedded raster of an allowed type:
+// data:image/png, data:image/jpeg or data:image/gif followed by a
+// parameter (';') or the data itself (','). data:image/pngx and
+// data:image/svg+xml do not pass.
+func isAllowedDataImage(lower string) bool {
+	for _, mime := range []string{"data:image/png", "data:image/jpeg", "data:image/gif"} {
+		if strings.HasPrefix(lower, mime) && len(lower) > len(mime) &&
+			(lower[len(mime)] == ';' || lower[len(mime)] == ',') {
+			return true
+		}
+	}
+	return false
+}
+
+// checkCSS applies the reference policy to a chunk of CSS (a <style>
+// element's whole text, a style attribute, or an attribute value
+// carrying url(...)): @import is rejected outright (an embedded
+// data:text/css import could itself import externally, and no
+// die-cut file needs one), image-set(...) is rejected outright (its
+// string form fetches without url(...)), every url(...) target must
+// pass checkRef, and the script vectors javascript:/vbscript:/
+// expression()/behavior: are rejected.
+//
+// This is normalisation-based checking, not a full CSS parser:
+// comments are stripped, CSS escapes decoded and case folded first,
+// and the keyword checks also run on a whitespace-free copy, so
+// @\69mport, u\72l(...), url ( ... ) and url(/*x*/https://...) are
+// all caught. The honest limit: a keyword spelled across a string
+// boundary or split by a comment in a place CSS itself would not
+// join (u/**/rl() is not a url function to a browser) is treated
+// strictly — such a file is rejected rather than waved through —
+// while a fetch spelled in a form CSS tokenisation would not
+// recognise as @import/url()/image-set() in the first place does
+// not fetch in a viewer either.
+func checkCSS(css string) error {
+	normalized := normalizeCSS(css)
+	compact := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n', '\f':
+			return -1
+		}
+		return r
+	}, normalized)
+	if strings.Contains(compact, "@import") ||
+		strings.Contains(compact, "image-set(") {
+		return externalSVGError()
+	}
+	if strings.Contains(compact, "javascript:") ||
+		strings.Contains(compact, "vbscript:") ||
+		strings.Contains(compact, "expression(") ||
+		strings.Contains(compact, "behavior:") {
+		return unsafeSVGError()
+	}
+	for _, target := range cssURLTargets(normalized) {
+		if err := checkRef(target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// normalizeCSS strips /*...*/ comments, decodes CSS escapes and
+// folds case, so the checks in checkCSS see the tokens a CSS parser
+// would. Comment removal joins the surrounding text (stricter than
+// CSS, which would split an identifier there — see checkCSS).
+func normalizeCSS(css string) string {
+	var b strings.Builder
+	for {
+		start := strings.Index(css, "/*")
+		if start < 0 {
+			b.WriteString(css)
+			break
+		}
+		b.WriteString(css[:start])
+		end := strings.Index(css[start+2:], "*/")
+		if end < 0 {
+			break // unterminated comment: CSS closes it at EOF
+		}
+		css = css[start+2+end+2:]
+	}
+	return strings.ToLower(decodeCSSEscapes(b.String()))
+}
+
+// decodeCSSEscapes resolves CSS escape sequences: \XX… (1–6 hex
+// digits, one optional whitespace terminator) is a code point, \<c>
+// is c itself, and a backslash-newline is a line continuation. This
+// is what turns @\69mport and u\72l( into @import and url(.
+func decodeCSSEscapes(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	runes := []rune(s)
+	var b strings.Builder
+	for i := 0; i < len(runes); i++ {
+		if runes[i] != '\\' {
+			b.WriteRune(runes[i])
+			continue
+		}
+		i++
+		if i >= len(runes) {
+			b.WriteRune('\uFFFD')
+			break
+		}
+		c := runes[i]
+		switch {
+		case c == '\n' || c == '\f':
+			// line continuation: both characters vanish
+		case c == '\r':
+			if i+1 < len(runes) && runes[i+1] == '\n' {
+				i++
+			}
+		case isHexDigit(c):
+			value := 0
+			for n := 0; n < 6 && i < len(runes) && isHexDigit(runes[i]); n++ {
+				value = value*16 + hexValue(runes[i])
+				i++
+			}
+			i-- // step back onto the last hex digit; loop advances
+			// One whitespace terminator is part of the escape.
+			if i+1 < len(runes) {
+				switch runes[i+1] {
+				case ' ', '\t', '\n', '\f':
+					i++
+				case '\r':
+					i++
+					if i+1 < len(runes) && runes[i+1] == '\n' {
+						i++
+					}
+				}
+			}
+			if value == 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) {
+				b.WriteRune('\uFFFD')
+			} else {
+				b.WriteRune(rune(value))
+			}
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+func isHexDigit(r rune) bool {
+	return ('0' <= r && r <= '9') || ('a' <= r && r <= 'f') || ('A' <= r && r <= 'F')
+}
+
+func hexValue(r rune) int {
+	switch {
+	case '0' <= r && r <= '9':
+		return int(r - '0')
+	case 'a' <= r && r <= 'f':
+		return int(r-'a') + 10
+	default:
+		return int(r-'A') + 10
+	}
+}
+
+// cssURLTargets extracts the target of every url(...) in normalized
+// CSS (see normalizeCSS), tolerating whitespace between url and (
+// and quoted or unquoted targets. An unterminated url( yields its
+// target up to the end of input, so it fails checkRef closed rather
+// than being skipped.
+func cssURLTargets(normalized string) []string {
+	var targets []string
+	rest := normalized
+	for {
+		i := strings.Index(rest, "url")
+		if i < 0 {
+			return targets
+		}
+		rest = rest[i+len("url"):]
+		trimmed := strings.TrimLeft(rest, " \t\r\n\f")
+		if !strings.HasPrefix(trimmed, "(") {
+			continue
+		}
+		rest = strings.TrimLeft(trimmed[1:], " \t\r\n\f")
+		if rest == "" {
+			targets = append(targets, "")
+			return targets
+		}
+		if q := rest[0]; q == '"' || q == '\'' {
+			rest = rest[1:]
+			end := strings.IndexByte(rest, q)
+			if end < 0 {
+				targets = append(targets, rest)
+				return targets
+			}
+			targets = append(targets, rest[:end])
+			rest = rest[end+1:]
+			continue
+		}
+		end := strings.IndexAny(rest, ") \t\r\n\f")
+		if end < 0 {
+			targets = append(targets, rest)
+			return targets
+		}
+		targets = append(targets, rest[:end])
+		rest = rest[end:]
+	}
 }
 
 func isAllLetters(s string) bool {
@@ -480,34 +797,6 @@ func isAllLetters(s string) bool {
 		}
 	}
 	return len(s) > 0
-}
-
-// isScriptURL reports whether a URL attribute value is script-capable
-// once a browser normalises it: leading whitespace/control characters
-// are ignored and tab/newline characters inside the scheme are
-// stripped by URL parsing, so "  java\tscript:..." still executes.
-// Entity encoding is already undone by the XML parser. Embedded
-// raster images (data:image/png etc.) are legitimate in die-cut
-// files; data:text/html and data:image/svg+xml can carry script and
-// are rejected.
-func isScriptURL(value string) bool {
-	v := strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\r' || r == '\n' {
-			return -1
-		}
-		return r
-	}, value)
-	v = strings.ToLower(strings.TrimLeft(v, " \x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"))
-	switch {
-	case strings.HasPrefix(v, "javascript:"),
-		strings.HasPrefix(v, "vbscript:"),
-		strings.HasPrefix(v, "data:text/html"),
-		strings.HasPrefix(v, "data:image/svg+xml"):
-		return true
-	}
-	// style="fill:url(javascript:...)" and friends.
-	return strings.Contains(v, "url(javascript:") ||
-		strings.Contains(v, "url(vbscript:")
 }
 
 // Store writes data under dir with a random 16-byte hex name plus ext
