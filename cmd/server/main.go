@@ -2,6 +2,7 @@
 package main
 
 import (
+	"database/sql"
 	"flag"
 	"fmt"
 	"net"
@@ -27,10 +28,22 @@ func main() {
 	// default as the server) — no SESSION_SECRET, no port, and no
 	// super-admin bootstrap side effect.
 	seedFlag := flag.Bool("seed", false, "seed the first per-tenant admin from PF_TENANT_SLUG, PF_ADMIN_LOGIN and PF_ADMIN_PASSWORD, then exit")
+	seedDemoFlag := flag.Bool("seed-demo", false, "seed demo data matching the audit figures into the empty tenant named by PF_TENANT_SLUG, then exit")
 	flag.Parse()
+	if *seedFlag && *seedDemoFlag {
+		fmt.Fprintln(os.Stderr, "seed: -seed and -seed-demo are mutually exclusive; run them one at a time")
+		os.Exit(1)
+	}
 	if *seedFlag {
 		if err := runSeed(); err != nil {
 			fmt.Fprintf(os.Stderr, "seed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *seedDemoFlag {
+		if err := runSeedDemo(); err != nil {
+			fmt.Fprintf(os.Stderr, "seed-demo: %v\n", err)
 			os.Exit(1)
 		}
 		return
@@ -249,25 +262,62 @@ func runSeed() error {
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required env: %s", strings.Join(missing, ", "))
 	}
-	dataDir := os.Getenv("DATA_DIR")
-	if dataDir == "" {
-		dataDir = "./data" // same default as config.Load
-	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return fmt.Errorf("data dir: %w", err)
-	}
-	systemDB, err := db.OpenSystem(filepath.Join(dataDir, "system.db"))
+	tenantDB, closeDBs, err := openSeedTenant(slug)
 	if err != nil {
-		return fmt.Errorf("system db: %w", err)
+		return err
 	}
-	defer systemDB.Close()
-	tenantDB, err := tenant.NewRegistry(systemDB, dataDir).DB(slug)
-	if err != nil {
-		return fmt.Errorf("tenant %q: %w", slug, err)
-	}
+	defer closeDBs()
 	if err := seed.SeedTenantAdmin(tenantDB, login, password); err != nil {
 		return err
 	}
 	fmt.Printf("seeded admin %s for tenant %s\n", login, slug)
 	return nil
+}
+
+// runSeedDemo implements `server -seed-demo` (Task 37): fill the
+// tenant named by PF_TENANT_SLUG with demo data matching the audit
+// figures (seed.SeedDemo), then exit without serving. Like -seed it
+// needs only PF_TENANT_SLUG (plus DATA_DIR) — no SESSION_SECRET, no
+// port, no super-admin bootstrap side effect. The tenant must be
+// empty of business data (a provisioned tenant with its owner is
+// fine); a re-run after a successful seed is a no-op.
+func runSeedDemo() error {
+	slug := strings.TrimSpace(os.Getenv("PF_TENANT_SLUG"))
+	if slug == "" {
+		return fmt.Errorf("missing required env: PF_TENANT_SLUG")
+	}
+	tenantDB, closeDBs, err := openSeedTenant(slug)
+	if err != nil {
+		return err
+	}
+	defer closeDBs()
+	if err := seed.SeedDemo(tenantDB); err != nil {
+		return err
+	}
+	fmt.Printf("seeded demo data for tenant %s\n", slug)
+	return nil
+}
+
+// openSeedTenant resolves slug through the registry for the -seed /
+// -seed-demo commands, so an unknown, suspended, or malformed slug
+// fails clearly and creates no tenant file. The returned close func
+// releases the system DB (tenant DBs are registry-owned).
+func openSeedTenant(slug string) (*sql.DB, func(), error) {
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		dataDir = "./data" // same default as config.Load
+	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, nil, fmt.Errorf("data dir: %w", err)
+	}
+	systemDB, err := db.OpenSystem(filepath.Join(dataDir, "system.db"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("system db: %w", err)
+	}
+	tenantDB, err := tenant.NewRegistry(systemDB, dataDir).DB(slug)
+	if err != nil {
+		systemDB.Close()
+		return nil, nil, fmt.Errorf("tenant %q: %w", slug, err)
+	}
+	return tenantDB, func() { systemDB.Close() }, nil
 }
