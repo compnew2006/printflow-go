@@ -299,30 +299,25 @@ const portalTouchThrottle = time.Hour
 // future, clock skew) is left untouched. Best-effort by contract:
 // the handler logs a failure and still renders — a bookkeeping write
 // must never lock the customer out.
+//
+// One conditional UPDATE, never SELECT-then-UPDATE: the predicate is
+// re-evaluated under SQLite's write lock, so a concurrent burst on a
+// stale stamp produces exactly one write — the winner refreshes the
+// stamp and every loser then matches no row. julianday() parses the
+// stored RFC3339Nano stamp (never string-compared: its variable
+// fractional digits do not sort lexicographically) and yields NULL
+// for a NULL or unparseable stamp, both of which refresh, replacing
+// the stamp with a well-formed one. A missing row (deleted between
+// verify and touch) matches nothing and is a silent no-op.
 func (s *Store) TouchPortalToken(ctx context.Context, tokenID int64) error {
-	var lastUsedAt sql.NullString
-	err := s.db.QueryRowContext(ctx,
-		"SELECT last_used_at FROM portal_tokens WHERE id = ?", tokenID,
-	).Scan(&lastUsedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil // deleted between verify and touch: nothing to record
-	}
-	if err != nil {
-		return fmt.Errorf("touch portal token: %w", err)
-	}
-	now := time.Now().UTC()
-	if lastUsedAt.Valid {
-		// Parsed, never string-compared (RFC3339Nano does not sort
-		// lexicographically). An unparseable stamp falls through to
-		// the write, replacing it with a well-formed one.
-		if prev, err := time.Parse(time.RFC3339Nano, lastUsedAt.String); err == nil &&
-			now.Sub(prev) < portalTouchThrottle {
-			return nil
-		}
-	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	throttle := fmt.Sprintf("-%d seconds", int64(portalTouchThrottle/time.Second))
 	if _, err := s.db.ExecContext(ctx,
-		"UPDATE portal_tokens SET last_used_at = ? WHERE id = ?",
-		now.Format(time.RFC3339Nano), tokenID,
+		`UPDATE portal_tokens SET last_used_at = ?
+		  WHERE id = ?
+		    AND (julianday(last_used_at) IS NULL
+		         OR julianday(last_used_at) <= julianday(?, ?))`,
+		now, tokenID, now, throttle,
 	); err != nil {
 		return fmt.Errorf("touch portal token: %w", err)
 	}
