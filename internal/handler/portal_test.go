@@ -62,9 +62,10 @@ type portalSeed struct {
 
 // seedPortalCustomer creates one customer with one quote and one
 // finalised invoice (one line: qty 2 × unitPrice) in branchID. The
-// invoice→customer link is set directly: no production path sets
-// invoices.customer_id yet (only the demo seed does), and the portal
-// reads it exactly like the customer profile does.
+// invoice→customer link is set directly here for seeding brevity
+// (the production writer is the work-order customer picker,
+// store.SetInvoiceCustomer), and the portal reads it exactly like
+// the customer profile does.
 func seedPortalCustomer(t *testing.T, sqldb *sql.DB, name, lineLabel string, branchID, quoteTotal, unitPrice int64) portalSeed {
 	t.Helper()
 	ctx := context.Background()

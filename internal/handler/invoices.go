@@ -80,6 +80,14 @@ type invoicePage struct {
 	// DiscountAction renders the discount form while the invoice is
 	// a draft (never on the print copy, never once finalised).
 	DiscountAction string
+	// CustomerName is the linked customer's name ("" = walk-in, the
+	// template says «من غير عميل»). CustomerAction/Customers render
+	// the picker while the invoice is a draft (never on the print
+	// copy, never once finalised — the link locks at finalise).
+	CustomerName   string
+	CustomerID     int64
+	CustomerAction string
+	Customers      []woCustomerOption
 	// Payment state (Task F4), finalised invoices only: what was
 	// paid, what remains, the derived pay-status label, the payment
 	// rows, and — for an invoices.payment holder with a balance
@@ -299,18 +307,33 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		return
 	}
 	grand := totals.Grand
+	// Fresh customer link (the caller's Invoice may predate a picker
+	// POST in the same request): name for display on the working
+	// page and the print copy alike.
+	var customerID sql.NullInt64
+	var customerName sql.NullString
+	if err := sqldb.QueryRowContext(r.Context(),
+		`SELECT i.customer_id, c.name FROM invoices i
+		 LEFT JOIN customers c ON c.id = i.customer_id WHERE i.id = ?`, inv.ID,
+	).Scan(&customerID, &customerName); err != nil {
+		log.Printf("invoice customer: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	page := invoicePage{
-		PublicID:    inv.PublicID,
-		Error:       errMsg,
-		Number:      inv.Number,
-		CreatedAt:   formatInvoiceDate(inv.CreatedAt),
-		Lines:       lines,
-		Gross:       totals.Gross.String(),
-		Discount:    totals.Discount.String(),
-		DiscountPct: totals.DiscountPct,
-		Subtotal:    totals.Net.String(),
-		VAT:         totals.VAT.String(),
-		Grand:       totals.Grand.String(),
+		PublicID:     inv.PublicID,
+		Error:        errMsg,
+		Number:       inv.Number,
+		CreatedAt:    formatInvoiceDate(inv.CreatedAt),
+		Lines:        lines,
+		Gross:        totals.Gross.String(),
+		Discount:     totals.Discount.String(),
+		DiscountPct:  totals.DiscountPct,
+		Subtotal:     totals.Net.String(),
+		VAT:          totals.VAT.String(),
+		Grand:        totals.Grand.String(),
+		CustomerID:   customerID.Int64,
+		CustomerName: customerName.String,
 	}
 	if inv.Status == store.InvoiceStatusFinalised {
 		page.Status = "مقفولة"
@@ -382,6 +405,14 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		page.CSRFToken = token
 		page.FinaliseAction = "/invoices/" + inv.PublicID + "/finalise"
 		page.DiscountAction = "/invoices/" + inv.PublicID + "/discount"
+		page.CustomerAction = "/invoices/" + inv.PublicID + "/customer"
+		customers, err := listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName)
+		if err != nil {
+			log.Printf("invoice customers: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		page.Customers = customers
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -432,6 +463,56 @@ func (s *Server) InvoiceSetDiscount(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			log.Printf("invoice discount: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/invoices/"+inv.PublicID, http.StatusSeeOther)
+	})(w, r)
+}
+
+// InvoiceSetCustomer serves POST /invoices/{publicID}/customer: the
+// same customer picker as the work-order page, on this invoice while
+// it is still a draft (a management viewer can fix the link on
+// someone else's draft). Access is the invoice page's own rule
+// (loadAccessibleInvoice: creator/management + branch) plus
+// invoices.create, the draft-editing permission; customers are
+// tenant-shared, so the picked customer needs no branch match. A
+// foreign customer id and a finalised invoice are both 422 Arabic
+// with the stored link untouched. Success is Post/Redirect/Get.
+func (s *Server) InvoiceSetCustomer(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if err := r.ParseForm(); err != nil {
+			renderForbidden403(w)
+			return
+		}
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			renderForbidden403(w)
+			return
+		}
+		st, sqldb, inv, ok := s.loadAccessibleInvoice(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تعدل عميل الفواتير") {
+			return
+		}
+		customerID, validationErr := parseCustomerPicker(r)
+		if validationErr != "" {
+			s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, validationErr, false)
+			return
+		}
+		if err := st.SetInvoiceCustomer(r.Context(), inv.ID, customerID, user.ID); err != nil {
+			if errors.Is(err, store.ErrInvoiceCustomerNotFound) || errors.Is(err, store.ErrInvoiceCustomerLocked) {
+				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
+				return
+			}
+			log.Printf("invoice customer: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

@@ -54,6 +54,19 @@ var ErrDiscountOutOfRange = errors.New("نسبة الخصم لازم تكون م
 // the discount with the lines.
 var ErrInvoiceDiscountLocked = errors.New("الفاتورة اتقفلت — ماينفعش تعدل الخصم بعد القفل")
 
+// ErrInvoiceCustomerNotFound is returned when the customer offered
+// for an invoice does not exist in this tenant (a foreign or stale
+// id): nothing is stored. invoices.customer_id carries no REFERENCES
+// (migration 017 predates the customers table), so this check — in
+// the same transaction as the guarded UPDATE — is the integrity rule.
+var ErrInvoiceCustomerNotFound = errors.New("العميل المختار مش موجود — اختار العميل من القايمة")
+
+// ErrInvoiceCustomerLocked is returned when a customer change is
+// attempted on an invoice that is no longer a draft: finalising
+// locks the customer link with the lines and the discount, so debt,
+// statements and the portal never re-point after issue.
+var ErrInvoiceCustomerLocked = errors.New("الفاتورة اتقفلت — ماينفعش تغير العميل بعد القفل")
+
 // Invoice is one invoice row. Number is empty while the invoice is a
 // draft (assigned at issue time by a later task); CustomerID is 0
 // until a customer is attached.
@@ -429,6 +442,110 @@ func (s *Store) SetInvoiceDiscount(ctx context.Context, invoiceID int64, discoun
 			return fmt.Errorf("read invoice %d: %w", invoiceID, err)
 		}
 		return ErrInvoiceDiscountLocked
+	}
+	return nil
+}
+
+// SetInvoiceCustomer links a draft invoice to a customer (customerID
+// > 0), changes the link, or clears it back to walk-in (customerID
+// == 0, stored NULL). It is the production writer for
+// invoices.customer_id: the portal, customer debt/statement,
+// follow-ups and the profile invoice list all read that column, and
+// until the work-order picker nothing but the demo seed set it.
+//
+// Customers are tenant-shared (migration 019: no branch_id), so any
+// branch's draft may link any customer of the tenant; branch scoping
+// of the resulting figures stays with the readers, which filter by
+// the invoice's branch. A nonexistent customer is
+// ErrInvoiceCustomerNotFound and a finalised invoice is
+// ErrInvoiceCustomerLocked — in both cases the stored value is
+// untouched. The UPDATE is guarded to drafts (and to an existing
+// customer) inside one transaction with the activity entry
+// (invoice.customer, written only when the link actually changes),
+// so a concurrent finalise cannot slip a re-point past the lock and
+// the audit row commits or rolls back with the change. actorID <= 0
+// (seed/test) skips the log row, like the other creates.
+func (s *Store) SetInvoiceCustomer(ctx context.Context, invoiceID, customerID, actorID int64) error {
+	if customerID < 0 {
+		return ErrInvoiceCustomerNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin set invoice customer: %w", err)
+	}
+	defer tx.Rollback()
+
+	var publicID, status string
+	var branchID int64
+	var current sql.NullInt64
+	err = tx.QueryRowContext(ctx,
+		"SELECT public_id, status, branch_id, customer_id FROM invoices WHERE id = ?", invoiceID,
+	).Scan(&publicID, &status, &branchID, &current)
+	if err == sql.ErrNoRows {
+		return ErrInvoiceNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read invoice %d: %w", invoiceID, err)
+	}
+	if status != InvoiceStatusDraft {
+		return ErrInvoiceCustomerLocked
+	}
+	if customerID > 0 {
+		var exists int
+		err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM customers WHERE id = ?", customerID,
+		).Scan(&exists)
+		if err != nil {
+			return fmt.Errorf("look up customer %d: %w", customerID, err)
+		}
+		if exists == 0 {
+			return ErrInvoiceCustomerNotFound
+		}
+	}
+	var customerArg any
+	if customerID > 0 {
+		customerArg = customerID
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE invoices SET customer_id = ?
+		 WHERE id = ? AND status = ?
+		   AND (? IS NULL OR EXISTS (SELECT 1 FROM customers WHERE customers.id = ?))`,
+		customerArg, invoiceID, InvoiceStatusDraft, customerArg, customerArg)
+	if err != nil {
+		return fmt.Errorf("set invoice customer: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("invoice customer rows affected: %w", err)
+	}
+	if affected == 0 {
+		// The guard refused inside the transaction: the invoice was
+		// finalised (or the customer deleted) after the reads above.
+		// Re-read once to say which; nothing was stored either way.
+		var nowStatus string
+		err := tx.QueryRowContext(ctx,
+			"SELECT status FROM invoices WHERE id = ?", invoiceID,
+		).Scan(&nowStatus)
+		if err == sql.ErrNoRows {
+			return ErrInvoiceNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read invoice %d: %w", invoiceID, err)
+		}
+		if nowStatus != InvoiceStatusDraft {
+			return ErrInvoiceCustomerLocked
+		}
+		return ErrInvoiceCustomerNotFound
+	}
+	changed := current.Valid != (customerID > 0) ||
+		(current.Valid && current.Int64 != customerID)
+	if changed {
+		if err := s.logCreateTx(ctx, tx, actorID, "invoice.customer", "invoice", publicID, branchID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit set invoice customer: %w", err)
 	}
 	return nil
 }

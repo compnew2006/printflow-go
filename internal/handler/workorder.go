@@ -98,6 +98,14 @@ type woLine struct {
 	AfterProfit string
 }
 
+// woCustomerOption is one row of the customer picker: id + name
+// only (the quotations picker precedent — no phone/balance on a
+// pricing page).
+type woCustomerOption struct {
+	ID   int64
+	Name string
+}
+
 type woPage struct {
 	Error          string
 	Notice         string
@@ -109,6 +117,12 @@ type woPage struct {
 	Machines       []woMachine
 	Finishing      []woFinishing
 	Lines          []woLine
+	// Customer picker: the tenant's customers (tenant-shared, no
+	// branch filter), the draft's linked customer (0 = walk-in) and
+	// its name for the «العميل الحالي» line.
+	Customers    []woCustomerOption
+	CustomerID   int64
+	CustomerName string
 	// Totals (D5): Gross before discount, Discount amount at
 	// DiscountPct, Subtotal = net after discount (taxable base),
 	// VAT on the net, Grand.
@@ -324,6 +338,24 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		return
 	}
 	if page.Finishing, err = listFinishing(r.Context(), sqldb); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if draftID > 0 {
+		var customerID sql.NullInt64
+		var customerName sql.NullString
+		err := sqldb.QueryRowContext(r.Context(),
+			`SELECT i.customer_id, c.name FROM invoices i
+			 LEFT JOIN customers c ON c.id = i.customer_id WHERE i.id = ?`, draftID,
+		).Scan(&customerID, &customerName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		page.CustomerID = customerID.Int64
+		page.CustomerName = customerName.String
+	}
+	if page.Customers, err = listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -1248,5 +1280,140 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 		}
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "",
 			"اتسجل الخصم على المسودة", "", "")
+	})(w, r)
+}
+
+// listCustomerOptions loads the picker options: every customer of the
+// tenant, name order. Customers are tenant-shared (migration 019, no
+// branch_id), so there is deliberately no branch filter — a branch-2
+// draft may link the same customer a branch-1 draft does, and the
+// readers (debt/statement/portal) scope by the invoice's branch.
+// The 500 cap mirrors the quotations picker (the default plan's
+// customer limit); the draft's current customer is always included
+// even past the cap, so the selected option can never vanish.
+func listCustomerOptions(ctx context.Context, sqldb *sql.DB, currentID int64, currentName string) ([]woCustomerOption, error) {
+	rows, err := sqldb.QueryContext(ctx,
+		"SELECT id, name FROM customers ORDER BY name, id LIMIT 500")
+	if err != nil {
+		return nil, fmt.Errorf("list customers for picker: %w", err)
+	}
+	defer rows.Close()
+	var options []woCustomerOption
+	found := currentID == 0
+	for rows.Next() {
+		var option woCustomerOption
+		if err := rows.Scan(&option.ID, &option.Name); err != nil {
+			return nil, fmt.Errorf("scan customer option: %w", err)
+		}
+		if option.ID == currentID {
+			found = true
+		}
+		options = append(options, option)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		options = append([]woCustomerOption{{ID: currentID, Name: currentName}}, options...)
+	}
+	return options, nil
+}
+
+// parseCustomerPicker parses the picker's customer_id field: empty
+// (or "0") is walk-in — no customer — and anything else must be a
+// positive integer id. Existence is the store's check
+// (SetInvoiceCustomer); this is only the shape.
+func parseCustomerPicker(r *http.Request) (int64, string) {
+	raw := strings.TrimSpace(r.FormValue("customer_id"))
+	if raw == "" || raw == "0" {
+		return 0, ""
+	}
+	id, ok := parseIntField(raw)
+	if !ok || id <= 0 {
+		return 0, "اختار العميل من القايمة، أو سيبه «من غير عميل» لو الزبون عابر"
+	}
+	return int64(id), ""
+}
+
+// WorkOrderSetCustomer serves POST /work-orders/new/customer: it
+// links the user's current draft invoice to the picked customer (or
+// clears the link for a walk-in), so the finalised invoice drives
+// the portal, debt, statement and follow-ups. Same gates as adding a
+// line (auth, CSRF, invoices.create — editing the draft); the
+// customer list itself follows the quotations-picker precedent (names
+// only, no customers.view gate on picking). Validation — shape and
+// existence — runs before any draft creation, so a refused pick
+// neither changes the draft nor burns an invoices/month slot; the
+// store re-checks existence and the draft lock in its transaction.
+func (s *Server) WorkOrderSetCustomer(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if err := r.ParseForm(); err != nil {
+			renderForbidden403(w)
+			return
+		}
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			renderForbidden403(w)
+			return
+		}
+		st, sqldb, err := s.workOrderStore(r)
+		if errors.Is(err, errSystemSession) {
+			http.Error(w, "صفحة أوامر الشغل للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تعدل عميل الفواتير") {
+			return
+		}
+		customerID, validationErr := parseCustomerPicker(r)
+		if validationErr == "" && customerID > 0 {
+			var exists int
+			err := sqldb.QueryRowContext(r.Context(),
+				"SELECT COUNT(*) FROM customers WHERE id = ?", customerID,
+			).Scan(&exists)
+			if err != nil {
+				log.Printf("work order customer lookup: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if exists == 0 {
+				validationErr = store.ErrInvoiceCustomerNotFound.Error()
+			}
+		}
+		if validationErr != "" {
+			draftID, err := s.currentDraft(r.Context(), st, sqldb, user, false)
+			if err != nil {
+				s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
+				return
+			}
+			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, validationErr, "", "", "")
+			return
+		}
+		draftID, err := s.currentDraft(r.Context(), st, sqldb, user, true)
+		if err != nil {
+			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
+			return
+		}
+		if err := st.SetInvoiceCustomer(r.Context(), draftID, customerID, user.ID); err != nil {
+			if errors.Is(err, store.ErrInvoiceCustomerNotFound) || errors.Is(err, store.ErrInvoiceCustomerLocked) {
+				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+				return
+			}
+			s.renderWorkOrderStoreError(w, r, st, sqldb, draftID, err)
+			return
+		}
+		notice := "اتسجل العميل على المسودة"
+		if customerID == 0 {
+			notice = "المسودة بقت من غير عميل (زبون عابر)"
+		}
+		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "", notice, "", "")
 	})(w, r)
 }

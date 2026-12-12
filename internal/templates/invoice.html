@@ -14,6 +14,16 @@
 {{if .Finalised}}<p>رقم الفاتورة: {{.Number}}</p>{{else}}<p>مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
 <p>الحالة: {{.Status}}</p>
 <p>تاريخ الإنشاء: {{.CreatedAt}}</p>
+<p>العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
+{{if .CustomerAction}}<form method="post" action="{{.CustomerAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>العميل <select name="customer_id">
+<option value=""{{if not .CustomerID}} selected{{end}}>— من غير عميل (زبون عابر) —</option>
+{{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.CustomerID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select></label>
+<button type="submit">سجل العميل</button>
+</form>
+{{end}}
 
 <table>
 <thead>

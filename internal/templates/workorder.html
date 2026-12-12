@@ -29,6 +29,19 @@
 {{if .Suggestion}}<p class="notice">{{.Suggestion}}</p>{{end}}
 {{if .Warning}}<p class="warning">{{.Warning}}</p>{{end}}
 
+<h2>العميل</h2>
+<p>العميل الحالي: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل (زبون عابر){{end}}</p>
+<form method="post" action="/work-orders/new/customer">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اختار العميل
+<select name="customer_id">
+<option value=""{{if not .CustomerID}} selected{{end}}>— من غير عميل (زبون عابر) —</option>
+{{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.CustomerID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<button type="submit">سجل العميل</button>
+</form>
+
 <h2>أوفست</h2>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
