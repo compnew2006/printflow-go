@@ -568,3 +568,59 @@ func TestCustomerProfileHeaderBalanceReconciled(t *testing.T) {
 		t.Fatalf("empty-statement profile status = %d, want 200 with opening 25.00 header; body: %s", status, body)
 	}
 }
+
+// TestCustomerProfileInvoicesBranchScope: the profile invoice list
+// follows the viewer's branch scope like the header balance and
+// statement already do — a branch viewer sees only their branch's
+// invoice numbers/links for the (tenant-shared) customer, while a
+// cross-branch viewer sees every branch's.
+func TestCustomerProfileInvoicesBranchScope(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234525", "emp-profinv", "employee") // branch 1, no branches.cross
+	if _, err := sqldb.Exec(
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	cust := seedCustomer(t, sqldb, "عميل فواتير الفروع", "", 0)
+	for _, inv := range []struct {
+		publicID, number string
+		branchID         int64
+	}{
+		{"invprofinvbranch10000001", "301", 1},
+		{"invprofinvbranch20000001", "302", 2},
+	} {
+		if _, err := sqldb.Exec(
+			`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
+			 VALUES (?, ?, ?, 'finalised', 1, ?)`, inv.publicID, inv.number, cust.ID, inv.branchID,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts := newCustomerServer(t, sqldb)
+
+	emp := loginAs(t, ts, "emp-profinv")
+	status, body, _ := getCustomers(t, ts, "/customers/"+cust.PublicID, emp)
+	if status != http.StatusOK {
+		t.Fatalf("branch-scoped profile status = %d, want 200; body: %s", status, body)
+	}
+	if !strings.Contains(body, "/invoices/invprofinvbranch10000001") {
+		t.Fatalf("branch-scoped profile missing own-branch invoice link; body: %s", body)
+	}
+	for _, leak := range []string{"/invoices/invprofinvbranch20000001", ">302<"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("branch-scoped profile leaks other-branch invoice %q; body: %s", leak, body)
+		}
+	}
+
+	admin := loginSession(t, ts) // admin holds branches.cross by default
+	status, body, _ = getCustomers(t, ts, "/customers/"+cust.PublicID, admin)
+	if status != http.StatusOK {
+		t.Fatalf("cross-branch profile status = %d, want 200; body: %s", status, body)
+	}
+	for _, want := range []string{"/invoices/invprofinvbranch10000001", "/invoices/invprofinvbranch20000001"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("cross-branch profile missing invoice link %q; body: %s", want, body)
+		}
+	}
+}

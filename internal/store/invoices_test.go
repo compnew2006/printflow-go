@@ -14,10 +14,13 @@ import (
 // invoiceStore returns a Store over tenantDB with the given
 // invoices/month limit in its limits snapshot (the shared newStore
 // harness only sets MaxBranches, which would leave MaxInvoicesMonth at
-// 0 and refuse every draft).
+// 0 and refuse every draft). MaxWorkOrdersMonth is generous so Finalise
+// is not refused by the work-orders cap (D2) unless a test sets it.
 func invoiceStore(t *testing.T, tenantDB *sql.DB, maxInvoicesMonth int) *store.Store {
 	t.Helper()
-	return store.NewStore(tenantDB, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: maxInvoicesMonth})
+	return store.NewStore(tenantDB, limits.Limits{
+		MaxBranches: 3, MaxInvoicesMonth: maxInvoicesMonth, MaxWorkOrdersMonth: 500,
+	})
 }
 
 // TestAddLineRejectsZeroQty is the brief's acceptance test (audit B3:

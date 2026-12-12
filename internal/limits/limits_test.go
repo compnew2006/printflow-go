@@ -1,10 +1,9 @@
 // Package limits_test verifies per-tenant limits enforcement (MT4).
 //
-// The real work_orders table does not exist until Task 26, so its
-// month-count tests use a minimal in-test temp table with the same shape
-// (id, created_at) that the real table will have. Invoices are real since
-// Task 15 (migration 017) and branches since MT7 (015), so those tests
-// seed the real tables.
+// Work orders are the real orders table (Task 26, migration 022) —
+// CheckWorkOrdersMonth must count it, not a work_orders table that never
+// existed. Invoices are real since Task 15 (migration 017) and branches
+// since MT7 (015), so every test seeds the real tables.
 package limits_test
 
 import (
@@ -74,19 +73,6 @@ func seedUsers(t *testing.T, tenantDB *sql.DB, n int) {
 	}
 }
 
-// createCountTable creates a minimal in-test temp table with the shape the
-// real table will have: an id and a created_at timestamp. Used for
-// work_orders, whose real table does not exist under that name (orders
-// landed in Task 26).
-func createCountTable(t *testing.T, tenantDB *sql.DB, name string) {
-	t.Helper()
-	if _, err := tenantDB.Exec(fmt.Sprintf(
-		"CREATE TABLE %s (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL)", name,
-	)); err != nil {
-		t.Fatalf("create temp table %s: %v", name, err)
-	}
-}
-
 // seedBranches inserts n branch rows (public_id, name) into the real
 // branches table (MT7). The migration-seeded default branch already
 // counts as one row.
@@ -131,34 +117,28 @@ func seedCustomers(t *testing.T, tenantDB *sql.DB, n int) {
 	}
 }
 
-// seedRows inserts n rows with created_at set to now, so they count as
-// "this month" — the reason the month-count tests below work
-// (TestWorkOrdersLastMonthNotCounted / TestInvoicesLastMonthNotCounted
-// seed last month's rows instead, via seedOldRows).
-func seedRows(t *testing.T, tenantDB *sql.DB, table string, n int) {
+// seedOrders inserts n rows into the real orders table (Task 26,
+// migration 022) with the given created_at, so the month-count tests can
+// place them this month or last month.
+func seedOrders(t *testing.T, tenantDB *sql.DB, n int, createdAt time.Time) {
 	t.Helper()
-	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	stamp := createdAt.UTC().Format("2006-01-02T15:04:05.000Z")
 	for i := 0; i < n; i++ {
 		if _, err := tenantDB.Exec(
-			fmt.Sprintf("INSERT INTO %s (created_at) VALUES (?)", table), now,
+			"INSERT INTO orders (public_id, stage_id, branch_id, created_at) VALUES (?, 1, 1, ?)",
+			fmt.Sprintf("pub-order-%d", i), stamp,
 		); err != nil {
-			t.Fatalf("seed %s row %d: %v", table, i, err)
+			t.Fatalf("seed order %d: %v", i, err)
 		}
 	}
 }
 
-// seedOldRows inserts n rows dated last month, which must NOT count toward
-// this month's limit.
-func seedOldRows(t *testing.T, tenantDB *sql.DB, table string, n int) {
-	t.Helper()
-	lastMonth := time.Now().UTC().AddDate(0, -1, 0).Format("2006-01-02T15:04:05.000Z")
-	for i := 0; i < n; i++ {
-		if _, err := tenantDB.Exec(
-			fmt.Sprintf("INSERT INTO %s (created_at) VALUES (?)", table), lastMonth,
-		); err != nil {
-			t.Fatalf("seed old %s row %d: %v", table, i, err)
-		}
-	}
+// lastMonthNoon is noon local time on the last day of last month: safely
+// inside last month by server local time on any calendar date (unlike
+// AddDate(0, -1, 0), which lands back in this month from e.g. Mar 31).
+func lastMonthNoon() time.Time {
+	now := time.Now()
+	return time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, now.Location()).AddDate(0, 0, -1)
 }
 
 // expectLimitError fails unless err is non-nil and mentions want.
@@ -198,18 +178,16 @@ func TestCustomer501Rejected(t *testing.T) {
 
 func TestWorkOrder501InMonthRejected(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "work_orders")
-	seedRows(t, tenantDB, "work_orders", 500)
-	// Last month's orders must not count: 500 more, still rejected on
-	// this month's 500 alone, and a DB with only last month's rows passes.
+	seedOrders(t, tenantDB, 500, time.Now())
+	// Rejected on this month's 500 alone; a DB with only last month's
+	// rows passes (TestWorkOrdersLastMonthNotCounted).
 	expectLimitError(t, limits.CheckWorkOrdersMonth(tenantDB, defaultLimits()),
 		"للحد الأقصى لعدد أوامر الشغل في الشهر (500)")
 }
 
 func TestWorkOrdersLastMonthNotCounted(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "work_orders")
-	seedOldRows(t, tenantDB, "work_orders", 500)
+	seedOrders(t, tenantDB, 500, lastMonthNoon())
 	if err := limits.CheckWorkOrdersMonth(tenantDB, defaultLimits()); err != nil {
 		t.Fatalf("last month's work orders must not count, got error: %v", err)
 	}
@@ -406,7 +384,6 @@ func TestForUnknownOverrideKeyRejected(t *testing.T) {
 // Zero limits refuse on an empty DB (count 0 >= limit 0).
 func TestLimitErrorsClassifyBySentinel(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "work_orders")
 	zero := limits.Limits{}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "f.bin"), []byte("x"), 0o600); err != nil {

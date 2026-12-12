@@ -280,13 +280,23 @@ func (s *Store) TotalCustomerDebt(ctx context.Context, sc BranchScope) (money.Pi
 }
 
 // ListCustomerInvoices returns the customer's invoices (by
-// invoices.customer_id, which carries no FK yet), newest first. A
-// customer with none gets an empty list, never invented rows.
-func (s *Store) ListCustomerInvoices(ctx context.Context, customerID int64) ([]Invoice, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
-		 FROM invoices WHERE customer_id = ? ORDER BY id DESC`, customerID,
-	)
+// invoices.customer_id, which carries no FK yet) visible in scope
+// sc, newest first: only the viewer's branch for a branch scope,
+// every branch for a cross-branch scope — matching the profile
+// header balance and statement, so a branch viewer never sees
+// another branch's invoice number or link for the tenant-shared
+// customer. A customer with none in scope gets an empty list,
+// never invented rows.
+func (s *Store) ListCustomerInvoices(ctx context.Context, sc BranchScope, customerID int64) ([]Invoice, error) {
+	query := `SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
+		 FROM invoices WHERE customer_id = ?`
+	args := []any{customerID}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	query += " ORDER BY id DESC"
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list customer invoices: %w", err)
 	}

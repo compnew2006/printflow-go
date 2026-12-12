@@ -412,3 +412,128 @@ func TestCreateTenantValidation(t *testing.T) {
 		t.Fatalf("tenants with slug cc after rejected creates = %d, want 0", n)
 	}
 }
+
+// TestSuperAdminMustChangeBlocksAdminTenants is the D1 regression test:
+// a bootstrapped super-admin (must_change=1) must not reach any
+// super-admin-only route before changing the password — GET and POST
+// /admin/tenants (and the limits/suspend POSTs behind the same
+// requireSuperAdmin wrapper) redirect to /change-password exactly like
+// RequireAuth does for the home page, and nothing is created or changed.
+// After a valid password change the same session reaches the page and
+// can create a tenant. A tenant user is unchanged: still 403, never a
+// /change-password redirect from the super-admin routes.
+func TestSuperAdminMustChangeBlocksAdminTenants(t *testing.T) {
+	env := newTenantEnv(t)
+
+	// Bootstrap state: the super-admin must change the password first.
+	if _, err := env.sysdb.Exec("UPDATE super_admins SET must_change = 1 WHERE login = 'superadmin'"); err != nil {
+		t.Fatal(err)
+	}
+	cookie := loginSuperAdmin(t, env.ts)
+	// The per-session CSRF token is reachable via the change-password
+	// page, the one page a must-change user may open.
+	csrfToken := getChangePasswordCSRF(t, env.ts, cookie)
+
+	// GET /admin/tenants: 302 to /change-password, no tenant data.
+	req, _ := http.NewRequest(http.MethodGet, env.ts.URL+"/admin/tenants", nil)
+	req.AddCookie(cookie)
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
+		t.Fatalf("GET /admin/tenants as must-change super-admin status = %d Location = %q, want 302 to /change-password; body: %s",
+			resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+
+	// POST /admin/tenants (create): likewise blocked, nothing created.
+	resp = postForm(t, env.ts.URL+"/admin/tenants", url.Values{
+		"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"default"},
+		"admin_login": {"admin-c"}, "admin_password": {"pass-c-123"},
+		"csrf_token": {csrfToken},
+	}, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
+		t.Fatalf("POST /admin/tenants as must-change super-admin status = %d Location = %q, want 302 to /change-password",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+	var n int
+	if err := env.sysdb.QueryRow("SELECT COUNT(*) FROM tenants WHERE slug = 'cc'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("must-change super-admin POST created a tenant row")
+	}
+
+	// The other super-admin-only POSTs behind requireSuperAdmin are
+	// blocked the same way and change nothing.
+	resp = postForm(t, env.ts.URL+"/admin/tenants/aa/limits", url.Values{
+		"max_users": {"2"}, "csrf_token": {csrfToken},
+	}, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
+		t.Fatalf("POST /admin/tenants/aa/limits as must-change super-admin status = %d Location = %q, want 302 to /change-password",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp = postForm(t, env.ts.URL+"/admin/tenants/aa/suspend", url.Values{
+		"csrf_token": {csrfToken},
+	}, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
+		t.Fatalf("POST /admin/tenants/aa/suspend as must-change super-admin status = %d Location = %q, want 302 to /change-password",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if err := env.sysdb.QueryRow("SELECT COUNT(*) FROM tenant_limits").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("tenant_limits rows after blocked limits POST = %d, want 0", n)
+	}
+	var statusRow string
+	if err := env.sysdb.QueryRow("SELECT status FROM tenants WHERE slug = 'aa'").Scan(&statusRow); err != nil {
+		t.Fatal(err)
+	}
+	if statusRow != "active" {
+		t.Fatalf("tenant status after blocked suspend = %q, want active", statusRow)
+	}
+
+	// Tenant-user behaviour is unchanged: a tenant admin (itself
+	// must_change=1 from provisioning) still gets 403 on the
+	// super-admin routes, not a /change-password redirect.
+	tenantCookie := loginSessionSlug(t, env.ts, "aa", "admin-a", "pass-a")
+	if status, _ := getAdminTenants(t, env.ts, tenantCookie); status != http.StatusForbidden {
+		t.Fatalf("GET /admin/tenants as tenant admin status = %d, want 403", status)
+	}
+
+	// Change the password for real; the same session then reaches the
+	// page and can create a tenant.
+	resp = postChangePassword(t, env.ts, cookie, "super-secret", "new-super-pass-1", "new-super-pass-1", csrfToken)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /change-password (valid) status = %d, want 302", resp.StatusCode)
+	}
+	if flag := mustChangeFlag(t, env.sysdb, "super_admins", "superadmin"); flag != 0 {
+		t.Fatalf("must_change after valid change = %d, want 0", flag)
+	}
+	if status, body := getAdminTenants(t, env.ts, cookie); status != http.StatusOK {
+		t.Fatalf("GET /admin/tenants after password change status = %d, want 200; body: %s", status, body)
+	}
+	resp = postForm(t, env.ts.URL+"/admin/tenants", url.Values{
+		"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"default"},
+		"admin_login": {"admin-c"}, "admin_password": {"pass-c-123"},
+		"csrf_token": {adminCSRFToken(t, env.ts, cookie)},
+	}, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/tenants" {
+		t.Fatalf("POST /admin/tenants after password change status = %d Location = %q, want 302 to /admin/tenants",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if err := env.sysdb.QueryRow("SELECT COUNT(*) FROM tenants WHERE slug = 'cc'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("tenants with slug cc after post-change create = %d, want 1", n)
+	}
+}

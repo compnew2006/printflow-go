@@ -2,7 +2,8 @@
 // (Stage 10, Task F4).
 //
 // Money is int64 piasters. An invoice's balance is ALWAYS computed —
-// grand total (lines + 14% VAT, the InvoiceTotals rule) minus
+// grand total (lines - discount + 14% VAT on the net, the
+// InvoiceTotals rule) minus
 // SUM(payments.amount) — never a stored column, so it cannot drift
 // from the payment rows. Only a finalised invoice can receive a
 // payment; amount must be > 0 and <= the remaining balance
@@ -122,13 +123,17 @@ type RecordPaymentInput struct {
 }
 
 // SQL fragments for an invoices row aliased i. The grand-total
-// expression mirrors InvoiceTotals exactly: subtotal from stored
-// lines, VAT 14% rounded half up — (subtotal*14 + 50) / 100 is
-// RoundHalfUp(subtotal*14, 100) for the non-negative subtotals the
-// line CHECKs guarantee, in SQLite integer arithmetic.
+// expression mirrors InvoiceTotals/TotalsFor exactly: gross from
+// stored lines, discount amount RoundHalfUp(gross*discount_pct, 100)
+// subtracted, VAT 14% of the net rounded half up — (x*n + 50) / 100
+// is RoundHalfUp(x*n, 100) for the non-negative values the line and
+// discount_pct CHECKs guarantee, in SQLite integer arithmetic. With
+// discount_pct = 0 (every pre-D5 row) this is the old expression.
 const invoiceSubtotalExpr = `COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 	                 WHERE invoice_id = i.id), 0)`
-const invoiceGrandExpr = `(` + invoiceSubtotalExpr + ` + (` + invoiceSubtotalExpr + ` * 14 + 50) / 100)`
+const invoiceDiscountExpr = `((` + invoiceSubtotalExpr + ` * i.discount_pct + 50) / 100)`
+const invoiceNetExpr = `(` + invoiceSubtotalExpr + ` - ` + invoiceDiscountExpr + `)`
+const invoiceGrandExpr = `(` + invoiceNetExpr + ` + (` + invoiceNetExpr + ` * 14 + 50) / 100)`
 const invoicePaidExpr = `COALESCE((SELECT SUM(amount) FROM payments
 	                 WHERE invoice_id = i.id), 0)`
 
