@@ -114,6 +114,30 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 		t.Fatalf("GET /no-such-path: body contains the login form, want a plain 404")
 	}
 
+	// Task 38: the generic 404 is the Arabic error page (no stack,
+	// path, or version), and /robots.txt denies crawling by default.
+	if !strings.Contains(string(body), "الصفحة مش موجودة") {
+		t.Fatalf("GET /no-such-path: body is not the generic Arabic error page:\n%s", body)
+	}
+	for _, leak := range []string{"panic", "/home/", "go1."} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("GET /no-such-path leaks %q:\n%s", leak, body)
+		}
+	}
+	resp, err = http.Get(base + "/robots.txt")
+	if err != nil {
+		t.Fatalf("GET /robots.txt: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /robots.txt body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "User-agent: *") ||
+		!strings.Contains(string(body), "Disallow: /") {
+		t.Fatalf("GET /robots.txt = %d %q, want 200 deny-all", resp.StatusCode, body)
+	}
+
 	// Task L2 wiring: the live client is served as a same-origin
 	// static file (CSP default-src 'self', no inline script), and the
 	// status-fragment route is registered behind auth (anon -> 302

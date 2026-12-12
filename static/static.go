@@ -17,3 +17,9 @@ var StyleCSS string
 //
 //go:embed live.js
 var LiveJS string
+
+// RobotsTXT is the default-deny robots.txt (Task 38), served at
+// /robots.txt unless PRINTFLOW_ROBOTS_ALLOW opens crawling.
+//
+//go:embed robots.txt
+var RobotsTXT string

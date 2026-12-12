@@ -52,10 +52,10 @@ type Expense struct {
 func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	e.Label = strings.TrimSpace(e.Label)
 	if e.Label == "" {
-		return Expense{}, fmt.Errorf("وصف المصروف مطلوب")
+		return Expense{}, validationErrorf("وصف المصروف مطلوب")
 	}
 	if e.Amount <= 0 {
-		return Expense{}, fmt.Errorf("مبلغ المصروف لازم يكون أكبر من صفر")
+		return Expense{}, validationErrorf("مبلغ المصروف لازم يكون أكبر من صفر")
 	}
 	if e.WalletID <= 0 {
 		e.WalletID = 0

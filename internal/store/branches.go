@@ -58,11 +58,9 @@ type Branch struct {
 // The insert itself is a guarded single statement — INSERT ... SELECT
 // ... WHERE (SELECT COUNT(*) FROM branches) < MaxBranches — so it is
 // atomic under SQLite's write lock: two concurrent creates at the limit
-// cannot both insert. The preceding check runs in a plain deferred
-// transaction (BeginTx(ctx, nil) cannot issue BEGIN IMMEDIATE through
-// database/sql without a DSN change — see the Stage 9 Task 38 hardening
-// item), so the check alone does not close the race; the guarded insert
-// does. An empty name is rejected.
+// cannot both insert. Since Task 38 the DSN sets _txlock=immediate, so
+// the preceding check also runs under the write lock; the guarded
+// insert stays as belt-and-braces. An empty name is rejected.
 func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

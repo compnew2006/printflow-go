@@ -11,6 +11,10 @@ type Config struct {
 	Port          string
 	DataDir       string
 	SessionSecret string
+	// RobotsAllow opens /robots.txt crawling (Task 38). Default
+	// false = deny all; set PRINTFLOW_ROBOTS_ALLOW=1 only for a
+	// public marketing site, never for the tenant app itself.
+	RobotsAllow bool
 }
 
 // Load reads configuration from the environment.
@@ -21,6 +25,7 @@ func Load() (Config, error) {
 		Port:          envOrDefault("PORT", "8080"),
 		DataDir:       envOrDefault("DATA_DIR", "./data"),
 		SessionSecret: os.Getenv("SESSION_SECRET"),
+		RobotsAllow:   envBool("PRINTFLOW_ROBOTS_ALLOW"),
 	}
 	if cfg.SessionSecret == "" {
 		return Config{}, errors.New("SESSION_SECRET is required")
@@ -33,4 +38,14 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envBool reports whether key is set to 1/true/yes (case-insensitive
+// via the lower-case spellings operators actually use).
+func envBool(key string) bool {
+	switch os.Getenv(key) {
+	case "1", "true", "TRUE", "yes", "YES":
+		return true
+	}
+	return false
 }

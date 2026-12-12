@@ -228,12 +228,16 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "dashboard", "view", "مش مسموح لك تفتح لوحة التحكم") {
 			return
 		}
+		sc, ok := sessionBranchScope(w, r, sqldb)
+		if !ok {
+			return
+		}
 		csrfToken, err := s.sessionCSRFToken(r)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		renderDashboard(w, user.Name, csrfToken)
+		renderDashboard(w, sqldb, user, csrfToken, sc)
 	})(w, r)
 }
 

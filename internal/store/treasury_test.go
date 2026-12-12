@@ -242,3 +242,21 @@ func TestTreasuryBranchScoping(t *testing.T) {
 		t.Fatalf("cross wallets: len=%d total=%d err=%v", len(wallets), total, err)
 	}
 }
+
+// TestTreasuryValidationErrorsAreTyped (Task 38): validation refusals
+// carry store.ErrValidation via errors.Is and keep their exact Arabic
+// message — handlers no longer substring-match the message text.
+func TestTreasuryValidationErrorsAreTyped(t *testing.T) {
+	st := newStore(t, openTenantDB(t))
+	_, err := st.AddWallet(context.Background(), store.Wallet{Name: " ", Kind: "cash"})
+	if !errors.Is(err, store.ErrValidation) {
+		t.Fatalf("AddWallet blank name err = %v, want ErrValidation", err)
+	}
+	if err.Error() != "اسم المحفظة مطلوب" {
+		t.Fatalf("message = %q, want exact Arabic message", err.Error())
+	}
+	_, err = st.AddExpense(context.Background(), store.Expense{Label: "", Amount: 100, CreatedBy: 1})
+	if !errors.Is(err, store.ErrValidation) {
+		t.Fatalf("AddExpense blank label err = %v, want ErrValidation", err)
+	}
+}

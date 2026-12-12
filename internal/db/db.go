@@ -35,8 +35,17 @@ func OpenSystem(path string) (*sql.DB, error) {
 // runs the migrations rooted at dir inside the embedded migrations
 // filesystem, using the shared migrate runner.
 func open(path string, migrations embed.FS, dir, label string) (*sql.DB, error) {
+	// _txlock=immediate (Task 38): every transaction in this codebase
+	// is a write transaction (check-then-insert limits, guarded
+	// updates), so BEGIN IMMEDIATE takes the write lock up front and
+	// the check cannot race a second writer; busy_timeout queues
+	// contenders instead of failing the upgrade mid-transaction
+	// (SQLITE_BUSY_SNAPSHOT). No read-only transactions exist, and
+	// bcrypt runs outside transactions, so the lock is never held
+	// across slow work.
 	dsn := "file:" + path +
-		"?_pragma=journal_mode(WAL)" +
+		"?_txlock=immediate" +
+		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(NORMAL)" +
 		"&_pragma=foreign_keys(ON)" +
 		"&_pragma=busy_timeout(5000)"
