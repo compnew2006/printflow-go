@@ -68,9 +68,17 @@ type invoicePage struct {
 	Finalised bool
 	CreatedAt string
 	Lines     []invoiceLine
-	Subtotal  string
-	VAT       string
-	Grand     string
+	// Totals (D5): Gross before discount, Discount amount at
+	// DiscountPct, Subtotal = net after discount (taxable base).
+	Gross       string
+	Discount    string
+	DiscountPct int
+	Subtotal    string
+	VAT         string
+	Grand       string
+	// DiscountAction renders the discount form while the invoice is
+	// a draft (never on the print copy, never once finalised).
+	DiscountAction string
 	// Payment state (Task F4), finalised invoices only: what was
 	// paid, what remains, the derived pay-status label, the payment
 	// rows, and — for an invoices.payment holder with a balance
@@ -283,21 +291,25 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	subtotal, vat, grand, err := st.InvoiceTotals(r.Context(), inv.ID)
+	totals, err := st.InvoiceTotalsDetailed(r.Context(), inv.ID)
 	if err != nil {
 		log.Printf("invoice totals: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	grand := totals.Grand
 	page := invoicePage{
-		PublicID:  inv.PublicID,
-		Error:     errMsg,
-		Number:    inv.Number,
-		CreatedAt: formatInvoiceDate(inv.CreatedAt),
-		Lines:     lines,
-		Subtotal:  subtotal.String(),
-		VAT:       vat.String(),
-		Grand:     grand.String(),
+		PublicID:    inv.PublicID,
+		Error:       errMsg,
+		Number:      inv.Number,
+		CreatedAt:   formatInvoiceDate(inv.CreatedAt),
+		Lines:       lines,
+		Gross:       totals.Gross.String(),
+		Discount:    totals.Discount.String(),
+		DiscountPct: totals.DiscountPct,
+		Subtotal:    totals.Net.String(),
+		VAT:         totals.VAT.String(),
+		Grand:       totals.Grand.String(),
 	}
 	if inv.Status == store.InvoiceStatusFinalised {
 		page.Status = "مقفولة"
@@ -368,6 +380,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		}
 		page.CSRFToken = token
 		page.FinaliseAction = "/invoices/" + inv.PublicID + "/finalise"
+		page.DiscountAction = "/invoices/" + inv.PublicID + "/discount"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -376,4 +389,51 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		return
 	}
 	_ = invoiceTemplate.Execute(w, page)
+}
+
+// InvoiceSetDiscount serves POST /invoices/{publicID}/discount: the
+// same totals-form discount as the work-order page (D5), on this
+// invoice while it is still a draft. Access is the invoice page's
+// own rule (loadAccessibleInvoice: creator/management + branch) plus
+// invoices.create, the draft-editing permission; a finalised
+// invoice's discount is locked (422, nothing stored). Success is
+// Post/Redirect/Get back to the invoice page.
+func (s *Server) InvoiceSetDiscount(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			renderForbidden403(w)
+			return
+		}
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			renderForbidden403(w)
+			return
+		}
+		st, sqldb, inv, ok := s.loadAccessibleInvoice(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تعدل خصم الفواتير") {
+			return
+		}
+		pct, validationErr := parseDiscountPct(r)
+		if validationErr != "" {
+			s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, validationErr, false)
+			return
+		}
+		if err := st.SetInvoiceDiscount(r.Context(), inv.ID, pct); err != nil {
+			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
+				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
+				return
+			}
+			log.Printf("invoice discount: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/invoices/"+inv.PublicID, http.StatusSeeOther)
+	})(w, r)
 }

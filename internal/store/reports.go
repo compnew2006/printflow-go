@@ -106,7 +106,7 @@ type WalletReconciliation struct {
 type TopCustomer struct {
 	Name         string
 	InvoiceCount int
-	Grand        money.Piaster // subtotal + per-invoice VAT, recomputed
+	Grand        money.Piaster // net after discount + per-invoice VAT
 }
 
 // TopService is one invoice-line label's period total (subtotal,
@@ -149,9 +149,13 @@ type MonthlySummary struct {
 	To   string
 
 	// Sales: finalised invoices in the period, recomputed per
-	// invoice from its lines exactly like InvoiceTotals (VAT 14% of
-	// each invoice's subtotal, half-up), then summed.
+	// invoice from its lines exactly like InvoiceTotals (discount
+	// subtracted per invoice, VAT 14% of each invoice's net,
+	// half-up), then summed. SalesSubtotal is the net after
+	// discount, so SalesSubtotal + VAT == SalesGrand; SalesDiscount
+	// is the period's total discount amount.
 	InvoiceCount  int
+	SalesDiscount money.Piaster
 	SalesSubtotal money.Piaster
 	VAT           money.Piaster
 	SalesGrand    money.Piaster
@@ -237,11 +241,12 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	type invoiceRef struct {
 		customerID   int64
 		customerName string
-		subtotal     int64
+		subtotal     int64 // gross, before discount
+		discountPct  int
 	}
 	invoices := map[int64]*invoiceRef{}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, i.customer_id, COALESCE(c.name, '')
+		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
@@ -252,7 +257,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		var id int64
 		var customerID sql.NullInt64
 		ref := &invoiceRef{}
-		if err := rows.Scan(&id, &customerID, &ref.customerName); err != nil {
+		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan report invoice: %w", err)
 		}
@@ -312,14 +317,20 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	}
 	sum.GrossProfit = money.Piaster(knownSubtotal) - sum.CostKnown
 
-	// Per-invoice VAT (InvoiceTotals semantics), then aggregate;
-	// top customers from the same per-invoice grand totals.
+	// Per-invoice discount + VAT (InvoiceTotals semantics), then
+	// aggregate; top customers from the same per-invoice grand
+	// totals. The discount is revenue given up, so it also comes
+	// off GrossProfit (it is not allocated per line: with
+	// cost-unknown lines present this understates known-line profit
+	// by the unknown lines' share of the discount — the honest
+	// direction, and exact when every line's cost is known).
 	customers := map[int64]*TopCustomer{}
 	for _, ref := range invoices {
-		vat := money.RoundHalfUp(ref.subtotal*InvoiceVATPercent, 100)
-		sum.SalesSubtotal += money.Piaster(ref.subtotal)
-		sum.VAT += money.Piaster(vat)
-		sum.SalesGrand += money.Piaster(ref.subtotal + vat)
+		totals := TotalsFor(money.Piaster(ref.subtotal), ref.discountPct)
+		sum.SalesDiscount += totals.Discount
+		sum.SalesSubtotal += totals.Net
+		sum.VAT += totals.VAT
+		sum.SalesGrand += totals.Grand
 		if ref.customerID > 0 {
 			top := customers[ref.customerID]
 			if top == nil {
@@ -327,9 +338,10 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 				customers[ref.customerID] = top
 			}
 			top.InvoiceCount++
-			top.Grand += money.Piaster(ref.subtotal + vat)
+			top.Grand += totals.Grand
 		}
 	}
+	sum.GrossProfit -= sum.SalesDiscount
 	for _, top := range customers {
 		sum.TopCustomers = append(sum.TopCustomers, *top)
 	}

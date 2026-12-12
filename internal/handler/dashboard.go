@@ -128,11 +128,17 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCa
 	ordersWhere, ordersArgs := branch("branch_id")
 	stockWhere, stockArgs := branch("branch_id")
 	return []kpiCard{
+		// Sales today is net of discount (D5), per invoice like
+		// InvoiceTotals: gross - RoundHalfUp(gross*discount_pct,100),
+		// before VAT. salesWhere filters i.branch_id inside.
 		moneyCard("مبيعات النهاردة",
-			`SELECT COALESCE(SUM(l.line_total),0) FROM invoice_lines l
-			 JOIN invoices i ON i.id = l.invoice_id
-			 WHERE i.status = 'finalised'
-			   AND date(i.created_at,'localtime') = date('now','localtime')`+salesWhere,
+			`SELECT COALESCE(SUM(gross - (gross * discount_pct + 50) / 100),0) FROM (
+			   SELECT SUM(l.qty * l.unit_price) AS gross, i.discount_pct AS discount_pct
+			   FROM invoice_lines l
+			   JOIN invoices i ON i.id = l.invoice_id
+			   WHERE i.status = 'finalised'
+			     AND date(i.created_at,'localtime') = date('now','localtime')`+salesWhere+`
+			   GROUP BY i.id, i.discount_pct)`,
 			salesArgs...),
 		countCard("أوامر شغل الشهر",
 			`SELECT COUNT(*) FROM orders

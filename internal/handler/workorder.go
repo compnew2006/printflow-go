@@ -109,9 +109,15 @@ type woPage struct {
 	Machines       []woMachine
 	Finishing      []woFinishing
 	Lines          []woLine
-	Subtotal       string
-	VAT            string
-	Grand          string
+	// Totals (D5): Gross before discount, Discount amount at
+	// DiscountPct, Subtotal = net after discount (taxable base),
+	// VAT on the net, Grand.
+	Gross       string
+	Discount    string
+	DiscountPct int
+	Subtotal    string
+	VAT         string
+	Grand       string
 }
 
 // WorkOrderNew serves GET /work-orders/new (work_orders.view — the
@@ -286,7 +292,8 @@ func (s *Server) currentDraft(ctx context.Context, st *store.Store, sqldb *sql.D
 func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, draftID int64, status int, errMsg, notice, suggestion, warning string) {
 	page := woPage{
 		Error: errMsg, Notice: notice, Suggestion: suggestion, Warning: warning,
-		LaserMaterials: laserMaterials, Subtotal: "0.00", VAT: "0.00", Grand: "0.00",
+		LaserMaterials: laserMaterials, Gross: "0.00", Discount: "0.00",
+		Subtotal: "0.00", VAT: "0.00", Grand: "0.00",
 	}
 	token, err := s.sessionCSRFToken(r)
 	if err != nil {
@@ -313,12 +320,15 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 			return
 		}
 		page.Lines = lines
-		subtotal, vat, grand, err := st.InvoiceTotals(r.Context(), draftID)
+		totals, err := st.InvoiceTotalsDetailed(r.Context(), draftID)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		page.Subtotal, page.VAT, page.Grand = subtotal.String(), vat.String(), grand.String()
+		page.Gross = totals.Gross.String()
+		page.Discount = totals.Discount.String()
+		page.DiscountPct = totals.DiscountPct
+		page.Subtotal, page.VAT, page.Grand = totals.Net.String(), totals.VAT.String(), totals.Grand.String()
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -1143,4 +1153,86 @@ func allDigits(s string) bool {
 		}
 	}
 	return len(s) > 0
+}
+
+// parseDiscountPct parses the totals form's discount_pct field: an
+// integer percent in [0, 100]. Empty means 0 (clearing the field
+// clears the discount); anything else — negative, over 100, decimal,
+// non-numeric — is a validation message mentioning الخصم, and the
+// stored discount is left untouched. The store re-validates
+// (SetInvoiceDiscount) and the column CHECKs it: this is the first of
+// three lines of defence, never the only one.
+func parseDiscountPct(r *http.Request) (int, string) {
+	raw := strings.TrimSpace(r.FormValue("discount_pct"))
+	if raw == "" {
+		return 0, ""
+	}
+	pct, ok := parseIntField(raw)
+	if !ok || pct < 0 || pct > 100 {
+		return 0, "نسبة الخصم لازم تكون رقم صحيح من 0 لـ 100"
+	}
+	return pct, ""
+}
+
+// WorkOrderSetDiscount serves POST /work-orders/new/discount: it
+// stores the discount percent on the user's current draft invoice
+// (D5), so the totals form can enter the audit variant the pricing
+// pipeline always supported. Same gates as adding a line (auth,
+// CSRF, invoices.create — editing draft totals is pricing authority);
+// validation runs before any draft creation, so a refused percent
+// neither changes the draft nor burns an invoices/month slot.
+func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if err := r.ParseForm(); err != nil {
+			renderForbidden403(w)
+			return
+		}
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			renderForbidden403(w)
+			return
+		}
+		st, sqldb, err := s.workOrderStore(r)
+		if errors.Is(err, errSystemSession) {
+			http.Error(w, "صفحة أوامر الشغل للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تعدل خصم الفواتير") {
+			return
+		}
+		pct, validationErr := parseDiscountPct(r)
+		if validationErr != "" {
+			draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, false)
+			if err != nil {
+				s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
+				return
+			}
+			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, validationErr, "", "", "")
+			return
+		}
+		draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, true)
+		if err != nil {
+			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
+			return
+		}
+		if err := st.SetInvoiceDiscount(r.Context(), draftID, pct); err != nil {
+			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
+				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+				return
+			}
+			s.renderWorkOrderStoreError(w, r, st, sqldb, draftID, err)
+			return
+		}
+		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "",
+			"اتسجل الخصم على المسودة", "", "")
+	})(w, r)
 }

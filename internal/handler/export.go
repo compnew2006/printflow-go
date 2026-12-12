@@ -220,6 +220,7 @@ func exportCSVRows(cur, prev store.MonthlySummary, prevFrom, prevTo string) [][]
 	text("الملخص", "عدد الفواتير المقفولة",
 		fmt.Sprint(cur.InvoiceCount), "", fmt.Sprint(prev.InvoiceCount),
 		csvChange(int64(cur.InvoiceCount), int64(prev.InvoiceCount)))
+	moneyRow("الملخص", "الخصم", cur.SalesDiscount, prev.SalesDiscount)
 	moneyRow("الملخص", "المبيعات قبل الضريبة", cur.SalesSubtotal, prev.SalesSubtotal)
 	moneyRow("الملخص", "ضريبة القيمة المضافة", cur.VAT, prev.VAT)
 	moneyRow("الملخص", "إجمالي المبيعات", cur.SalesGrand, prev.SalesGrand)

@@ -236,6 +236,7 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 			CurrentBar:  barWidth(int64(cur.InvoiceCount), int64(prev.InvoiceCount), true),
 			PreviousBar: barWidth(int64(cur.InvoiceCount), int64(prev.InvoiceCount), false),
 		},
+		moneyRow("الخصم", cur.SalesDiscount, prev.SalesDiscount),
 		moneyRow("المبيعات قبل الضريبة", cur.SalesSubtotal, prev.SalesSubtotal),
 		moneyRow("ضريبة القيمة المضافة", cur.VAT, prev.VAT),
 		moneyRow("إجمالي المبيعات", cur.SalesGrand, prev.SalesGrand),

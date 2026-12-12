@@ -14,10 +14,11 @@ import (
 // Schema facts this is built on (verified, not assumed):
 //   - Invoices store NO vat column. Output VAT is derived exactly
 //     like InvoiceTotals and MonthlySummary: per finalised invoice,
-//     InvoiceVATPercent (14%) of that invoice's subtotal recomputed
-//     from qty × unit_price (never the stored line_total), rounded
-//     half-up per invoice, then summed. 14% of the period aggregate
-//     would round differently and disagree with the invoices.
+//     InvoiceVATPercent (14%) of that invoice's NET (gross recomputed
+//     from qty × unit_price, never the stored line_total, minus the
+//     stored discount percent), rounded half-up per invoice, then
+//     summed. 14% of the period aggregate would round differently
+//     and disagree with the invoices.
 //   - Expenses/suppliers/purchase orders stored NO vat amount and
 //     NO VAT-bearing flag, and never stated whether an amount was
 //     VAT-inclusive. Input VAT is therefore NOT derived by a rate:
@@ -48,7 +49,7 @@ type VATSummary struct {
 
 	// Output side: finalised invoices in the period.
 	InvoiceCount  int
-	SalesSubtotal money.Piaster // before VAT, recomputed from lines
+	SalesSubtotal money.Piaster // net after discount, before VAT
 	OutputVAT     money.Piaster // sum of per-invoice VAT
 
 	// Input side: expenses in scope in the period; VATBearingCount
@@ -86,7 +87,7 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	// Per-invoice subtotals of finalised invoices in the period,
 	// recomputed from lines; VAT rounded per invoice, then summed.
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0)
+		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0), i.discount_pct
 		 FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_id = i.id
 		 WHERE i.status = ? AND date(`+invoiceIssuedAtExpr+`, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 GROUP BY i.id`,
@@ -96,13 +97,15 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	}
 	for rows.Next() {
 		var id, subtotal int64
-		if err := rows.Scan(&id, &subtotal); err != nil {
+		var discountPct int
+		if err := rows.Scan(&id, &subtotal, &discountPct); err != nil {
 			rows.Close()
 			return VATSummary{}, fmt.Errorf("scan vat report invoice: %w", err)
 		}
+		totals := TotalsFor(money.Piaster(subtotal), discountPct)
 		sum.InvoiceCount++
-		sum.SalesSubtotal += money.Piaster(subtotal)
-		sum.OutputVAT += money.Piaster(money.RoundHalfUp(subtotal*InvoiceVATPercent, 100))
+		sum.SalesSubtotal += totals.Net
+		sum.OutputVAT += totals.VAT
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

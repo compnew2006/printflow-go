@@ -12,6 +12,7 @@ import (
 
 	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
+	"printflow-go/internal/pricing"
 )
 
 // InvoiceStatusDraft is the status every invoice starts in. It is a
@@ -38,11 +39,20 @@ var ErrInvoiceAlreadyFinalised = errors.New("الفاتورة اتقفلت قب�
 // activity_log entry is written; the invoice stays a draft.
 var ErrInvoiceEmpty = errors.New("الفاتورة فاضية — ضيف بند واحد على الأقل قبل ما تقفلها")
 
-// InvoiceVATPercent is the VAT rate applied to an invoice subtotal:
-// 14%, audit-verified against the demo. It is a constant for now; a
-// later settings task may make it tenant-configurable — do not invent
-// a settings table here.
+// InvoiceVATPercent is the VAT rate applied to an invoice's net
+// (after-discount) subtotal: 14%, audit-verified against the demo.
+// It is a constant for now; a later settings task may make it
+// tenant-configurable — do not invent a settings table here.
 const InvoiceVATPercent = 14
+
+// ErrDiscountOutOfRange is returned when a discount percent outside
+// [0, 100] is offered. The handler maps it to 422; nothing is stored.
+var ErrDiscountOutOfRange = errors.New("نسبة الخصم لازم تكون من 0 لـ 100")
+
+// ErrInvoiceDiscountLocked is returned when a discount change is
+// attempted on an invoice that is no longer a draft: finalising locks
+// the discount with the lines.
+var ErrInvoiceDiscountLocked = errors.New("الفاتورة اتقفلت — ماينفعش تعدل الخصم بعد القفل")
 
 // Invoice is one invoice row. Number is empty while the invoice is a
 // draft (assigned at issue time by a later task); CustomerID is 0
@@ -56,6 +66,52 @@ type Invoice struct {
 	CreatedBy  int64
 	CreatedAt  string
 	BranchID   int64
+	// DiscountPct is the stored discount percent (0-100, migration
+	// 038). The discount AMOUNT is never stored: it is derived from
+	// the lines at read time (TotalsFor), so adding a line to a
+	// discounted draft rescales it instead of drifting.
+	DiscountPct int
+}
+
+// Totals is one invoice's full money breakdown, all int64 piasters:
+// Gross (SUM(qty x unit_price), the after-profit line sum) minus the
+// Discount amount = Net, the taxable base; VAT is InvoiceVATPercent
+// of Net; Grand = Net + VAT. This is the pricing pipeline's order
+// (profit -> discount -> VAT) at invoice level.
+type Totals struct {
+	Gross       money.Piaster
+	DiscountPct int
+	Discount    money.Piaster
+	Net         money.Piaster
+	VAT         money.Piaster
+	Grand       money.Piaster
+}
+
+// TotalsFor derives Totals from a gross line sum and a discount
+// percent. The discount amount is RoundHalfUp(gross*pct, 100) — the
+// same half-up piaster rounding as profit and VAT — then
+// pricing.Total applies discount-then-VAT, so the invoice totals can
+// never disagree with the pricing pipeline (audit variant: gross
+// 121200 at 10% -> discount 12120, net 109080, VAT 15271, grand
+// 124351). pct is clamped to [0, 100] and a negative gross to 0 as
+// defence in depth; stored values are already validated (store +
+// CHECK) and line CHECKs keep gross non-negative.
+func TotalsFor(gross money.Piaster, discountPct int) Totals {
+	if gross < 0 {
+		gross = 0
+	}
+	if discountPct < 0 {
+		discountPct = 0
+	}
+	if discountPct > 100 {
+		discountPct = 100
+	}
+	discount := money.Piaster(money.RoundHalfUp(int64(gross)*int64(discountPct), 100))
+	_, net, vat, grand, _ := pricing.Total(gross, 0, discount, InvoiceVATPercent)
+	return Totals{
+		Gross: gross, DiscountPct: discountPct, Discount: discount,
+		Net: net, VAT: vat, Grand: grand,
+	}
 }
 
 // LineInput is one invoice line as supplied by the caller. There is
@@ -219,10 +275,10 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 	var number sql.NullString
 	var customerID sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct
 		 FROM invoices WHERE public_id = ?`, publicID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID)
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct)
 	if err == sql.ErrNoRows {
 		return Invoice{}, ErrInvoiceNotFound
 	}
@@ -298,10 +354,10 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 	var number sql.NullString
 	var customerID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct
 		 FROM invoices WHERE id = ?`, invoiceID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID); err != nil {
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct); err != nil {
 		return Invoice{}, fmt.Errorf("read finalised invoice %d: %w", invoiceID, err)
 	}
 	inv.Number = number.String
@@ -326,31 +382,82 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 	return inv, nil
 }
 
-// InvoiceTotals recomputes an invoice's subtotal, VAT, and grand total
-// from its stored lines only — SUM(qty × unit_price), never a
-// caller-supplied total and not even the stored line_total column, so
-// tampering with either cannot move the result (audit B13). VAT is
-// InvoiceVATPercent (14%, audit-verified) of the subtotal, rounded half
-// up via money.RoundHalfUp.
-func (s *Store) InvoiceTotals(ctx context.Context, invoiceID int64) (subtotal, vat, grand money.Piaster, err error) {
-	var exists int
-	if err := s.db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM invoices WHERE id = ?", invoiceID,
-	).Scan(&exists); err != nil {
-		return 0, 0, 0, fmt.Errorf("read invoice %d: %w", invoiceID, err)
+// SetInvoiceDiscount stores a draft invoice's discount percent
+// (D5). The percent is validated server-side to [0, 100]
+// (ErrDiscountOutOfRange, nothing stored); the UPDATE itself is
+// guarded to drafts only, atomic under SQLite's write lock, so a
+// discount can never land on an invoice finalised between a check
+// and the write — a finalised invoice returns
+// ErrInvoiceDiscountLocked, an unknown one ErrInvoiceNotFound.
+func (s *Store) SetInvoiceDiscount(ctx context.Context, invoiceID int64, discountPct int) error {
+	if discountPct < 0 || discountPct > 100 {
+		return ErrDiscountOutOfRange
 	}
-	if exists == 0 {
-		return 0, 0, 0, fmt.Errorf("الفاتورة غير موجودة")
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE invoices SET discount_pct = ? WHERE id = ? AND status = ?",
+		discountPct, invoiceID, InvoiceStatusDraft)
+	if err != nil {
+		return fmt.Errorf("set invoice discount: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("invoice discount rows affected: %w", err)
+	}
+	if affected == 0 {
+		var status string
+		err := s.db.QueryRowContext(ctx,
+			"SELECT status FROM invoices WHERE id = ?", invoiceID,
+		).Scan(&status)
+		if err == sql.ErrNoRows {
+			return ErrInvoiceNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read invoice %d: %w", invoiceID, err)
+		}
+		return ErrInvoiceDiscountLocked
+	}
+	return nil
+}
+
+// InvoiceTotalsDetailed recomputes an invoice's full Totals from its
+// stored lines and stored discount percent only — gross is
+// SUM(qty x unit_price), never a caller-supplied total and not even
+// the stored line_total column, so tampering with either cannot move
+// the result (audit B13). VAT is charged on the discounted net
+// (TotalsFor / pricing.Total order).
+func (s *Store) InvoiceTotalsDetailed(ctx context.Context, invoiceID int64) (Totals, error) {
+	var discountPct int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT discount_pct FROM invoices WHERE id = ?", invoiceID,
+	).Scan(&discountPct)
+	if err == sql.ErrNoRows {
+		return Totals{}, ErrInvoiceNotFound
+	}
+	if err != nil {
+		return Totals{}, fmt.Errorf("read invoice %d: %w", invoiceID, err)
 	}
 	var sum int64
 	if err := s.db.QueryRowContext(ctx,
 		"SELECT COALESCE(SUM(qty * unit_price), 0) FROM invoice_lines WHERE invoice_id = ?",
 		invoiceID,
 	).Scan(&sum); err != nil {
-		return 0, 0, 0, fmt.Errorf("sum invoice lines: %w", err)
+		return Totals{}, fmt.Errorf("sum invoice lines: %w", err)
 	}
-	subtotal = money.Piaster(sum)
-	vat = money.Piaster(money.RoundHalfUp(sum*InvoiceVATPercent, 100))
-	grand = subtotal + vat
-	return subtotal, vat, grand, nil
+	return TotalsFor(money.Piaster(sum), discountPct), nil
+}
+
+// InvoiceTotals is the legacy triple over InvoiceTotalsDetailed:
+// subtotal is the NET after discount (the taxable base), so
+// subtotal + VAT == grand holds for every caller exactly as before
+// D5 — with no discount, net == gross and nothing changes.
+func (s *Store) InvoiceTotals(ctx context.Context, invoiceID int64) (subtotal, vat, grand money.Piaster, err error) {
+	totals, err := s.InvoiceTotalsDetailed(ctx, invoiceID)
+	if err != nil {
+		// Preserve the pre-D5 not-found wording for this entry point.
+		if errors.Is(err, ErrInvoiceNotFound) {
+			return 0, 0, 0, fmt.Errorf("الفاتورة غير موجودة")
+		}
+		return 0, 0, 0, err
+	}
+	return totals.Net, totals.VAT, totals.Grand, nil
 }

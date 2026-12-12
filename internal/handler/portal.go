@@ -147,9 +147,14 @@ type portalInvoicePage struct {
 	Status    string
 	CreatedAt string
 	Lines     []portalInvoiceLineRow
-	Subtotal  string
-	VAT       string
-	Grand     string
+	// Totals (D5): Gross before discount, Discount at DiscountPct,
+	// Subtotal = net after discount.
+	Gross       string
+	Discount    string
+	DiscountPct int
+	Subtotal    string
+	VAT         string
+	Grand       string
 	// Pay state (Task F4).
 	PayStatus string
 	Paid      string
@@ -360,7 +365,9 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 	page := portalInvoicePage{
 		Number: inv.Number, Status: "مقفولة",
 		CreatedAt: formatInvoiceDate(inv.CreatedAt),
-		Subtotal:  inv.Subtotal.String(), VAT: inv.VAT.String(),
+		Gross:     inv.Gross.String(), Discount: inv.Discount.String(),
+		DiscountPct: inv.DiscountPct,
+		Subtotal:    inv.Subtotal.String(), VAT: inv.VAT.String(),
 		Grand:     inv.Grand.String(),
 		PayStatus: store.PayStatusLabel(inv.PayStatus),
 		Paid:      inv.Paid.String(), Balance: inv.Balance.String(),
