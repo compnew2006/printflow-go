@@ -43,7 +43,17 @@
 // reads. last_used_at writes are throttled to one per token per
 // hour (store.TouchPortalToken) so a live link cannot force a write
 // per request. If scan volume ever matters, the fix is a reverse-
-// proxy / edge rate limit on /p/*, not an in-app lockout.
+// proxy / edge rate limit on /p/*, not an in-app lockout. Held
+// connections are bounded separately (Task F10 fix round): the live
+// /events?portal_token= stream is capped per token
+// (maxPortalStreamsPerToken concurrent streams, excess gets the
+// same generic 404 and the client falls back to polling), so one
+// valid link cannot hold unlimited goroutines/tickers/connections
+// or force unbounded heartbeat DB queries — that is a per-token
+// bound, not a global or per-IP one. Note reverse-proxy access
+// logs will record the /events?portal_token= query string (like
+// the /p/<token> path): treat portal URLs as credentials in log
+// handling.
 package handler
 
 import (
@@ -52,6 +62,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"printflow-go/internal/auth"
@@ -88,10 +99,13 @@ type portalInvoiceRow struct {
 }
 
 type portalJobRow struct {
-	InvoiceNumber string
-	Stage         string
-	DueDate       string
-	Ready         bool
+	PublicID       string
+	InvoiceNumber  string
+	Stage          string
+	CanonicalStage string
+	StageClass     string
+	DueDate        string
+	Ready          bool
 }
 
 type portalProofRow struct {
@@ -168,14 +182,22 @@ func setPortalHeaders(w http.ResponseWriter) {
 	h.Set("X-Robots-Tag", "noindex, nofollow")
 }
 
-// resolvePortalToken verifies the {token} path value and returns the
-// tenant store, the token row, its customer and the tenant uploads
-// directory (proof downloads, Task F2; "" in legacy mode without
-// UploadsDir configured — serveStoredFile then 404s). ok=false
-// means the generic 404 has already been written — for every
-// failure reason, including internal ones (logged, fail closed).
+// resolvePortalToken verifies the {token} path value; see
+// resolvePortalTokenRaw.
 func (s *Server) resolvePortalToken(w http.ResponseWriter, r *http.Request) (*store.Store, store.PortalToken, store.Customer, string, string, bool) {
-	raw := r.PathValue("token")
+	return s.resolvePortalTokenRaw(w, r, r.PathValue("token"))
+}
+
+// resolvePortalTokenRaw verifies one raw portal token (path value on
+// /p/{token}/…, query value on the live /events subscription, Task
+// F10) and returns the tenant store, the token row, its customer,
+// the tenant uploads directory (proof downloads, Task F2; "" in
+// legacy mode without UploadsDir configured — serveStoredFile then
+// 404s) and the tenant slug ("" in legacy mode; the live hub key).
+// ok=false means the generic 404 has already been written — for
+// every failure reason, including internal ones (logged, fail
+// closed).
+func (s *Server) resolvePortalTokenRaw(w http.ResponseWriter, r *http.Request, raw string) (*store.Store, store.PortalToken, store.Customer, string, string, bool) {
 	if !portal.ValidFormat(raw) {
 		portalNotFound(w)
 		return nil, store.PortalToken{}, store.Customer{}, "", "", false
@@ -298,8 +320,10 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, job := range data.Jobs {
 		page.Jobs = append(page.Jobs, portalJobRow{
-			InvoiceNumber: job.InvoiceNumber, Stage: job.Stage,
-			DueDate: job.DueDate, Ready: job.Ready,
+			PublicID: job.PublicID, InvoiceNumber: job.InvoiceNumber,
+			Stage: job.Stage, CanonicalStage: job.CanonicalStage,
+			StageClass: stageBadgeClass(job.StageColour),
+			DueDate:    job.DueDate, Ready: job.Ready,
 		})
 	}
 	for _, sh := range shipments {
@@ -351,6 +375,133 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 	setPortalHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = portalInvoiceTemplate.Execute(w, page)
+}
+
+// portalStatusFragmentTemplate renders the live portal stage cell
+// (Task F10): exactly the markup portal.html's job row holds, so the
+// shared live.js client swaps it in verbatim — stage badge plus the
+// ready note, escaped, colour as a CSS class (CSP), no money.
+var portalStatusFragmentTemplate = template.Must(template.New("portal-status-fragment").Parse(
+	`<span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>{{if .Ready}} — جاهز للاستلام{{end}}`,
+))
+
+type portalStatusFragment struct {
+	Stage          string
+	CanonicalStage string
+	StageClass     string
+	Ready          bool
+}
+
+// PortalOrderStatusFragment serves
+// GET /p/{token}/orders/{publicID}/status-fragment (Task F10): the
+// current stage of one of the token customer's own orders, re-read
+// by the live client on each SSE event and by its 15s polling
+// fallback. A foreign, out-of-branch or unknown order — or a dead
+// token — is the one generic portal 404.
+func (s *Server) PortalOrderStatusFragment(w http.ResponseWriter, r *http.Request) {
+	st, tok, cust, _, _, ok := s.resolvePortalToken(w, r)
+	if !ok {
+		return
+	}
+	status, err := st.PortalOrderStatus(r.Context(), cust.ID, tok.BranchID, r.PathValue("publicID"))
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("portal order status fragment: %v", err)
+		}
+		portalNotFound(w)
+		return
+	}
+	setPortalHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = portalStatusFragmentTemplate.Execute(w, portalStatusFragment{
+		Stage:          status.Stage,
+		CanonicalStage: status.CanonicalStage,
+		StageClass:     stageBadgeClass(status.StageColour),
+		Ready:          status.Ready,
+	})
+}
+
+// resolvePortalLiveOrder is the gate for the token-scoped SSE
+// subscription (Task F10, GET /events?order=…&portal_token=…): the
+// token must be live and the order must be that customer's own,
+// inside the token's branch scope. Every failure — dead/tampered/
+// foreign token, foreign/unknown order — writes the one generic
+// portal 404 and returns ok=false: no stream, no events, no oracle.
+// On success it returns the tenant slug (the hub key, from the token
+// resolution only, never the request) and a stillValid probe the
+// stream re-checks on every heartbeat, so revoking or expiring the
+// token closes an already-open stream instead of letting it receive
+// stage events forever. The probe re-reads the token row without
+// touching last_used_at (no write per heartbeat).
+func (s *Server) resolvePortalLiveOrder(w http.ResponseWriter, r *http.Request, rawToken, orderID string) (string, func() bool, bool) {
+	if orderID == "" {
+		// No tenant feed for customers: a portal subscription names
+		// exactly one of the customer's own orders.
+		portalNotFound(w)
+		return "", nil, false
+	}
+	st, tok, cust, _, slug, ok := s.resolvePortalTokenRaw(w, r, rawToken)
+	if !ok {
+		return "", nil, false
+	}
+	if _, err := st.PortalOrderStatus(r.Context(), cust.ID, tok.BranchID, orderID); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("portal live order gate: %v", err)
+		}
+		portalNotFound(w)
+		return "", nil, false
+	}
+	hash := portal.HashToken(rawToken)
+	stillValid := func() bool {
+		row, _, err := st.PortalTokenByHash(r.Context(), hash)
+		return err == nil && row.ID == tok.ID &&
+			portal.Verify(rawToken, row.TokenHash, row.Purpose, row.ExpiresAt, row.RevokedAt, time.Now())
+	}
+	return slug, stillValid, true
+}
+
+// maxPortalStreamsPerToken bounds the concurrent live SSE streams
+// one portal token may hold (Task F10 fix round). Every held stream
+// costs a goroutine, a heartbeat ticker, a connection and one DB
+// query per heartbeat (the stillValid re-validation), so without a
+// server-side bound anyone holding one valid link could open
+// unlimited streams. 16 is well above the client's own 4-row cap,
+// leaving room for the same link open in several tabs/devices,
+// while still bounding what one link can hold. Excess requests get
+// the same generic portal 404 as a dead token — no distinguishable
+// response — and the client already falls back to polling.
+const maxPortalStreamsPerToken = 16
+
+// acquirePortalStream claims one of the token's concurrent-stream
+// slots, keyed by the token HASH (the raw token is never stored or
+// logged). ok=false means the token is already at the cap; the
+// caller answers the generic portal 404 and opens no stream. The
+// returned release frees the slot exactly once (idempotent) and
+// deletes the counter at zero so the map cannot leak entries; the
+// caller defers it for the life of the stream, so disconnect or
+// stream close always decrements.
+func (s *Server) acquirePortalStream(tokenHash string) (release func(), ok bool) {
+	s.portalStreamsMu.Lock()
+	defer s.portalStreamsMu.Unlock()
+	if s.portalStreams == nil {
+		s.portalStreams = make(map[string]int)
+	}
+	if s.portalStreams[tokenHash] >= maxPortalStreamsPerToken {
+		return nil, false
+	}
+	s.portalStreams[tokenHash]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.portalStreamsMu.Lock()
+			defer s.portalStreamsMu.Unlock()
+			if s.portalStreams[tokenHash] <= 1 {
+				delete(s.portalStreams, tokenHash)
+			} else {
+				s.portalStreams[tokenHash]--
+			}
+		})
+	}, true
 }
 
 // portalManagementStore is the shared gate for issue/revoke: auth
