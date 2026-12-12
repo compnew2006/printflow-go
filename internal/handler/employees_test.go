@@ -3,6 +3,7 @@ package handler_test
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -192,5 +193,43 @@ func TestAttendanceStubMultipart(t *testing.T) {
 	}
 	if tables != 0 {
 		t.Fatalf("attendance tables = %d, want 0 (stub stores nothing)", tables)
+	}
+}
+
+// TestEmployeeCreateAtLimitIs422: legacy limits cap employees at 10, so
+// the 11th create is refused with the Arabic limit message at 422 (not
+// the generic 500) and stores nothing (FIX-EMP-LIMIT).
+func TestEmployeeCreateAtLimitIs422(t *testing.T) {
+	sqldb := openTestDB(t)
+	for i := 0; i < 10; i++ {
+		if _, err := sqldb.Exec(
+			"INSERT INTO employees (public_id, name, salary) VALUES (?, ?, 700000)",
+			fmt.Sprintf("emplimit%018d", i), fmt.Sprintf("موظف %d", i),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts := newEmployeesServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+	_, body, _ := getCustomers(t, ts, "/employees", cookie)
+	csrf := extractCSRFToken(t, body)
+
+	status, body, _ := postCustomerForm(t, ts, "/employees", url.Values{
+		"csrf_token": {csrf},
+		"name":       {"الموظف الحداشر"},
+		"salary":     {"7000"},
+	}, cookie)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("11th employee status = %d, want 422; body: %s", status, body)
+	}
+	if !strings.Contains(body, "وصلت للحد الأقصى لعدد الموظفين (10)") {
+		t.Fatalf("11th employee body missing Arabic limit message; body: %s", body)
+	}
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM employees").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 10 {
+		t.Fatalf("employees = %d, want 10 (limit-refused create stored nothing)", n)
 	}
 }

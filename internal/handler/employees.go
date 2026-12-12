@@ -1,5 +1,6 @@
 // Employees page (Stage 6, Task 27): GET /employees (list with
-// computed hourly rate + assigned-order count), POST /employees
+// computed hourly rate; the assigned-order column shows — until an
+// employee is linked to a user account, FIX-EMP-COUNT), POST /employees
 // (create), POST /employees/attendance (import stub). Same patterns
 // as treasury (Task 25): session store, CSRF, strict EGP parser, 422
 // Arabic, PRG. The list is branch-scoped unless branches.cross; a
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"printflow-go/internal/limits"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -179,10 +181,12 @@ func (s *Server) EmployeeCreate(w http.ResponseWriter, r *http.Request) {
 // isEmployeeUserError reports whether err is one of the store's Arabic
 // user-facing refusals (422), as opposed to an internal failure (500).
 func isEmployeeUserError(err error) bool {
+	if limits.IsLimitError(err) {
+		return true
+	}
 	msg := err.Error()
 	return strings.Contains(msg, "مطلوب") || strings.Contains(msg, "بالسالب") ||
-		strings.Contains(msg, "وقت الشغل") || strings.Contains(msg, "دقايق السماح") ||
-		strings.Contains(msg, "الحد الأقصى لعدد الموظفين")
+		strings.Contains(msg, "وقت الشغل") || strings.Contains(msg, "دقايق السماح")
 }
 
 // AttendanceImportStub serves POST /employees/attendance. It is a stub:
