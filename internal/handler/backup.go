@@ -1029,6 +1029,7 @@ func (s *Server) ExportInvoicesCSV(w http.ResponseWriter, r *http.Request) {
 //   - portal_tokens: customers.portal (the portal section gate)
 //   - proofs: designer.view; orders: workshop.view + designer.view
 //     (the tracking board's role views)
+//   - shipments/shipment_events: shipments.view (Task F8)
 //   - activity_log: activity.export (it is an export of the log;
 //     activity.view itself is a screen switch, already required)
 //
@@ -1047,6 +1048,7 @@ var allJSONOperationGates = []struct{ screen, op string }{
 	{"designer", "view"},
 	{"workshop", "view"},
 	{"activity", "export"},
+	{"shipments", "view"},
 }
 
 // ExportAllJSON serves GET /export/all.json: every allowlisted
