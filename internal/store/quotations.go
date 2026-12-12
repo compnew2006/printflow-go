@@ -117,7 +117,12 @@ func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error
 	if q.CustomerID > 0 {
 		customerID = q.CustomerID
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Quotation{}, fmt.Errorf("begin add quotation: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO quotations
 		   (public_id, number, customer_id, customer_name, total, valid_until, status, branch_id, created_by)
 		 SELECT ?, CAST(COALESCE((SELECT MAX(CAST(number AS INTEGER)) FROM quotations), 0) + 1 AS TEXT),
@@ -134,10 +139,16 @@ func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error
 	q.ID = id
 	q.PublicID = publicID
 	q.Status = QuotationStatusSaved
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT number, created_at FROM quotations WHERE id = ?", id,
 	).Scan(&q.Number, &q.CreatedAt); err != nil {
 		return Quotation{}, fmt.Errorf("read quotation number: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, q.CreatedBy, "quotation.create", "quotation", publicID, q.BranchID); err != nil {
+		return Quotation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Quotation{}, fmt.Errorf("commit add quotation: %w", err)
 	}
 	return q, nil
 }

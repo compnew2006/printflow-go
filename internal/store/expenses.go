@@ -29,6 +29,11 @@ type Expense struct {
 	SpentAt   string
 	CreatedBy int64
 	CreatedAt string
+	// ActorBranchID is create-input only: the branch the activity log
+	// row carries (the wallet's branch, or the actor's session branch
+	// for a wallet-less expense). The actor is CreatedBy; 0 skips the
+	// log row.
+	ActorBranchID int64
 }
 
 // AddExpense inserts one expense, refusing a blank label and an amount
@@ -54,14 +59,28 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	}
 	if e.WalletID <= 0 {
 		e.WalletID = 0
-		return s.insertExpense(ctx, s.db, e)
 	}
 
+	// One transaction for movement (if any) + expense + activity log:
+	// a log failure rolls the whole create back.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Expense{}, fmt.Errorf("begin add expense: %w", err)
 	}
 	defer tx.Rollback()
+	if e.WalletID == 0 {
+		e, err = s.insertExpense(ctx, tx, e)
+		if err != nil {
+			return Expense{}, err
+		}
+		if err := s.logCreateTx(ctx, tx, e.CreatedBy, "expense.create", "expense", e.PublicID, e.ActorBranchID); err != nil {
+			return Expense{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return Expense{}, fmt.Errorf("commit add expense: %w", err)
+		}
+		return e, nil
+	}
 
 	// Guarded 'out' movement: inserted only when the wallet exists AND
 	// its computed balance covers the amount. The movement inherits
@@ -99,14 +118,17 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	if err != nil {
 		return Expense{}, err
 	}
+	if err := s.logCreateTx(ctx, tx, e.CreatedBy, "expense.create", "expense", e.PublicID, e.ActorBranchID); err != nil {
+		return Expense{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Expense{}, fmt.Errorf("commit add expense: %w", err)
 	}
 	return e, nil
 }
 
-// expenseQuerier is satisfied by both *sql.DB (no-wallet path) and
-// *sql.Tx (wallet path, same transaction as the movement).
+// expenseQuerier is satisfied by *sql.Tx (both paths now run in the
+// create transaction, with the movement and the activity log).
 type expenseQuerier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row

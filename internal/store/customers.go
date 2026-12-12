@@ -26,6 +26,12 @@ type Customer struct {
 	Phone     string
 	Balance   money.Piaster
 	CreatedAt string
+	// ActorID/ActorBranchID are create-input only (not stored on the
+	// customer row): who creates it, for the in-transaction activity
+	// log. Customers are tenant-level, so the log branch is the
+	// actor's session branch. ActorID 0 skips the log row.
+	ActorID       int64
+	ActorBranchID int64
 }
 
 // AddCustomer inserts one customer, enforcing the tenant customers
@@ -90,6 +96,9 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		"SELECT created_at FROM customers WHERE id = ?", id,
 	).Scan(&c.CreatedAt); err != nil {
 		return Customer{}, fmt.Errorf("read customer created_at: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, c.ActorID, "customer.create", "customer", publicID, c.ActorBranchID); err != nil {
+		return Customer{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Customer{}, fmt.Errorf("commit add customer: %w", err)

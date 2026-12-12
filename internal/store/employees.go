@@ -43,6 +43,9 @@ type Employee struct {
 	UserID     int64
 	OrderCount int
 	CreatedAt  string
+	// ActorID is create-input only: who adds the employee, for the
+	// in-transaction activity log. 0 skips the log row.
+	ActorID int64
 }
 
 // HourlyRate returns the hourly rate for a monthly salary in piasters:
@@ -145,16 +148,19 @@ func (s *Store) AddEmployee(ctx context.Context, emp Employee) (Employee, error)
 	if err != nil {
 		return Employee{}, fmt.Errorf("employee row id: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return Employee{}, fmt.Errorf("commit add employee: %w", err)
-	}
 	emp.ID = id
 	emp.PublicID = publicID
 	emp.HourlyRate = HourlyRate(emp.Salary)
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT created_at FROM employees WHERE id = ?", id,
 	).Scan(&emp.CreatedAt); err != nil {
 		return Employee{}, fmt.Errorf("read employee created_at: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, emp.ActorID, "employee.create", "employee", publicID, emp.BranchID); err != nil {
+		return Employee{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Employee{}, fmt.Errorf("commit add employee: %w", err)
 	}
 	return emp, nil
 }

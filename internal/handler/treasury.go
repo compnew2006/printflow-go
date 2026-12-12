@@ -192,11 +192,12 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 			}
 			opening = parsed
 		}
-		createdWallet, err := st.AddWallet(r.Context(), store.Wallet{
+		_, err := st.AddWallet(r.Context(), store.Wallet{
 			Name:           form.FormWalletName,
 			Kind:           form.FormWalletKind,
 			OpeningBalance: opening,
 			BranchID:       sessionBranchID(user),
+			ActorID:        user.ID,
 		})
 		if err != nil {
 			if isTreasuryUserError(err) {
@@ -208,7 +209,6 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
-		logActivityAfter(r, st, user.ID, "wallet.create", "wallet", createdWallet.PublicID, createdWallet.BranchID)
 		http.Redirect(w, r, "/treasury", http.StatusSeeOther)
 	})(w, r)
 }
@@ -270,9 +270,8 @@ func (s *Server) TreasuryMovementCreate(w http.ResponseWriter, r *http.Request) 
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
-		// Movements have no public id of their own; the wallet's is the
-		// record the movement belongs to.
-		logActivityAfter(r, st, user.ID, "treasury.movement.create", "wallet", wallet.PublicID, wallet.BranchID)
+		// The activity row (treasury.movement.create on the wallet) is
+		// written inside AddMovement's transaction.
 		http.Redirect(w, r, "/treasury", http.StatusSeeOther)
 	})(w, r)
 }

@@ -149,8 +149,9 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 			walletID = wallet.ID
 			walletBranchID = wallet.BranchID
 		}
-		createdExpense, err := st.AddExpense(r.Context(), store.Expense{
+		_, err := st.AddExpense(r.Context(), store.Expense{
 			Label: label, Amount: amount, WalletID: walletID, CreatedBy: user.ID,
+			ActorBranchID: walletBranchID,
 		})
 		if err != nil {
 			// The user-facing failures — blank label, amount <= 0,
@@ -165,7 +166,6 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID)
 			return
 		}
-		logActivityAfter(r, st, user.ID, "expense.create", "expense", createdExpense.PublicID, walletBranchID)
 		http.Redirect(w, r, "/expenses", http.StatusSeeOther)
 	})(w, r)
 }
