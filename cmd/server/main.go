@@ -125,6 +125,12 @@ func main() {
 	mux.HandleFunc("GET /treasury", srv.TreasuryList)
 	mux.HandleFunc("POST /treasury/wallets", srv.TreasuryWalletCreate)
 	mux.HandleFunc("POST /treasury/movements", srv.TreasuryMovementCreate)
+	// Employees + payroll settings (Task 27): branch-scoped list/create
+	// plus the attendance-import stub (validates extension/size, stores
+	// nothing — Stage 8 parses for real).
+	mux.HandleFunc("GET /employees", srv.EmployeesList)
+	mux.HandleFunc("POST /employees", srv.EmployeeCreate)
+	mux.HandleFunc("POST /employees/attendance", srv.AttendanceImportStub)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a

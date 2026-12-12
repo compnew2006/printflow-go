@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الموظفون والمرتبات — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  label { display: block; margin-bottom: .8rem; }
+  input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  input[type="checkbox"] { display: inline-block; width: auto; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+</style>
+</head>
+<body>
+<main>
+<h1>الموظفون والمرتبات</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+
+<table>
+<thead>
+<tr><th>الاسم</th><th>المرتب الشهري (جنيه)</th><th>أجر الساعة (جنيه)</th><th>مواعيد الشغل</th><th>الجمعة إجازة</th><th>إضافي ×1.5</th><th>السماح (دقيقة)</th><th>أوامر الشغل المسندة</th></tr>
+</thead>
+<tbody>
+{{range .Employees}}<tr><td>{{.Name}}</td><td>{{.Salary}}</td><td>{{.HourlyRate}}</td><td>{{.WorkStart}} – {{.WorkEnd}}</td><td>{{if .FridayOff}}أيوه{{else}}لأ{{end}}</td><td>{{if .OvertimeX15}}أيوه{{else}}لأ{{end}}</td><td>{{.GraceMinutes}}</td><td>{{.OrderCount}}</td></tr>
+{{else}}<tr><td colspan="8">مفيش موظفين لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>موظف جديد</h2>
+<form method="post" action="/employees">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الاسم
+<input type="text" name="name" value="{{.FormName}}" required>
+</label>
+<label>المرتب الشهري (جنيه)
+<input type="text" name="salary" inputmode="decimal" value="{{.FormSalary}}" required>
+</label>
+<label>بداية الشغل
+<input type="time" name="work_start" value="{{.FormWorkStart}}">
+</label>
+<label>نهاية الشغل
+<input type="time" name="work_end" value="{{.FormWorkEnd}}">
+</label>
+<label><input type="checkbox" name="friday_off" value="1"{{if .FormFridayOff}} checked{{end}}> الجمعة إجازة</label>
+<label><input type="checkbox" name="overtime_x1_5" value="1"{{if .FormOvertimeX15}} checked{{end}}> الإضافي ×1.5</label>
+<label>دقايق السماح
+<input type="number" name="grace_minutes" min="0" max="120" step="1" value="{{.FormGraceMinutes}}">
+</label>
+<button type="submit">ضيف الموظف</button>
+</form>
+
+<h2>استيراد الحضور</h2>
+<form method="post" action="/employees/attendance" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>ملف الحضور (xlsx أو xls)
+<input type="file" name="file" accept=".xlsx,.xls">
+</label>
+<button type="submit">ارفع الملف</button>
+</form>
+</main>
+</body>
+</html>

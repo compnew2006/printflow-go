@@ -61,3 +61,6 @@ var DashboardHTML string
 
 //go:embed tracking.html
 var TrackingHTML string
+
+//go:embed employees.html
+var EmployeesHTML string

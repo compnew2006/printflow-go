@@ -75,8 +75,8 @@ func seedUsers(t *testing.T, tenantDB *sql.DB, n int) {
 
 // createCountTable creates a minimal in-test temp table with the shape the
 // real table will have: an id and a created_at timestamp. Used for
-// customers, employees and work_orders, whose real tables do not exist
-// until their own tasks.
+// work_orders, whose real table does not exist under that name (orders
+// landed in Task 26).
 func createCountTable(t *testing.T, tenantDB *sql.DB, name string) {
 	t.Helper()
 	if _, err := tenantDB.Exec(fmt.Sprintf(
@@ -235,8 +235,7 @@ func TestBranch4Rejected(t *testing.T) {
 	tenantDB := openTenantDB(t)
 	// The real branches table now exists (MT7 migration 015) and already
 	// holds the seeded default branch, so seed 2 more to reach the
-	// limit of 3 — no temp table is created. (The other count tests still
-	// use temp tables: their real tables do not exist yet.)
+	// limit of 3 — no temp table is created.
 	seedBranches(t, tenantDB, 2)
 	expectLimitError(t, limits.CheckBranches(tenantDB, defaultLimits()),
 		"للحد الأقصى لعدد الفروع (3)")
@@ -244,8 +243,16 @@ func TestBranch4Rejected(t *testing.T) {
 
 func TestEmployee11Rejected(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "employees")
-	seedRows(t, tenantDB, "employees", 10)
+	// The real employees table exists since Task 27 (migration 023), so
+	// seed it directly — no temp table is created.
+	for i := 0; i < 10; i++ {
+		if _, err := tenantDB.Exec(
+			"INSERT INTO employees (public_id, name) VALUES (?, ?)",
+			fmt.Sprintf("pub-employee-%d", i), fmt.Sprintf("Employee %d", i),
+		); err != nil {
+			t.Fatalf("seed employee %d: %v", i, err)
+		}
+	}
 	expectLimitError(t, limits.CheckEmployees(tenantDB, defaultLimits()),
 		"للحد الأقصى لعدد الموظفين (10)")
 }
