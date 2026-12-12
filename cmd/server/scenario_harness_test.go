@@ -101,10 +101,14 @@ func newScenarioClient(t *testing.T, base string) *scenarioClient {
 		t:    t,
 		base: base,
 		jar:  jar,
-		noRed: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
+		// Per-request timeout so a hung handler fails the scenario
+		// instead of hanging the suite. The portal SSE scenario does
+		// not use this client (own bounded-context stream), so the
+		// long-lived stream is unaffected.
+		noRed: &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
-		follow: &http.Client{Jar: jar},
+		follow: &http.Client{Jar: jar, Timeout: 30 * time.Second},
 	}
 }
 
@@ -238,7 +242,16 @@ func scenarioServerWithDir(t *testing.T) (string, string) {
 	// subprocesses flaked under CPU contention (listening-line
 	// timeouts). Serial batch 1 takes ~2 minutes; reliability wins.
 	dataDir := filepath.Join(t.TempDir(), "data")
+	// Empty PRINTFLOW_WHATSAPP_* values override anything inherited
+	// from the developer/CI environment, so batches 1-3 can never
+	// reach a real gateway. Batch 4 does not use this helper: it
+	// wires its local fake (or empty values) explicitly through
+	// scenarioShopWithEnv, so its values are the ones that apply.
 	base, _ := startRealServer(t, dataDir,
+		"PRINTFLOW_WHATSAPP_GATEWAY_URL=",
+		"PRINTFLOW_WHATSAPP_USERNAME=",
+		"PRINTFLOW_WHATSAPP_PASSWORD=",
+		"PRINTFLOW_WHATSAPP_DEVICE_ID=",
 		"PRINTFLOW_ADMIN_PASSWORD="+scenarioBootPassword)
 	return base, dataDir
 }
@@ -323,9 +336,9 @@ func TestScenario_Auth_BootstrapForcedChange(t *testing.T) {
 	admin.get("/").requireStatus(t, http.StatusFound, "GET / before forced change").
 		requireLocation(t, "/change-password", "GET / before forced change")
 	// NOTE: /admin/tenants before the forced change is covered by
-	// TestScenario_Auth_SuperAdminMustChangeBlocksAdminTenants — it
-	// currently FAILS (requireSuperAdmin does not enforce
-	// must_change), recorded as a product defect in the checklist.
+	// TestScenario_Auth_SuperAdminMustChangeBlocksAdminTenants, the
+	// D1 regression test (fixed in PR #101: requireSuperAdmin now
+	// enforces must_change).
 
 	// Wrong current password: form re-rendered with the Arabic error.
 	admin.changePassword("not-the-password", scenarioSuperPassword, scenarioSuperPassword).
@@ -760,14 +773,12 @@ func TestScenario_Reports_EqualPeriodWording(t *testing.T) {
 		requireContains(t, "التحصيلات بمكوناتها", "reports collections section")
 }
 
-// DEFECT (found by this suite, batch 1): the bootstrapped
-// super-admin's forced password change must block tenant management
-// too — otherwise whoever holds the bootstrap password can create
-// tenants before the change is forced. Home (RequireAuth) does
-// redirect to /change-password, but /admin/tenants
-// (requireSuperAdmin) never checks must_change, so this scenario
-// currently FAILS: GET returns 200 and tenant creation succeeds.
-// Kept failing on purpose as the regression test for the fix; see
+// D1 regression (found by this suite, batch 1; fixed in PR #101):
+// the bootstrapped super-admin's forced password change must block
+// tenant management too — otherwise whoever holds the bootstrap
+// password can create tenants before the change is forced.
+// requireSuperAdmin now enforces must_change like RequireAuth, so
+// GET /admin/tenants redirects to /change-password. See
 // docs/user-scenarios-checklist.md.
 func TestScenario_Auth_SuperAdminMustChangeBlocksAdminTenants(t *testing.T) {
 	base := scenarioServer(t)

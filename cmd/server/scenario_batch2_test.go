@@ -18,8 +18,9 @@ package main
 //     machines SM102 and قص/سولفان finishing are migration-seeded) —
 //     pricing scenarios;
 //   - linking a finalised invoice/order to branch 2 + a customer
-//     (the work-order page has no customer picker and the draft is
-//     always created in branch 1 — see defect D3) — isolation setup.
+//     (the work-order page has no customer picker; drafts now land
+//     in the creator's branch since the D3 fix, PR #104, but these
+//     isolation setups still move an owner-created order) — setup.
 // Each use is marked at the call site. Everything asserted is still
 // what a user sees over HTTP.
 
@@ -365,8 +366,9 @@ func TestScenario_Branches_IsolationOrderWalletBalance(t *testing.T) {
 	}).requireStatus(t, http.StatusSeeOther, "branch B wallet create")
 
 	// One finalised order (grand 114.00), then the documented seed
-	// shortcut moves it to branch 2 and links the customer — the UI
-	// offers neither (defect D3).
+	// shortcut moves it to branch 2 and links the customer (no
+	// customer picker in the UI; branch placement via a branch-2
+	// creator is covered by the D3 regression test below, PR #104).
 	invoiceID, _ := scenarioMakeOrder(t, shop, owner, "شغلانة الفرع التاني", "100.00")
 	scenarioSeedSQL(t, shop,
 		`UPDATE invoices SET branch_id = 2,
@@ -412,30 +414,26 @@ func TestScenario_Branches_IsolationOrderWalletBalance(t *testing.T) {
 		requireContains(t, "الرصيد: <strong>0.00 جنيه</strong>", "branch A balance scope excludes branch B")
 }
 
-// DEFECT D3 (batch 2): a draft created by a branch-2 user lands in
-// branch 1 — workorder.currentDraft passes branchID 0 and CreateDraft
-// defaults it to 1, ignoring the creator's branch (its own comment
-// says "in its creator's branch"). The finalised order therefore
-// never appears in branch 2's tracking. Kept failing.
+// D3 regression (batch 2; fixed in PR #104): a draft created by a
+// branch-2 user must land in branch 2, not branch 1, so the
+// finalised order appears in branch 2's tracking.
 func TestScenario_Branches_DraftLandsInCreatorBranch(t *testing.T) {
 	shop := newScenarioShop(t)
 	scenarioSeedBranch2(t, shop) // seed shortcut: no branch-create UI
 	branchB := scenarioAddUser(t, shop, "مدير الفرع التاني", "branch-b", "management", "2")
 
 	scenarioMustAddLine(t, branchB, scenarioServicesLine("شغلانة فرعي", "1", "100.00"))
-	// The draft is branch 1's, so branch B's own CSV export cannot
-	// even name it; the owner (branches.cross) finalises it.
+	// The draft is branch 2's (D3 fix, PR #104); the owner
+	// (branches.cross) finalises it.
 	scenarioFinalise(t, shop.owner, scenarioDraftInvoiceID(t, shop.owner))
 	branchB.get("/work-orders").requireStatus(t, http.StatusOK, "branch B tracking").
 		requireContains(t, "114.00", "branch B sees its own order")
 }
 
-// DEFECT D4 (batch 2): the customer profile's invoice list is not
-// branch-scoped (store.ListCustomerInvoices takes no scope), so a
-// branch-1 user sees branch 2's invoice number and link on the
-// shared customer's profile even though the balance above it is
-// correctly scoped and the invoice itself refuses with 403.
-// Kept failing.
+// D4 regression (batch 2; fixed in PR #102): the customer
+// profile's invoice list is branch-scoped like the balance above
+// it, so a branch-1 user does not see branch 2's invoice number or
+// link on the shared customer's profile.
 func TestScenario_Branches_ProfileInvoiceListScoped(t *testing.T) {
 	shop := newScenarioShop(t)
 	scenarioSeedBranch2(t, shop) // seed shortcut: no branch-create UI
@@ -595,8 +593,9 @@ func TestScenario_Pricing_AuditNumbers(t *testing.T) {
 	}
 
 	// Offset, no finishing: cost 1010.00, after profit 1212.00,
-	// VAT 14% on 1212 = 169.68, grand 1381.68 (no discount field
-	// exists — the 1243.51 discount variant is defect D5).
+	// VAT 14% on 1212 = 169.68, grand 1381.68 (no discount applied
+	// here; the 1243.51 discount variant is the D5 regression test
+	// below, fixed in PR #105).
 	page := manager.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page")
 	scenarioMustAddLine(t, manager, scenarioOffsetForm(t, page)).
 		requireContains(t, "1010.00", "offset cost").
@@ -642,11 +641,9 @@ func TestScenario_Pricing_AuditNumbers(t *testing.T) {
 	finaliseDraft()
 }
 
-// DEFECT D5 (batch 2): the audit's discount variant (1212 − 10%
-// discount + 14% VAT = grand 1243.51) cannot be reproduced in the
-// UI — the work-order page has no discount field at all, although
-// pricing.Total supports a discount and the acceptance numbers
-// require it. Kept failing until a discount input exists.
+// D5 regression (batch 2; fixed in PR #105): the audit's discount
+// variant (1212 − 10% discount + 14% VAT = grand 1243.51) needs a
+// discount input in the UI; the work-order page now offers one.
 func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	shop := newScenarioShop(t)
 	shop.owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page").
