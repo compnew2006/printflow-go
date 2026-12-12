@@ -1,0 +1,247 @@
+// Invoice save/print view + finalise (Stage 3, Task 17):
+// GET /invoices/{publicID} renders the print-friendly invoice — lines
+// with the real quantity read from pricing_json (Task 16 storage:
+// qty=1 × after-profit, real qty in pricing_json), totals recomputed
+// from the stored lines — and POST /invoices/{publicID}/finalise locks
+// the draft, assigns its number, and writes the activity_log entry
+// (store.Finalise, one transaction).
+//
+// Access (audit IDOR fix + MT7 branch delta): the invoice is visible
+// only to its creator, and only in the session user's branch unless
+// the user holds branches.cross (checked via auth.HasPermission).
+// Both rules apply: branches.cross bypasses the branch rule, never
+// ownership. An unknown public ID is 404; a known one the user may not
+// see is 403.
+package handler
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"time"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+)
+
+var invoiceTemplate = template.Must(template.New("invoice").Parse(templates.InvoiceHTML))
+
+// invoiceLine is one line of the customer print view: label, real
+// quantity, line total — deliberately no cost/profit fields, so the
+// shop's internal numbers cannot be re-exposed by a template edit
+// (Task 17 review). The work-order page keeps its own woLine.
+type invoiceLine struct {
+	Label string
+	Qty   int
+	Total string
+}
+
+type invoicePage struct {
+	Error     string
+	Number    string
+	Status    string
+	Finalised bool
+	CreatedAt string
+	Lines     []invoiceLine
+	Subtotal  string
+	VAT       string
+	Grand     string
+	// FinaliseAction/CSRFToken render the finalise form while the
+	// invoice is still a draft; a finalised invoice shows no form.
+	FinaliseAction string
+	CSRFToken      string
+}
+
+// sessionBranchID is the branch the session user belongs to. Until
+// Task 32 adds users.branch_id, every session user is in the default
+// branch (1); Task 32 changes this one function to read the user's
+// stored branch and the check below stays as is.
+func sessionBranchID(user *auth.User) int64 {
+	return 1
+}
+
+// loadAccessibleInvoice resolves the {publicID} path value to an
+// invoice the session user may see, writing the error response itself
+// (404 unknown, 403 not owner / other branch without branches.cross,
+// 403 system session, 500 otherwise) and returning ok=false.
+func (s *Server) loadAccessibleInvoice(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, *store.Invoice, bool) {
+	user := UserFromContext(r)
+	st, sqldb, err := s.workOrderStore(r)
+	if errors.Is(err, errSystemSession) {
+		http.Error(w, "الفواتير للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+		return nil, nil, nil, false
+	}
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, nil, nil, false
+	}
+	inv, err := st.InvoiceByPublicID(r.Context(), r.PathValue("publicID"))
+	if errors.Is(err, store.ErrInvoiceNotFound) {
+		http.Error(w, "الفاتورة غير موجودة", http.StatusNotFound)
+		return nil, nil, nil, false
+	}
+	if err != nil {
+		log.Printf("invoice lookup: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, nil, nil, false
+	}
+	if inv.CreatedBy != user.ID {
+		http.Error(w, "الفاتورة دي مش بتاعتك", http.StatusForbidden)
+		return nil, nil, nil, false
+	}
+	if inv.BranchID != sessionBranchID(user) {
+		cross, err := auth.HasPermission(sqldb, user, "branches", "cross")
+		if err != nil {
+			log.Printf("branches.cross check: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return nil, nil, nil, false
+		}
+		if !cross {
+			http.Error(w, "الفاتورة دي من فرع تاني", http.StatusForbidden)
+			return nil, nil, nil, false
+		}
+	}
+	return st, sqldb, &inv, true
+}
+
+// InvoiceView serves GET /invoices/{publicID}.
+func (s *Server) InvoiceView(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, sqldb, inv, ok := s.loadAccessibleInvoice(w, r)
+		if !ok {
+			return
+		}
+		s.renderInvoice(w, r, st, sqldb, inv, http.StatusOK, "")
+	})(w, r)
+}
+
+// InvoiceFinalise serves POST /invoices/{publicID}/finalise.
+func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		// Inline CSRF check, same primitive as the work-order POST (the
+		// router-wide RequireCSRF is defence in depth on top).
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		st, sqldb, inv, ok := s.loadAccessibleInvoice(w, r)
+		if !ok {
+			return
+		}
+		if _, err := st.Finalise(r.Context(), inv.ID, user.ID); err != nil {
+			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) {
+				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			log.Printf("invoice finalise: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		// Post/Redirect/Get: a reload of the result page never re-posts
+		// the finalise.
+		http.Redirect(w, r, "/invoices/"+inv.PublicID, http.StatusSeeOther)
+	})(w, r)
+}
+
+// listInvoiceLines reads the invoice's stored lines for the customer
+// print view: label, the real quantity from pricing_json (Task 16
+// storage), and the stored line total. Cost/profit are never read
+// here, so they cannot reach the printed page.
+func listInvoiceLines(ctx context.Context, sqldb *sql.DB, invoiceID int64) ([]invoiceLine, error) {
+	rows, err := sqldb.QueryContext(ctx,
+		`SELECT label, qty, line_total, pricing_json FROM invoice_lines
+		 WHERE invoice_id = ? ORDER BY id`, invoiceID)
+	if err != nil {
+		return nil, fmt.Errorf("list invoice lines: %w", err)
+	}
+	defer rows.Close()
+	var lines []invoiceLine
+	for rows.Next() {
+		var label, pricingJSON string
+		var qty int
+		var lineTotal int64
+		if err := rows.Scan(&label, &qty, &lineTotal, &pricingJSON); err != nil {
+			return nil, fmt.Errorf("scan invoice line: %w", err)
+		}
+		line := invoiceLine{Label: label, Qty: qty, Total: money.Piaster(lineTotal).String()}
+		var record struct {
+			Qty int `json:"qty"`
+		}
+		if err := json.Unmarshal([]byte(pricingJSON), &record); err == nil && record.Qty > 0 {
+			line.Qty = record.Qty
+		}
+		lines = append(lines, line)
+	}
+	return lines, rows.Err()
+}
+
+// formatInvoiceDate renders the stored CreatedAt timestamp
+// (strftime '%Y-%m-%dT%H:%M:%fZ') as a readable date for the printed
+// invoice; an unparseable value is shown as stored.
+func formatInvoiceDate(createdAt string) string {
+	t, err := time.Parse("2006-01-02T15:04:05.999Z07:00", createdAt)
+	if err != nil {
+		return createdAt
+	}
+	return t.Format("2006-01-02 15:04")
+}
+
+// renderInvoice renders the print view at status. Totals are
+// recomputed from the stored lines; line quantities come from
+// pricing_json via listInvoiceLines.
+func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, inv *store.Invoice, status int, errMsg string) {
+	lines, err := listInvoiceLines(r.Context(), sqldb, inv.ID)
+	if err != nil {
+		log.Printf("invoice lines: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	subtotal, vat, grand, err := st.InvoiceTotals(r.Context(), inv.ID)
+	if err != nil {
+		log.Printf("invoice totals: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	page := invoicePage{
+		Error:     errMsg,
+		Number:    inv.Number,
+		CreatedAt: formatInvoiceDate(inv.CreatedAt),
+		Lines:     lines,
+		Subtotal:  subtotal.String(),
+		VAT:       vat.String(),
+		Grand:     grand.String(),
+	}
+	if inv.Status == store.InvoiceStatusFinalised {
+		page.Status = "مقفولة"
+		page.Finalised = true
+	} else {
+		page.Status = "مسودة"
+		token, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		page.CSRFToken = token
+		page.FinaliseAction = "/invoices/" + inv.PublicID + "/finalise"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = invoiceTemplate.Execute(w, page)
+}

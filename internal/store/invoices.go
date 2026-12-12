@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"printflow-go/internal/limits"
@@ -16,6 +18,25 @@ import (
 // stable code, not display text — the UI translates it; later tasks
 // transition the invoice out of draft (issue/pay/cancel).
 const InvoiceStatusDraft = "draft"
+
+// InvoiceStatusFinalised is the status a draft transitions to at
+// finalise (Task 17): the number is assigned, the lines are locked,
+// and an activity_log entry records who did it.
+const InvoiceStatusFinalised = "finalised"
+
+// ErrInvoiceNotFound is returned when no invoice matches the lookup
+// (by id or public id). The handler maps it to 404.
+var ErrInvoiceNotFound = errors.New("الفاتورة غير موجودة")
+
+// ErrInvoiceAlreadyFinalised is returned when finalise is attempted on
+// an invoice that is no longer a draft: no second number is assigned
+// and no duplicate activity_log entry is written.
+var ErrInvoiceAlreadyFinalised = errors.New("الفاتورة اتقفلت قبل كده — ماينفعش تتقفل مرتين")
+
+// ErrInvoiceEmpty is returned when finalise is attempted on a draft
+// with zero lines: no number is burned on a 0.00 invoice and no
+// activity_log entry is written; the invoice stays a draft.
+var ErrInvoiceEmpty = errors.New("الفاتورة فاضية — ضيف بند واحد على الأقل قبل ما تقفلها")
 
 // InvoiceVATPercent is the VAT rate applied to an invoice subtotal:
 // 14%, audit-verified against the demo. It is a constant for now; a
@@ -152,30 +173,156 @@ func (s *Store) AddLine(ctx context.Context, invoiceID int64, line LineInput) er
 		return fmt.Errorf("بيانات التسعير غير صالحة")
 	}
 
-	var status string
-	var branchID int64
-	err := s.db.QueryRowContext(ctx,
-		"SELECT status, branch_id FROM invoices WHERE id = ?", invoiceID,
-	).Scan(&status, &branchID)
-	if err == sql.ErrNoRows {
-		return fmt.Errorf("الفاتورة غير موجودة")
-	}
-	if err != nil {
-		return fmt.Errorf("read invoice %d: %w", invoiceID, err)
-	}
-	if status != InvoiceStatusDraft {
-		return fmt.Errorf("لا يمكن إضافة بند لفاتورة ليست مسودة")
-	}
-
+	// Guarded single-statement insert (Task 15 review minor, closed in
+	// Task 17): the line — inheriting the invoice's branch — is inserted
+	// only while the invoice is still a draft, atomically under SQLite's
+	// write lock. A check-then-insert pair would let a line land on an
+	// invoice finalised between the two statements.
 	lineTotal := int64(line.Qty) * int64(line.UnitPrice)
-	if _, err := s.db.ExecContext(ctx,
+	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		invoiceID, label, line.Qty, int64(line.UnitPrice), lineTotal, pricingJSON, branchID,
-	); err != nil {
+		 SELECT ?, ?, ?, ?, ?, ?, branch_id FROM invoices
+		 WHERE id = ? AND status = ?`,
+		invoiceID, label, line.Qty, int64(line.UnitPrice), lineTotal, pricingJSON,
+		invoiceID, InvoiceStatusDraft,
+	)
+	if err != nil {
 		return fmt.Errorf("insert invoice line: %w", err)
 	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("invoice line insert rows affected: %w", err)
+	}
+	if affected == 0 {
+		// The guard refused: either no such invoice, or it is no
+		// longer a draft. Read once to say which.
+		var status string
+		err := s.db.QueryRowContext(ctx,
+			"SELECT status FROM invoices WHERE id = ?", invoiceID,
+		).Scan(&status)
+		if err == sql.ErrNoRows {
+			return ErrInvoiceNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read invoice %d: %w", invoiceID, err)
+		}
+		return fmt.Errorf("لا يمكن إضافة بند لفاتورة ليست مسودة")
+	}
 	return nil
+}
+
+// InvoiceByPublicID looks an invoice up by its public ID (the only id
+// that ever leaves the server). An unknown public ID is
+// ErrInvoiceNotFound. Number is "" while the invoice is a draft.
+func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice, error) {
+	var inv Invoice
+	var number sql.NullString
+	var customerID sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
+		 FROM invoices WHERE public_id = ?`, publicID,
+	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID)
+	if err == sql.ErrNoRows {
+		return Invoice{}, ErrInvoiceNotFound
+	}
+	if err != nil {
+		return Invoice{}, fmt.Errorf("read invoice by public id: %w", err)
+	}
+	inv.Number = number.String
+	inv.CustomerID = customerID.Int64
+	return inv, nil
+}
+
+// Finalise locks a draft invoice: status becomes 'finalised', the
+// invoice number is assigned (next integer per tenant, as text — audit
+// numbers were plain integers), and an activity_log entry records the
+// actor — all in ONE transaction, so a failure anywhere leaves the
+// draft untouched with no number burned and no orphan log entry.
+//
+// The transition itself is a guarded UPDATE ... WHERE status='draft',
+// atomic under SQLite's write lock: a concurrent finalise of the same
+// invoice (or a second call after the first committed) affects zero
+// rows and is refused with ErrInvoiceAlreadyFinalised — no double
+// number, no duplicate log entry. The guard also requires at least
+// one line (EXISTS on invoice_lines): finalising an empty draft is
+// refused with ErrInvoiceEmpty inside the same transaction, so no
+// number is burned on a 0.00 invoice. The number subquery runs inside
+// the same guarded statement, so two concurrent finalises of
+// different invoices cannot take the same number either (numbers are
+// UNIQUE as the backstop).
+func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Invoice{}, fmt.Errorf("begin finalise: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx,
+		`UPDATE invoices
+		 SET status = ?,
+		     number = CAST((SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) + 1
+		                    FROM invoices WHERE number IS NOT NULL) AS TEXT)
+		 WHERE id = ? AND status = ?
+		   AND EXISTS (SELECT 1 FROM invoice_lines WHERE invoice_id = invoices.id)`,
+		InvoiceStatusFinalised, invoiceID, InvoiceStatusDraft,
+	)
+	if err != nil {
+		return Invoice{}, fmt.Errorf("finalise invoice %d: %w", invoiceID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return Invoice{}, fmt.Errorf("finalise rows affected: %w", err)
+	}
+	if affected == 0 {
+		var status string
+		err := tx.QueryRowContext(ctx,
+			"SELECT status FROM invoices WHERE id = ?", invoiceID,
+		).Scan(&status)
+		if err == sql.ErrNoRows {
+			return Invoice{}, ErrInvoiceNotFound
+		}
+		if err != nil {
+			return Invoice{}, fmt.Errorf("read invoice %d: %w", invoiceID, err)
+		}
+		if status == InvoiceStatusDraft {
+			// Still a draft, so the EXISTS guard refused: zero lines.
+			return Invoice{}, ErrInvoiceEmpty
+		}
+		return Invoice{}, ErrInvoiceAlreadyFinalised
+	}
+
+	var inv Invoice
+	var number sql.NullString
+	var customerID sql.NullInt64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
+		 FROM invoices WHERE id = ?`, invoiceID,
+	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID); err != nil {
+		return Invoice{}, fmt.Errorf("read finalised invoice %d: %w", invoiceID, err)
+	}
+	inv.Number = number.String
+	inv.CustomerID = customerID.Int64
+	if _, err := strconv.ParseInt(inv.Number, 10, 64); err != nil {
+		return Invoice{}, fmt.Errorf("finalised invoice %d has non-integer number %q", invoiceID, inv.Number)
+	}
+
+	logPublicID, err := newPublicID()
+	if err != nil {
+		return Invoice{}, fmt.Errorf("generate activity log public id: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id)
+		 VALUES (?, ?, 'invoice.finalise', 'invoice', ?, ?)`,
+		logPublicID, userID, inv.PublicID, inv.BranchID,
+	); err != nil {
+		return Invoice{}, fmt.Errorf("write activity log: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Invoice{}, fmt.Errorf("commit finalise: %w", err)
+	}
+	return inv, nil
 }
 
 // InvoiceTotals recomputes an invoice's subtotal, VAT, and grand total

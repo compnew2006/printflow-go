@@ -99,6 +99,8 @@ func main() {
 	mux.HandleFunc("/change-password", srv.ChangePassword)
 	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
+	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
+	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a
