@@ -73,6 +73,16 @@
 {{else}}<tr><td colspan="3">مفيش شغل قيد الإنتاج دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+<h2>الشحن والتسليم</h2>
+<table>
+<thead>
+<tr><th>فاتورة</th><th>طريقة التسليم</th><th>رقم التتبع</th><th>الحالة</th></tr>
+</thead>
+<tbody>
+{{range .Shipments}}<tr><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td>{{.MethodLabel}}</td><td>{{if .TrackingNo}}{{.TrackingNo}}{{else}}—{{end}}</td><td>{{.StatusLabel}}</td></tr>
+{{else}}<tr><td colspan="4">مفيش طرود شحن لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
 </main>
 </body>
 </html>

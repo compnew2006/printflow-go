@@ -104,12 +104,20 @@ type portalProofRow struct {
 	DecideURL     string
 }
 
+type portalShipmentRow struct {
+	InvoiceNumber string
+	MethodLabel   string
+	TrackingNo    string
+	StatusLabel   string
+}
+
 type portalPage struct {
 	CustomerName string
 	Quotes       []portalQuoteRow
 	Proofs       []portalProofRow
 	Invoices     []portalInvoiceRow
 	Jobs         []portalJobRow
+	Shipments    []portalShipmentRow
 	CSRFToken    string
 }
 
@@ -255,6 +263,12 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 		portalNotFound(w)
 		return
 	}
+	shipments, err := st.PortalShipments(r.Context(), cust.ID, tok.BranchID)
+	if err != nil {
+		log.Printf("portal shipments: %v", err)
+		portalNotFound(w)
+		return
+	}
 	today := time.Now().Format("2006-01-02")
 	page := portalPage{CustomerName: cust.Name, CSRFToken: s.portalCSRFToken(w, r)}
 	for _, proof := range proofs {
@@ -286,6 +300,14 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 		page.Jobs = append(page.Jobs, portalJobRow{
 			InvoiceNumber: job.InvoiceNumber, Stage: job.Stage,
 			DueDate: job.DueDate, Ready: job.Ready,
+		})
+	}
+	for _, sh := range shipments {
+		page.Shipments = append(page.Shipments, portalShipmentRow{
+			InvoiceNumber: sh.InvoiceNumber,
+			MethodLabel:   store.ShipmentMethodLabel(sh.Method),
+			TrackingNo:    sh.TrackingNo,
+			StatusLabel:   store.ShipmentStatusLabel(sh.Status),
 		})
 	}
 	setPortalHeaders(w)
