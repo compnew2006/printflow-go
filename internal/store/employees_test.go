@@ -94,7 +94,7 @@ func TestAddEmployeeValidationAndLimit(t *testing.T) {
 	}
 }
 
-func TestListEmployeesBranchScopeAndOrderCounts(t *testing.T) {
+func TestListEmployeesBranchScopeAndAssigneeCounts(t *testing.T) {
 	ctx := context.Background()
 	tenantDB := openTenantDB(t)
 	s := store.NewStore(tenantDB, limits.Limits{MaxBranches: 3, MaxEmployees: 10})
@@ -112,11 +112,13 @@ func TestListEmployeesBranchScopeAndOrderCounts(t *testing.T) {
 
 	// orders.assignee_id references users(id) (migration 022): seed users
 	// whose ids coincide with the employee ids, then real assigned orders.
+	// FIX-EMP-COUNT: the counts belong to those USER accounts, never to
+	// the employees who happen to share the numeric id.
 	for _, id := range []int64{a.ID, b.ID} {
 		if _, err := tenantDB.Exec(
 			`INSERT INTO users (id, public_id, login, password_hash, name, role, must_change)
-			 VALUES (?, printf('%024d', ?), printf('user%d', ?), 'x', 'مستخدم', 'staff', 0)`,
-			id, id, id,
+			 VALUES (?, printf('%024d', ?), printf('user%d', ?), 'x', printf('مستخدم %d', ?), 'staff', 0)`,
+			id, id, id, id,
 		); err != nil {
 			t.Fatalf("seed user %d: %v", id, err)
 		}
@@ -135,27 +137,38 @@ func TestListEmployeesBranchScopeAndOrderCounts(t *testing.T) {
 	seedAssigned("cccccccccccccccccccccccc", b.ID)
 	seedAssigned("dddddddddddddddddddddddd", nil)
 
-	counts, err := s.EmployeeOrderCounts(ctx)
+	counts, err := s.AssigneeOrderCounts(ctx, store.BranchScope{CrossBranch: true})
 	if err != nil {
-		t.Fatalf("EmployeeOrderCounts: %v", err)
+		t.Fatalf("AssigneeOrderCounts: %v", err)
 	}
-	if counts[a.ID] != 2 || counts[b.ID] != 1 || len(counts) != 2 {
-		t.Fatalf("counts = %v, want {%d:2 %d:1}", counts, a.ID, b.ID)
+	if len(counts) != 2 || counts[0].UserID != a.ID || counts[0].OrderCount != 2 ||
+		counts[1].UserID != b.ID || counts[1].OrderCount != 1 {
+		t.Fatalf("assignee counts = %+v, want user %d:2 then user %d:1", counts, a.ID, b.ID)
+	}
+	// Branch scope counts only that branch's orders (all seeded in 1).
+	branch2Counts, err := s.AssigneeOrderCounts(ctx, store.BranchScope{BranchID: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range branch2Counts {
+		if c.OrderCount != 0 {
+			t.Fatalf("branch-2 assignee counts = %+v, want all zero", branch2Counts)
+		}
 	}
 
 	branch1, err := s.ListEmployees(ctx, store.BranchScope{BranchID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(branch1) != 1 || branch1[0].Name != "أحمد" || branch1[0].OrderCount != 2 ||
+	if len(branch1) != 1 || branch1[0].Name != "أحمد" ||
 		branch1[0].HourlyRate != money.Piaster(2917) {
-		t.Fatalf("branch1 list = %+v, want only أحمد, 2 orders, hourly 2917", branch1)
+		t.Fatalf("branch1 list = %+v, want only أحمد, hourly 2917", branch1)
 	}
 	cross, err := s.ListEmployees(ctx, store.BranchScope{CrossBranch: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cross) != 2 || cross[1].Name != "سارة" || cross[1].OrderCount != 1 {
-		t.Fatalf("cross list = %+v, want both employees with counts 2/1", cross)
+	if len(cross) != 2 || cross[1].Name != "سارة" {
+		t.Fatalf("cross list = %+v, want both employees", cross)
 	}
 }

@@ -117,13 +117,14 @@ type TopService struct {
 	Amount    money.Piaster
 }
 
-// EmployeePerformance is one employee's assigned-order count, reusing
-// Task 27's EmployeeOrderCounts (all assigned orders, not just the
-// report period — orders carry no completion date to period-filter
-// honestly; the page labels it as such). See EmployeeOrderCounts for
-// the id-equality caveat.
-type EmployeePerformance struct {
-	EmployeeID int64
+// AssigneePerformance is one login USER's assigned-order count
+// (all assigned orders in scope, not just the report period — orders
+// carry no completion date to period-filter honestly; the page labels
+// it as such). It is a user-account figure, NOT an employee figure:
+// no user<->employee link exists yet (FIX-EMP-COUNT; Task 32 adds
+// employees.user_id). See AssigneeOrderCounts.
+type AssigneePerformance struct {
+	UserID     int64
 	Name       string
 	OrderCount int
 }
@@ -171,7 +172,7 @@ type MonthlySummary struct {
 	Wallets      []WalletReconciliation
 	TopCustomers []TopCustomer
 	TopServices  []TopService
-	Employees    []EmployeePerformance
+	Assignees    []AssigneePerformance
 }
 
 // MonthlySummary computes the report for the inclusive period
@@ -197,7 +198,7 @@ func (s *Store) MonthlySummary(ctx context.Context, sc BranchScope, from, to str
 	if err := s.summaryWallets(ctx, sc, from, to, &sum); err != nil {
 		return MonthlySummary{}, err
 	}
-	if err := s.summaryEmployees(ctx, sc, &sum); err != nil {
+	if err := s.summaryAssignees(ctx, sc, &sum); err != nil {
 		return MonthlySummary{}, err
 	}
 	return sum, nil
@@ -496,29 +497,21 @@ func (s *Store) summaryWallets(ctx context.Context, sc BranchScope, from, to str
 	return nil
 }
 
-// summaryEmployees fills employee performance from Task 27's counts
-// over the branch-scoped employee list.
-func (s *Store) summaryEmployees(ctx context.Context, sc BranchScope, sum *MonthlySummary) error {
-	employees, err := s.ListEmployees(ctx, sc)
+// summaryAssignees fills assignee (user-account) performance from
+// AssigneeOrderCounts under the branch scope. Deliberately NOT
+// employees: joining user counts onto employee rows by numeric id
+// equality attributed one person's orders to another (FIX-EMP-COUNT).
+func (s *Store) summaryAssignees(ctx context.Context, sc BranchScope, sum *MonthlySummary) error {
+	counts, err := s.AssigneeOrderCounts(ctx, sc)
 	if err != nil {
 		return err
 	}
-	counts, err := s.EmployeeOrderCounts(ctx)
-	if err != nil {
-		return err
-	}
-	for _, emp := range employees {
-		sum.Employees = append(sum.Employees, EmployeePerformance{
-			EmployeeID: emp.ID,
-			Name:       emp.Name,
-			OrderCount: counts[emp.ID],
+	for _, c := range counts {
+		sum.Assignees = append(sum.Assignees, AssigneePerformance{
+			UserID:     c.UserID,
+			Name:       c.Name,
+			OrderCount: c.OrderCount,
 		})
 	}
-	sort.Slice(sum.Employees, func(i, j int) bool {
-		if sum.Employees[i].OrderCount != sum.Employees[j].OrderCount {
-			return sum.Employees[i].OrderCount > sum.Employees[j].OrderCount
-		}
-		return sum.Employees[i].Name < sum.Employees[j].Name
-	})
 	return nil
 }
