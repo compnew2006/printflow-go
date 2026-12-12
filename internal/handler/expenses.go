@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 
+	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -40,6 +41,7 @@ const expensesPageSize = 20
 type expenseRow struct {
 	Label   string
 	Amount  string
+	VAT     string
 	SpentAt string
 }
 
@@ -54,6 +56,9 @@ type expensesPage struct {
 	CSRFToken  string
 	FormLabel  string
 	FormAmount string
+	// FormVAT echoes the optional recorded input-VAT portion
+	// (Stage 10 F7) after a 422.
+	FormVAT string
 	// Wallets feeds the optional wallet picker; FormWallet is the
 	// selected wallet public id echoed back after a 422.
 	Wallets    []walletRow
@@ -91,7 +96,7 @@ func (s *Server) ExpensesList(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		s.renderExpenses(w, r, st, sc, http.StatusOK, "", "", "", "")
+		s.renderExpenses(w, r, st, sc, http.StatusOK, "", "", "", "", "")
 	})(w, r)
 }
 
@@ -116,12 +121,26 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		label := r.FormValue("label")
 		amountRaw := r.FormValue("amount")
+		vatRaw := strings.TrimSpace(r.FormValue("vat_amount"))
 		walletPublicID := strings.TrimSpace(r.FormValue("wallet"))
 		amount, ok := parseMoneyEGP(amountRaw)
 		if !ok {
 			s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
-				"اكتب مبلغ المصروف بالجنيه صح — أرقام بس، زي 1500 أو 1500.50", label, amountRaw, walletPublicID)
+				"اكتب مبلغ المصروف بالجنيه صح — أرقام بس، زي 1500 أو 1500.50", label, amountRaw, walletPublicID, vatRaw)
 			return
+		}
+		// Optional recorded input VAT (F7): empty = none recorded
+		// (0), never derived from the amount by a rate. The store
+		// refuses a portion above the amount itself.
+		var vatAmount money.Piaster
+		if vatRaw != "" {
+			vat, ok := parseMoneyEGP(vatRaw)
+			if !ok {
+				s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
+					"اكتب ضريبة القيمة المضافة اللي في المصروف بالجنيه صح — أرقام بس، زي 140 أو 140.50، أو سيبها فاضية لو مش مسجلة", label, amountRaw, walletPublicID, vatRaw)
+				return
+			}
+			vatAmount = vat
 		}
 		// A wallet-less expense is tenant-level (visible only
 		// cross-branch), so only branches.cross may create one;
@@ -129,7 +148,7 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 		// vanish from their own list.
 		if walletPublicID == "" && !sc.CrossBranch {
 			s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
-				"اختار محفظة للمصروف — المصروف من غير محفظة بيظهر للإدارة العامة بس", label, amountRaw, walletPublicID)
+				"اختار محفظة للمصروف — المصروف من غير محفظة بيظهر للإدارة العامة بس", label, amountRaw, walletPublicID, vatRaw)
 			return
 		}
 		var walletID int64
@@ -138,19 +157,19 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 			wallet, err := scopedWallet(r, st, sc, walletPublicID)
 			if err != nil {
 				if isTreasuryUserError(err) {
-					s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), label, amountRaw, walletPublicID)
+					s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), label, amountRaw, walletPublicID, vatRaw)
 					return
 				}
 				log.Printf("expense wallet lookup: %v", err)
 				s.renderExpenses(w, r, st, sc, http.StatusInternalServerError,
-					"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID)
+					"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID, vatRaw)
 				return
 			}
 			walletID = wallet.ID
 			walletBranchID = wallet.BranchID
 		}
 		_, err := st.AddExpense(r.Context(), store.Expense{
-			Label: label, Amount: amount, WalletID: walletID, CreatedBy: user.ID,
+			Label: label, Amount: amount, VATAmount: vatAmount, WalletID: walletID, CreatedBy: user.ID,
 			ActorBranchID: walletBranchID,
 		})
 		if err != nil {
@@ -158,12 +177,12 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 			// unknown wallet, insufficient balance — already carry
 			// Egyptian Arabic messages.
 			if isTreasuryUserError(err) {
-				s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), label, amountRaw, walletPublicID)
+				s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), label, amountRaw, walletPublicID, vatRaw)
 				return
 			}
 			log.Printf("create expense: %v", err)
 			s.renderExpenses(w, r, st, sc, http.StatusInternalServerError,
-				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID)
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID, vatRaw)
 			return
 		}
 		http.Redirect(w, r, "/expenses", http.StatusSeeOther)
@@ -172,7 +191,7 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 
 // renderExpenses renders the list at status with pagination and the
 // wallet picker options inside sc.
-func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, formLabel, formAmount, formWallet string) {
+func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, formLabel, formAmount, formWallet, formVAT string) {
 	page := 1
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
@@ -203,6 +222,7 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 		FormLabel:  formLabel,
 		FormAmount: formAmount,
 		FormWallet: formWallet,
+		FormVAT:    formVAT,
 	}
 	for _, wallet := range wallets {
 		data.Wallets = append(data.Wallets, walletRow{
@@ -216,6 +236,7 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 		data.Expenses = append(data.Expenses, expenseRow{
 			Label:   e.Label,
 			Amount:  e.Amount.String(),
+			VAT:     e.VATAmount.String(),
 			SpentAt: formatInvoiceDate(e.SpentAt),
 		})
 	}

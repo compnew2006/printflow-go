@@ -74,7 +74,7 @@ var tableSpecs = []tableSpec{
 	{"suppliers", []string{"id", "public_id", "name", "phone", "balance", "created_at"}, ""},
 	{"wallets", []string{"id", "public_id", "name", "kind", "opening_balance", "branch_id", "created_at"}, "branch"},
 	{"movements", []string{"id", "wallet_id", "kind", "amount", "label", "branch_id", "created_at", "created_by"}, "branch"},
-	{"expenses", []string{"id", "public_id", "label", "amount", "wallet_id", "spent_at", "created_by", "created_at"}, "expense"},
+	{"expenses", []string{"id", "public_id", "label", "amount", "vat_amount", "wallet_id", "spent_at", "created_by", "created_at"}, "expense"},
 	{"stages", []string{"id", "name", "colour", "position"}, ""},
 	{"orders", []string{"id", "public_id", "invoice_id", "stage_id", "assignee_id", "due_date", "branch_id", "ready_for_delivery", "turnaround_days", "created_at"}, "branch"},
 	{"employees", []string{"id", "public_id", "name", "salary", "work_start", "work_end", "friday_off", "overtime_x1_5", "grace_minutes", "branch_id", "user_id", "created_at"}, "branch"},

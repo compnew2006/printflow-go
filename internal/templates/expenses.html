@@ -16,11 +16,11 @@
 
 <table>
 <thead>
-<tr><th>الوصف</th><th>المبلغ (جنيه)</th><th>التاريخ</th></tr>
+<tr><th>الوصف</th><th>المبلغ (جنيه)</th><th>ضريبة مدخلات مسجلة (جنيه)</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.SpentAt}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش مصروفات لسه</td></tr>
+{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.VAT}}</td><td>{{.SpentAt}}</td></tr>
+{{else}}<tr><td colspan="4">مفيش مصروفات لسه</td></tr>
 {{end}}</tbody>
 </table>
 
@@ -36,6 +36,9 @@
 </label>
 <label>المبلغ بالجنيه
 <input type="text" name="amount" value="{{.FormAmount}}" inputmode="decimal" required>
+</label>
+<label>ضريبة القيمة المضافة اللي في المبلغ بالجنيه (اختياري — من فاتورة المورد، سيبها فاضية لو مش مسجلة)
+<input type="text" name="vat_amount" value="{{.FormVAT}}" inputmode="decimal">
 </label>
 <label>المحفظة (اختياري)
 <select name="wallet">

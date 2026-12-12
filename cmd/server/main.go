@@ -222,6 +222,12 @@ func main() {
 	// CSV export (Task 36): same summary + gates as the page, plus
 	// the reports.export switch enforced inside the handler.
 	mux.HandleFunc("GET /reports/export.csv", srv.ReportsExportCSV)
+	// VAT report (Stage 10, Task F7): output VAT per finalised
+	// invoice minus recorded input VAT on expenses, equal-length
+	// comparison; page gates = reports gates, CSV adds
+	// reports.export (inside the handlers).
+	mux.HandleFunc("GET /reports/vat", srv.VATReportPage)
+	mux.HandleFunc("GET /reports/vat.csv", srv.VATReportCSV)
 	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
 	// inside the handler (workshop/designer 403), branch-scoped.
 	mux.HandleFunc("GET /activity", srv.ActivityPage)
