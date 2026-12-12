@@ -70,11 +70,11 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 		}
 		user := UserFromContext(r)
 		if user == nil {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		storedToken, err := s.sessionCSRFToken(r)
@@ -83,7 +83,7 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 			return
 		}
 		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		sqldb, err := s.sessionDB(r)
@@ -92,7 +92,7 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 			return
 		}
 		if !holdsTransitionKey(sqldb, user) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		publicID := r.PathValue("publicID")
@@ -111,7 +111,7 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 			return
 		}
 		if !workshop.ValidTransition(fromStage, toStage, user.Role) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		if err := store.SetStage(r.Context(), publicID, toStage, user.ID); err != nil {

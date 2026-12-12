@@ -122,7 +122,7 @@ func RequirePermission(resolve Resolver, screen, op string) func(http.Handler) h
 				return
 			}
 			if !ok {
-				http.Error(w, "forbidden", http.StatusForbidden)
+				WriteForbiddenPage(w)
 				return
 			}
 			next.ServeHTTP(w, withUser(r, user))

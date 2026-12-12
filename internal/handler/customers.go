@@ -103,7 +103,7 @@ func (s *Server) customerStore(w http.ResponseWriter, r *http.Request) (*store.S
 // finalise POST; the router-wide RequireCSRF is defence in depth.
 func (s *Server) checkCustomerCSRF(w http.ResponseWriter, r *http.Request) bool {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderForbidden403(w)
 		return false
 	}
 	storedToken, err := s.sessionCSRFToken(r)
@@ -112,7 +112,7 @@ func (s *Server) checkCustomerCSRF(w http.ResponseWriter, r *http.Request) bool 
 		return false
 	}
 	if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderForbidden403(w)
 		return false
 	}
 	return true

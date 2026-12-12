@@ -100,8 +100,8 @@ var DieCutHTML string
 var CatalogHTML string
 
 // ErrorHTML is the generic error page (Task 38): rendered for the
-// generic 404/500 responses only, with a fixed Arabic message — no
-// error text, path, stack, or version ever reaches it.
+// generic 403/404/500 responses only, with a fixed Arabic message —
+// no error text, path, stack, or version ever reaches it.
 //
 //go:embed error.html
 var ErrorHTML string

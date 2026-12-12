@@ -15,12 +15,18 @@ import (
 var errorTemplate = template.Must(template.New("error").Parse(templates.ErrorHTML))
 
 // WriteErrorPage writes the generic Arabic error page for status
-// (404 or 500). The message is fixed per status: no error text, path,
-// stack trace, or version is ever rendered.
+// (403, 404, or 500). The message is fixed per status: no error text,
+// path, stack trace, or version is ever rendered. The 403 message
+// deliberately covers both refusal reasons — a stale form (CSRF) and
+// a missing permission — without saying which one fired, so identical
+// refusals stay byte-identical and leak nothing about what exists.
 func WriteErrorPage(w http.ResponseWriter, status int) {
 	title, message := "حصلت مشكلة", "حصلت مشكلة عندنا — جرّب تاني بعد شوية، ولو فضلت كده كلّم الإدارة."
-	if status == http.StatusNotFound {
+	switch status {
+	case http.StatusNotFound:
 		title, message = "الصفحة مش موجودة", "الصفحة اللي بتدور عليها مش موجودة — اتأكد من الرابط أو ارجع للوحة التحكم."
+	case http.StatusForbidden:
+		title, message = "مش مسموح لك", "الطلب ده مش مسموح — ممكن النموذج يكون قديم وانتهت صلاحيته، أو الصلاحية دي مش متاحة لحسابك. ارجع وحاول تاني، ولو فضلت كده كلّم الإدارة."
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -30,17 +36,30 @@ func WriteErrorPage(w http.ResponseWriter, status int) {
 	_ = errorTemplate.Execute(w, struct{ Title, Message string }{title, message})
 }
 
+// WriteForbiddenPage writes the shared Arabic 403 page: the one body
+// every bare refusal (CSRF failure, missing permission, wrong tenant
+// or branch) returns, with links home and to /login. Handlers with a
+// specific Arabic 403 message keep theirs; this replaces only the
+// generic refusal that used to be the bare English "forbidden".
+func WriteForbiddenPage(w http.ResponseWriter) {
+	WriteErrorPage(w, http.StatusForbidden)
+}
+
 // genericBodies are the exact plain-text bodies handlers and the mux
 // use for generic failures. Only these are replaced by the error
 // page; a handler's specific Arabic message (e.g. العميل غير موجود)
-// passes through untouched, and identical generic 404s stay
-// byte-identical to each other (no existence oracle).
+// passes through untouched, and identical generic refusals stay
+// byte-identical to each other (no existence oracle). The 403 entry
+// is defence in depth: every bare refusal already renders the Arabic
+// page itself, so this only catches a future bare "forbidden" before
+// it can reach a user.
 var genericBodies = map[int]map[string]bool{
+	http.StatusForbidden:           {"forbidden\n": true},
 	http.StatusNotFound:            {"404 page not found\n": true, "not found\n": true},
 	http.StatusInternalServerError: {"internal error\n": true},
 }
 
-// ErrorPages replaces generic 404/500 plain-text responses with the
+// ErrorPages replaces generic 403/404/500 plain-text responses with the
 // generic Arabic error page. It delays the header until the first
 // body write decides: any other status (including 200 SSE streams)
 // passes through unbuffered from the first write on, with Flush

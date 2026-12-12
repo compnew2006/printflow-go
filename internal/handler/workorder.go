@@ -148,7 +148,7 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		// Inline CSRF check, same primitive as /logout (the router-wide
@@ -159,7 +159,7 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		st, sqldb, err := s.workOrderStore(r)
