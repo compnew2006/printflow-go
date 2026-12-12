@@ -86,10 +86,10 @@ func TestRevokedPermissionBlocksPage(t *testing.T) {
 
 	admin := loginSession(t, ts)
 	_, adminBody, _ := getCustomers(t, ts, "/users", admin)
-	// 16 screen + 33 operation switches rendered per user (2 users)
+	// 16 screen + 36 operation switches rendered per user (2 users)
 	// in the admin's editable forms.
-	if got := strings.Count(adminBody, `name="seen"`); got != 49*2 {
-		t.Fatalf("rendered switches = %d, want %d (16+33 per user)", got, 49*2)
+	if got := strings.Count(adminBody, `name="seen"`); got != 52*2 {
+		t.Fatalf("rendered switches = %d, want %d (16+36 per user)", got, 52*2)
 	}
 	adminCSRF := extractCSRFToken(t, adminBody)
 	empPub := publicIDByLogin(t, sqldb, "emp1")

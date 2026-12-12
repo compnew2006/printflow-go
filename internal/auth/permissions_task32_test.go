@@ -7,15 +7,16 @@ import (
 	"printflow-go/internal/db"
 )
 
-// Task 32: catalogue shape — 16 screen switches + 33 operation (Task F3 followups.view, Task F4 invoices.payment)
+// Task 32: catalogue shape — 16 screen switches + 36 operation (Task F3 followups.view, Task F4 invoices.payment,
+// Task F5 purchase_orders.view/create/receive)
 // switches, every switch either enforced somewhere or labelled with
 // why it is not (yet) wired. No switch may silently do nothing.
 func TestPermissionCatalogueShape(t *testing.T) {
 	if got := len(auth.ScreenSwitches); got != 16 {
 		t.Fatalf("screen switches = %d, want 16", got)
 	}
-	if got := len(auth.OperationSwitches); got != 33 {
-		t.Fatalf("operation switches = %d, want 33", got)
+	if got := len(auth.OperationSwitches); got != 36 {
+		t.Fatalf("operation switches = %d, want 36", got)
 	}
 	seen := map[string]bool{}
 	for _, sw := range auth.AllSwitches() {

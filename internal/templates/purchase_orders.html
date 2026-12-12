@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>أوامر الشراء — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="purchase-orders-page">
+<main>
+<h1>أوامر الشراء</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<table>
+<thead>
+<tr><th>المورد</th><th>مرجع تأكيد المورد</th><th>الحالة</th><th>الإجمالي (جنيه)</th><th>التاريخ</th><th></th></tr>
+</thead>
+<tbody>
+{{range .Orders}}<tr><td>{{.SupplierName}}</td><td>{{.ConfirmationRef}}</td><td>{{.StatusLabel}}</td><td>{{.Total}}</td><td>{{.CreatedAt}}</td><td><a href="{{.URL}}">التفاصيل والاستلام</a></td></tr>
+{{else}}<tr><td colspan="6">مفيش أوامر شراء لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>أمر شراء جديد</h2>
+<form method="post" action="/purchase-orders">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>المورد
+<select name="supplier" required>
+<option value="">— اختار المورد —</option>
+{{range .Suppliers}}<option value="{{.PublicID}}">{{.Name}}</option>
+{{end}}</select>
+</label>
+<label>مرجع تأكيد المورد (اختياري)
+<input type="text" name="confirmation_ref" value="{{.FormConfirmationRef}}">
+</label>
+{{range .LineSlots}}
+<fieldset>
+<legend>بند {{.}}</legend>
+<label>الورق
+<select name="paper">
+<option value="">— من غير بند —</option>
+{{range $.Papers}}<option value="{{.PublicID}}">{{.Label}}</option>
+{{end}}</select>
+</label>
+<label>الكمية (ورقة)
+<input type="number" name="qty" min="1" step="1">
+</label>
+<label>سعر الورقة (جنيه)
+<input type="text" name="price" inputmode="decimal" placeholder="8.00">
+</label>
+</fieldset>
+{{end}}
+<button type="submit">اعمل أمر الشراء</button>
+</form>
+</main>
+</body>
+</html>
