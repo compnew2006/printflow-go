@@ -10,7 +10,11 @@
 // it empty keeps the no-wallet behaviour (NULL wallet, no movement).
 // The picker offers only wallets inside the caller's branch scope
 // (session branch, or every branch with branches.cross), and a posted
-// wallet outside that scope is refused as غير موجودة.
+// wallet outside that scope is refused as غير موجودة. The list itself
+// is scoped the same way (store.ListExpenses): a wallet expense shows
+// only in its wallet's branch, a wallet-less one only cross-branch,
+// and the count/total cover the visible set only — the same rule as
+// the reports expense total.
 package handler
 
 import (
@@ -161,7 +165,7 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
 	}
-	expenses, total, spent, err := st.ListExpenses(r.Context(), expensesPageSize, (page-1)*expensesPageSize)
+	expenses, total, spent, err := st.ListExpenses(r.Context(), sc, expensesPageSize, (page-1)*expensesPageSize)
 	if err != nil {
 		log.Printf("list expenses: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
