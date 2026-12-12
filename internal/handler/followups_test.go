@@ -5,19 +5,26 @@
 package handler_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"printflow-go/internal/handler"
 	"printflow-go/internal/notify"
 )
 
-func newNotifyServer(t *testing.T, sqldb *sql.DB, n notify.Notifier) *httptest.Server {
+// newNotifyServer also returns the handler Server so tests can
+// WaitNotifications: automatic notifications dispatch async, and
+// assertions on messages/records must wait for them deterministically.
+func newNotifyServer(t *testing.T, sqldb *sql.DB, n notify.Notifier) (*handler.Server, *httptest.Server) {
 	t.Helper()
 	srv := handler.New(sqldb)
 	srv.Notifier = n
@@ -33,7 +40,7 @@ func newNotifyServer(t *testing.T, sqldb *sql.DB, n notify.Notifier) *httptest.S
 	mux.HandleFunc("POST /follow-ups/chase", srv.FollowUpChase)
 	ts := httptest.NewServer(srv.RequireCSRF(mux))
 	t.Cleanup(ts.Close)
-	return ts
+	return srv, ts
 }
 
 func seedNotifyData(t *testing.T, sqldb *sql.DB) {
@@ -67,7 +74,7 @@ func TestNotifyOnReadyAndInvoiceIssue(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedNotifyData(t, sqldb)
 	fake := &notify.LogNotifier{}
-	ts := newNotifyServer(t, sqldb, fake)
+	srv, ts := newNotifyServer(t, sqldb, fake)
 
 	// Workshop moves تشطيب → جاهز للتسليم: exactly one ready message.
 	workshop := loginAs(t, ts, "workshop")
@@ -77,6 +84,7 @@ func TestNotifyOnReadyAndInvoiceIssue(t *testing.T) {
 	if status != http.StatusSeeOther || location != "/work-orders" {
 		t.Fatalf("stage POST = %d → %q, want 303 /work-orders", status, location)
 	}
+	srv.WaitNotifications()
 	msgs := fake.Snapshot()
 	if len(msgs) != 1 || msgs[0].Template != notify.TemplateOrderReady {
 		t.Fatalf("messages = %+v, want one order_ready", msgs)
@@ -97,6 +105,7 @@ func TestNotifyOnReadyAndInvoiceIssue(t *testing.T) {
 	if status != http.StatusSeeOther {
 		t.Fatalf("finalise POST = %d, want 303", status)
 	}
+	srv.WaitNotifications()
 	msgs = fake.Snapshot()
 	if len(msgs) != 2 || msgs[1].Template != notify.TemplateInvoiceIssued {
 		t.Fatalf("messages = %+v, want invoice_issued second", msgs)
@@ -120,7 +129,7 @@ func TestNotifyFailureDoesNotBlockTransition(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedNotifyData(t, sqldb)
 	fake := &notify.LogNotifier{Err: errors.New("gateway down")}
-	ts := newNotifyServer(t, sqldb, fake)
+	srv, ts := newNotifyServer(t, sqldb, fake)
 
 	workshop := loginAs(t, ts, "workshop")
 	csrf := getLogoutCSRF(t, ts, workshop)
@@ -132,6 +141,7 @@ func TestNotifyFailureDoesNotBlockTransition(t *testing.T) {
 	if got := orderStageName(t, sqldb, "ordernotify0000000000001"); got != "جاهز للتسليم" {
 		t.Fatalf("stage = %q, want جاهز للتسليم despite notify failure", got)
 	}
+	srv.WaitNotifications()
 	var failed int
 	if err := sqldb.QueryRow(
 		`SELECT COUNT(*) FROM notifications WHERE status = 'failed' AND template = 'order_ready'`).Scan(&failed); err != nil {
@@ -171,7 +181,7 @@ func TestFollowUpsPagePermissionBranchAndChase(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedFollowUpPageData(t, sqldb)
 	fake := &notify.LogNotifier{}
-	ts := newNotifyServer(t, sqldb, fake)
+	_, ts := newNotifyServer(t, sqldb, fake)
 
 	management := loginAs(t, ts, "management")
 	status, body, _ := getCustomers(t, ts, "/follow-ups", management)
@@ -227,7 +237,7 @@ func TestFollowUpsPagePermissionBranchAndChase(t *testing.T) {
 func TestFollowUpsChaseDisabledNotifier(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedFollowUpPageData(t, sqldb)
-	ts := newNotifyServer(t, sqldb, notify.DisabledNotifier{})
+	_, ts := newNotifyServer(t, sqldb, notify.DisabledNotifier{})
 
 	management := loginAs(t, ts, "management")
 	status, body, _ := getCustomers(t, ts, "/follow-ups", management)
@@ -251,5 +261,154 @@ func TestFollowUpsChaseDisabledNotifier(t *testing.T) {
 	}
 	if sent != 0 {
 		t.Fatalf("sent rows = %d, want 0 while disabled", sent)
+	}
+}
+
+// blockingNotifier blocks inside Send until released, ignoring the
+// send context like a hung gateway: it proves whether the triggering
+// response waits for the send. entered closes on the first Send.
+type blockingNotifier struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newBlockingNotifier() *blockingNotifier {
+	return &blockingNotifier{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (b *blockingNotifier) Send(_ context.Context, _, _ string, _ map[string]string) error {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return nil
+}
+
+type postResult struct {
+	status   int
+	location string
+	err      error
+}
+
+// postFormAsync posts a form from a goroutine (no t.Fatal off the
+// test goroutine) and delivers the outcome on the returned channel.
+func postFormAsync(ts *httptest.Server, path string, form url.Values, cookie *http.Cookie) chan postResult {
+	done := make(chan postResult, 1)
+	go func() {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(form.Encode()))
+		if err != nil {
+			done <- postResult{err: err}
+			return
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		resp, err := noRedirectClient().Do(req)
+		if err != nil {
+			done <- postResult{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		done <- postResult{status: resp.StatusCode, location: resp.Header.Get("Location")}
+	}()
+	return done
+}
+
+// An automatic notification must not delay the triggering response:
+// with the gateway send blocked, the stage transition still answers,
+// and once the send is released the attempt is recorded as sent.
+func TestNotifyAutoDoesNotDelayTransitionResponse(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedNotifyData(t, sqldb)
+	fake := newBlockingNotifier()
+	srv, ts := newNotifyServer(t, sqldb, fake)
+
+	workshop := loginAs(t, ts, "workshop")
+	csrf := getLogoutCSRF(t, ts, workshop)
+	done := postFormAsync(ts, "/work-orders/ordernotify0000000000001/stage",
+		url.Values{"stage": {"جاهز للتسليم"}, "csrf_token": {csrf}}, workshop)
+
+	select {
+	case <-fake.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("notifier Send never entered")
+	}
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		if res.status != http.StatusSeeOther || res.location != "/work-orders" {
+			t.Fatalf("stage POST = %d → %q, want 303 /work-orders", res.status, res.location)
+		}
+	case <-time.After(5 * time.Second):
+		close(fake.release)
+		<-done
+		t.Fatal("stage response waited for the blocked notification send")
+	}
+
+	// The send is still blocked, so nothing can be recorded yet.
+	var sent int
+	if err := sqldb.QueryRow(
+		`SELECT COUNT(*) FROM notifications WHERE status = 'sent'`).Scan(&sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 0 {
+		t.Fatalf("sent rows while send blocked = %d, want 0", sent)
+	}
+
+	close(fake.release)
+	srv.WaitNotifications()
+	if err := sqldb.QueryRow(
+		`SELECT COUNT(*) FROM notifications WHERE status = 'sent' AND template = 'order_ready'`).Scan(&sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 1 {
+		t.Fatalf("sent order_ready rows after release = %d, want 1 (attempt recorded)", sent)
+	}
+}
+
+// The manual chase stays synchronous: with the gateway send blocked
+// the chase response must NOT arrive, because the user has to know
+// whether the reminder was sent before the row is marked chased.
+func TestFollowUpChaseStaysSynchronous(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedFollowUpPageData(t, sqldb)
+	fake := newBlockingNotifier()
+	_, ts := newNotifyServer(t, sqldb, fake)
+
+	management := loginAs(t, ts, "management")
+	status, body, _ := getCustomers(t, ts, "/follow-ups", management)
+	if status != http.StatusOK {
+		t.Fatalf("GET /follow-ups = %d, want 200", status)
+	}
+	csrf := extractCSRFToken(t, body)
+	done := postFormAsync(ts, "/follow-ups/chase", url.Values{
+		"kind": {"invoice"}, "public_id": {"invpage00000000000000001"}, "csrf_token": {csrf},
+	}, management)
+
+	select {
+	case <-fake.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("notifier Send never entered")
+	}
+	select {
+	case res := <-done:
+		close(fake.release)
+		t.Fatalf("chase answered (%d) while the send was still blocked; it must stay synchronous", res.status)
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(fake.release)
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		if res.status != http.StatusSeeOther || res.location != "/follow-ups" {
+			t.Fatalf("chase POST = %d → %q, want 303 /follow-ups", res.status, res.location)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("chase never answered after the send was released")
 	}
 }

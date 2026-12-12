@@ -91,6 +91,13 @@ type Server struct {
 	// no-ops and the shop runs exactly as before.
 	Notifier notify.Notifier
 
+	// notifyWG tracks in-flight automatic notifications, which are
+	// dispatched in a goroutine so they never delay the triggering
+	// response (see dispatchAutoNotify). WaitNotifications drains it
+	// for shutdown and tests. The zero value is ready, so a
+	// struct-literal Server works unchanged.
+	notifyWG sync.WaitGroup
+
 	mu     sync.Mutex
 	failed map[string][]time.Time
 
