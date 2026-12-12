@@ -54,11 +54,15 @@ type Branch struct {
 }
 
 // CreateBranch inserts a new branch, enforcing the branches limit FIRST
-// via limits.CheckBranches. The check and the insert run inside one
-// transaction (the call-site pattern MT4 mandates: the Querier is the
-// open transaction, so the count and the insert are atomic), so two
-// concurrent creates cannot both pass the limit. An empty name is
-// rejected.
+// via limits.CheckBranches (which produces the friendly limit error).
+// The insert itself is a guarded single statement — INSERT ... SELECT
+// ... WHERE (SELECT COUNT(*) FROM branches) < MaxBranches — so it is
+// atomic under SQLite's write lock: two concurrent creates at the limit
+// cannot both insert. The preceding check runs in a plain deferred
+// transaction (BeginTx(ctx, nil) cannot issue BEGIN IMMEDIATE through
+// database/sql without a DSN change — see the Stage 9 Task 38 hardening
+// item), so the check alone does not close the race; the guarded insert
+// does. An empty name is rejected.
 func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -77,10 +81,26 @@ func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
 		return Branch{}, fmt.Errorf("generate branch public id: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		"INSERT INTO branches (public_id, name) VALUES (?, ?)", publicID, name,
+		`INSERT INTO branches (public_id, name)
+		 SELECT ?, ? WHERE (SELECT COUNT(*) FROM branches) < ?`,
+		publicID, name, s.lim.MaxBranches,
 	)
 	if err != nil {
 		return Branch{}, fmt.Errorf("insert branch: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return Branch{}, fmt.Errorf("branch insert rows affected: %w", err)
+	}
+	if affected == 0 {
+		// The guarded insert refused: the branch count reached the
+		// limit after CheckBranches passed (a concurrent create filled
+		// the last slot). Re-derive the limit error from CheckBranches
+		// so the message stays in one place.
+		if err := limits.CheckBranches(tx, s.lim); err != nil {
+			return Branch{}, err
+		}
+		return Branch{}, fmt.Errorf("وصلت للحد الأقصى لعدد الفروع (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxBranches)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

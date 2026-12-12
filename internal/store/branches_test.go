@@ -162,6 +162,112 @@ func TestCreateBranchRejectsFourthBranch(t *testing.T) {
 	}
 }
 
+// TestCreateBranchEmptyNameRejected pins the empty-name guard: a blank
+// name is rejected with اسم الفرع مطلوب and no row is inserted.
+func TestCreateBranchEmptyNameRejected(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := newStore(t, tenantDB)
+
+	if _, err := s.CreateBranch(ctx, "  "); err == nil {
+		t.Fatal("blank branch name created, want an error")
+	} else if !strings.Contains(err.Error(), "اسم الفرع مطلوب") {
+		t.Fatalf("blank-name error %q lacks \"اسم الفرع مطلوب\"", err.Error())
+	}
+	var count int
+	if err := tenantDB.QueryRow("SELECT COUNT(*) FROM branches").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("branches = %d, want 1 (only the seeded default branch)", count)
+	}
+}
+
+// TestCreateBranchGuardedInsertRefusesAtLimit exercises the guarded
+// insert directly: the branch count is brought to the limit by seeding
+// rows outside CreateBranch, then CreateBranch must refuse with the
+// limit error and insert no row. (In sequential execution CheckBranches
+// fires first; the guard is the last line of defence for the concurrent
+// case — two creates racing at count=2 — where the check can pass for
+// both and only the single-statement guard refuses the second insert.)
+func TestCreateBranchGuardedInsertRefusesAtLimit(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := newStore(t, tenantDB)
+
+	// Seed 2 branches directly, so the seeded default branch + 2 = the
+	// limit of 3, without going through CreateBranch.
+	for i := 0; i < 2; i++ {
+		if _, err := tenantDB.Exec(
+			"INSERT INTO branches (public_id, name) VALUES (?, ?)",
+			"seed-guard-"+string(rune('a'+i)), "فرع مزروع",
+		); err != nil {
+			t.Fatalf("seed branch %d: %v", i, err)
+		}
+	}
+	if _, err := s.CreateBranch(ctx, "الفرع الرابع"); err == nil {
+		t.Fatal("4th branch created, want a limit error")
+	} else if !strings.Contains(err.Error(), "(3)") {
+		t.Fatalf("4th-branch error %q lacks \"(3)\"", err.Error())
+	}
+	var count int
+	if err := tenantDB.QueryRow("SELECT COUNT(*) FROM branches").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("branches = %d, want 3 (the refused 4th branch must not be inserted)", count)
+	}
+}
+
+// TestCreateBranchConcurrentAtLimit pins the guarded insert against the
+// I1 race: with the count at 2 of 3, two concurrent creates race for the
+// last slot. Both may pass the CheckBranches read, but the guarded
+// single statement is atomic under the write lock, so exactly one
+// inserts and the other gets the limit error — never 4 branches.
+func TestCreateBranchConcurrentAtLimit(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := newStore(t, tenantDB)
+
+	// One seeded branch + the default = count 2, one slot left.
+	if _, err := tenantDB.Exec(
+		"INSERT INTO branches (public_id, name) VALUES (?, ?)",
+		"concurrent-seed-00000001", "فرع مزروع",
+	); err != nil {
+		t.Fatalf("seed branch: %v", err)
+	}
+
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func(n int) {
+			_, err := s.CreateBranch(ctx, "فرع متزامن")
+			results <- err
+		}(i)
+	}
+	var succeeded, limitErrs int
+	for i := 0; i < 2; i++ {
+		err := <-results
+		switch {
+		case err == nil:
+			succeeded++
+		case strings.Contains(err.Error(), "(3)"):
+			limitErrs++
+		default:
+			t.Fatalf("concurrent create: unexpected error %q", err.Error())
+		}
+	}
+	if succeeded != 1 || limitErrs != 1 {
+		t.Fatalf("concurrent creates: %d succeeded, %d limit errors; want exactly 1 and 1", succeeded, limitErrs)
+	}
+	var count int
+	if err := tenantDB.QueryRow("SELECT COUNT(*) FROM branches").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("branches = %d, want 3 (the race must not overshoot the limit)", count)
+	}
+}
+
 // TestListBranches returns the seeded default branch first, then created
 // branches in id order.
 func TestListBranches(t *testing.T) {

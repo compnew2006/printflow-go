@@ -99,6 +99,11 @@ func seedBranches(t *testing.T, tenantDB *sql.DB, n int) {
 		}
 	}
 }
+
+// seedRows inserts n rows with created_at set to now, so they count as
+// "this month" — the reason the month-count tests below work
+// (TestWorkOrdersLastMonthNotCounted / TestInvoicesLastMonthNotCounted
+// seed last month's rows instead, via seedOldRows).
 func seedRows(t *testing.T, tenantDB *sql.DB, table string, n int) {
 	t.Helper()
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")

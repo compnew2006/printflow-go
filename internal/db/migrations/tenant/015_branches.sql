@@ -3,8 +3,8 @@
 -- share the tenant's customers and live in the same file.
 --
 -- The default branch is seeded here with a fixed id (1) and a fixed
--- deterministic 24-char public_id "000000000000000000000001" (12 zero
--- bytes + 1, hex-encoded — the system-wide 24-char public-id
+-- deterministic 24-char public_id "000000000000000000000001" (11 zero
+-- bytes + 0x01, hex-encoded — the system-wide 24-char public-id
 -- convention; a randomly generated id can never collide with this
 -- reserved value in practice). INSERT OR IGNORE makes the seed
 -- idempotent: tenants provisioned by MT2 before this migration existed
