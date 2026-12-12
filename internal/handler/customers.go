@@ -69,6 +69,14 @@ type customerInvoiceRow struct {
 	URL       string
 }
 
+type customerStatementRow struct {
+	At             string
+	Label          string
+	Debit          string
+	Credit         string
+	RunningBalance string
+}
+
 type customerProfilePage struct {
 	Error        string
 	Name         string
@@ -87,6 +95,9 @@ type customerProfilePage struct {
 	// profile warns that revoking it needs branches.cross.
 	PortalOtherScopeLive bool
 	PortalIssueAction    string
+	// Statement (Task F4): chronological invoices/payments with a
+	// running balance, in the viewer's branch scope.
+	Statement []customerStatementRow
 }
 
 // customerStore builds the tenant store for the session, writing the
@@ -369,6 +380,16 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	sc, ok := sessionBranchScope(w, r, sqldb)
+	if !ok {
+		return
+	}
+	statement, err := st.Statement(r.Context(), cust.ID, sc)
+	if err != nil {
+		log.Printf("customer statement: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	canPortal, portalTokens, portalOtherScopeLive := s.portalProfileSection(r, st, sqldb, cust)
 	data := customerProfilePage{
 		CanPortal:            canPortal,
@@ -398,6 +419,20 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 			}
 		}
 		data.Invoices = append(data.Invoices, row)
+	}
+	for _, line := range statement {
+		row := customerStatementRow{
+			At:             formatInvoiceDate(line.At),
+			RunningBalance: line.RunningBalance.String(),
+		}
+		if line.Kind == store.StatementInvoice {
+			row.Label = "فاتورة رقم " + line.InvoiceNumber
+			row.Debit = line.Debit.String()
+		} else {
+			row.Label = "دفعة على فاتورة رقم " + line.InvoiceNumber + " (" + store.PaymentMethodLabel(line.Method) + ")"
+			row.Credit = line.Credit.String()
+		}
+		data.Statement = append(data.Statement, row)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

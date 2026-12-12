@@ -76,9 +76,13 @@ type portalQuoteRow struct {
 }
 
 type portalInvoiceRow struct {
-	Number    string
-	Status    string
-	Grand     string
+	Number string
+	Status string
+	Grand  string
+	// Pay state (Task F4), the customer's own invoice only.
+	PayStatus string
+	Paid      string
+	Balance   string
 	CreatedAt string
 	URL       string
 }
@@ -124,6 +128,10 @@ type portalInvoicePage struct {
 	Subtotal  string
 	VAT       string
 	Grand     string
+	// Pay state (Task F4).
+	PayStatus string
+	Paid      string
+	Balance   string
 	BackURL   string
 }
 
@@ -267,8 +275,11 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 	for _, inv := range data.Invoices {
 		page.Invoices = append(page.Invoices, portalInvoiceRow{
 			Number: inv.Number, Status: "مقفولة",
-			Grand: inv.Grand.String(), CreatedAt: formatInvoiceDate(inv.CreatedAt),
-			URL: "/p/" + r.PathValue("token") + "/invoices/" + inv.PublicID,
+			Grand:     inv.Grand.String(),
+			PayStatus: store.PayStatusLabel(inv.PayStatus),
+			Paid:      inv.Paid.String(), Balance: inv.Balance.String(),
+			CreatedAt: formatInvoiceDate(inv.CreatedAt),
+			URL:       "/p/" + r.PathValue("token") + "/invoices/" + inv.PublicID,
 		})
 	}
 	for _, job := range data.Jobs {
@@ -304,7 +315,9 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 		Number: inv.Number, Status: "مقفولة",
 		CreatedAt: formatInvoiceDate(inv.CreatedAt),
 		Subtotal:  inv.Subtotal.String(), VAT: inv.VAT.String(),
-		Grand:   inv.Grand.String(),
+		Grand:     inv.Grand.String(),
+		PayStatus: store.PayStatusLabel(inv.PayStatus),
+		Paid:      inv.Paid.String(), Balance: inv.Balance.String(),
 		BackURL: "/p/" + r.PathValue("token"),
 	}
 	for _, line := range lines {

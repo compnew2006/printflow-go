@@ -29,6 +29,33 @@
 <p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
 <p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
 
+{{if .Finalised}}<h2>الدفعات</h2>
+<p>حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
+<table>
+<thead>
+<tr><th>التاريخ</th><th>المبلغ (جنيه)</th><th>الطريقة</th></tr>
+</thead>
+<tbody>
+{{range .Payments}}<tr><td>{{.PaidAt}}</td><td>{{.Amount}}</td><td>{{.Method}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش دفعات متسجلة على الفاتورة دي لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+{{if .PaymentAction}}<form method="post" action="{{.PaymentAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>مبلغ الدفعة (جنيه) <input type="text" name="amount" inputmode="decimal" required></label>
+<label>الطريقة <select name="method">
+<option value="cash">كاش</option>
+<option value="bank">تحويل بنكي</option>
+<option value="card">كارت</option>
+<option value="other">أخرى</option>
+</select></label>
+<label>المحفظة (اختياري) <select name="wallet">
+<option value="">من غير محفظة</option>
+{{range .Wallets}}<option value="{{.PublicID}}">{{.Name}}</option>
+{{end}}</select></label>
+<button type="submit">سجل الدفعة</button>
+</form>
+{{end}}{{end}}
 <p><a href="/invoices/{{.PublicID}}/print">نسخة الطباعة</a></p>
 
 {{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">

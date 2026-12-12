@@ -340,12 +340,19 @@ func scanPortalToken(rows *sql.Rows) (PortalToken, error) {
 }
 
 // PortalInvoice is one finalised invoice with its recomputed totals
-// (subtotal + VAT, int64 piasters — the InvoiceTotals rule).
+// (subtotal + VAT, int64 piasters — the InvoiceTotals rule) and its
+// payment state (Task F4): Paid = SUM(payments), Balance = Grand -
+// Paid, PayStatus derived. The customer's own invoices only — the
+// queries below filter by customer_id, so no other customer's
+// balance can ever render here.
 type PortalInvoice struct {
 	Invoice
-	Subtotal money.Piaster
-	VAT      money.Piaster
-	Grand    money.Piaster
+	Subtotal  money.Piaster
+	VAT       money.Piaster
+	Grand     money.Piaster
+	Paid      money.Piaster
+	Balance   money.Piaster
+	PayStatus string
 }
 
 // PortalJob is one in-production order: stage display name, due date
@@ -418,7 +425,8 @@ func (s *Store) PortalDataFor(ctx context.Context, customerID, branchID int64) (
 		`SELECT i.id, i.public_id, i.number, i.customer_id, i.status,
 		        i.created_by, i.created_at, i.branch_id,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
-		                   WHERE invoice_id = i.id), 0)
+		                   WHERE invoice_id = i.id), 0),
+		        `+invoicePaidExpr+`
 		   FROM invoices i
 		  WHERE i.customer_id = ? AND i.status = ?`+clause+` ORDER BY i.id DESC`,
 		append([]any{customerID, InvoiceStatusFinalised}, args...)...,
@@ -476,16 +484,12 @@ func scanPortalInvoice(rows *sql.Rows) (PortalInvoice, error) {
 	var inv PortalInvoice
 	var number sql.NullString
 	var custID sql.NullInt64
-	var subtotal int64
+	var subtotal, paid int64
 	if err := rows.Scan(&inv.ID, &inv.PublicID, &number, &custID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &subtotal); err != nil {
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &subtotal, &paid); err != nil {
 		return PortalInvoice{}, fmt.Errorf("scan portal invoice: %w", err)
 	}
-	inv.Number = number.String
-	inv.CustomerID = custID.Int64
-	inv.Subtotal = money.Piaster(subtotal)
-	inv.VAT = money.Piaster(money.RoundHalfUp(subtotal*InvoiceVATPercent, 100))
-	inv.Grand = inv.Subtotal + inv.VAT
+	fillPortalInvoiceTotals(&inv, number, custID, subtotal, paid)
 	return inv, nil
 }
 
@@ -508,28 +512,25 @@ func (s *Store) PortalInvoiceDetail(ctx context.Context, customerID, branchID in
 	var inv PortalInvoice
 	var number sql.NullString
 	var custID sql.NullInt64
-	var subtotal int64
+	var subtotal, paid int64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT i.id, i.public_id, i.number, i.customer_id, i.status,
 		        i.created_by, i.created_at, i.branch_id,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
-		                   WHERE invoice_id = i.id), 0)
+		                   WHERE invoice_id = i.id), 0),
+		        `+invoicePaidExpr+`
 		   FROM invoices i
 		  WHERE i.public_id = ? AND i.customer_id = ? AND i.status = ?`+clause,
 		append([]any{publicID, customerID, InvoiceStatusFinalised}, args...)...,
 	).Scan(&inv.ID, &inv.PublicID, &number, &custID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &subtotal)
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &subtotal, &paid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PortalInvoice{}, nil, ErrInvoiceNotFound
 	}
 	if err != nil {
 		return PortalInvoice{}, nil, fmt.Errorf("portal invoice detail: %w", err)
 	}
-	inv.Number = number.String
-	inv.CustomerID = custID.Int64
-	inv.Subtotal = money.Piaster(subtotal)
-	inv.VAT = money.Piaster(money.RoundHalfUp(subtotal*InvoiceVATPercent, 100))
-	inv.Grand = inv.Subtotal + inv.VAT
+	fillPortalInvoiceTotals(&inv, number, custID, subtotal, paid)
 
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT label, qty, unit_price FROM invoice_lines
@@ -554,4 +555,18 @@ func (s *Store) PortalInvoiceDetail(ctx context.Context, customerID, branchID in
 		return PortalInvoice{}, nil, fmt.Errorf("portal invoice lines: %w", err)
 	}
 	return inv, lines, nil
+}
+
+// fillPortalInvoiceTotals derives a PortalInvoice's money fields
+// from its stored-line subtotal and payments sum (InvoiceTotals +
+// Task F4 balance rules).
+func fillPortalInvoiceTotals(inv *PortalInvoice, number sql.NullString, custID sql.NullInt64, subtotal, paid int64) {
+	inv.Number = number.String
+	inv.CustomerID = custID.Int64
+	inv.Subtotal = money.Piaster(subtotal)
+	inv.VAT = money.Piaster(money.RoundHalfUp(subtotal*InvoiceVATPercent, 100))
+	inv.Grand = inv.Subtotal + inv.VAT
+	inv.Paid = money.Piaster(paid)
+	inv.Balance = inv.Grand - inv.Paid
+	inv.PayStatus = PayStatus(inv.Paid, inv.Grand)
 }

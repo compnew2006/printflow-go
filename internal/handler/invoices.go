@@ -48,6 +48,17 @@ type invoiceLine struct {
 	Total string
 }
 
+type invoicePaymentRow struct {
+	PaidAt string
+	Amount string
+	Method string
+}
+
+type invoiceWalletOption struct {
+	PublicID string
+	Name     string
+}
+
 type invoicePage struct {
 	PublicID  string
 	Error     string
@@ -59,6 +70,17 @@ type invoicePage struct {
 	Subtotal  string
 	VAT       string
 	Grand     string
+	// Payment state (Task F4), finalised invoices only: what was
+	// paid, what remains, the derived pay-status label, the payment
+	// rows, and — for an invoices.payment holder with a balance
+	// left — the record-payment form (PaymentAction + the invoice
+	// branch's wallets). The print copy never carries the form.
+	Paid          string
+	Balance       string
+	PayStatus     string
+	Payments      []invoicePaymentRow
+	PaymentAction string
+	Wallets       []invoiceWalletOption
 	// FinaliseAction/CSRFToken render the finalise form while the
 	// invoice is still a draft; a finalised invoice shows no form.
 	FinaliseAction string
@@ -274,6 +296,59 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 	if inv.Status == store.InvoiceStatusFinalised {
 		page.Status = "مقفولة"
 		page.Finalised = true
+		paid, balance, err := st.InvoiceBalance(r.Context(), inv.ID)
+		if err != nil {
+			log.Printf("invoice balance: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		page.Paid = paid.String()
+		page.Balance = balance.String()
+		page.PayStatus = store.PayStatusLabel(store.PayStatus(paid, grand))
+		payments, err := st.ListPayments(r.Context(), inv.ID)
+		if err != nil {
+			log.Printf("invoice payments: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		for _, payment := range payments {
+			page.Payments = append(page.Payments, invoicePaymentRow{
+				PaidAt: formatInvoiceDate(payment.PaidAt),
+				Amount: payment.Amount.String(),
+				Method: store.PaymentMethodLabel(payment.Method),
+			})
+		}
+		// The record-payment form: management surface only (never
+		// the print copy), invoices.payment holders only, and only
+		// while money remains. The POST re-checks everything.
+		if !printView && balance > 0 {
+			canPay, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "payment")
+			if err != nil {
+				log.Printf("invoices.payment check: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if canPay {
+				token, err := s.sessionCSRFToken(r)
+				if err != nil {
+					http.Error(w, "internal error", http.StatusInternalServerError)
+					return
+				}
+				page.CSRFToken = token
+				page.PaymentAction = "/invoices/" + inv.PublicID + "/payments"
+				wallets, _, err := st.ListWallets(r.Context(), store.BranchScope{BranchID: inv.BranchID})
+				if err != nil {
+					log.Printf("invoice wallets: %v", err)
+					http.Error(w, "internal error", http.StatusInternalServerError)
+					return
+				}
+				for _, wallet := range wallets {
+					page.Wallets = append(page.Wallets, invoiceWalletOption{
+						PublicID: wallet.PublicID, Name: wallet.Name,
+					})
+				}
+			}
+		}
 	} else if printView {
 		// Print copy: no finalise form, no CSRF token on paper.
 		page.Status = "مسودة"

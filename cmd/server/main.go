@@ -147,6 +147,7 @@ func main() {
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
 	mux.HandleFunc("GET /invoices/{publicID}/print", srv.InvoicePrintView)
 	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
+	mux.HandleFunc("POST /invoices/{publicID}/payments", srv.InvoicePaymentCreate)
 	// Customers (Task 23): list/search/create, IDOR-safe profile by
 	// public ID, guarded delete. Permission gates inside the handlers
 	// (Task 32: customers.view/create, delete has its own key).

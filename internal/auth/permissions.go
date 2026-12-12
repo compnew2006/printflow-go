@@ -1,8 +1,8 @@
 // Permission catalogue and the server-side permission check (Task 32).
 //
-// The catalogue is the original system's 16 screen switches + 32
+// The catalogue is the original system's 16 screen switches + 33
 // operation switches (30 from Task 32 + customers.portal, Task F1,
-// + followups.view, Task F3).
+// + followups.view, Task F3, + invoices.payment, Task F4).
 // The audit reports never enumerated the exact
 // switches, so the catalogue is defined here from the design doc's
 // 15 pages + the counters page (= 16 screens) and from the permission
@@ -85,7 +85,7 @@ var ScreenSwitches = []Switch{
 	{"users", "view", "المستخدمون والصلاحيات", true, ""},
 }
 
-// OperationSwitches are the 32 operation switches. Each enforced one
+// OperationSwitches are the 33 operation switches. Each enforced one
 // names a real, complete endpoint/check in this codebase; the rest
 // are labelled with what is missing (endpoint, or — attendance —
 // the import itself behind its stub).
@@ -108,6 +108,7 @@ var OperationSwitches = []Switch{
 	{"invoices", "view", "عرض فاتورة", true, ""},
 	{"invoices", "create", "إنشاء فاتورة / إضافة بند", true, ""},
 	{"invoices", "finalise", "إقفال فاتورة", true, ""},
+	{"invoices", "payment", "تسجيل دفعة على فاتورة", true, ""}, // Task F4
 	{"workshop", "view", "عرض الورشة", true, ""},
 	{"workshop", "transition", "تحريك مرحلة (ورشة)", true, ""},
 	{"designer", "view", "عرض التصميم", true, ""},
@@ -124,7 +125,7 @@ var OperationSwitches = []Switch{
 	{"activity", "export", "تصدير سجل النشاط", false, "تصدير سجل النشاط لسه ما اتبناش — مفيش نقطة تصدير أصلًا (مش جزء من مرحلة الطباعة/التصدير اللي خلصت) — المفتاح محفوظ وهيتفعّل كامل لما يتبني"},
 }
 
-// AllSwitches returns the full catalogue: 16 screens + 32 operations.
+// AllSwitches returns the full catalogue: 16 screens + 33 operations.
 func AllSwitches() []Switch {
 	all := make([]Switch, 0, len(ScreenSwitches)+len(OperationSwitches))
 	all = append(all, ScreenSwitches...)
@@ -133,7 +134,7 @@ func AllSwitches() []Switch {
 }
 
 var catalogueKeys = func() map[string]bool {
-	m := make(map[string]bool, 48)
+	m := make(map[string]bool, 49)
 	for _, sw := range AllSwitches() {
 		m[sw.Key()] = true
 	}
@@ -183,7 +184,7 @@ var roleDefaults = map[string][]string{
 		"employees.create", "employees.attendance",
 		"counters.record",
 		"quotations.create", "quotations.convert",
-		"invoices.view", "invoices.create", "invoices.finalise",
+		"invoices.view", "invoices.create", "invoices.finalise", "invoices.payment",
 		"workshop.view", "designer.view",
 		"management.approve", "management.pricing.view",
 		"stages.settings", "reports.export", "activity.export", "followups.view",

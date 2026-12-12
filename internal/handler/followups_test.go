@@ -179,7 +179,7 @@ func TestFollowUpsPagePermissionBranchAndChase(t *testing.T) {
 		t.Fatalf("management GET /follow-ups = %d, want 200; body: %s", status, body)
 	}
 	quoteAt := strings.Index(body, "عميل عرض هادي")
-	invoiceAt := strings.Index(body, "31")
+	invoiceAt := strings.Index(body, "<td>31</td>") // cell, not the aging "31–60" header (F4)
 	if quoteAt < 0 || invoiceAt < 0 || quoteAt > invoiceAt {
 		t.Fatalf("follow-ups not value-ranked (quote 9000 before invoice 5700); body: %s", body)
 	}

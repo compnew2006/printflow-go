@@ -138,6 +138,13 @@ type followUpsPage struct {
 	Error   string
 	Enabled bool
 	Rows    []followUpRow
+	// Aging buckets (Task F4): remaining balances of finalised
+	// invoices by age since finalising, same branch scope as Rows.
+	AgingCurrent string
+	Aging30      string
+	Aging60      string
+	Aging90Plus  string
+	AgingTotal   string
 	// CSRFToken renders the chase forms.
 	CSRFToken string
 }
@@ -190,8 +197,17 @@ func (s *Server) renderFollowUps(w http.ResponseWriter, r *http.Request, st *sto
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	current, d30, d60, d90plus, err := st.AgingBuckets(r.Context(), sc, time.Now())
+	if err != nil {
+		log.Printf("aging buckets: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	page := followUpsPage{
 		Error: errMsg, Enabled: notify.Enabled(s.notifier()), CSRFToken: token,
+		AgingCurrent: current.String(), Aging30: d30.String(),
+		Aging60: d60.String(), Aging90Plus: d90plus.String(),
+		AgingTotal: (current + d30 + d60 + d90plus).String(),
 	}
 	for _, row := range rows {
 		label := "عرض سعر هادي"
