@@ -159,6 +159,17 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
+// Favicon answers the browser's automatic /favicon.ico request with
+// 204 No Content: no auth check, no redirect, no Set-Cookie of any
+// kind. Without an explicit route the mux catch-all would send it to
+// Home, which redirects an anonymous visitor to /login — and that
+// redirected /login GET rotated the login CSRF token, so a login form
+// already open in the browser then failed with 403 (Instinct
+// finding 2 [P0]).
+func Favicon(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Login serves GET /login (the login form) and POST /login (authenticate).
 // A successful login sets the pf_session cookie and redirects to /.
 // A failed login renders the form again with status 401 and the generic
@@ -172,21 +183,35 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 // the slug field is ignored and the single database is used.
 //
 // CSRF: the pre-login form has no session yet, so it uses a double-submit
-// cookie. GET /login generates a fresh token, sets it as the pf_csrf
-// cookie, and renders the same value into the form's hidden field.
-// POST /login rejects a missing or mismatched token with 403 BEFORE any
-// authentication or lockout accounting, so a forged login cannot log the
-// victim into the attacker's account and cannot burn the lockout budget.
+// cookie. GET /login REUSES the existing pf_csrf cookie value when one
+// is present (re-setting the same value and rendering it into the
+// form), and only mints a fresh token when the cookie is absent or
+// empty — minting a fresh token on every GET invalidated a form
+// rendered earlier (another tab, or a redirected /login GET after a
+// favicon request), so its POST failed with 403. POST /login rejects a
+// missing or mismatched token with 403 BEFORE any authentication or
+// lockout accounting, so a forged login cannot log the victim into the
+// attacker's account and cannot burn the lockout budget.
 func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		if user, err := s.resolveUser(r); err == nil && user != nil {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
-		token, err := auth.NewCSRFToken()
-		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
+		// Reuse the existing double-submit token when the browser
+		// already has one: a fresh token on every GET would invalidate
+		// a login form rendered earlier, so its POST would fail with
+		// 403. Only mint a fresh token when there is no usable cookie.
+		token := ""
+		if c, err := r.Cookie(auth.CSRFCookieName); err == nil && c.Value != "" {
+			token = c.Value
+		} else {
+			var err error
+			token, err = auth.NewCSRFToken()
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
 		}
 		setCSRFCookie(w, token)
 		renderLogin(w, "", http.StatusOK, token)
@@ -204,7 +229,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	// 403 before the lockout check, the password guard, or any DB query.
 	csrfCookie, err := r.Cookie(auth.CSRFCookieName)
 	if err != nil || !auth.ValidateCSRF(csrfCookie.Value, r.FormValue(auth.CSRFFormField)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderLoginCSRF403(w)
 		return
 	}
 	csrfToken := csrfCookie.Value
@@ -331,6 +356,26 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/login", http.StatusFound)
+}
+
+// renderLoginCSRF403 renders the login CSRF-failure page (FIX-2b): a
+// proper Arabic RTL HTML page with status 403 and a link back to the
+// login form, so a stale form never strands the user on a bare white
+// page saying "forbidden". The page is fully static — no user input,
+// login, password, or token value is ever rendered here. Login POST
+// CSRF failure ONLY: the logout 403s and every other error path are
+// untouched.
+func renderLoginCSRF403(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(`<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><title>انتهت صلاحية النموذج</title></head>
+<body><main><h1>انتهت صلاحية النموذج — ارجع لصفحة الدخول وحاول تاني</h1>
+<p><a href="/login">رجوع لصفحة الدخول</a></p>
+</main></body>
+</html>
+`))
 }
 
 // renderLogin renders the login template with msg (empty for a plain
