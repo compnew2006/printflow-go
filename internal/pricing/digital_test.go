@@ -127,3 +127,56 @@ func TestDigitalValidation(t *testing.T) {
 		}
 	}
 }
+
+// Coordinator ruling 2: MaxSheets == 0 means an open-ended top tier
+// ("501+"), covering any sheet count >= MinSheets.
+func TestDigitalOpenEndedTopTier(t *testing.T) {
+	tiers := []pricing.PriceTier{
+		{MinSheets: 1, MaxSheets: 500, PricePerSheet: 1100},
+		{MinSheets: 501, MaxSheets: 0, PricePerSheet: 900},
+	}
+	// 2 pieces/sheet: qty 1200 -> 600 sheets, in the open-ended tier.
+	b, err := pricing.DigitalCost(pricing.DigitalInput{
+		Qty: 1200, ItemW: 21, ItemH: 29.7, PaperW: 48.8, PaperH: 33, Tiers: tiers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Sheets != 600 || b.PricePerSheet != 900 || b.Total != 600*900 {
+		t.Fatalf("got %+v, want 600 sheets at 900", b)
+	}
+	// Boundary: qty 1002 -> exactly 501 sheets, still the open tier.
+	b, err = pricing.DigitalCost(pricing.DigitalInput{
+		Qty: 1002, ItemW: 21, ItemH: 29.7, PaperW: 48.8, PaperH: 33, Tiers: tiers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Sheets != 501 || b.PricePerSheet != 900 {
+		t.Fatalf("got %+v, want 501 sheets at 900", b)
+	}
+	// Below the open tier's minimum with no other tier: still an error,
+	// never a silent price. Qty 100 -> 50 sheets.
+	if _, err := pricing.DigitalCost(pricing.DigitalInput{
+		Qty: 100, ItemW: 21, ItemH: 29.7, PaperW: 48.8, PaperH: 33,
+		Tiers: []pricing.PriceTier{{MinSheets: 501, MaxSheets: 0, PricePerSheet: 900}},
+	}); err == nil {
+		t.Fatal("expected no-tier-covers error below open-ended tier minimum, got nil")
+	}
+}
+
+func TestDigitalInvalidTierRanges(t *testing.T) {
+	// MaxSheets < 0 stays invalid; a bounded range with Max < Min too.
+	for _, tier := range []pricing.PriceTier{
+		{MinSheets: 501, MaxSheets: -1, PricePerSheet: 900},
+		{MinSheets: 500, MaxSheets: 100, PricePerSheet: 900},
+		{MinSheets: -1, MaxSheets: 100, PricePerSheet: 900},
+	} {
+		if _, err := pricing.DigitalCost(pricing.DigitalInput{
+			Qty: 1200, ItemW: 21, ItemH: 29.7, PaperW: 48.8, PaperH: 33,
+			Tiers: []pricing.PriceTier{tier},
+		}); err == nil {
+			t.Errorf("tier %+v: expected invalid-range error, got nil", tier)
+		}
+	}
+}
