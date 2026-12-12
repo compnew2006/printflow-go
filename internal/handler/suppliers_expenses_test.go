@@ -228,6 +228,43 @@ func TestExpensesBranchScope(t *testing.T) {
 		t.Fatalf("expenses = %d, want 3 (refused create stored nothing)", n)
 	}
 
+	// A wallet-less expense is tenant-level, so a non-cross user may
+	// not create one: it would vanish from their own list while
+	// inflating the cross total. Refused 422 Arabic, nothing stored.
+	status, body, _ = postCustomerForm(t, ts, "/expenses", url.Values{
+		"csrf_token": {csrf},
+		"label":      {"مصروف بلا محفظة متسلل"},
+		"amount":     {"10"},
+	}, emp)
+	if status != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "اختار محفظة للمصروف — المصروف من غير محفظة بيظهر للإدارة العامة بس") {
+		t.Fatalf("non-cross wallet-less expense = %d, want 422 Arabic; body: %s", status, body)
+	}
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM expenses").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("expenses = %d, want 3 (refused wallet-less create stored nothing)", n)
+	}
+
+	// The same non-cross user with their own branch's wallet still
+	// creates fine.
+	status, body, location := postCustomerForm(t, ts, "/expenses", url.Values{
+		"csrf_token": {csrf},
+		"label":      {"مصروف فرعي جديد"},
+		"amount":     {"10"},
+		"wallet":     {w1.PublicID},
+	}, emp)
+	if status != http.StatusSeeOther || location != "/expenses" {
+		t.Fatalf("own-wallet expense = %d/%q, want 303 /expenses; body: %s", status, location, body)
+	}
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM expenses").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 4 {
+		t.Fatalf("expenses = %d, want 4 (own-wallet create stored)", n)
+	}
+
 	// branches.cross sees every branch plus the wallet-less row.
 	setPermissionRow(t, sqldb, "expemp", "branches", "cross", 1)
 	status, body, _ = getCustomers(t, ts, "/expenses", emp)
@@ -235,11 +272,38 @@ func TestExpensesBranchScope(t *testing.T) {
 		t.Fatalf("cross /expenses = %d; body: %s", status, body)
 	}
 	for _, want := range []string{
-		"مصروف فرعي", "مصروف فرع تاني", "مصروف بلا محفظة",
-		"إجمالي المصروفات: <strong>600.00 جنيه</strong>", "العدد: 3",
+		"مصروف فرعي", "مصروف فرعي جديد", "مصروف فرع تاني", "مصروف بلا محفظة",
+		"إجمالي المصروفات: <strong>610.00 جنيه</strong>", "العدد: 4",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("cross /expenses missing %q; body: %s", want, body)
 		}
+	}
+
+	// Cross-branch users keep the optional wallet: a wallet-less
+	// create still succeeds and stores a NULL wallet.
+	csrf = extractCSRFToken(t, body)
+	status, body, location = postCustomerForm(t, ts, "/expenses", url.Values{
+		"csrf_token": {csrf},
+		"label":      {"مصروف إداري بلا محفظة"},
+		"amount":     {"10"},
+	}, emp)
+	if status != http.StatusSeeOther || location != "/expenses" {
+		t.Fatalf("cross wallet-less expense = %d/%q, want 303 /expenses; body: %s", status, location, body)
+	}
+	var crossWalletID sql.NullInt64
+	if err := sqldb.QueryRow(
+		"SELECT wallet_id FROM expenses WHERE label = 'مصروف إداري بلا محفظة'",
+	).Scan(&crossWalletID); err != nil {
+		t.Fatal(err)
+	}
+	if crossWalletID.Valid {
+		t.Fatalf("cross wallet-less expense wallet_id = %d, want NULL", crossWalletID.Int64)
+	}
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM expenses").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 5 {
+		t.Fatalf("expenses = %d, want 5 (cross wallet-less create stored)", n)
 	}
 }
