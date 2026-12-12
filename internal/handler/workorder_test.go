@@ -122,7 +122,10 @@ func TestWorkOrderAnonymousRedirectsToLogin(t *testing.T) {
 	}
 }
 
-func TestWorkOrderPageShowsElevenTabsNineDisabled(t *testing.T) {
+// Task 21 superseded the Stage 3 shell: all 11 tabs are functional, no
+// «قريبًا» disabled tabs remain (full tab coverage lives in
+// workorder_tabs_test.go).
+func TestWorkOrderPageShowsElevenTabsAllFunctional(t *testing.T) {
 	sqldb := openTestDB(t)
 	ts := newWorkOrderServer(t, sqldb)
 	cookie := loginSession(t, ts)
@@ -135,11 +138,8 @@ func TestWorkOrderPageShowsElevenTabsNineDisabled(t *testing.T) {
 			t.Fatalf("page missing functional tab %q", tab)
 		}
 	}
-	if got := strings.Count(body, "قريبًا — تُبنى في المرحلة 4"); got != 9 {
-		t.Fatalf("disabled «قريبًا» tabs = %d, want 9", got)
-	}
-	if got := strings.Count(body, "disabled"); got < 9 {
-		t.Fatalf("disabled attributes = %d, want at least 9", got)
+	if strings.Contains(body, "قريبًا — تُبنى في المرحلة 4") {
+		t.Fatalf("page still has a disabled «قريبًا» tab")
 	}
 	// Finishing basis renders in Arabic, never the raw catalog code.
 	for _, want := range []string{"(للنسخة)", "(للفرخ/وجه)"} {
