@@ -22,3 +22,6 @@ var ManagementHTML string
 
 //go:embed workorder.html
 var WorkOrderHTML string
+
+//go:embed invoice.html
+var InvoiceHTML string

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فاتورة — PrintFlow</title>
+</head>
+<body>
+<main>
+<h1>فاتورة</h1>
+
+{{if .Error}}<p>{{.Error}}</p>{{end}}
+
+{{if .Finalised}}<p>رقم الفاتورة: {{.Number}}</p>{{else}}<p>مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
+<p>الحالة: {{.Status}}</p>
+<p>تاريخ الإنشاء: {{.CreatedAt}}</p>
+
+<table>
+<thead>
+<tr><th>البند</th><th>الكمية</th><th>التكلفة (جنيه)</th><th>الإجمالي بعد الربح (جنيه)</th></tr>
+</thead>
+<tbody>
+{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Cost}}</td><td>{{.AfterProfit}}</td></tr>
+{{else}}<tr><td colspan="4">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+
+<p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
+<p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
+<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+
+{{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit">قفل الفاتورة وإصدار الرقم</button>
+</form>
+{{end}}</main>
+</body>
+</html>

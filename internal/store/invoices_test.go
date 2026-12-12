@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -199,5 +200,106 @@ func TestAddLineUnknownInvoiceRejected(t *testing.T) {
 	s := invoiceStore(t, tenantDB, 500)
 	if err := s.AddLine(ctx, 9999, store.LineInput{Label: "طباعة", Qty: 1, UnitPrice: 4500}); err == nil {
 		t.Fatal("line added to nonexistent invoice 9999")
+	}
+}
+
+// TestFinaliseAssignsSequentialNumbersAndLogs: finalise locks the draft,
+// assigns the next integer number per tenant (1, then 2), and writes one
+// activity_log entry per finalise, in the same transaction.
+func TestFinaliseAssignsSequentialNumbersAndLogs(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := invoiceStore(t, tenantDB, 500)
+
+	first, err := s.CreateDraft(ctx, 7, 1)
+	if err != nil {
+		t.Fatalf("CreateDraft 1: %v", err)
+	}
+	second, err := s.CreateDraft(ctx, 7, 1)
+	if err != nil {
+		t.Fatalf("CreateDraft 2: %v", err)
+	}
+
+	got, err := s.Finalise(ctx, first.ID, 7)
+	if err != nil {
+		t.Fatalf("Finalise 1: %v", err)
+	}
+	if got.Status != store.InvoiceStatusFinalised || got.Number != "1" {
+		t.Fatalf("finalised 1 = status %q number %q, want finalised/1", got.Status, got.Number)
+	}
+	got, err = s.Finalise(ctx, second.ID, 7)
+	if err != nil {
+		t.Fatalf("Finalise 2: %v", err)
+	}
+	if got.Number != "2" {
+		t.Fatalf("finalised 2 number = %q, want 2", got.Number)
+	}
+
+	var logCount int
+	if err := tenantDB.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if logCount != 2 {
+		t.Fatalf("activity_log rows = %d, want 2 (one per finalise)", logCount)
+	}
+}
+
+// TestFinaliseDoubleRefusedAndLinesLocked: a second finalise is refused
+// with ErrInvoiceAlreadyFinalised, keeps the original number, writes no
+// duplicate log entry, and AddLine refuses on the finalised invoice.
+func TestFinaliseDoubleRefusedAndLinesLocked(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := invoiceStore(t, tenantDB, 500)
+	inv, err := s.CreateDraft(ctx, 7, 1)
+	if err != nil {
+		t.Fatalf("CreateDraft: %v", err)
+	}
+	if _, err := s.Finalise(ctx, inv.ID, 7); err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	if _, err := s.Finalise(ctx, inv.ID, 7); !errors.Is(err, store.ErrInvoiceAlreadyFinalised) {
+		t.Fatalf("double Finalise err = %v, want ErrInvoiceAlreadyFinalised", err)
+	}
+	var number string
+	var logCount int
+	if err := tenantDB.QueryRow(
+		"SELECT COALESCE(number, '') FROM invoices WHERE id = ?", inv.ID,
+	).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	if number != "1" {
+		t.Fatalf("number after double finalise = %q, want still 1", number)
+	}
+	if err := tenantDB.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if logCount != 1 {
+		t.Fatalf("activity_log rows = %d, want still 1", logCount)
+	}
+	if err := s.AddLine(ctx, inv.ID, store.LineInput{Label: "متأخر", Qty: 1, UnitPrice: 100}); err == nil {
+		t.Fatal("AddLine on finalised invoice accepted")
+	}
+}
+
+// TestInvoiceByPublicID: lookup by public ID round-trips the draft; an
+// unknown public ID is ErrInvoiceNotFound (the handler maps it to 404).
+func TestInvoiceByPublicID(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := invoiceStore(t, tenantDB, 500)
+	inv, err := s.CreateDraft(ctx, 7, 1)
+	if err != nil {
+		t.Fatalf("CreateDraft: %v", err)
+	}
+	got, err := s.InvoiceByPublicID(ctx, inv.PublicID)
+	if err != nil {
+		t.Fatalf("InvoiceByPublicID: %v", err)
+	}
+	if got.ID != inv.ID || got.CreatedBy != 7 || got.BranchID != 1 || got.Status != store.InvoiceStatusDraft {
+		t.Fatalf("InvoiceByPublicID = %+v, want id %d creator 7 branch 1 draft", got, inv.ID)
+	}
+	if _, err := s.InvoiceByPublicID(ctx, "000000000000000000000099"); !errors.Is(err, store.ErrInvoiceNotFound) {
+		t.Fatalf("unknown public ID err = %v, want ErrInvoiceNotFound", err)
 	}
 }
