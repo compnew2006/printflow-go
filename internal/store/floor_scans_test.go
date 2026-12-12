@@ -98,3 +98,157 @@ func TestRecordFloorScanAndLabourMinutes(t *testing.T) {
 		t.Fatalf("workshop.scan activity rows = %d, want 1", logged)
 	}
 }
+
+// TestRecordFloorScanDedupesWithin60Seconds (Instinct #91): rapid
+// repeated scans of the same order must not each record — a scan
+// within 60 seconds of the previous recorded scan for that order is
+// a duplicate (no new row, no activity row, current minutes
+// returned); a scan at/after the window records normally.
+func TestRecordFloorScanDedupesWithin60Seconds(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := newStore(t, db)
+	if _, err := db.Exec(
+		`INSERT INTO orders (public_id, branch_id, stage_id) VALUES (?, 1, 3)`,
+		scanOrderPublicID); err != nil {
+		t.Fatal(err)
+	}
+	var orderID int64
+	if err := db.QueryRow(`SELECT id FROM orders WHERE public_id = ?`, scanOrderPublicID).Scan(&orderID); err != nil {
+		t.Fatal(err)
+	}
+	// Opening scan 45 minutes ago; the first live scan closes the pair.
+	if _, err := db.Exec(
+		`INSERT INTO floor_scans (public_id, order_id, branch_id, scanned_by, scanned_at)
+		 VALUES ('0123456789abcdef01234569', ?, 1, 7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-45 minutes'))`,
+		orderID); err != nil {
+		t.Fatal(err)
+	}
+	in := store.RecordFloorScanInput{OrderPublicID: scanOrderPublicID, Scope: store.BranchScope{BranchID: 1}, ActorID: 7}
+	counts := func() (scans, logged int) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT COUNT(*) FROM floor_scans WHERE order_id = ?`, orderID).Scan(&scans); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(
+			`SELECT COUNT(*) FROM activity_log WHERE action = 'workshop.scan' AND entity_public_id = ?`,
+			scanOrderPublicID).Scan(&logged); err != nil {
+			t.Fatal(err)
+		}
+		return scans, logged
+	}
+
+	first, err := s.RecordFloorScan(ctx, in)
+	if err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	if first.Duplicate {
+		t.Fatalf("first scan marked duplicate: %+v", first)
+	}
+	if first.LabourMinutes < 44 || first.LabourMinutes > 45 {
+		t.Fatalf("first scan minutes = %d, want ~45", first.LabourMinutes)
+	}
+
+	// Two more scans seconds later: both duplicates, nothing stored,
+	// current minutes still reported.
+	for i := 0; i < 2; i++ {
+		dup, err := s.RecordFloorScan(ctx, in)
+		if err != nil {
+			t.Fatalf("duplicate scan %d: %v", i, err)
+		}
+		if !dup.Duplicate {
+			t.Fatalf("scan %d within window not marked duplicate: %+v", i, dup)
+		}
+		if dup.LabourMinutes != first.LabourMinutes {
+			t.Fatalf("duplicate minutes = %d, want current %d", dup.LabourMinutes, first.LabourMinutes)
+		}
+		if dup.OrderPublicID != scanOrderPublicID || dup.OrderID != orderID {
+			t.Fatalf("duplicate scan identity = %+v", dup)
+		}
+	}
+	if scans, logged := counts(); scans != 2 || logged != 1 {
+		t.Fatalf("after duplicates scans/activity = %d/%d, want 2/1", scans, logged)
+	}
+
+	// Age the last recorded scan past the window: the next scan
+	// records normally (start/stop pairing unchanged).
+	if _, err := db.Exec(
+		`UPDATE floor_scans SET scanned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-61 seconds')
+		 WHERE id = (SELECT MAX(id) FROM floor_scans WHERE order_id = ?)`, orderID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.RecordFloorScan(ctx, in)
+	if err != nil {
+		t.Fatalf("scan after window: %v", err)
+	}
+	if after.Duplicate {
+		t.Fatalf("scan after window marked duplicate: %+v", after)
+	}
+	if scans, logged := counts(); scans != 3 || logged != 2 {
+		t.Fatalf("after window scans/activity = %d/%d, want 3/2", scans, logged)
+	}
+
+	// Exactly at the window edge (>= 60s apart) also records.
+	if _, err := db.Exec(
+		`UPDATE floor_scans SET scanned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-60 seconds')
+		 WHERE id = (SELECT MAX(id) FROM floor_scans WHERE order_id = ?)`, orderID); err != nil {
+		t.Fatal(err)
+	}
+	edge, err := s.RecordFloorScan(ctx, in)
+	if err != nil {
+		t.Fatalf("scan at window edge: %v", err)
+	}
+	if edge.Duplicate {
+		t.Fatalf("scan 60s after previous marked duplicate: %+v", edge)
+	}
+	if scans, _ := counts(); scans != 4 {
+		t.Fatalf("after edge scan rows = %d, want 4", scans)
+	}
+}
+
+// TestRecordFloorScanConcurrentDuplicates: simultaneous scans of the
+// same order record exactly once — the guarded insert cannot race.
+func TestRecordFloorScanConcurrentDuplicates(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := newStore(t, db)
+	if _, err := db.Exec(
+		`INSERT INTO orders (public_id, branch_id, stage_id) VALUES (?, 1, 3)`,
+		scanOrderPublicID); err != nil {
+		t.Fatal(err)
+	}
+	in := store.RecordFloorScanInput{OrderPublicID: scanOrderPublicID, Scope: store.BranchScope{BranchID: 1}, ActorID: 7}
+
+	const workers = 8
+	results := make(chan store.FloorScan, workers)
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			scan, err := s.RecordFloorScan(ctx, in)
+			results <- scan
+			errs <- err
+		}()
+	}
+	recorded := 0
+	for i := 0; i < workers; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent scan: %v", err)
+		}
+		if scan := <-results; !scan.Duplicate {
+			recorded++
+		}
+	}
+	if recorded != 1 {
+		t.Fatalf("concurrent scans recorded = %d, want exactly 1", recorded)
+	}
+	var rows, logged int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM floor_scans`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM activity_log WHERE action = 'workshop.scan'`).Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || logged != 1 {
+		t.Fatalf("concurrent scans rows/activity = %d/%d, want 1/1", rows, logged)
+	}
+}
