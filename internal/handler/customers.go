@@ -78,10 +78,15 @@ type customerStatementRow struct {
 }
 
 type customerProfilePage struct {
-	Error        string
-	Name         string
-	Phone        string
+	Error string
+	Name  string
+	Phone string
+	// Balance is the reconciled header balance: the opening balance
+	// (customers.balance, which invoices/payments never update) plus
+	// the statement's final running balance in the viewer's branch
+	// scope. BalanceNote states that scope/composition in Arabic.
 	Balance      string
+	BalanceNote  string
 	CreatedAt    string
 	Invoices     []customerInvoiceRow
 	DeleteAction string
@@ -367,7 +372,12 @@ func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *sto
 }
 
 // renderCustomerProfile renders the profile at status, listing the
-// customer's invoices by customer_id (empty state when none).
+// customer's invoices by customer_id (empty state when none). The
+// header balance is reconciled with the statement below it:
+// customers.balance is the opening balance only (invoices/payments
+// never update it) and the statement's running balance starts from
+// 0, so header = opening + final running balance in the viewer's
+// branch scope (opening alone when the statement is empty).
 func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, cust store.Customer, status int, errMsg string) {
 	invoices, err := st.ListCustomerInvoices(r.Context(), cust.ID)
 	if err != nil {
@@ -390,6 +400,14 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	balance := cust.Balance
+	if n := len(statement); n > 0 {
+		balance += statement[n-1].RunningBalance
+	}
+	balanceNote := " (الرصيد الافتتاحي + فواتير فرعك المقفولة ناقص دفعاتها)"
+	if sc.CrossBranch {
+		balanceNote = " (الرصيد الافتتاحي + فواتير كل الفروع المقفولة ناقص دفعاتها)"
+	}
 	canPortal, portalTokens, portalOtherScopeLive := s.portalProfileSection(r, st, sqldb, cust)
 	data := customerProfilePage{
 		CanPortal:            canPortal,
@@ -399,7 +417,8 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		Error:                errMsg,
 		Name:                 cust.Name,
 		Phone:                cust.Phone,
-		Balance:              cust.Balance.String(),
+		Balance:              balance.String(),
+		BalanceNote:          balanceNote,
 		CreatedAt:            formatInvoiceDate(cust.CreatedAt),
 		DeleteAction:         "/customers/" + cust.PublicID + "/delete",
 		CSRFToken:            token,
