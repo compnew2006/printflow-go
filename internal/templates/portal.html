@@ -24,7 +24,33 @@
 </table>
 
 <h2>البروفات</h2>
-<p>اعتماد البروفات لسه ما اتفعّلش هنا — هنبلغك أول ما يبقى متاح.</p>
+<table>
+<thead>
+<tr><th>الفاتورة</th><th>الإصدار</th><th>الحالة</th><th>الملف</th><th>قرارك</th></tr>
+</thead>
+<tbody>
+{{range .Proofs}}<tr>
+<td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td>
+<td>إصدار {{.Version}}</td>
+<td>{{.StatusLabel}}{{if .CustomerNote}} — ملاحظتك: {{.CustomerNote}}{{end}}</td>
+<td><a href="{{.DownloadURL}}">نزّل البروفة</a></td>
+<td>{{if .Pending}}
+<form method="post" action="{{.DecideURL}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="decision" value="approve">
+<button type="submit">اعتمد البروفة</button>
+</form>
+<form method="post" action="{{.DecideURL}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="decision" value="reject">
+<label>ملاحظتك (لازمة للرفض) <input type="text" name="note" required></label>
+<button type="submit">ارفض واطلب تعديل</button>
+</form>
+{{else}}—{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="5">مفيش بروفات لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
 
 <h2>الفواتير</h2>
 <table>

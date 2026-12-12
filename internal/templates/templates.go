@@ -99,10 +99,9 @@ var DieCutHTML string
 //go:embed catalog.html
 var CatalogHTML string
 
-// PortalHTML is the customer portal page (Task F1): Arabic RTL, no
-// JavaScript, no admin navigation — the customer's own quotes,
-// invoices and in-production jobs only, plus the proofs placeholder
-// until Task F2 lands.
+// PortalHTML is the customer portal page (Tasks F1+F2): Arabic RTL,
+// no JavaScript, no admin navigation — the customer's own quotes,
+// proofs (approve/reject), invoices and in-production jobs only.
 //
 //go:embed portal.html
 var PortalHTML string
@@ -126,3 +125,15 @@ var PortalLinkHTML string
 //
 //go:embed error.html
 var ErrorHTML string
+
+// ProofsHTML is the management/designer proofs page (Task F2):
+// version list + upload form for one work order.
+//
+//go:embed proofs.html
+var ProofsHTML string
+
+// WorkTicketHTML is the printable work ticket (Task F2), rendered
+// only when the latest proof is customer-approved.
+//
+//go:embed work_ticket.html
+var WorkTicketHTML string

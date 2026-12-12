@@ -187,14 +187,45 @@ func (s *Server) parseUploadMultipart(w http.ResponseWriter, r *http.Request) bo
 	return s.checkCustomerCSRF(w, r)
 }
 
+// receivedFile is one file that passed the upload pipeline and is
+// stored on disk under its random StoredName.
+type receivedFile struct {
+	StoredName   string
+	OriginalName string
+	Ext          string
+	SizeBytes    int64
+}
+
 // receiveUpload runs the upload pipeline for one multipart "file"
 // part and, on success, returns the created link row. link carries
 // the kind + target ids + branch + creator; the pipeline fills the
 // stored name, original name, ext and size.
 func (s *Server) receiveUpload(r *http.Request, uc uploadContext, link store.Upload) (store.Upload, *uploadRefusal) {
+	var created store.Upload
+	_, refusal := s.receiveFile(r, uc, link.Kind == store.UploadKindPhoto, func(f receivedFile) error {
+		link.StoredName = f.StoredName
+		link.OriginalName = f.OriginalName
+		link.Ext = f.Ext
+		link.SizeBytes = f.SizeBytes
+		var err error
+		created, err = uc.st.CreateUpload(r.Context(), link)
+		return err
+	})
+	return created, refusal
+}
+
+// receiveFile is the shared upload pipeline (Task 35, reused by
+// proof uploads in Task F2): size cap, bounded read, allowlist +
+// magic bytes (imagesOnly additionally restricts to JPG/PNG), SVG
+// sanitising, storage quota, random-name store, then persist(f) for
+// the caller's row insert — quota/store/persist under uploadMu so
+// concurrent uploads cannot both pass against the same free space.
+// Any failure after Store removes the stored file (no orphans);
+// failures before Store write nothing.
+func (s *Server) receiveFile(r *http.Request, uc uploadContext, imagesOnly bool, persist func(receivedFile) error) (receivedFile, *uploadRefusal) {
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		return store.Upload{}, refusal422("اختار ملف الأول وبعدين ارفعه")
+		return receivedFile{}, refusal422("اختار ملف الأول وبعدين ارفعه")
 	}
 	defer file.Close()
 
@@ -206,40 +237,40 @@ func (s *Server) receiveUpload(r *http.Request, uc uploadContext, link store.Upl
 	lim := uc.lim
 	lim.MaxFileBytes = effective
 	if err := limits.CheckFileSize(header.Size, lim); err != nil {
-		return store.Upload{}, refusal422(err.Error())
+		return receivedFile{}, refusal422(err.Error())
 	}
 	// Bounded read: one byte past the cap proves oversize even if the
 	// multipart header understated the size.
 	data, err := io.ReadAll(io.LimitReader(file, effective+1))
 	if err != nil {
 		log.Printf("upload read: %v", err)
-		return store.Upload{}, refusal500()
+		return receivedFile{}, refusal500()
 	}
 	if int64(len(data)) > effective {
 		if err := limits.CheckFileSize(int64(len(data)), lim); err != nil {
-			return store.Upload{}, refusal422(err.Error())
+			return receivedFile{}, refusal422(err.Error())
 		}
-		return store.Upload{}, refusal422("حجم الملف أكبر من الحد الأقصى المسموح — صغّر الملف وحاول تاني")
+		return receivedFile{}, refusal422("حجم الملف أكبر من الحد الأقصى المسموح — صغّر الملف وحاول تاني")
 	}
 	ext, err := upload.ValidateBytes(data, header.Filename, effective)
 	if err != nil {
 		if upload.IsUploadError(err) {
-			return store.Upload{}, refusal422(err.Error())
+			return receivedFile{}, refusal422(err.Error())
 		}
 		log.Printf("upload validate: %v", err)
-		return store.Upload{}, refusal500()
+		return receivedFile{}, refusal500()
 	}
-	if link.Kind == store.UploadKindPhoto && ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
-		return store.Upload{}, refusal422("صورة المنتج لازم تكون JPG أو PNG بس")
+	if imagesOnly && ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+		return receivedFile{}, refusal422("صورة المنتج لازم تكون JPG أو PNG بس")
 	}
 	if ext == ".svg" {
 		clean, err := upload.SanitizeSVG(data)
 		if err != nil {
 			if upload.IsUploadError(err) {
-				return store.Upload{}, refusal422(err.Error())
+				return receivedFile{}, refusal422(err.Error())
 			}
 			log.Printf("upload sanitize svg: %v", err)
-			return store.Upload{}, refusal500()
+			return receivedFile{}, refusal500()
 		}
 		data = clean
 	}
@@ -251,33 +282,34 @@ func (s *Server) receiveUpload(r *http.Request, uc uploadContext, link store.Upl
 	defer s.uploadMu.Unlock()
 	if err := limits.CheckStorage(uc.dir, int64(len(data)), uc.lim); err != nil {
 		if limits.IsLimitError(err) {
-			return store.Upload{}, refusal422(err.Error())
+			return receivedFile{}, refusal422(err.Error())
 		}
 		log.Printf("upload storage check: %v", err)
-		return store.Upload{}, refusal500()
+		return receivedFile{}, refusal500()
 	}
 	storedName, err := upload.Store(uc.dir, data, ext)
 	if err != nil {
 		if upload.IsUploadError(err) {
-			return store.Upload{}, refusal422(err.Error())
+			return receivedFile{}, refusal422(err.Error())
 		}
 		log.Printf("upload store: %v", err)
-		return store.Upload{}, refusal500()
+		return receivedFile{}, refusal500()
 	}
-	link.StoredName = storedName
-	link.OriginalName = sanitiseOriginalName(header.Filename)
-	link.Ext = ext
-	link.SizeBytes = int64(len(data))
-	created, err := uc.st.CreateUpload(r.Context(), link)
-	if err != nil {
+	f := receivedFile{
+		StoredName:   storedName,
+		OriginalName: sanitiseOriginalName(header.Filename),
+		Ext:          ext,
+		SizeBytes:    int64(len(data)),
+	}
+	if err := persist(f); err != nil {
 		// No orphans: the row failed, so the file goes too.
 		if rmErr := os.Remove(filepath.Join(uc.dir, storedName)); rmErr != nil {
 			log.Printf("upload orphan cleanup %s: %v", storedName, rmErr)
 		}
 		log.Printf("upload create row: %v", err)
-		return store.Upload{}, refusal500()
+		return receivedFile{}, refusal500()
 	}
-	return created, nil
+	return f, nil
 }
 
 // sanitiseOriginalName reduces a user-supplied filename to a display
@@ -641,39 +673,52 @@ func (s *Server) UploadDownload(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		path := filepath.Join(uc.dir, up.StoredName)
-		if filepath.Dir(path) != filepath.Clean(uc.dir) {
-			http.Error(w, "الملف غير موجود", http.StatusNotFound)
-			return
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			// Row without its file (manual disk cleanup): same
-			// generic 404, nothing leaked.
-			log.Printf("upload open %s: %v", up.PublicID, err)
-			http.Error(w, "الملف غير موجود", http.StatusNotFound)
-			return
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			http.Error(w, "الملف غير موجود", http.StatusNotFound)
-			return
-		}
-		// Extension from the pattern-validated stored_name, never
-		// the ext column: a tampered row cannot inject header text.
-		ext := filepath.Ext(up.StoredName)
-		h := w.Header()
-		h.Set("Content-Type", upload.ContentType(ext))
-		// Fixed download name: the user's original name is display
-		// data for the list page, never a header value.
-		h.Set("Content-Disposition", `attachment; filename="download`+ext+`"`)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-		h.Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, f)
+		serveStoredFile(w, uc.dir, up.StoredName, up.PublicID)
 	})(w, r)
+}
+
+// serveStoredFile streams one stored upload/proof file as an
+// attachment. The stored name must match storedNamePattern (the
+// exact shape upload.Store writes) and resolve inside dir; anything
+// else — tampered row, missing file — is the generic 404. Never
+// inline, never executed; the download name is fixed, the user's
+// original name never reaches a header. Shared by upload downloads
+// (Task 35) and proof downloads (Task F2, management + portal).
+func serveStoredFile(w http.ResponseWriter, dir, storedName, publicID string) {
+	if dir == "" || !storedNamePattern.MatchString(storedName) {
+		http.Error(w, "الملف غير موجود", http.StatusNotFound)
+		return
+	}
+	path := filepath.Join(dir, storedName)
+	if filepath.Dir(path) != filepath.Clean(dir) {
+		http.Error(w, "الملف غير موجود", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		// Row without its file (manual disk cleanup): same
+		// generic 404, nothing leaked.
+		log.Printf("stored file open %s: %v", publicID, err)
+		http.Error(w, "الملف غير موجود", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "الملف غير موجود", http.StatusNotFound)
+		return
+	}
+	// Extension from the pattern-validated stored name, never a
+	// stored ext column: a tampered row cannot inject header text.
+	ext := filepath.Ext(storedName)
+	h := w.Header()
+	h.Set("Content-Type", upload.ContentType(ext))
+	h.Set("Content-Disposition", `attachment; filename="download`+ext+`"`)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
 }
 
 // UploadDelete serves POST /uploads/{publicID}/delete: CSRF,
