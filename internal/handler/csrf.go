@@ -1,0 +1,98 @@
+// Router-wide CSRF protection (Task 8).
+//
+// RequireCSRF is defence in depth on top of the handlers' own inline
+// CSRF checks (login, logout, change-password, admin, workshop): it
+// guarantees every state-changing POST that reaches the router carries
+// a valid token, so a future POST route cannot silently ship without
+// one. It reuses the existing primitives only — auth.NewCSRFToken /
+// auth.ValidateCSRF — and resolves the expected token through the same
+// path the handlers use (see expectedCSRFToken). The inline checks
+// stay: removing them would leave the handlers unprotected if the
+// middleware were ever unwired. Because the middleware rejects a
+// forged/stale login POST before the login handler's inline check is
+// reached, the middleware itself renders the login form's dedicated
+// Arabic 403 page (FIX-2b, renderLoginCSRF403) for POST /login
+// rejections; every other POST keeps the plain 403.
+package handler
+
+import (
+	"net/http"
+
+	"printflow-go/internal/auth"
+)
+
+// RequireCSRF wraps next so that every POST must carry a valid CSRF
+// token. Non-POST requests pass through untouched (GETs are never
+// blocked). A POST is rejected with 403 when the token is missing, the
+// expected token cannot be resolved, or the two do not match
+// (constant-time, via auth.ValidateCSRF); an empty token on either
+// side never validates. A request whose form cannot be parsed is also
+// 403 — fail closed, since the token cannot be read. A database error
+// while resolving the session token is 500, matching the handlers'
+// own CSRF checks. A rejected POST /login (token failure or
+// unparseable form) renders the Arabic FIX-2b page with a link back
+// to /login instead of the plain 403 — the enforcement is identical,
+// only the error page differs, exactly as FIX-2b scoped it.
+//
+// Note on ParseForm: on a multipart upload it parses up to 32 MB into
+// memory. Stage 8 uploads cap at 20 MB per file, so they fit — but if
+// a later stage raises that cap past 32 MB, this middleware must stop
+// parsing multipart bodies (or raise the limit) before the upload
+// routes are wired through it.
+func (s *Server) RequireCSRF(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err := r.ParseForm(); err != nil {
+			rejectCSRF(w, r)
+			return
+		}
+		expected, err := s.expectedCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(expected, r.FormValue(auth.CSRFFormField)) {
+			rejectCSRF(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// rejectCSRF writes the 403 for a POST the middleware refuses. POST
+// /login gets the dedicated Arabic FIX-2b page (renderLoginCSRF403)
+// so a stale login form is never stranded on the bare "forbidden"
+// page; every other POST keeps the plain 403, per FIX-2b's scope
+// (login only — logout/admin/workshop are unchanged). /login is NOT
+// exempted from enforcement: it is rejected here exactly like any
+// other POST, only the error page differs.
+func rejectCSRF(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/login" {
+		renderLoginCSRF403(w)
+		return
+	}
+	http.Error(w, "forbidden", http.StatusForbidden)
+}
+
+// expectedCSRFToken resolves the token a POST must carry, through the
+// same path the handlers use: the per-session token from the sessions
+// row when a session exists (logout, change-password, admin and
+// workshop forms), otherwise the pf_csrf double-submit cookie value
+// (the pre-login form, which has no session yet). When neither exists
+// the expected token is "" and ValidateCSRF fails closed on its own,
+// so an anonymous POST with no cookie and no token is 403, never
+// passed through.
+func (s *Server) expectedCSRFToken(r *http.Request) (string, error) {
+	if tok, err := s.sessionCSRFToken(r); err != nil {
+		return "", err
+	} else if tok != "" {
+		return tok, nil
+	}
+	if c, err := r.Cookie(auth.CSRFCookieName); err == nil {
+		return c.Value, nil
+	}
+	return "", nil
+}
