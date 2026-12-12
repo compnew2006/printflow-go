@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"fmt"
+	"math"
 
 	"printflow-go/internal/money"
 )
@@ -26,6 +27,10 @@ type FinishingService struct {
 
 // OffsetInput is everything needed to cost an offset job. PlatePrice and
 // ImpressionPrice are per-colour prices; both are multiplied by Colours.
+//
+// ItemW/ItemH/PaperW/PaperH (centimetres) are optional: when all four
+// are given, the breakdown carries the suggested pieces per sheet and
+// Warnings can flag a pieces-per-sheet left at 1. Zero means unknown.
 type OffsetInput struct {
 	Qty             int
 	PiecesPerSheet  int
@@ -35,17 +40,44 @@ type OffsetInput struct {
 	PlatePrice      money.Piaster // per colour
 	ImpressionPrice money.Piaster // per colour
 	Finishing       []FinishingService
+	ItemW           float64
+	ItemH           float64
+	PaperW          float64
+	PaperH          float64
 }
 
 // OffsetBreakdown is the costed offset job. TotalCost is the full cost
 // BEFORE profit — feed it to Total for profit/discount/VAT.
 type OffsetBreakdown struct {
-	Pulls         int // sheets printed: ceil(Qty / PiecesPerSheet)
-	Sheets        int // Pulls + WasteSheets (paper actually consumed)
-	PaperCost     money.Piaster
-	PrintCost     money.Piaster // plates + impressions, per colour
-	FinishingCost money.Piaster
-	TotalCost     money.Piaster
+	Pulls                   int // sheets printed: ceil(Qty / PiecesPerSheet)
+	Sheets                  int // Pulls + WasteSheets (paper actually consumed)
+	PaperCost               money.Piaster
+	PrintCost               money.Piaster // plates + impressions, per colour
+	FinishingCost           money.Piaster
+	TotalCost               money.Piaster
+	PiecesPerSheet          int // as entered
+	SuggestedPiecesPerSheet int // fit from item/paper sizes; 0 when sizes unknown
+}
+
+// SuggestPieces returns how many items of itemW x itemH cm fit on a
+// paperW x paperH cm sheet — the same floor fit as Imposition, both
+// orientations. It returns 0 when any size is unknown (zero, negative,
+// or NaN) or the item does not fit.
+func SuggestPieces(itemW, itemH, paperW, paperH float64) int {
+	return Imposition(itemW, itemH, paperW, paperH)
+}
+
+// Warnings returns user-facing warnings about the costed job. It warns
+// when pieces per sheet is 1 but the item would fit 4 or more per
+// sheet — the original demo defaulted pieces/sheet to 1 with no
+// suggestion, silently inflating the sheet count (audit trap).
+func (b OffsetBreakdown) Warnings() []string {
+	if b.PiecesPerSheet == 1 && b.SuggestedPiecesPerSheet >= 4 {
+		return []string{fmt.Sprintf(
+			"تنبيه: عدد القطع في الفرخ 1، لكن مقاس الشغل يسمح بـ %d قطعة في الفرخ — راجع عدد القطع قبل ما تكمل عشان عدد الأفرخ ما يزيدش على الفاضي",
+			b.SuggestedPiecesPerSheet)}
+	}
+	return nil
 }
 
 // OffsetCost costs an offset job. Finishing services are summed into
@@ -67,6 +99,13 @@ func OffsetCost(in OffsetInput) (OffsetBreakdown, error) {
 	if in.PaperPrice < 0 || in.PlatePrice < 0 || in.ImpressionPrice < 0 {
 		return OffsetBreakdown{}, fmt.Errorf("pricing: offset prices must be >= 0, got paper %d, plate %d, impression %d",
 			in.PaperPrice, in.PlatePrice, in.ImpressionPrice)
+	}
+	// Sizes are optional (0 = unknown), but a negative, NaN, or
+	// infinite size is an entry error, not "unknown".
+	if !(in.ItemW >= 0) || !(in.ItemH >= 0) || !(in.PaperW >= 0) || !(in.PaperH >= 0) ||
+		math.IsInf(in.ItemW, 0) || math.IsInf(in.ItemH, 0) || math.IsInf(in.PaperW, 0) || math.IsInf(in.PaperH, 0) {
+		return OffsetBreakdown{}, fmt.Errorf("pricing: offset item/paper dimensions must be >= 0, got item %gx%g cm, paper %gx%g cm",
+			in.ItemW, in.ItemH, in.PaperW, in.PaperH)
 	}
 
 	pulls := (in.Qty + in.PiecesPerSheet - 1) / in.PiecesPerSheet
@@ -91,11 +130,13 @@ func OffsetCost(in OffsetInput) (OffsetBreakdown, error) {
 	}
 
 	b := OffsetBreakdown{
-		Pulls:         pulls,
-		Sheets:        sheets,
-		PaperCost:     in.PaperPrice * money.Piaster(sheets),
-		PrintCost:     (in.PlatePrice + in.ImpressionPrice) * money.Piaster(in.Colours),
-		FinishingCost: finishing,
+		Pulls:                   pulls,
+		Sheets:                  sheets,
+		PaperCost:               in.PaperPrice * money.Piaster(sheets),
+		PrintCost:               (in.PlatePrice + in.ImpressionPrice) * money.Piaster(in.Colours),
+		FinishingCost:           finishing,
+		PiecesPerSheet:          in.PiecesPerSheet,
+		SuggestedPiecesPerSheet: SuggestPieces(in.ItemW, in.ItemH, in.PaperW, in.PaperH),
 	}
 	b.TotalCost = b.PaperCost + b.PrintCost + b.FinishingCost
 	return b, nil

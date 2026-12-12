@@ -15,9 +15,17 @@ type Line struct {
 	Cost  money.Piaster
 }
 
+// ErrNegativeCost is returned by Total when cost is negative.
+// Negative cost is rejected, never clamped.
+var ErrNegativeCost = errors.New("pricing: cost must be >= 0")
+
 // ErrNegativeProfit is returned by Total when profitPct is negative.
 // The profit floor is 0%: negative profit is rejected, never clamped.
 var ErrNegativeProfit = errors.New("pricing: profit percentage must be >= 0")
+
+// ErrNegativeVAT is returned by Total when vatPct is negative.
+// Negative VAT is rejected, never clamped.
+var ErrNegativeVAT = errors.New("pricing: VAT percentage must be >= 0")
 
 // Total applies the pricing pipeline to cost:
 //
@@ -26,11 +34,19 @@ var ErrNegativeProfit = errors.New("pricing: profit percentage must be >= 0")
 //	vat         = RoundHalfUp(net*vatPct, 100)
 //	grand       = net + vat
 //
-// VAT is charged on the discounted net. profitPct must be >= 0;
-// a negative value returns ErrNegativeProfit.
+// VAT is charged on the discounted net. cost, profitPct and vatPct
+// must all be >= 0; a negative value returns ErrNegativeCost,
+// ErrNegativeProfit or ErrNegativeVAT respectively (checked in that
+// order), with the money returns zeroed.
 func Total(cost money.Piaster, profitPct int, discount money.Piaster, vatPct int) (afterProfit, net, vat, grand money.Piaster, err error) {
+	if cost < 0 {
+		return 0, 0, 0, 0, ErrNegativeCost
+	}
 	if profitPct < 0 {
 		return 0, 0, 0, 0, ErrNegativeProfit
+	}
+	if vatPct < 0 {
+		return 0, 0, 0, 0, ErrNegativeVAT
 	}
 	afterProfit = cost + money.Piaster(money.RoundHalfUp(int64(cost)*int64(profitPct), 100))
 	if discount < 0 {

@@ -5,15 +5,20 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"printflow-go/internal/auth"
 	"printflow-go/internal/config"
+	"printflow-go/internal/db"
+	"printflow-go/internal/tenant"
 )
 
 func TestConfigDefaults(t *testing.T) {
@@ -37,45 +42,7 @@ func TestConfigDefaults(t *testing.T) {
 // the process stays alive (it must not exit on its own after printing
 // that it is listening).
 func TestRealServerCommandServesLogin(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-
-	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "printflow-server")
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/server")
-	build.Dir = repoRoot(t)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build ./cmd/server: %v\n%s", err, out)
-	}
-
-	dataDir := filepath.Join(tmp, "data")
-	cmd := exec.CommandContext(ctx, bin)
-	cmd.Env = append(os.Environ(),
-		"PORT=0",
-		"DATA_DIR="+dataDir,
-		"SESSION_SECRET=test-secret",
-	)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("StdoutPipe: %v", err)
-	}
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start server binary: %v", err)
-	}
-	// Reap the process in the background so ProcessState is populated
-	// and a self-exit is observable without blocking the test.
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	// The process must still be running at the end of the test; kill it
-	// here so a failure path never leaves a stray server behind.
-	defer func() {
-		_ = cmd.Process.Kill()
-		<-exited
-	}()
-
-	port := waitForListeningLine(t, stdout)
-	base := "http://127.0.0.1:" + strconv.Itoa(port)
+	base, exited := startRealServer(t, filepath.Join(t.TempDir(), "data"))
 
 	// GET /login -> 200 with the login form.
 	resp, err := http.Get(base + "/login")
@@ -153,6 +120,350 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 		t.Fatalf("server exited on its own (err=%v); it must keep serving", err)
 	default:
 	}
+}
+
+// TestRealServerAdminTenantsWired proves the tenant-admin routes are
+// registered in cmd/server (FIX-WIRE, Instinct Stage 1A blocker 1):
+// a super-admin logged in over HTTP against the real server binary
+// gets the tenants page, the limits and suspend POSTs are reachable,
+// and an anonymous visitor is redirected to /login with no tenant
+// data in the response.
+func TestRealServerAdminTenantsWired(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Seed the system DB the way the handler tests do: one provisioned
+	// tenant plus a super-admin (must_change off), then close it so the
+	// server subprocess owns the data dir.
+	sysdb, err := db.OpenSystem(filepath.Join(dataDir, "system.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenant.Provision(sysdb, dataDir, "Tenant A", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := auth.HashPassword("super-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sysdb.Exec(
+		"INSERT INTO super_admins (public_id, login, password_hash, must_change) VALUES (?, ?, ?, 0)",
+		"0123456789abcdef01234567", "superadmin", hash,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := sysdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	base, _ := startRealServer(t, dataDir)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+
+	// Anonymous GET /admin/tenants -> 302 to /login, no tenant data.
+	resp, err := noRedirect.Get(base + "/admin/tenants")
+	if err != nil {
+		t.Fatalf("anonymous GET /admin/tenants: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read anonymous /admin/tenants body: %v", err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		t.Fatalf("anonymous GET /admin/tenants: status = 200, want a redirect to /login")
+	}
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login" {
+		t.Errorf("anonymous GET /admin/tenants: status = %d Location = %q, want 302 /login",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if strings.Contains(string(body), "Tenant A") || strings.Contains(string(body), "إدارة المستأجرين") {
+		t.Errorf("anonymous GET /admin/tenants leaked tenant data:\n%s", body)
+	}
+
+	// Log in as the super-admin like a browser: fetch the login form's
+	// double-submit CSRF cookie + token, then post the reserved slug
+	// "system" (the super-admin login path).
+	resp, err = http.Get(base + "/login")
+	if err != nil {
+		t.Fatalf("GET /login: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /login body: %v", err)
+	}
+	var csrfCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			csrfCookie = c
+		}
+	}
+	if csrfCookie == nil {
+		t.Fatal("GET /login set no pf_csrf cookie")
+	}
+	token := extractFormCSRFToken(t, string(body))
+
+	form := url.Values{
+		"slug": {"system"}, "login": {"superadmin"},
+		"password": {"super-secret"}, "csrf_token": {token},
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(csrfCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("POST /login: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read POST /login body: %v", err)
+	}
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /login as super-admin: status = %d, want 302; body: %s", resp.StatusCode, body)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_session" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("POST /login as super-admin set no pf_session cookie")
+	}
+
+	// Super-admin GET /admin/tenants -> 200 with the tenants page
+	// (404 before FIX-WIRE wired the route).
+	req, err = http.NewRequest(http.MethodGet, base+"/admin/tenants", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(sessionCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("super-admin GET /admin/tenants: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read super-admin /admin/tenants body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("super-admin GET /admin/tenants: status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "إدارة المستأجرين") || !strings.Contains(string(body), "Tenant A") {
+		t.Fatalf("super-admin GET /admin/tenants: body lacks the tenants page / seeded tenant:\n%s", body)
+	}
+
+	// The limits and suspend POSTs are wired too (inside the Task 8
+	// RequireCSRF wrap, so they carry the page's per-session token).
+	sessionToken := extractFormCSRFToken(t, string(body))
+	for _, tc := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/admin/tenants/aa/limits", url.Values{"max_users": {"7"}, "csrf_token": {sessionToken}}},
+		{"/admin/tenants/aa/suspend", url.Values{"csrf_token": {sessionToken}}},
+	} {
+		req, err := http.NewRequest(http.MethodPost, base+tc.path, strings.NewReader(tc.form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sessionCookie)
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatalf("super-admin POST %s: %v", tc.path, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read POST %s body: %v", tc.path, err)
+		}
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/tenants" {
+			t.Fatalf("super-admin POST %s: status = %d Location = %q, want 302 /admin/tenants; body: %s",
+				tc.path, resp.StatusCode, resp.Header.Get("Location"), body)
+		}
+	}
+}
+
+// TestRealServerBootstrapSuperAdmin proves the first super-admin
+// bootstrap (FIX-BOOT, Instinct Stage 1A blocker 3): on a fresh data
+// dir with PRINTFLOW_ADMIN_PASSWORD set, the real server creates login
+// "admin", and logging in over HTTP (reserved slug "system") reaches
+// the forced password-change page.
+func TestRealServerBootstrapSuperAdmin(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	base, _ := startRealServer(t, dataDir, "PRINTFLOW_ADMIN_PASSWORD=first-boot-pass-1")
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+
+	// Fetch the login form's double-submit CSRF cookie + token.
+	resp, err := http.Get(base + "/login")
+	if err != nil {
+		t.Fatalf("GET /login: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /login body: %v", err)
+	}
+	var csrfCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			csrfCookie = c
+		}
+	}
+	if csrfCookie == nil {
+		t.Fatal("GET /login set no pf_csrf cookie")
+	}
+	token := extractFormCSRFToken(t, string(body))
+
+	form := url.Values{
+		"slug": {"system"}, "login": {"admin"},
+		"password": {"first-boot-pass-1"}, "csrf_token": {token},
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(csrfCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("POST /login: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read POST /login body: %v", err)
+	}
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /login as bootstrapped admin: status = %d, want 302; body: %s", resp.StatusCode, body)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_session" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("POST /login as bootstrapped admin set no pf_session cookie")
+	}
+
+	// must_change=1: GET / is blocked with a redirect to
+	// /change-password, and that page renders the change form.
+	req, err = http.NewRequest(http.MethodGet, base+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(sessionCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("GET / as bootstrapped admin: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
+		t.Fatalf("GET / as bootstrapped admin: status = %d Location = %q, want 302 /change-password",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	req, err = http.NewRequest(http.MethodGet, base+"/change-password", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(sessionCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("GET /change-password: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /change-password body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /change-password: status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+	for _, field := range []string{`name="current_password"`, `name="new_password"`, `name="confirm_password"`} {
+		if !strings.Contains(string(body), field) {
+			t.Fatalf("GET /change-password body lacks %s; body: %s", field, body)
+		}
+	}
+}
+
+// extractFormCSRFToken returns the hidden csrf_token value rendered
+// into a form page.
+func extractFormCSRFToken(t *testing.T, body string) string {
+	t.Helper()
+	m := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no csrf_token hidden field in form:\n%s", body)
+	}
+	return m[1]
+}
+
+// startRealServer builds the real server binary and runs it as a
+// subprocess against dataDir on an ephemeral port, returning its base
+// URL and a channel that receives the process's exit error. The
+// process is killed at test cleanup so a failure path never leaves a
+// stray server behind.
+func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, <-chan error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+
+	bin := filepath.Join(t.TempDir(), "printflow-server")
+	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/server")
+	build.Dir = repoRoot(t)
+	if out, err := build.CombinedOutput(); err != nil {
+		cancel()
+		t.Fatalf("go build ./cmd/server: %v\n%s", err, out)
+	}
+
+	cmd := exec.CommandContext(ctx, bin)
+	// Drop any inherited PRINTFLOW_ADMIN_PASSWORD so only a test that
+	// passes it explicitly (FIX-BOOT) bootstraps a super-admin.
+	env := []string{}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PRINTFLOW_ADMIN_PASSWORD=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env,
+		"PORT=0",
+		"DATA_DIR="+dataDir,
+		"SESSION_SECRET=test-secret",
+	)
+	cmd.Env = append(cmd.Env, extraEnv...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("start server binary: %v", err)
+	}
+	// Reap the process in the background so ProcessState is populated
+	// and a self-exit is observable without blocking the test.
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-exited
+		cancel()
+	})
+
+	port := waitForListeningLine(t, stdout)
+	return "http://127.0.0.1:" + strconv.Itoa(port), exited
 }
 
 // repoRoot returns the repository root (the directory containing go.mod)
