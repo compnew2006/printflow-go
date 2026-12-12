@@ -1,9 +1,16 @@
 # PrintFlow Go — Stage comparison checklist (Task 39)
 
 > Filled 2026-12-12 from evidence already recorded in `HANDOFF.md` and
-> `.superpowers/sdd/2026-12-11-printflow-go/progress.md`, then updated on
-> rebase onto `origin/main` `430fac8` (PR #79 merged) with Instinct
-> evaluations through PRs #65–#79: **all pass, notes closed**. That covers
+> `.superpowers/sdd/2026-12-11-printflow-go/progress.md`, merged as
+> PR #81, then updated 2026-12-12 ~20:27 EET at head `origin/main`
+> `b4b9506` (PR #83 merged 20:15 EET; #80 docs, #82 Stage 10 F1 portal,
+> #83 Stage 10 F2 proofs). Instinct evaluations through PRs #65–#79
+> passed, and **the notes from those evaluations** were closed — that
+> phrase covers only those evaluations' notes: not every note in the
+> project, not the parent browser checkpoint, and not later notes
+> (Instinct 2026-12-12 19:28 EET wording precision and 20:01 EET backup
+> documentation, folded into README/HANDOFF/this checklist in the docs
+> update that recorded them). The #65–#79 evaluations cover
 > Task 36 print/CSV (#65), docs (#66), wallet-less expense branch scope
 > (#67), external-SVG rejection (#68), `LogTx` atomicity (#69), Task 37
 > seed (#70), docs (#71), Task 38 hardening (#72), typed validation
@@ -31,7 +38,7 @@
 | Digital (500 flyers) | 250 sheets, **2750** before finishing, **4250** after (8.50/pc) |
 | Seed totals (Task 37 `-seed-demo`) | customers 15 / **60270**, suppliers 4 / **33500**, wallets 5 / **203752.77** (computed), December expenses 11 / **30230**, quotations 6 / **7347** (5 expired + 1 open as of 10 Dec 2026), employees 4, orders 16, activity rows 77 |
 | Per-tenant limits (defaults) | users **5**, customers **500**, work orders **500/month**, invoices **500/month**, branches **3**, employees **10**, upload storage **1 GiB** real bytes (decremented on delete), file size **20 MiB** tenant default (effective cap on Task 35 endpoints = min(10 MiB endpoint cap, tenant limit)) |
-| Tracking overdue filter | **16 → 5** |
+| Tracking overdue filter | Audit target in the original demo: **16 → 5**. **Not a seed expectation:** the Task 37 seed's 16 orders are **4 overdue as of 10 Dec 2026** and **8 as of 12 Dec 2026** (due date passed, not delivered; the count moves with today's date) |
 | Quotations | 6 total, only the genuinely open one counted open (original counts 6 open — bug B7) |
 
 ## Bug map B1–B13 (spec → owning task → evidence)
@@ -106,15 +113,15 @@
 
 - **Date:** 2026-12-12 (PRs #41–#44 merged)
 - **Browser:** **parent checkpoint PENDING** (search «كافيه» in both: original 15 rows, ours matches only; seed totals 60270 / 33500 / 203752.77 / 30230)
-- **Inputs tried (recorded evidence):** Instinct 06:32 EET: customer search/limit/concurrency exact. Instinct 07:01 EET (PRs #42–#44): all passed live — customers/suppliers/expenses/treasury exact incl. payable 33500.00, wallet balance computed from movements, branch scoping no leak. Wallet-less expense later branch-scoped by PR #67 (merged; covered by the Instinct evaluations through #65–#79 — all pass, notes closed).
+- **Inputs tried (recorded evidence):** Instinct 06:32 EET: customer search/limit/concurrency exact. Instinct 07:01 EET (PRs #42–#44): all passed live — customers/suppliers/expenses/treasury exact incl. payable 33500.00, wallet balance computed from movements, branch scoping no leak. Wallet-less expense later branch-scoped by PR #67 (merged; covered by the Instinct evaluations through #65–#79, which passed with those evaluations' notes closed — narrow scope, see header).
 - **Verdict:** differ (intended, B2 fix); totals match the audit figures. Parent browser verdict: **pending**
 
 ## Stage 6 — Tracking, stages, employees, counters, live updates (Tasks 26–28, L1, L2)
 
 - **Date:** 2026-12-12 (PRs #45–#49 merged; fixes #52, #54, #55, #57)
-- **Browser:** **parent checkpoint PENDING** (overdue filter 16→5 in both; counters dropdown empty in original vs 4 machines in ours; live two-tab check). Note: Instinct's 08:37 EET evaluation did run **two Chrome tabs** updating live — that is Instinct's live check of our build, not the parent's side-by-side checkpoint.
+- **Browser:** **parent checkpoint PENDING** (overdue filter: audit target 16→5 in the original demo — the seed itself is 4/16 overdue as of 10 Dec 2026 and 8/16 as of 12 Dec 2026, so do not expect 5 from the seed; counters dropdown empty in original vs 4 machines in ours; live two-tab check). Note: Instinct's 08:37 EET evaluation did run **two Chrome tabs** updating live — that is Instinct's live check of our build, not the parent's side-by-side checkpoint.
 - **Inputs tried (recorded evidence):** Instinct 07:33 EET: tracking (#45) all passed; employees (#46) two defects (11th employee 500 instead of 422 → fixed #54; wrong identity join → fixed #52). Instinct 08:04 EET: SSE (#48) all passed; counters (#47) branch leak → fixed #55; caps (reading ≤ 2,000,000,000, waste ≤ 10,000,000) documented. Instinct 08:37 EET (PRs #49–#51): live update in two Chrome tabs passed; tracking select not live-updated → fixed #57; badge colours blocked by CSP inline style → fixed #58/#59.
-- **Verdict:** differ (intended, B4/B9 fixes); overdue 16→5 is the acceptance number for the parent to confirm side-by-side. Parent browser verdict: **pending**
+- **Verdict:** differ (intended, B4/B9 fixes); overdue 16→5 is the original demo's audit target for the parent to confirm side-by-side, **not** the seed's count (4/16 at 10 Dec 2026, 8/16 at 12 Dec 2026). Parent browser verdict: **pending**
 - **Notes:** SSE frame contract `{order_public_id, stage, at, by_user}` — no prices. Machine-wide counter delta under `branches.cross` is a recorded coordinator decision (negative delta possible and legitimate).
 
 ## Stage 7 — Quotations, reports, activity log, users/permissions, assets/costs (Tasks 29–33)
@@ -129,25 +136,25 @@
 
 - **Date:** 2026-12-12 (PRs #62, #64, #65 merged; fixes #63, #66, #67, #68)
 - **Browser:** **parent checkpoint PENDING** (upload script-bearing SVG + renamed `.php` in both — ours must reject/sanitise; print an invoice from both and compare numbers)
-- **Inputs tried (recorded evidence):** Instinct 12:01 EET (PR #64): items 1–6 passed **101/101 live**; item 7 (external SVG `href`) was the known gap → fixed by PR #68 (external references rejected: href/CSS `url()`/`@import`/`image-set`/`image()`/SMIL/external DOCTYPE; only `#fragment` and embedded `data:image/png|jpeg|gif` allowed), merged. Task 36 print view + reports CSV (`reports.export` `Enforced=true`, formula-injection neutralisation on text cells only, numeric cells — including negatives — stay numeric) merged PR #65. Instinct evaluations through PRs #65–#79 (including #65 print/CSV, #67 expense branch scope, #68 external-SVG rejection, #69 `LogTx`): **all pass, notes closed**.
+- **Inputs tried (recorded evidence):** Instinct 12:01 EET (PR #64): items 1–6 passed **101/101 live**; item 7 (external SVG `href`) was the known gap → fixed by PR #68 (external references rejected: href/CSS `url()`/`@import`/`image-set`/`image()`/SMIL/external DOCTYPE; only `#fragment` and embedded `data:image/png|jpeg|gif` allowed), merged. Task 36 print view + reports CSV (`reports.export` `Enforced=true`, formula-injection neutralisation on text cells only, numeric cells — including negatives — stay numeric) merged PR #65. Instinct evaluations through PRs #65–#79 (including #65 print/CSV, #67 expense branch scope, #68 external-SVG rejection, #69 `LogTx`) passed, with **those evaluations' notes** closed (narrow scope, see header).
 - **Verdict:** differ (intended — original upload behaviour was inconclusive in the audit; ours allowlists + magic bytes + SVG sanitisation, stored outside web root under random names, served as attachment). Parent browser verdict: **pending**
 - **Notes:** Effective file cap on the two endpoints = min(10 MiB endpoint cap, tenant `max_file_bytes` default 20 MiB); storage quota measured from real disk bytes, delete frees quota.
 
 ## Stage 9 — Hardening, seed parity, full comparison (Tasks 37–39)
 
-- **Date:** 2026-12-12 (Task 37 merged PR #70; Task 38 merged PR #72; follow-ups #73 typed errors, #75 Arabic 403, and docs #74/#76–#79 merged — `origin/main` `430fac8`; Task 39 = this checklist + regression run, rebased onto that head)
+- **Date:** 2026-12-12 (Task 37 merged PR #70; Task 38 merged PR #72; follow-ups #73 typed errors, #75 Arabic 403, docs #74/#76–#80 merged; **Task 39 = this checklist + regression run, merged PR #81** — merging the checklist is not completing the comparison below; head at this update `origin/main` `b4b9506`, PR #83 merged 20:15 EET, ~20:27 EET)
 - **Browser:** **parent checkpoint PENDING** — full walk of all 15 pages in both systems with this checklist; light security re-run against ours (reflected XSS, SQLi, IDOR, CSRF, upload); no P0 open before owner sign-off. **Not done yet; nothing below claims it.**
-- **Inputs tried (recorded evidence):** Task 37 seed totals asserted exactly in `internal/seed/demo_test.go` (15/6027000, 5 wallets/20375277 computed, 6/734700, …) and re-run idempotence; `-seed-demo` refuses a DB with real data. Task 38 hardening: robots deny-all default (`PRINTFLOW_ROBOTS_ALLOW` opt-in), generic error pages, typed validation errors (completed by #73; Arabic 403 for bare `forbidden` refusals by #75). Instinct evaluations through PRs #65–#79: **all pass, notes closed** — that is Instinct's evidence, not the parent browser walk, which stays **PENDING** below, as do Stage 4 formula confirmation and Stage 10 (not started). Task 39 regression (2026-12-12, run on the original Task 38 stack before the #73/#75 code follow-ups and not re-run on the rebased head; those follow-ups are covered by the Instinct evaluations just cited): `CGO_ENABLED=0 go test -p 1 -timeout 30m ./...` — **PASS, all 18 packages** (handler 708.383s). Race (`CGO_ENABLED=1`, gcc present): `go test -race -p 1 -timeout 60m ./...` passed every package except `internal/handler`, which hit the 60m test timeout under heavy shared-CPU contention (load average up to ~13.5 on 1.5 CPUs; stack in bcrypt `CheckPassword` during login, **zero `DATA RACE` reports**) and the run was then cut by a runtime restart before the last packages; those packages were re-run race-clean (`seed` 345.344s, `store` 87.603s, `tenant` 231.105s, `storage`/`templates`/`upload`/`workshop` ~1s each), and the handler package's 152 tests were re-run race-clean in five name shards (`-run '^Test[A-D]'` 741.958s, `E-I` 789.540s, `L-P` 1119.089s, `Q-S` 742.557s, `T-W` 1211.777s — together covering every handler test, zero `DATA RACE`). So: full suite green, race green package-by-package/shard-by-shard, but a single uninterrupted `go test -race ./...` invocation did **not** complete on this VM — recorded exactly, not claimed. `gofmt -l` clean, `go vet ./...` clean.
+- **Inputs tried (recorded evidence):** Task 37 seed totals asserted exactly in `internal/seed/demo_test.go` (15/6027000, 5 wallets/20375277 computed, 6/734700, …) and re-run idempotence; `-seed-demo` refuses a DB with real data. Task 38 hardening: robots deny-all default (`PRINTFLOW_ROBOTS_ALLOW` opt-in), generic error pages, typed validation errors (completed by #73; Arabic 403 for bare `forbidden` refusals by #75). Instinct evaluations through PRs #65–#79 passed with **those evaluations' notes** closed (narrow scope, see header) — that is Instinct's evidence, not the parent browser walk, which stays **PENDING** below, as does Stage 4 formula confirmation. Stage 10 has since started (F1 #82, F2 #83 merged) without closing this checkpoint. Task 39 regression (2026-12-12, run on the original Task 38 stack before the #73/#75 code follow-ups and not re-run on the rebased head; those follow-ups are covered by the Instinct evaluations just cited): `CGO_ENABLED=0 go test -p 1 -timeout 30m ./...` — **PASS, all 18 packages** (handler 708.383s). Race (`CGO_ENABLED=1`, gcc present): `go test -race -p 1 -timeout 60m ./...` passed every package except `internal/handler`, which hit the 60m test timeout under heavy shared-CPU contention (load average up to ~13.5 on 1.5 CPUs; stack in bcrypt `CheckPassword` during login, **zero `DATA RACE` reports**) and the run was then cut by a runtime restart before the last packages; those packages were re-run race-clean (`seed` 345.344s, `store` 87.603s, `tenant` 231.105s, `storage`/`templates`/`upload`/`workshop` ~1s each), and the handler package's 152 tests were re-run race-clean in five name shards (`-run '^Test[A-D]'` 741.958s, `E-I` 789.540s, `L-P` 1119.089s, `Q-S` 742.557s, `T-W` 1211.777s — together covering every handler test, zero `DATA RACE`). So: full suite green, race green package-by-package/shard-by-shard, but a single uninterrupted `go test -race ./...` invocation did **not** complete on this VM — recorded exactly, not claimed. `gofmt -l` clean, `go vet ./...` clean.
 - **Verdict:** **pending** parent walk + security re-run
 - **Notes:** Seed figures are the audit's; names/phones from the reports where given, clearly fake data elsewhere. Race summary, stated plainly: per-package/shard race runs green with zero `DATA RACE`; a single uninterrupted `go test -race ./...` did **not** complete on this VM (limits above) and is not claimed. Full non-race suite: `go test -p 1 ./...` PASS, 18 packages.
 
 ## Stage 10 — Best-practice features (Tasks F1–F10)
 
-- **Date:** not started (runs after Stage 9; parent to be notified at its start — HANDOFF §8)
+- **Date:** started 2026-12-12 — F1 signed customer portal links merged PR #82 (19:56 EET), F2 versioned proof approval merged PR #83 (20:15 EET); F3–F10 not yet built. Stage 9's parent comparison above is still pending and is not closed by Stage 10 starting
 - **Browser:** **parent checkpoint PENDING (future)** — portal link as customer vs tampered token (404), proof approval moving due date, partial payment + aging, PO partial receipt, backup/JSON export with no credential fields, VAT report sums, shipment not moving stage, job-code scan labour minutes, live portal status update without refresh; then re-run the Stage 9 security checklist (Stage 9 sign-off does not carry forward).
-- **Inputs tried:** none — no Stage 10 code exists yet
+- **Inputs tried:** F1/F2 code merged (#82/#83, migrations 030/031); no parent browser evidence recorded here for them yet
 - **Verdict:** **pending**
-- **Notes:** Best-practice features from GitHub research (portal signed links, WhatsApp notifications via the existing Gowa gateway, backup/export). Nothing here is built or claimed.
+- **Notes:** Best-practice features from GitHub research (portal signed links, WhatsApp notifications via the existing Gowa gateway, backup/export). Built so far: F1 portal + F2 proofs only. Automated backup/export is **not** built; the manual backup/restore procedure (stop all writers or one consistent snapshot of DBs+files, WAL travels with its DB, `-shm` guarantees nothing, restore stopped into a clean writable `DATA_DIR`, runtime config incl. required `SESSION_SECRET` kept separately, trial-restore verifies DBs/files not just an HTTP round) is documented in README per Instinct 2026-12-12 20:01 EET.
 
 ---
 
