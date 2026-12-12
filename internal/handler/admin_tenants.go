@@ -68,7 +68,11 @@ type adminTenantsPageData struct {
 // "system") through to next: a tenant session gets 403, no live
 // session redirects to /login. The session slug is checked from the
 // session row (via SessionDB), not from any request field, and the
-// user is then resolved against the system DB.
+// user is then resolved against the system DB. A super-admin whose
+// password must change (the bootstrapped first admin) is redirected
+// to /change-password, exactly as RequireAuth does for every other
+// protected page, so no super-admin route is reachable before the
+// forced change.
 func (s *Server) requireSuperAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.Reg == nil {
@@ -101,6 +105,10 @@ func (s *Server) requireSuperAdmin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if user == nil {
 			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		if user.MustChange {
+			http.Redirect(w, r, "/change-password", http.StatusFound)
 			return
 		}
 		next(w, r.WithContext(auth.WithUser(r.Context(), user)))
