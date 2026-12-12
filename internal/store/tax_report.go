@@ -28,11 +28,15 @@ import (
 //     enters input VAT when it is recorded as an expense with its
 //     VAT portion.
 //
-// Period/branch conventions match reports.go: inclusive YYYY-MM-DD
-// calendar days (date(created_at,'localtime') for invoices,
-// date(spent_at,'localtime') for expenses); invoices filter on
-// branch_id, expenses inherit their wallet's branch (MT7) so a
-// wallet-less expense joins only cross-branch scope and is always
+// Period/branch conventions: inclusive YYYY-MM-DD calendar days.
+// An invoice enters the VAT period on its finalise date, not its
+// draft creation date: date(invoiceIssuedAtExpr,'localtime'), the
+// latest invoice.finalise activity row falling back to created_at
+// when no finalise row exists (payments.go, shared with follow-ups
+// and aging). Expenses use date(spent_at,'localtime'). Invoices
+// filter on branch_id, expenses inherit their wallet's branch
+// (MT7) so a wallet-less expense joins only cross-branch scope
+// and is always
 // reported separately (InputNoWallet*) — never silently dropped in
 // a branch view or double-counted across branches. An empty period
 // is zeros, not an error. All money is int64 piasters.
@@ -84,7 +88,7 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0)
 		 FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_id = i.id
-		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause+`
+		 WHERE i.status = ? AND date(`+invoiceIssuedAtExpr+`, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 GROUP BY i.id`,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
 	if err != nil {

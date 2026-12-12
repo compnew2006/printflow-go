@@ -138,3 +138,50 @@ func TestExpenseVATAmountValidation(t *testing.T) {
 		t.Fatalf("list VAT: %+v err=%v", list, err)
 	}
 }
+
+// Regression: an invoice enters the VAT period when it is finalised
+// (latest invoice.finalise activity row), not when its draft was
+// created. A finalised invoice with no finalise activity row falls
+// back to created_at.
+func TestVATReportPeriodByFinaliseDate(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := newStore(t, db)
+	stmts := []string{
+		// Created in November, finalised in December: December only.
+		// Subtotal 10000 -> VAT 1400.
+		`INSERT INTO invoices (id, public_id, number, status, created_by, created_at, branch_id)
+		 VALUES (1, 'invvatfinalise0000000001', '1', 'finalised', 1, '2026-11-15T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (1, 'طباعة', 2, 5000, 10000, 1)`,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('actvatfinalise0000000001', 1, 'invoice.finalise', 'invoice', 'invvatfinalise0000000001', 1, '2026-12-10T12:00:00.000Z')`,
+		// No finalise activity row: falls back to created_at (December).
+		// Subtotal 7000 -> VAT 980.
+		`INSERT INTO invoices (id, public_id, number, status, created_by, created_at, branch_id)
+		 VALUES (2, 'invvatfallback0000000001', '2', 'finalised', 1, '2026-12-11T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (2, 'طباعة', 1, 7000, 7000, 1)`,
+	}
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("seed: %v\n%s", err, q)
+		}
+	}
+
+	nov, err := s.VATReport(ctx, store.BranchScope{BranchID: 1}, "2026-11-01", "2026-11-30")
+	if err != nil {
+		t.Fatalf("VATReport november: %v", err)
+	}
+	if nov.InvoiceCount != 0 || nov.SalesSubtotal != 0 || nov.OutputVAT != 0 {
+		t.Fatalf("november: %+v, want no invoices (finalised in december)", nov)
+	}
+
+	dec, err := s.VATReport(ctx, store.BranchScope{BranchID: 1}, "2026-12-01", "2026-12-31")
+	if err != nil {
+		t.Fatalf("VATReport december: %v", err)
+	}
+	if dec.InvoiceCount != 2 || dec.SalesSubtotal != 17000 || dec.OutputVAT != 2380 {
+		t.Fatalf("december: %+v, want count 2 subtotal 17000 output 2380", dec)
+	}
+}
