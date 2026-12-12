@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -163,4 +165,191 @@ func escapeLike(q string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// ErrCustomerNotFound is returned when no customer matches the public
+// ID lookup. The handler maps it to 404 with no customer data.
+var ErrCustomerNotFound = errors.New("العميل غير موجود")
+
+// ErrCustomerHasRecords is returned when a delete is refused because
+// the customer has invoices or payments (the original's rule: a
+// customer with history is never deleted).
+var ErrCustomerHasRecords = errors.New("العميل ده له فواتير أو مدفوعات — ماينفعش يتمسح")
+
+// CustomerByPublicID looks a customer up by public ID only — the only
+// id that ever leaves the server (audit IDOR fix: sequential row IDs
+// exposed phones/balances). A numeric row ID simply matches no
+// public_id and is ErrCustomerNotFound, same as any unknown ID.
+func (s *Store) CustomerByPublicID(ctx context.Context, publicID string) (Customer, error) {
+	var c Customer
+	var balance int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, name, phone, balance, created_at
+		 FROM customers WHERE public_id = ?`, publicID,
+	).Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt)
+	if err == sql.ErrNoRows {
+		return Customer{}, ErrCustomerNotFound
+	}
+	if err != nil {
+		return Customer{}, fmt.Errorf("read customer by public id: %w", err)
+	}
+	c.Balance = money.Piaster(balance)
+	return c, nil
+}
+
+// TotalCustomerDebt is the tenant's total customer debt: the sum of
+// POSITIVE balances only, in piasters. A negative balance is credit in
+// that customer's favour and does not offset what other customers owe.
+func (s *Store) TotalCustomerDebt(ctx context.Context) (money.Piaster, error) {
+	var total int64
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT COALESCE(SUM(balance), 0) FROM customers WHERE balance > 0",
+	).Scan(&total); err != nil {
+		return 0, fmt.Errorf("total customer debt: %w", err)
+	}
+	return money.Piaster(total), nil
+}
+
+// ListCustomerInvoices returns the customer's invoices (by
+// invoices.customer_id, which carries no FK yet), newest first. A
+// customer with none gets an empty list, never invented rows.
+func (s *Store) ListCustomerInvoices(ctx context.Context, customerID int64) ([]Invoice, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id
+		 FROM invoices WHERE customer_id = ? ORDER BY id DESC`, customerID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list customer invoices: %w", err)
+	}
+	defer rows.Close()
+	var invoices []Invoice
+	for rows.Next() {
+		var inv Invoice
+		var number sql.NullString
+		var custID sql.NullInt64
+		if err := rows.Scan(&inv.ID, &inv.PublicID, &number, &custID, &inv.Status,
+			&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID); err != nil {
+			return nil, fmt.Errorf("scan customer invoice: %w", err)
+		}
+		inv.Number = number.String
+		inv.CustomerID = custID.Int64
+		invoices = append(invoices, inv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list customer invoices: %w", err)
+	}
+	return invoices, nil
+}
+
+// DeleteCustomer deletes the customer with the given public ID and
+// writes the activity_log entry in the same transaction. It refuses
+// with ErrCustomerHasRecords when the customer has invoices or
+// payments, and with ErrCustomerNotFound for an unknown public ID.
+//
+// The delete itself is one guarded statement — DELETE ... WHERE
+// public_id = ? AND NOT EXISTS (invoices...) [AND NOT EXISTS
+// (payments...)] — so an invoice landing between a check and the
+// delete cannot slip past the guard. There is no payments table yet
+// (it arrives with a later task, linked by customer_id or via
+// invoice_id); the guard clause is added only when the table exists,
+// in the shape its columns declare, so the rule holds the day that
+// table lands without this code changing.
+func (s *Store) DeleteCustomer(ctx context.Context, publicID string, userID, branchID int64) error {
+	if branchID <= 0 {
+		branchID = 1
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete customer: %w", err)
+	}
+	defer tx.Rollback()
+
+	paymentsGuard, err := paymentsGuardClause(ctx, tx)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM customers
+		 WHERE public_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.customer_id = customers.id)`+
+			paymentsGuard,
+		publicID,
+	)
+	if err != nil {
+		return fmt.Errorf("delete customer: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete customer rows affected: %w", err)
+	}
+	if affected == 0 {
+		// The guard refused, or there is no such customer. Read once
+		// to say which.
+		var exists int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM customers WHERE public_id = ?", publicID,
+		).Scan(&exists); err != nil {
+			return fmt.Errorf("read customer for delete: %w", err)
+		}
+		if exists == 0 {
+			return ErrCustomerNotFound
+		}
+		return ErrCustomerHasRecords
+	}
+	logPublicID, err := newPublicID()
+	if err != nil {
+		return fmt.Errorf("generate activity log public id: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id)
+		 VALUES (?, ?, 'customer.delete', 'customer', ?, ?)`,
+		logPublicID, userID, publicID, branchID,
+	); err != nil {
+		return fmt.Errorf("write activity log: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete customer: %w", err)
+	}
+	return nil
+}
+
+// paymentsGuardClause returns the NOT EXISTS clause refusing a
+// customer delete when payments reference the customer, or "" when no
+// payments table exists yet. The clause is one of two fixed strings
+// chosen by the table's declared columns — never built from input.
+func paymentsGuardClause(ctx context.Context, tx *sql.Tx) (string, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(payments)")
+	if err != nil {
+		return "", fmt.Errorf("inspect payments table: %w", err)
+	}
+	defer rows.Close()
+	var hasCustomerID, hasInvoiceID bool
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return "", fmt.Errorf("scan payments column: %w", err)
+		}
+		switch name {
+		case "customer_id":
+			hasCustomerID = true
+		case "invoice_id":
+			hasInvoiceID = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("inspect payments table: %w", err)
+	}
+	switch {
+	case hasCustomerID:
+		return ` AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.customer_id = customers.id)`, nil
+	case hasInvoiceID:
+		return ` AND NOT EXISTS (SELECT 1 FROM payments
+			JOIN invoices ON invoices.id = payments.invoice_id
+			WHERE invoices.customer_id = customers.id)`, nil
+	default:
+		return "", nil
+	}
 }
