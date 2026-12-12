@@ -31,6 +31,7 @@ import (
 	"strings"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/limits"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -149,7 +150,7 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 			// The user-facing failures — blank name and the customers
 			// limit — already carry Egyptian Arabic messages; anything
 			// else is logged and shown generic, never raw.
-			if strings.Contains(err.Error(), "مطلوب") || strings.Contains(err.Error(), "الحد الأقصى") {
+			if strings.Contains(err.Error(), "مطلوب") || limits.IsLimitError(err) {
 				s.renderCustomers(w, r, st, http.StatusUnprocessableEntity, err.Error(), name, phone)
 				return
 			}

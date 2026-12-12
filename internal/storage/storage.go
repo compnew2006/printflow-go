@@ -51,6 +51,17 @@ func DirSize(dir string) (int64, error) {
 	return total, nil
 }
 
+// ErrQuotaExceeded marks a storage-quota refusal; the returned error
+// carries the Arabic message and errors.Is(err, ErrQuotaExceeded) is
+// true, so callers never match Arabic substrings to classify it.
+var ErrQuotaExceeded = errors.New("storage quota exceeded")
+
+type quotaError struct{ message string }
+
+func (e *quotaError) Error() string { return e.message }
+
+func (e *quotaError) Is(target error) bool { return target == ErrQuotaExceeded }
+
 // CheckQuota accepts a new upload of newBytes only when the real bytes
 // already on disk in dir plus newBytes stay within maxBytes. It rejects
 // with an Egyptian Arabic error naming the limit.
@@ -60,7 +71,7 @@ func CheckQuota(dir string, newBytes, maxBytes int64) error {
 		return fmt.Errorf("storage: measure storage in %s: %w", dir, err)
 	}
 	if used+newBytes > maxBytes {
-		return fmt.Errorf("وصلت للحد الأقصى لمساحة التخزين (%s) — تواصل مع الإدارة لزيادة الحد", FormatBytes(maxBytes))
+		return &quotaError{message: fmt.Sprintf("وصلت للحد الأقصى لمساحة التخزين (%s) — تواصل مع الإدارة لزيادة الحد", FormatBytes(maxBytes))}
 	}
 	return nil
 }

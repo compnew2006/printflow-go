@@ -100,7 +100,7 @@ func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
 		if err := limits.CheckBranches(tx, s.lim); err != nil {
 			return Branch{}, err
 		}
-		return Branch{}, fmt.Errorf("وصلت للحد الأقصى لعدد الفروع (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxBranches)
+		return Branch{}, limits.NewLimitError("وصلت للحد الأقصى لعدد الفروع (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxBranches)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

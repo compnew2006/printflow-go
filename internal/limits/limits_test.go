@@ -9,6 +9,7 @@ package limits_test
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -395,5 +396,48 @@ func TestForUnknownOverrideKeyRejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "max_nope") {
 		t.Fatalf("error should name the unknown key, got %q", err.Error())
+	}
+}
+
+// TestLimitErrorsClassifyBySentinel: every Check* refusal (and a
+// store-style NewLimitError) is errors.Is ErrLimitReached /
+// IsLimitError, even wrapped — handlers must never need Arabic
+// substring matching, which missed «للحد الأقصى» (FIX-EMP-LIMIT).
+// Zero limits refuse on an empty DB (count 0 >= limit 0).
+func TestLimitErrorsClassifyBySentinel(t *testing.T) {
+	tenantDB := openTenantDB(t)
+	createCountTable(t, tenantDB, "work_orders")
+	zero := limits.Limits{}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.bin"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]error{
+		"users":       limits.CheckUsers(tenantDB, zero),
+		"customers":   limits.CheckCustomers(tenantDB, zero),
+		"employees":   limits.CheckEmployees(tenantDB, zero),
+		"branches":    limits.CheckBranches(tenantDB, zero),
+		"work orders": limits.CheckWorkOrdersMonth(tenantDB, zero),
+		"invoices":    limits.CheckInvoicesMonth(tenantDB, zero),
+		"file size":   limits.CheckFileSize(1, zero),
+		"storage":     limits.CheckStorage(dir, 1, zero),
+		"fallback":    limits.NewLimitError("وصلت للحد الأقصى لعدد الموظفين (%d)", 10),
+	}
+	for name, err := range cases {
+		if err == nil {
+			t.Fatalf("%s: expected limit error, got nil", name)
+		}
+		if !errors.Is(err, limits.ErrLimitReached) || !limits.IsLimitError(err) {
+			t.Fatalf("%s: %q does not classify as ErrLimitReached", name, err)
+		}
+		if !limits.IsLimitError(fmt.Errorf("wrap: %w", err)) {
+			t.Fatalf("%s: wrapped %q does not classify as ErrLimitReached", name, err)
+		}
+		if !strings.Contains(err.Error(), "الحد الأقصى") && !strings.Contains(err.Error(), "للحد الأقصى") {
+			t.Fatalf("%s: message lost its Arabic limit wording: %q", name, err)
+		}
+	}
+	if limits.IsLimitError(errors.New("boom")) || limits.IsLimitError(nil) {
+		t.Fatal("non-limit errors must not classify as limit errors")
 	}
 }

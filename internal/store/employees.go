@@ -132,7 +132,7 @@ func (s *Store) AddEmployee(ctx context.Context, emp Employee) (Employee, error)
 		if err := limits.CheckEmployees(tx, s.lim); err != nil {
 			return Employee{}, err
 		}
-		return Employee{}, fmt.Errorf("وصلت للحد الأقصى لعدد الموظفين (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxEmployees)
+		return Employee{}, limits.NewLimitError("وصلت للحد الأقصى لعدد الموظفين (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxEmployees)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
