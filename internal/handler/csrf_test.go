@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"printflow-go/internal/handler"
@@ -152,4 +153,49 @@ func TestRequireCSRFRealRoutesStillWork(t *testing.T) {
 	if logoutResp.StatusCode != http.StatusFound {
 		t.Fatalf("POST /logout status = %d, want 302", logoutResp.StatusCode)
 	}
+}
+
+// TestRequireCSRFLoginRejectionShowsArabicPage proves FIX-2b survives
+// the router-wide middleware: a forged/stale POST /login rejected by
+// RequireCSRF itself (through the middleware-wrapped server, as wired
+// in cmd/server/main.go) still gets the Arabic 403 page with a link
+// back to /login, not the bare "forbidden" text. The older
+// TestLoginCSRF403ShowsArabicPageWithLoginLink runs against the raw
+// mux with no middleware wrap, so it cannot catch a middleware-level
+// regression of this page.
+func TestRequireCSRFLoginRejectionShowsArabicPage(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newCSRFTestServer(t, sqldb)
+	defer ts.Close()
+
+	creds := url.Values{"login": {"admin"}, "password": {testPassword}}
+
+	// Case 1: no pf_csrf cookie at all.
+	resp := postForm(t, ts.URL+"/login", creds, nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	checkLoginCSRF403Page(t, resp, string(body), "middleware, no CSRF cookie")
+
+	// Case 2: valid cookie, wrong form token.
+	cookie, _ := getLoginCSRF(t, ts)
+	wrong := url.Values{"login": {"admin"}, "password": {testPassword}, "csrf_token": {"attacker-token"}}
+	resp = postForm(t, ts.URL+"/login", wrong, []*http.Cookie{cookie})
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	checkLoginCSRF403Page(t, resp, string(body), "middleware, wrong CSRF token")
+
+	// Case 3: malformed form body (ParseForm failure in the
+	// middleware) — same Arabic page, still fail-closed 403.
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/login", strings.NewReader("csrf_token=%zz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err = noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	checkLoginCSRF403Page(t, resp, string(body), "middleware, malformed form")
 }

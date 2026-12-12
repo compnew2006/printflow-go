@@ -8,8 +8,11 @@
 // auth.ValidateCSRF — and resolves the expected token through the same
 // path the handlers use (see expectedCSRFToken). The inline checks
 // stay: removing them would leave the handlers unprotected if the
-// middleware were ever unwired, and they keep the login form's
-// dedicated 403 page.
+// middleware were ever unwired. Because the middleware rejects a
+// forged/stale login POST before the login handler's inline check is
+// reached, the middleware itself renders the login form's dedicated
+// Arabic 403 page (FIX-2b, renderLoginCSRF403) for POST /login
+// rejections; every other POST keeps the plain 403.
 package handler
 
 import (
@@ -26,7 +29,10 @@ import (
 // side never validates. A request whose form cannot be parsed is also
 // 403 — fail closed, since the token cannot be read. A database error
 // while resolving the session token is 500, matching the handlers'
-// own CSRF checks.
+// own CSRF checks. A rejected POST /login (token failure or
+// unparseable form) renders the Arabic FIX-2b page with a link back
+// to /login instead of the plain 403 — the enforcement is identical,
+// only the error page differs, exactly as FIX-2b scoped it.
 //
 // Note on ParseForm: on a multipart upload it parses up to 32 MB into
 // memory. Stage 8 uploads cap at 20 MB per file, so they fit — but if
@@ -40,7 +46,7 @@ func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 			return
 		}
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			rejectCSRF(w, r)
 			return
 		}
 		expected, err := s.expectedCSRFToken(r)
@@ -49,11 +55,26 @@ func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 			return
 		}
 		if !auth.ValidateCSRF(expected, r.FormValue(auth.CSRFFormField)) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			rejectCSRF(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// rejectCSRF writes the 403 for a POST the middleware refuses. POST
+// /login gets the dedicated Arabic FIX-2b page (renderLoginCSRF403)
+// so a stale login form is never stranded on the bare "forbidden"
+// page; every other POST keeps the plain 403, per FIX-2b's scope
+// (login only — logout/admin/workshop are unchanged). /login is NOT
+// exempted from enforcement: it is rejected here exactly like any
+// other POST, only the error page differs.
+func rejectCSRF(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/login" {
+		renderLoginCSRF403(w)
+		return
+	}
+	http.Error(w, "forbidden", http.StatusForbidden)
 }
 
 // expectedCSRFToken resolves the token a POST must carry, through the
