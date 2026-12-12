@@ -13,7 +13,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 <p>الموبايل: {{if .Phone}}{{.Phone}}{{else}}—{{end}}</p>
-<p>الرصيد: <strong>{{.Balance}} جنيه</strong></p>
+<p>الرصيد: <strong>{{.Balance}} جنيه</strong>{{.BalanceNote}}</p>
 <p>تاريخ الإضافة: {{.CreatedAt}}</p>
 
 <h2>فواتير العميل</h2>
