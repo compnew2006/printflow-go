@@ -171,6 +171,14 @@ func main() {
 	mux.HandleFunc("GET /p/{token}/proofs/{publicID}", srv.PortalProofDownload)
 	mux.HandleFunc("POST /p/{token}/proofs/{publicID}/decide", srv.PortalProofDecide)
 	mux.HandleFunc("GET /work-orders/{publicID}/proofs", srv.ProofsPage)
+	// Shipments (Stage 10, Task F8): management parcels per work
+	// order — add + auditable status/tracking corrections
+	// (shipments.view/manage + CSRF + branch scope inside the
+	// handlers). A shipment change never moves the job stage and
+	// never sends a message on its own.
+	mux.HandleFunc("GET /work-orders/{publicID}/shipments", srv.ShipmentsPage)
+	mux.HandleFunc("POST /work-orders/{publicID}/shipments", srv.ShipmentCreate)
+	mux.HandleFunc("POST /work-orders/{publicID}/shipments/{shipmentPublicID}/correct", srv.ShipmentCorrect)
 	mux.HandleFunc("POST /work-orders/{publicID}/proofs", srv.ProofUpload)
 	mux.HandleFunc("GET /proofs/{publicID}", srv.ProofDownload)
 	mux.HandleFunc("GET /work-orders/{publicID}/ticket", srv.WorkTicketPage)

@@ -163,3 +163,9 @@ var PurchaseOrdersHTML string
 //
 //go:embed purchase_order.html
 var PurchaseOrderHTML string
+
+// ShipmentsHTML is the management shipment/delivery page for one
+// work order (Task F8): parcels, auditable corrections, add form.
+//
+//go:embed shipments.html
+var ShipmentsHTML string

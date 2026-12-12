@@ -82,6 +82,7 @@ type trackingPage struct {
 	LateOnly        bool
 	ShowPricing     bool
 	CanManageStages bool
+	CanShipments    bool // shipments.view (Task F8): show the per-order link
 	Orders          []trackingRow
 	StageOptions    []stageOption
 	Stages          []store.Stage
@@ -172,11 +173,13 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 	// hides prices even from management).
 	pricingKey, pricingErr := auth.HasPermission(sqldb, user, "management", "pricing.view")
 	showPricing := workshop.CanSeePricing(user.Role) && pricingErr == nil && pricingKey
+	shipmentsKey, shipmentsErr := auth.HasPermission(sqldb, user, "shipments", "view")
 	page := trackingPage{
 		Error:           errMsg,
 		LateOnly:        lateOnly,
 		ShowPricing:     showPricing,
 		CanManageStages: canManageStages(sqldb, user),
+		CanShipments:    shipmentsErr == nil && shipmentsKey,
 		Stages:          stages,
 		CSRFToken:       token,
 	}

@@ -90,6 +90,8 @@ var tableSpecs = []tableSpec{
 	{"proofs", []string{"id", "public_id", "order_id", "version", "original_name", "ext", "size_bytes", "status", "customer_note", "branch_id", "created_by", "decided_at", "created_at"}, "branch"},
 	{"portal_tokens", []string{"id", "public_id", "customer_id", "purpose", "branch_id", "expires_at", "revoked_at", "last_used_at", "created_by", "created_at"}, "branch"},
 	{"notifications", []string{"id", "public_id", "template", "entity", "entity_public_id", "status", "branch_id", "created_by", "created_at"}, "branch"},
+	{"shipments", []string{"id", "public_id", "order_id", "branch_id", "method", "tracking_no", "status", "handed_to", "created_by", "created_at"}, "branch"},
+	{"shipment_events", []string{"id", "public_id", "shipment_id", "old_status", "new_status", "old_tracking_no", "new_tracking_no", "changed_by", "created_at"}, "shipment_event"},
 	{"activity_log", []string{"id", "public_id", "user_id", "action", "entity", "entity_public_id", "branch_id", "created_at"}, "branch"},
 	{"users", []string{"id", "public_id", "login", "name", "role", "active", "branch_id", "created_at"}, ""},
 	{"permissions", []string{"user_id", "screen", "operation", "allowed"}, ""},
@@ -158,6 +160,9 @@ func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.Branc
 			args = append(args, sc.BranchID)
 		case "po_line":
 			query += " JOIN purchase_orders po ON po.id = t.po_id WHERE po.branch_id = ?"
+			args = append(args, sc.BranchID)
+		case "shipment_event":
+			query += " JOIN shipments sh ON sh.id = t.shipment_id WHERE sh.branch_id = ?"
 			args = append(args, sc.BranchID)
 		}
 	}

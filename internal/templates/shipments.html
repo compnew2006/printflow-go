@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الشحن والتسليم — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="shipments-page">
+<main>
+<h1>الشحن والتسليم</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p>أمر الشغل: {{.OrderPublicID}}{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}{{if .CustomerName}} — {{.CustomerName}}{{end}}</p>
+<p>مرحلة الشغل دلوقتي: <strong>{{.Stage}}</strong> (تغيير الشحنة ما بيحرّكش المرحلة ولا بيبعت رسالة لوحده)</p>
+
+<h2>الطرود</h2>
+<table>
+<thead>
+<tr><th>طريقة التسليم</th><th>رقم التتبع</th><th>الحالة</th><th>استلمها</th><th>التاريخ</th><th>تصحيح</th></tr>
+</thead>
+<tbody>
+{{range .Shipments}}<tr>
+<td>{{.MethodLabel}}</td>
+<td>{{if .TrackingNo}}{{.TrackingNo}}{{else}}—{{end}}</td>
+<td>{{.StatusLabel}}</td>
+<td>{{if .HandedTo}}{{.HandedTo}}{{else}}—{{end}}</td>
+<td>{{.CreatedAt}}</td>
+<td>
+<form method="post" action="{{.CorrectURL}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>الحالة
+<select name="status">
+{{$current := .Status}}{{range $.StatusOptions}}<option value="{{.Value}}"{{if eq .Value $current}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+</label>
+<label>رقم التتبع
+<input type="text" name="tracking_no" value="{{.TrackingNo}}" maxlength="120">
+</label>
+<button type="submit">صحّح</button>
+</form>
+{{if .Events}}<ul>
+{{range .Events}}<li>{{.CreatedAt}}: {{.Text}}</li>
+{{end}}</ul>{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="6">مفيش طرود لسه لأمر الشغل ده</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>طرد جديد</h2>
+<form method="post" action="{{.CreateURL}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>طريقة التسليم
+<select name="method">
+<option value="pickup">استلام من المطبعة</option>
+<option value="delivery">توصيل</option>
+</select>
+</label>
+<label>رقم التتبع (لازم للتوصيل)
+<input type="text" name="tracking_no" maxlength="120">
+</label>
+<label>استلمها (المندوب / العميل)
+<input type="text" name="handed_to" maxlength="120">
+</label>
+<button type="submit">أضف الطرد</button>
+</form>
+
+<p><a href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
+</main>
+</body>
+</html>
