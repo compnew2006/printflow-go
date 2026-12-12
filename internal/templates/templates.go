@@ -81,6 +81,13 @@ var QuotationsHTML string
 //go:embed reports.html
 var ReportsHTML string
 
+// VATReportHTML is the Stage 10 F7 VAT report page (output −
+// recorded input, equal-length comparison), styled by the
+// reports-page CSS.
+//
+//go:embed vat_report.html
+var VATReportHTML string
+
 //go:embed activity.html
 var ActivityHTML string
 

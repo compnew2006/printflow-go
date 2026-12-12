@@ -21,10 +21,16 @@ import (
 // cannot add one without a table rebuild), so the store check is the
 // enforcement.
 type Expense struct {
-	ID        int64
-	PublicID  string
-	Label     string
-	Amount    money.Piaster
+	ID       int64
+	PublicID string
+	Label    string
+	Amount   money.Piaster
+	// VATAmount is the input-VAT portion INCLUDED in Amount, as
+	// recorded from the supplier invoice (Stage 10 F7, migration
+	// 035). 0 = no input VAT recorded. It is never derived by
+	// applying a rate to Amount — the pre-F7 records never stated
+	// whether amounts were VAT-inclusive.
+	VATAmount money.Piaster
 	WalletID  int64 // 0 = no wallet
 	SpentAt   string
 	CreatedBy int64
@@ -56,6 +62,9 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	}
 	if e.Amount <= 0 {
 		return Expense{}, validationErrorf("مبلغ المصروف لازم يكون أكبر من صفر")
+	}
+	if e.VATAmount < 0 || e.VATAmount > e.Amount {
+		return Expense{}, validationErrorf("ضريبة القيمة المضافة اللي في المصروف لازم تكون من صفر لحد مبلغ المصروف نفسه")
 	}
 	if e.WalletID <= 0 {
 		e.WalletID = 0
@@ -146,15 +155,15 @@ func (s *Store) insertExpense(ctx context.Context, q expenseQuerier, e Expense) 
 	var res sql.Result
 	if strings.TrimSpace(e.SpentAt) == "" {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO expenses (public_id, label, amount, wallet_id, created_by)
-			 VALUES (?, ?, ?, ?, ?)`,
-			publicID, e.Label, int64(e.Amount), walletID, e.CreatedBy,
+			`INSERT INTO expenses (public_id, label, amount, vat_amount, wallet_id, created_by)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			publicID, e.Label, int64(e.Amount), int64(e.VATAmount), walletID, e.CreatedBy,
 		)
 	} else {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO expenses (public_id, label, amount, wallet_id, spent_at, created_by)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			publicID, e.Label, int64(e.Amount), walletID, e.SpentAt, e.CreatedBy,
+			`INSERT INTO expenses (public_id, label, amount, vat_amount, wallet_id, spent_at, created_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			publicID, e.Label, int64(e.Amount), int64(e.VATAmount), walletID, e.SpentAt, e.CreatedBy,
 		)
 	}
 	if err != nil {
@@ -210,7 +219,7 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 		return nil, 0, 0, fmt.Errorf("count expenses: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.id, e.public_id, e.label, e.amount, e.wallet_id, e.spent_at, e.created_by, e.created_at
+		`SELECT e.id, e.public_id, e.label, e.amount, e.vat_amount, e.wallet_id, e.spent_at, e.created_by, e.created_at
 		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id`+where+`
 		 ORDER BY e.id DESC LIMIT ? OFFSET ?`,
 		append(scopeArgs, limit, offset)...,
@@ -222,13 +231,14 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 	var expenses []Expense
 	for rows.Next() {
 		var e Expense
-		var amount int64
+		var amount, vatAmount int64
 		var walletID sql.NullInt64
-		if err := rows.Scan(&e.ID, &e.PublicID, &e.Label, &amount, &walletID,
+		if err := rows.Scan(&e.ID, &e.PublicID, &e.Label, &amount, &vatAmount, &walletID,
 			&e.SpentAt, &e.CreatedBy, &e.CreatedAt); err != nil {
 			return nil, 0, 0, fmt.Errorf("scan expense: %w", err)
 		}
 		e.Amount = money.Piaster(amount)
+		e.VATAmount = money.Piaster(vatAmount)
 		e.WalletID = walletID.Int64
 		expenses = append(expenses, e)
 	}
