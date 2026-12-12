@@ -4,8 +4,13 @@
 // invoice send the customer a WhatsApp message through the owner's
 // existing Gowa gateway (internal/notify; env-configured, disabled
 // when unset). The send happens AFTER the transition/finalise has
-// committed and its failure is only logged + recorded in the
-// notifications table — it never blocks or rolls back the work.
+// committed, in a background goroutine (dispatchAutoNotify) so a
+// slow gateway never delays the triggering response, and its
+// failure is only logged + recorded in the notifications table —
+// it never blocks or rolls back the work. The manual chase below
+// is the exception: it sends synchronously and surfaces the error,
+// because the user must know whether the chase was actually sent
+// before the row is marked chased.
 //
 // Follow-ups: GET /follow-ups is the management chase list (quiet
 // quotes + unchased overdue invoices, value-ranked, branch-scoped,
@@ -33,7 +38,8 @@ import (
 var followUpsTemplate = template.Must(template.New("followups").Parse(templates.FollowUpsHTML))
 
 // notifyTimeout bounds one gateway send so a hung gateway cannot
-// stall the request that triggered it.
+// stall the manual chase (automatic notifications run in a
+// goroutine, but the cap still bounds each send).
 const notifyTimeout = 5 * time.Second
 
 // notifier returns the configured notifier, or the disabled no-op
@@ -80,47 +86,91 @@ func (s *Server) sendNotification(ctx context.Context, st *store.Store, template
 	return sendErr
 }
 
-// notifyOrderReady sends the جاهز للتسليم message for an order that
-// just entered that stage. Best-effort: every failure is logged,
-// nothing propagates to the transition response.
-func (s *Server) notifyOrderReady(ctx context.Context, st *store.Store, orderPublicID string, byUser int64) {
+// dispatchAutoNotify runs one automatic notification in a goroutine
+// so the triggering response never waits on the gateway (a hung
+// gateway previously delayed it by up to notifyTimeout). The
+// goroutine gets a detached context: context.WithoutCancel keeps
+// the request's values but drops its cancellation, so the client
+// disconnecting — or the handler returning — cannot kill the send
+// or the notifications-table record; sendNotification still bounds
+// the send itself with notifyTimeout, and RecordNotification runs
+// on the detached context after it.
+//
+// Concurrency is deliberately unbounded (one goroutine per event):
+// automatic notifications are human-triggered (a stage move, a
+// finalise), each send is capped at notifyTimeout, and a print
+// shop cannot produce them faster than staff can click. A semaphore
+// would either drop notifications when full (a lost record) or
+// just queue the same goroutines behind it. A panic in the
+// notifier is recovered and logged: off the request goroutine it
+// would otherwise crash the process, where before net/http
+// recovered it per connection.
+func (s *Server) dispatchAutoNotify(ctx context.Context, what string, fn func(context.Context)) {
 	if !notify.Enabled(s.notifier()) {
 		return
 	}
-	contact, err := st.OrderCustomerContact(ctx, orderPublicID)
-	if err != nil {
-		log.Printf("notify order_ready %s: contact: %v", orderPublicID, err)
-		return
-	}
-	_ = s.sendNotification(ctx, st, notify.TemplateOrderReady, "order", orderPublicID, contact,
-		map[string]string{
-			"customer_name":  contact.CustomerName,
-			"invoice_number": contact.InvoiceNumber,
-		}, byUser)
+	detached := context.WithoutCancel(ctx)
+	s.notifyWG.Add(1)
+	go func() {
+		defer s.notifyWG.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("notify %s: panic: %v", what, r)
+			}
+		}()
+		fn(detached)
+	}()
 }
 
-// notifyInvoiceIssued sends the invoice-issued message after a
-// finalise commits. Best-effort, like notifyOrderReady.
+// WaitNotifications blocks until every automatic notification
+// dispatched so far has finished (sent or failed, and recorded).
+// For graceful shutdown and tests; callers must not race it with
+// new dispatches.
+func (s *Server) WaitNotifications() {
+	s.notifyWG.Wait()
+}
+
+// notifyOrderReady dispatches the جاهز للتسليم message for an order
+// that just entered that stage. Best-effort and asynchronous: every
+// failure is logged, nothing propagates to — or delays — the
+// transition response.
+func (s *Server) notifyOrderReady(ctx context.Context, st *store.Store, orderPublicID string, byUser int64) {
+	s.dispatchAutoNotify(ctx, notify.TemplateOrderReady, func(ctx context.Context) {
+		contact, err := st.OrderCustomerContact(ctx, orderPublicID)
+		if err != nil {
+			log.Printf("notify order_ready %s: contact: %v", orderPublicID, err)
+			return
+		}
+		_ = s.sendNotification(ctx, st, notify.TemplateOrderReady, "order", orderPublicID, contact,
+			map[string]string{
+				"customer_name":  contact.CustomerName,
+				"invoice_number": contact.InvoiceNumber,
+			}, byUser)
+	})
+}
+
+// notifyInvoiceIssued dispatches the invoice-issued message after a
+// finalise commits. Best-effort and asynchronous, like
+// notifyOrderReady.
 func (s *Server) notifyInvoiceIssued(ctx context.Context, st *store.Store, inv store.Invoice, byUser int64) {
-	if !notify.Enabled(s.notifier()) {
-		return
-	}
-	contact, err := st.InvoiceCustomerContact(ctx, inv.PublicID)
-	if err != nil {
-		log.Printf("notify invoice_issued %s: contact: %v", inv.PublicID, err)
-		return
-	}
-	_, _, grand, err := st.InvoiceTotals(ctx, inv.ID)
-	if err != nil {
-		log.Printf("notify invoice_issued %s: totals: %v", inv.PublicID, err)
-		return
-	}
-	_ = s.sendNotification(ctx, st, notify.TemplateInvoiceIssued, "invoice", inv.PublicID, contact,
-		map[string]string{
-			"customer_name":  contact.CustomerName,
-			"invoice_number": inv.Number,
-			"total":          grand.String(),
-		}, byUser)
+	s.dispatchAutoNotify(ctx, notify.TemplateInvoiceIssued, func(ctx context.Context) {
+		contact, err := st.InvoiceCustomerContact(ctx, inv.PublicID)
+		if err != nil {
+			log.Printf("notify invoice_issued %s: contact: %v", inv.PublicID, err)
+			return
+		}
+		_, _, grand, err := st.InvoiceTotals(ctx, inv.ID)
+		if err != nil {
+			log.Printf("notify invoice_issued %s: totals: %v", inv.PublicID, err)
+			return
+		}
+		_ = s.sendNotification(ctx, st, notify.TemplateInvoiceIssued, "invoice", inv.PublicID, contact,
+			map[string]string{
+				"customer_name":  contact.CustomerName,
+				"invoice_number": inv.Number,
+				"total":          grand.String(),
+			}, byUser)
+	})
 }
 
 type followUpRow struct {
