@@ -70,7 +70,7 @@ var ScreenSwitches = []Switch{
 	{"suppliers", "view", "الموردون", true, ""},
 	{"expenses", "view", "المصروفات", true, ""},
 	{"external_costs", "view", "تكاليف الشغل الخارجي", true, ""},
-	{"inventory", "view", "الخامات والمخزون", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"inventory", "view", "الخامات والمخزون", true, ""}, // Task 35: gates the catalog page + paper photos
 	{"assets", "view", "الأصول الثابتة", true, ""},
 	{"employees", "view", "الموظفون والمرتبات", true, ""},
 	{"counters", "view", "عدادات الماكينات", true, ""},

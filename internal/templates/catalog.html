@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>كتالوج الورق — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="catalog-page">
+<main>
+<h1>كتالوج الورق والخامات</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="filters"><a href="/work-orders">تتبع أوامر الشغل</a></p>
+
+{{range .Papers}}
+<section class="paper">
+<h2>{{.Kind}} — {{.GSM}} جرام ({{.WidthMM}}×{{.HeightMM}} مم)</h2>
+<form class="upload-form" method="post" action="/catalog/papers/{{.PublicID}}/photo" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>صورة الصنف (JPG أو PNG بس — لحد 10 ميجا)
+<input type="file" name="file" accept=".jpg,.jpeg,.png" required>
+</label>
+<button type="submit">ارفع الصورة</button>
+</form>
+{{if .Photos}}
+<table>
+<thead>
+<tr><th>اسم الملف</th><th>الحجم</th><th>اترفع</th><th>تنزيل</th><th>حذف</th></tr>
+</thead>
+<tbody>
+{{range .Photos}}<tr>
+<td>{{.OriginalName}}</td>
+<td>{{.SizeLabel}}</td>
+<td>{{.CreatedAt}}</td>
+<td><a href="/uploads/{{.PublicID}}">نزّل</a></td>
+<td>
+<form class="delete-form" method="post" action="/uploads/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="return_to" value="{{.ReturnTo}}">
+<label><input type="checkbox" name="confirm" value="1"> تأكيد الحذف</label>
+<button type="submit">احذف</button>
+</form>
+</td>
+</tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="note">مفيش صور للصنف ده لسه</p>
+{{end}}
+</section>
+{{else}}<p>الكتالوج فاضي لسه — مفيش أصناف ورق</p>
+{{end}}
+</main>
+</body>
+</html>
