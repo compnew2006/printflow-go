@@ -1,0 +1,205 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"testing"
+
+	"printflow-go/internal/store"
+)
+
+// seedActivity inserts rows directly so created_at / branch / user are
+// deterministic. Users 1 and 2 exist for the name join.
+func seedActivity(t *testing.T, db *sql.DB) {
+	t.Helper()
+	stmts := []string{
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'فرع تاني')`,
+		`INSERT INTO users (id, public_id, login, password_hash, name, role)
+		 VALUES (1, 'usr000000000000000000001', 'mgr', 'x', 'المدير', 'management')`,
+		`INSERT INTO users (id, public_id, login, password_hash, name, role)
+		 VALUES (2, 'usr000000000000000000002', 'cash', 'x', 'الكاشير', 'staff')`,
+		// id order = insertion order; list must be newest (highest id) first.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000001', 1, 'invoice.finalise', 'invoice', 'invAAA', 1, '2026-12-01T10:00:00.000Z')`,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000002', 2, 'expense.create', 'expense', 'expBBB', 1, '2026-12-05T10:00:00.000Z')`,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000003', 1, 'expense.create', 'expense', 'expCCC', 1, '2026-12-10T10:00:00.000Z')`,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000004', 2, 'customer.create', 'customer', 'custDDD', 2, '2026-12-10T11:00:00.000Z')`,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000005', 1, 'auth.login', 'user', 'usr000000000000000000001', 1, '2026-12-20T09:00:00.000Z')`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+}
+
+func activityIDs(entries []store.ActivityEntry) []string {
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		ids[i] = e.EntityPublicID
+	}
+	return ids
+}
+
+func wantIDs(t *testing.T, entries []store.ActivityEntry, total int, want []string) {
+	t.Helper()
+	got := activityIDs(entries)
+	if total != len(want) || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("entries=%v total=%d, want %v total=%d", got, total, want, len(want))
+	}
+}
+
+var crossScope = store.BranchScope{CrossBranch: true}
+
+func TestActivityFilterByAction(t *testing.T) {
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	st := newStore(t, db)
+	entries, total, err := st.ListActivity(context.Background(), crossScope,
+		store.ActivityFilter{Action: "expense.create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"expCCC", "expBBB"}) // newest first
+	if entries[0].UserName != "المدير" || entries[1].UserName != "الكاشير" {
+		t.Fatalf("user names = %q/%q", entries[0].UserName, entries[1].UserName)
+	}
+}
+
+func TestActivityFiltersDateUserTableQ(t *testing.T) {
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	st := newStore(t, db)
+	ctx := context.Background()
+
+	// Date range inclusive both ends.
+	entries, total, err := st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-12-05", To: "2026-12-10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"custDDD", "expCCC", "expBBB"})
+
+	// User.
+	entries, total, err = st.ListActivity(ctx, crossScope, store.ActivityFilter{UserID: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"custDDD", "expBBB"})
+
+	// Table (entity).
+	entries, total, err = st.ListActivity(ctx, crossScope, store.ActivityFilter{Table: "invoice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invAAA"})
+
+	// q searches action / table / record id.
+	for q, want := range map[string][]string{
+		"finalise": {"invAAA"},
+		"customer": {"custDDD"},
+		"expCCC":   {"expCCC"},
+		"%":        {}, // LIKE wildcard must be escaped, not match-all
+		"_":        {}, // ditto (no record/action here is a literal _ match... actions contain no _)
+		"' OR 1=1": {},
+	} {
+		entries, total, err = st.ListActivity(ctx, crossScope, store.ActivityFilter{Q: q})
+		if err != nil {
+			t.Fatalf("q=%q: %v", q, err)
+		}
+		wantIDs(t, entries, total, want)
+	}
+
+	// Combined filters AND together.
+	entries, total, err = st.ListActivity(ctx, crossScope, store.ActivityFilter{
+		From: "2026-12-01", To: "2026-12-31", UserID: 1,
+		Action: "expense.create", Table: "expense", Q: "exp",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"expCCC"})
+
+	// Bad dates rejected, never silently ignored.
+	for _, f := range []store.ActivityFilter{
+		{From: "banana"}, {To: "2026-02-30"}, {From: "2026-12-10", To: "2026-12-01"},
+	} {
+		if _, _, err := st.ListActivity(ctx, crossScope, f); err == nil {
+			t.Fatalf("filter %+v accepted, want error", f)
+		}
+	}
+}
+
+func TestActivityBranchScopeAndPagination(t *testing.T) {
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	st := newStore(t, db)
+	ctx := context.Background()
+
+	// Branch 1 scope hides branch 2's row; cross sees all.
+	entries, total, err := st.ListActivity(ctx, store.BranchScope{BranchID: 1}, store.ActivityFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total,
+		[]string{"usr000000000000000000001", "expCCC", "expBBB", "invAAA"})
+
+	// 50/page: seed 55 more branch-1 rows (59 branch-1 total).
+	for i := 0; i < 55; i++ {
+		if err := st.Log(ctx, 1, "counter.record", "counter",
+			fmt.Sprintf("cnt%03d", i), 1); err != nil {
+			t.Fatalf("Log %d: %v", i, err)
+		}
+	}
+	page1, total, err := st.ListActivity(ctx, store.BranchScope{BranchID: 1},
+		store.ActivityFilter{Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page1) != store.ActivityPageSize || total != 59 {
+		t.Fatalf("page1 len=%d total=%d, want %d/59", len(page1), total, store.ActivityPageSize)
+	}
+	page2, total, err := st.ListActivity(ctx, store.BranchScope{BranchID: 1},
+		store.ActivityFilter{Page: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page2) != 9 || total != 59 {
+		t.Fatalf("page2 len=%d total=%d, want 9/59", len(page2), total)
+	}
+	if page1[0].EntityPublicID != "cnt054" || page2[len(page2)-1].EntityPublicID != "invAAA" {
+		t.Fatalf("page edges = %q .. %q", page1[0].EntityPublicID, page2[len(page2)-1].EntityPublicID)
+	}
+	// Page < 1 clamps to page 1.
+	again, _, err := st.ListActivity(ctx, store.BranchScope{BranchID: 1},
+		store.ActivityFilter{Page: 0})
+	if err != nil || len(again) != store.ActivityPageSize {
+		t.Fatalf("page 0: len=%d err=%v", len(again), err)
+	}
+}
+
+func TestActivityLogTxRollback(t *testing.T) {
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	st := newStore(t, db)
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LogTx(ctx, tx, 1, "wallet.create", "wallet", "walZZZ", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	_, total, err := st.ListActivity(ctx, crossScope, store.ActivityFilter{Q: "walZZZ"})
+	if err != nil || total != 0 {
+		t.Fatalf("after rollback total=%d err=%v, want 0", total, err)
+	}
+}

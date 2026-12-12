@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>سجل النشاط — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="activity-page">
+<main>
+<h1>سجل النشاط</h1>
+
+<form method="get" action="/activity">
+<label>من تاريخ
+<input type="date" name="from" value="{{.From}}">
+</label>
+<label>لحد تاريخ
+<input type="date" name="to" value="{{.To}}">
+</label>
+<label>المستخدم
+<select name="user">
+<option value="">كل المستخدمين</option>
+{{range .Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<label>الحركة
+<select name="action">
+<option value="">كل الحركات</option>
+{{range .Actions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Value}})</option>
+{{end}}</select>
+</label>
+<label>الجدول
+<select name="table">
+<option value="">كل الجداول</option>
+{{range .Tables}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Value}})</option>
+{{end}}</select>
+</label>
+<label>بحث
+<input type="search" name="q" value="{{.Q}}">
+</label>
+<button type="submit">فلتر</button>
+</form>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p>إجمالي النتائج: {{.Total}} — صفحة {{.Page}} من {{.Pages}} ({{.PageSize}} في الصفحة)</p>
+
+<table>
+<thead>
+<tr><th>الوقت</th><th>المستخدم</th><th>الحركة</th><th>الجدول</th><th>السجل</th><th>الفرع</th></tr>
+</thead>
+<tbody>
+{{range .Rows}}<tr>
+<td>{{.CreatedAt}}</td>
+<td>{{.UserName}}</td>
+<td>{{.ActionLabel}} <span class="note">({{.Action}})</span></td>
+<td>{{.EntityLabel}} <span class="note">({{.Entity}})</span></td>
+<td>{{.EntityPublicID}}</td>
+<td>{{.BranchID}}</td>
+</tr>
+{{else}}<tr><td colspan="6">مفيش نشاط مطابق للفلاتر دي</td></tr>
+{{end}}</tbody>
+</table>
+
+<nav>
+{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي فاتت</a>{{end}}
+{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي جاية</a>{{end}}
+</nav>
+</main>
+</body>
+</html>

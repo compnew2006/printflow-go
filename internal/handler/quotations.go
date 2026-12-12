@@ -139,7 +139,7 @@ func (s *Server) QuotationCreate(w http.ResponseWriter, r *http.Request) {
 				"إجمالي عرض السعر لازم يكون مبلغ صحيح بالجنيه (زي 1250 أو 1250.50)", form)
 			return
 		}
-		_, err := st.AddQuotation(r.Context(), store.Quotation{
+		createdQuotation, err := st.AddQuotation(r.Context(), store.Quotation{
 			CustomerID:   customerID,
 			CustomerName: form.FormCustomerName,
 			Total:        total,
@@ -157,6 +157,7 @@ func (s *Server) QuotationCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
+		logActivityAfter(r, st, user.ID, "quotation.create", "quotation", createdQuotation.PublicID, createdQuotation.BranchID)
 		http.Redirect(w, r, "/quotations", http.StatusSeeOther)
 	})(w, r)
 }

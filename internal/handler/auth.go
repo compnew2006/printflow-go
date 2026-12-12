@@ -4,6 +4,7 @@ package handler
 import (
 	"context"
 	"html/template"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/live"
+	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 	"printflow-go/internal/tenant"
 )
@@ -327,6 +329,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	var userID int64
 	var hash string
 	var active int
+	var userPublicID string
 	if superAdmin {
 		err = authDB.QueryRow(
 			"SELECT id, password_hash FROM super_admins WHERE login = ?", login,
@@ -334,8 +337,8 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		active = 1
 	} else {
 		err = authDB.QueryRow(
-			"SELECT id, password_hash, active FROM users WHERE login = ?", login,
-		).Scan(&userID, &hash, &active)
+			"SELECT id, password_hash, active, public_id FROM users WHERE login = ?", login,
+		).Scan(&userID, &hash, &active, &userPublicID)
 	}
 	// err covers sql.ErrNoRows (unknown login): same generic failure, no
 	// hint about whether the login exists. Any DB error also fails
@@ -350,6 +353,16 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearFailures(key)
+	// Audit the successful login (Task 31) — tenant DBs only, action
+	// code + public id, never the password or session token. A log
+	// failure is server-logged and does not block the login: the
+	// session already exists.
+	if !superAdmin {
+		if err := store.LogActivityDB(r.Context(), authDB, userID,
+			"auth.login", "user", userPublicID, 1); err != nil {
+			log.Printf("activity log auth.login user %d: %v", userID, err)
+		}
+	}
 	// Secure only over HTTPS: the deployment is local-only HTTP
 	// today, so an unconditional Secure flag would stop the browser
 	// sending the cookie at all. r.TLS is non-nil exactly when the
@@ -414,9 +427,19 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if sqldb != nil {
+			// Resolve who is logging out BEFORE the session row goes
+			// (Task 31 audit); a resolve failure just skips the log
+			// row — logout honesty is unchanged.
+			logoutUser, _ := s.resolveUser(r)
 			if err := auth.DeleteSession(sqldb, c.Value); err != nil {
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return
+			}
+			if logoutUser != nil && logoutUser.Role != "super_admin" {
+				if err := store.LogActivityDB(r.Context(), sqldb, logoutUser.ID,
+					"auth.logout", "user", logoutUser.PublicID, 1); err != nil {
+					log.Printf("activity log auth.logout user %d: %v", logoutUser.ID, err)
+				}
 			}
 		}
 	}

@@ -186,12 +186,13 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 			}
 			opening = parsed
 		}
-		if _, err := st.AddWallet(r.Context(), store.Wallet{
+		createdWallet, err := st.AddWallet(r.Context(), store.Wallet{
 			Name:           form.FormWalletName,
 			Kind:           form.FormWalletKind,
 			OpeningBalance: opening,
 			BranchID:       sessionBranchID(user),
-		}); err != nil {
+		})
+		if err != nil {
 			if isTreasuryUserError(err) {
 				s.renderTreasury(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), form)
 				return
@@ -201,6 +202,7 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
+		logActivityAfter(r, st, user.ID, "wallet.create", "wallet", createdWallet.PublicID, createdWallet.BranchID)
 		http.Redirect(w, r, "/treasury", http.StatusSeeOther)
 	})(w, r)
 }
@@ -259,6 +261,9 @@ func (s *Server) TreasuryMovementCreate(w http.ResponseWriter, r *http.Request) 
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
+		// Movements have no public id of their own; the wallet's is the
+		// record the movement belongs to.
+		logActivityAfter(r, st, user.ID, "treasury.movement.create", "wallet", wallet.PublicID, wallet.BranchID)
 		http.Redirect(w, r, "/treasury", http.StatusSeeOther)
 	})(w, r)
 }

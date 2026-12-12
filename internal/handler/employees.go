@@ -142,7 +142,7 @@ func (s *Server) EmployeeCreate(w http.ResponseWriter, r *http.Request) {
 			}
 			grace = parsed
 		}
-		if _, err := st.AddEmployee(r.Context(), store.Employee{
+		createdEmployee, err := st.AddEmployee(r.Context(), store.Employee{
 			Name:         form.FormName,
 			Salary:       salary,
 			WorkStart:    form.FormWorkStart,
@@ -151,7 +151,8 @@ func (s *Server) EmployeeCreate(w http.ResponseWriter, r *http.Request) {
 			OvertimeX15:  form.FormOvertimeX15,
 			GraceMinutes: grace,
 			BranchID:     sessionBranchID(user),
-		}); err != nil {
+		})
+		if err != nil {
 			if isEmployeeUserError(err) {
 				s.renderEmployees(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), "", form)
 				return
@@ -161,6 +162,7 @@ func (s *Server) EmployeeCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", form)
 			return
 		}
+		logActivityAfter(r, st, user.ID, "employee.create", "employee", createdEmployee.PublicID, createdEmployee.BranchID)
 		http.Redirect(w, r, "/employees", http.StatusSeeOther)
 	})(w, r)
 }

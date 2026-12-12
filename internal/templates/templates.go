@@ -73,3 +73,6 @@ var QuotationsHTML string
 
 //go:embed reports.html
 var ReportsHTML string
+
+//go:embed activity.html
+var ActivityHTML string
