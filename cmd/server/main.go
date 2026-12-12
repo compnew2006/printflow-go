@@ -163,6 +163,11 @@ func main() {
 	mux.HandleFunc("POST /customers/{publicID}/portal-token/{tokenPublicID}/revoke", srv.PortalTokenRevoke)
 	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
 	mux.HandleFunc("GET /p/{token}/invoices/{publicID}", srv.PortalInvoicePage)
+	// Live portal status (Stage 10, Task F10): the token-scoped
+	// status fragment the portal's live.js client re-reads on each
+	// SSE event / 15s poll; the stream itself is GET /events with a
+	// portal_token param (below). Own order only, generic 404 else.
+	mux.HandleFunc("GET /p/{token}/orders/{publicID}/status-fragment", srv.PortalOrderStatusFragment)
 	// Proof approval (Stage 10, Task F2): customer decide/download
 	// through the portal token (own only, generic 404 foreign,
 	// double-submit CSRF), management/designer versions page +
@@ -278,7 +283,9 @@ func main() {
 	// router-wide RequireCSRF passes them through; same-origin
 	// EventSource/fetch fits the existing CSP default-src 'self'.
 	// Stage transitions publish to the hub inside the transition
-	// handler itself (handler.TransitionHandler).
+	// handler itself (handler.TransitionHandler). With a
+	// portal_token param, /events instead serves the customer
+	// portal's token-scoped subscription (Task F10, own order only).
 	mux.HandleFunc("GET /events", srv.Events)
 	mux.HandleFunc("GET /orders/{publicID}/status-fragment", srv.OrderStatusFragment)
 	// Tenant-admin (super-admin only, enforced by the handlers'

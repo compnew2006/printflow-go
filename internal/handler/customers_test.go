@@ -483,3 +483,88 @@ func TestCustomersListBalanceReconciledBranchScope(t *testing.T) {
 		}
 	}
 }
+
+// TestCustomerProfileHeaderBalanceReconciled: the profile header is
+// NOT the opening balance alone (customers.balance, never updated by
+// invoices/payments) — it is opening + finalised invoices − payments
+// in the viewer's branch scope, i.e. opening + the statement's final
+// running balance (the statement itself starts from 0 and excludes
+// the opening balance). A branch-scoped viewer sees only their
+// branch's portion; a cross-branch viewer sees every branch; an
+// empty statement leaves the header at the opening balance.
+func TestCustomerProfileHeaderBalanceReconciled(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234522", "emp-bal", "employee") // branch 1, no branches.cross
+	if _, err := sqldb.Exec(
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Opening 70.00.
+	cust := seedCustomer(t, sqldb, "عميل الرصيد", "", 7000)
+	empty := seedCustomer(t, sqldb, "عميل افتتاحي بس", "", 2500)
+	seedFinalised := func(publicID, number string, branchID, subtotal int64) int64 {
+		t.Helper()
+		res, err := sqldb.Exec(
+			`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
+			 VALUES (?, ?, ?, 'finalised', 1, ?)`, publicID, number, cust.ID, branchID,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		if _, err := sqldb.Exec(
+			`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+			 VALUES (?, 'شغل', 1, ?, ?, ?)`, id, subtotal, subtotal, branchID,
+		); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// Branch 1: subtotal 1000.00 -> grand 1140.00 (14% tax), paid 140.00
+	// -> statement running 1000.00 -> header 70.00 + 1000.00 = 1070.00.
+	inv1 := seedFinalised("invbalbranch100000000001", "101", 1, 100000)
+	if _, err := sqldb.Exec(
+		`INSERT INTO payments (public_id, invoice_id, amount, method, branch_id)
+		 VALUES ('paybal000000000000000001', ?, 14000, 'cash', 1)`, inv1,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Branch 2: subtotal 500.00 -> grand 570.00, unpaid. Only a
+	// cross-branch viewer counts it: 1070.00 + 570.00 = 1640.00.
+	seedFinalised("invbalbranch200000000001", "102", 2, 50000)
+	ts := newCustomerServer(t, sqldb)
+
+	emp := loginAs(t, ts, "emp-bal")
+	status, body, _ := getCustomers(t, ts, "/customers/"+cust.PublicID, emp)
+	if status != http.StatusOK {
+		t.Fatalf("branch-scoped profile status = %d, want 200; body: %s", status, body)
+	}
+	if !strings.Contains(body, "الرصيد: <strong>1070.00 جنيه</strong>") {
+		t.Fatalf("branch-scoped header missing reconciled 1070.00 (70 opening + 1140 invoice - 140 payment); body: %s", body)
+	}
+	if !strings.Contains(body, "فرعك") {
+		t.Fatalf("branch-scoped header does not say it is branch-scoped; body: %s", body)
+	}
+	if strings.Contains(body, "1640.00") {
+		t.Fatalf("branch-scoped profile leaks the cross-branch total 1640.00; body: %s", body)
+	}
+
+	admin := loginSession(t, ts) // admin holds branches.cross by default
+	status, body, _ = getCustomers(t, ts, "/customers/"+cust.PublicID, admin)
+	if status != http.StatusOK {
+		t.Fatalf("cross-branch profile status = %d, want 200; body: %s", status, body)
+	}
+	if !strings.Contains(body, "الرصيد: <strong>1640.00 جنيه</strong>") {
+		t.Fatalf("cross-branch header missing reconciled 1640.00 (1070 branch-1 + 570 branch-2); body: %s", body)
+	}
+	if !strings.Contains(body, "كل الفروع") {
+		t.Fatalf("cross-branch header does not say it covers every branch; body: %s", body)
+	}
+
+	// Empty statement: header stays at the opening balance.
+	status, body, _ = getCustomers(t, ts, "/customers/"+empty.PublicID, admin)
+	if status != http.StatusOK || !strings.Contains(body, "الرصيد: <strong>25.00 جنيه</strong>") {
+		t.Fatalf("empty-statement profile status = %d, want 200 with opening 25.00 header; body: %s", status, body)
+	}
+}
