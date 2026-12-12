@@ -1,0 +1,346 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"printflow-go/internal/money"
+)
+
+// Quotations (Stage 7, Task 29). Audit B7: expired quotes were
+// counted as open («عروض مفتوحة: 6 — 7,347» with 5/6 expired) and
+// the filter labels disagreed with the row labels. The fix is one
+// computed predicate used everywhere: a quotation is OPEN iff
+// status='saved' AND valid_until >= today. Expiry is computed from
+// valid_until, never stored — the stored status is only 'saved' or
+// 'converted' (migration 025 CHECK), so no row can drift out of
+// sync with the calendar. OpenQuotationCount, OpenQuotationTotal,
+// ListQuotations filters and DisplayStatus all derive from that
+// same predicate.
+//
+// Customer link: customer_id is nullable (walk-in quote), and
+// customer_name is a required snapshot. When a customer_id is
+// given it must exist; the snapshot is filled from the customer
+// when the caller omits it.
+
+const (
+	QuotationStatusSaved     = "saved"
+	QuotationStatusConverted = "converted"
+)
+
+// ErrQuotationNotFound: unknown public ID, or outside the caller's
+// branch scope (indistinguishable, like other branch-scoped rows).
+var ErrQuotationNotFound = errors.New("عرض السعر غير موجود")
+
+// ErrQuotationAlreadyConverted refuses a double convert.
+var ErrQuotationAlreadyConverted = errors.New("عرض السعر ده اتحوّل قبل كده — ما ينفعش يتحوّل تاني")
+
+// Quotation is one price quote. Total is int64 piasters.
+type Quotation struct {
+	ID           int64
+	PublicID     string
+	Number       string
+	CustomerID   int64 // 0 = no linked customer
+	CustomerName string
+	Total        money.Piaster
+	ValidUntil   string // YYYY-MM-DD
+	Status       string // saved | converted (expiry never stored)
+	BranchID     int64
+	CreatedBy    int64
+	CreatedAt    string
+}
+
+// IsExpired reports the computed expiry for today (YYYY-MM-DD): a
+// saved quote whose valid_until is before today. A converted quote
+// is not "expired" — it converted, whatever the date.
+func (q Quotation) IsExpired(today string) bool {
+	return q.Status == QuotationStatusSaved && q.ValidUntil < today
+}
+
+// DisplayStatus is the Arabic label consistent with the filters:
+// مفتوح (open) / منتهي (expired) / اتحوّل (converted).
+func (q Quotation) DisplayStatus(today string) string {
+	switch {
+	case q.Status == QuotationStatusConverted:
+		return "اتحوّل"
+	case q.IsExpired(today):
+		return "منتهي"
+	default:
+		return "مفتوح"
+	}
+}
+
+// AddQuotation stores one saved quotation, assigning the next
+// integer number per tenant (as text, like invoice numbers) inside
+// the insert statement so concurrent creates cannot collide.
+// Validations (all Arabic, nothing stored): total >= 0, valid_until
+// a real YYYY-MM-DD date, customer_name non-empty (after snapshot
+// fill), and a given customer_id must exist.
+func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error) {
+	if q.Total < 0 {
+		return Quotation{}, fmt.Errorf("إجمالي عرض السعر ما ينفعش يكون بالسالب")
+	}
+	q.ValidUntil = strings.TrimSpace(q.ValidUntil)
+	if _, err := time.Parse("2006-01-02", q.ValidUntil); err != nil {
+		return Quotation{}, fmt.Errorf("تاريخ صلاحية العرض مطلوب ولازم يكون تاريخ صحيح")
+	}
+	q.CustomerName = strings.TrimSpace(q.CustomerName)
+	if q.CustomerID > 0 {
+		var name string
+		err := s.db.QueryRowContext(ctx,
+			"SELECT name FROM customers WHERE id = ?", q.CustomerID).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Quotation{}, fmt.Errorf("العميل ده مش موجود — اختار عميل من القايمة")
+		}
+		if err != nil {
+			return Quotation{}, fmt.Errorf("look up quotation customer: %w", err)
+		}
+		if q.CustomerName == "" {
+			q.CustomerName = name
+		}
+	}
+	if q.CustomerName == "" {
+		return Quotation{}, fmt.Errorf("اسم العميل مطلوب لعرض السعر")
+	}
+	if q.BranchID <= 0 {
+		q.BranchID = 1
+	}
+	publicID, err := newPublicID()
+	if err != nil {
+		return Quotation{}, fmt.Errorf("generate quotation public id: %w", err)
+	}
+	var customerID any
+	if q.CustomerID > 0 {
+		customerID = q.CustomerID
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO quotations
+		   (public_id, number, customer_id, customer_name, total, valid_until, status, branch_id, created_by)
+		 SELECT ?, CAST(COALESCE((SELECT MAX(CAST(number AS INTEGER)) FROM quotations), 0) + 1 AS TEXT),
+		        ?, ?, ?, ?, 'saved', ?, ?`,
+		publicID, customerID, q.CustomerName, int64(q.Total), q.ValidUntil, q.BranchID, q.CreatedBy,
+	)
+	if err != nil {
+		return Quotation{}, fmt.Errorf("insert quotation: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Quotation{}, fmt.Errorf("quotation row id: %w", err)
+	}
+	q.ID = id
+	q.PublicID = publicID
+	q.Status = QuotationStatusSaved
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT number, created_at FROM quotations WHERE id = ?", id,
+	).Scan(&q.Number, &q.CreatedAt); err != nil {
+		return Quotation{}, fmt.Errorf("read quotation number: %w", err)
+	}
+	return q, nil
+}
+
+// openPredicate is the B7 predicate, shared by count, total and the
+// open filter so they can never disagree.
+const openPredicate = "status = 'saved' AND valid_until >= ?"
+
+// OpenQuotationCount counts open (saved, not expired) quotations
+// visible under sc as of today (YYYY-MM-DD). Expired excluded.
+func (s *Store) OpenQuotationCount(ctx context.Context, sc BranchScope, today string) (int, error) {
+	query := "SELECT COUNT(*) FROM quotations WHERE " + openPredicate
+	args := []any{today}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("open quotation count: %w", err)
+	}
+	return n, nil
+}
+
+// OpenQuotationTotal sums open quotations (piasters) under sc as of
+// today — same predicate as the count, so expired money is excluded
+// from the total exactly as expired rows are from the count (B7).
+func (s *Store) OpenQuotationTotal(ctx context.Context, sc BranchScope, today string) (money.Piaster, error) {
+	query := "SELECT COALESCE(SUM(total), 0) FROM quotations WHERE " + openPredicate
+	args := []any{today}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	var total int64
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("open quotation total: %w", err)
+	}
+	return money.Piaster(total), nil
+}
+
+// ListQuotations returns quotations visible under sc, newest first,
+// filtered by computed status as of today: "open" (saved, not
+// expired), "expired" (saved, valid_until < today), "converted",
+// or "all"/"" (everything). DisplayStatus(today) on each row
+// matches the filter it was returned under.
+func (s *Store) ListQuotations(ctx context.Context, sc BranchScope, filter, today string) ([]Quotation, error) {
+	query := `SELECT id, public_id, number, customer_id, customer_name, total,
+	                 valid_until, status, branch_id, created_by, created_at
+	          FROM quotations`
+	var conds []string
+	var args []any
+	switch filter {
+	case "", "all":
+	case "open":
+		conds = append(conds, openPredicate)
+		args = append(args, today)
+	case "expired":
+		conds = append(conds, "status = 'saved' AND valid_until < ?")
+		args = append(args, today)
+	case "converted":
+		conds = append(conds, "status = 'converted'")
+	default:
+		return nil, fmt.Errorf("فلتر حالة عروض الأسعار مش معروف")
+	}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		conds = append(conds, clause)
+		args = append(args, cargs...)
+	}
+	for i, cond := range conds {
+		if i == 0 {
+			query += " WHERE " + cond
+		} else {
+			query += " AND " + cond
+		}
+	}
+	query += " ORDER BY id DESC"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list quotations: %w", err)
+	}
+	defer rows.Close()
+	var quotations []Quotation
+	for rows.Next() {
+		var q Quotation
+		var customerID sql.NullInt64
+		var total int64
+		if err := rows.Scan(&q.ID, &q.PublicID, &q.Number, &customerID, &q.CustomerName,
+			&total, &q.ValidUntil, &q.Status, &q.BranchID, &q.CreatedBy, &q.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan quotation: %w", err)
+		}
+		q.CustomerID = customerID.Int64
+		q.Total = money.Piaster(total)
+		quotations = append(quotations, q)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list quotations: %w", err)
+	}
+	return quotations, nil
+}
+
+// ConvertQuotation flips saved -> converted with a guarded UPDATE
+// (double convert refused, race-safe) and writes the activity_log
+// entry in the same transaction. It deliberately does NOT create
+// an invoice — the plan does not specify one; conversion is the
+// status flip + log only. Outside sc reads as not-found.
+func (s *Store) ConvertQuotation(ctx context.Context, publicID string, userID int64, sc BranchScope) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin convert quotation: %w", err)
+	}
+	defer tx.Rollback()
+	query := "UPDATE quotations SET status = 'converted' WHERE public_id = ? AND status = 'saved'"
+	args := []any{publicID}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("convert quotation: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("convert quotation rows affected: %w", err)
+	}
+	if affected == 0 {
+		var status string
+		lookup := "SELECT status FROM quotations WHERE public_id = ?"
+		largs := []any{publicID}
+		if clause, cargs := BranchScopeClause(sc); clause != "" {
+			lookup += " AND " + clause
+			largs = append(largs, cargs...)
+		}
+		err := tx.QueryRowContext(ctx, lookup, largs...).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrQuotationNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read quotation for convert: %w", err)
+		}
+		return ErrQuotationAlreadyConverted
+	}
+	if err := logQuotationActivity(ctx, tx, "quotation.convert", publicID, userID, sc); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit convert quotation: %w", err)
+	}
+	return nil
+}
+
+// DeleteQuotation deletes the quotation and writes the activity_log
+// entry in the same transaction. Authorisation (manager role +
+// confirm) is the handler's job; the store enforces branch scope
+// (outside sc = not-found).
+func (s *Store) DeleteQuotation(ctx context.Context, publicID string, userID int64, sc BranchScope) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete quotation: %w", err)
+	}
+	defer tx.Rollback()
+	query := "DELETE FROM quotations WHERE public_id = ?"
+	args := []any{publicID}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("delete quotation: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete quotation rows affected: %w", err)
+	}
+	if affected == 0 {
+		return ErrQuotationNotFound
+	}
+	if err := logQuotationActivity(ctx, tx, "quotation.delete", publicID, userID, sc); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete quotation: %w", err)
+	}
+	return nil
+}
+
+func logQuotationActivity(ctx context.Context, tx *sql.Tx, action, publicID string, userID int64, sc BranchScope) error {
+	branchID := sc.BranchID
+	if branchID <= 0 {
+		branchID = 1
+	}
+	logPublicID, err := newPublicID()
+	if err != nil {
+		return fmt.Errorf("generate activity log public id: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id)
+		 VALUES (?, ?, ?, 'quotation', ?, ?)`,
+		logPublicID, userID, action, publicID, branchID,
+	); err != nil {
+		return fmt.Errorf("write activity log: %w", err)
+	}
+	return nil
+}

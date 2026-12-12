@@ -142,6 +142,13 @@ func main() {
 	// (audit B4 — never empty), monotonic readings, branch-scoped list.
 	mux.HandleFunc("GET /counters", srv.CountersList)
 	mux.HandleFunc("POST /counters", srv.CounterCreate)
+	// Quotations (Task 29): computed status (expiry never stored),
+	// open count/total exclude expired (audit B7), branch-scoped;
+	// delete is management/admin + confirm + CSRF.
+	mux.HandleFunc("GET /quotations", srv.QuotationsList)
+	mux.HandleFunc("POST /quotations", srv.QuotationCreate)
+	mux.HandleFunc("POST /quotations/{publicID}/convert", srv.QuotationConvert)
+	mux.HandleFunc("POST /quotations/{publicID}/delete", srv.QuotationDelete)
 	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
 	// session-authenticated, tenant from the session only, plus the
 	// status fragment the live client re-reads on each event (stage
