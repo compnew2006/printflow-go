@@ -167,10 +167,14 @@ func TestDigitalOpenEndedTopTier(t *testing.T) {
 
 func TestDigitalInvalidTierRanges(t *testing.T) {
 	// MaxSheets < 0 stays invalid; a bounded range with Max < Min too.
+	// An open-ended tier (MaxSheets == 0) needs MinSheets >= 1, so the
+	// zero-value PriceTier{} is invalid — it must never silently price
+	// every job at 0.
 	for _, tier := range []pricing.PriceTier{
 		{MinSheets: 501, MaxSheets: -1, PricePerSheet: 900},
 		{MinSheets: 500, MaxSheets: 100, PricePerSheet: 900},
 		{MinSheets: -1, MaxSheets: 100, PricePerSheet: 900},
+		{},
 	} {
 		if _, err := pricing.DigitalCost(pricing.DigitalInput{
 			Qty: 1200, ItemW: 21, ItemH: 29.7, PaperW: 48.8, PaperH: 33,

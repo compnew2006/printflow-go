@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"fmt"
+	"math"
 
 	"printflow-go/internal/money"
 )
@@ -99,9 +100,10 @@ func OffsetCost(in OffsetInput) (OffsetBreakdown, error) {
 		return OffsetBreakdown{}, fmt.Errorf("pricing: offset prices must be >= 0, got paper %d, plate %d, impression %d",
 			in.PaperPrice, in.PlatePrice, in.ImpressionPrice)
 	}
-	// Sizes are optional (0 = unknown), but a negative or NaN size is
-	// an entry error, not "unknown".
-	if !(in.ItemW >= 0) || !(in.ItemH >= 0) || !(in.PaperW >= 0) || !(in.PaperH >= 0) {
+	// Sizes are optional (0 = unknown), but a negative, NaN, or
+	// infinite size is an entry error, not "unknown".
+	if !(in.ItemW >= 0) || !(in.ItemH >= 0) || !(in.PaperW >= 0) || !(in.PaperH >= 0) ||
+		math.IsInf(in.ItemW, 0) || math.IsInf(in.ItemH, 0) || math.IsInf(in.PaperW, 0) || math.IsInf(in.PaperH, 0) {
 		return OffsetBreakdown{}, fmt.Errorf("pricing: offset item/paper dimensions must be >= 0, got item %gx%g cm, paper %gx%g cm",
 			in.ItemW, in.ItemH, in.PaperW, in.PaperH)
 	}

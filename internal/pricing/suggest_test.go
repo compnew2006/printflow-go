@@ -111,11 +111,26 @@ func TestOffsetWarningsDoesNotFire(t *testing.T) {
 }
 
 func TestOffsetNegativeSizesRejected(t *testing.T) {
-	_, err := pricing.OffsetCost(pricing.OffsetInput{
-		Qty: 1000, PiecesPerSheet: 1, Colours: 1,
-		ItemW: -21, ItemH: 29.7, PaperW: 70, PaperH: 100,
-	})
-	if err == nil {
-		t.Fatal("expected error for negative item width, got nil")
+	// Negative, NaN, and +Inf sizes are entry errors, not "unknown".
+	for _, c := range []struct {
+		name string
+		in   pricing.OffsetInput
+	}{
+		{"negative item width", pricing.OffsetInput{
+			Qty: 1000, PiecesPerSheet: 1, Colours: 1,
+			ItemW: -21, ItemH: 29.7, PaperW: 70, PaperH: 100,
+		}},
+		{"NaN item width", pricing.OffsetInput{
+			Qty: 1000, PiecesPerSheet: 1, Colours: 1,
+			ItemW: math.NaN(), ItemH: 29.7, PaperW: 70, PaperH: 100,
+		}},
+		{"+Inf paper width", pricing.OffsetInput{
+			Qty: 1000, PiecesPerSheet: 1, Colours: 1,
+			ItemW: 21, ItemH: 29.7, PaperW: math.Inf(1), PaperH: 100,
+		}},
+	} {
+		if _, err := pricing.OffsetCost(c.in); err == nil {
+			t.Errorf("%s: expected error, got nil", c.name)
+		}
 	}
 }
