@@ -114,10 +114,10 @@ type CounterReading struct {
 // readings cannot race a decrease in.
 func (s *Store) RecordCounter(ctx context.Context, machineID, value, waste, recordedBy, branchID int64) (CounterReading, error) {
 	if value < 0 {
-		return CounterReading{}, fmt.Errorf("قراءة العداد ما تنفعش تكون بالسالب")
+		return CounterReading{}, validationErrorf("قراءة العداد ما تنفعش تكون بالسالب")
 	}
 	if waste < 0 {
-		return CounterReading{}, fmt.Errorf("الهالك ما ينفعش يكون بالسالب")
+		return CounterReading{}, validationErrorf("الهالك ما ينفعش يكون بالسالب")
 	}
 	if branchID <= 0 {
 		branchID = 1
@@ -127,7 +127,7 @@ func (s *Store) RecordCounter(ctx context.Context, machineID, value, waste, reco
 		"SELECT name FROM machines WHERE id = ?", machineID,
 	).Scan(&machineName)
 	if errors.Is(err, sql.ErrNoRows) {
-		return CounterReading{}, fmt.Errorf("الماكينة دي مش موجودة — اختار ماكينة من القايمة")
+		return CounterReading{}, validationErrorf("الماكينة دي مش موجودة — اختار ماكينة من القايمة")
 	}
 	if err != nil {
 		return CounterReading{}, fmt.Errorf("look up machine: %w", err)
@@ -163,7 +163,7 @@ func (s *Store) RecordCounter(ctx context.Context, machineID, value, waste, reco
 		).Scan(&latest); err != nil {
 			return CounterReading{}, fmt.Errorf("read latest counter: %w", err)
 		}
-		return CounterReading{}, fmt.Errorf(
+		return CounterReading{}, validationErrorf(
 			"قراءة العداد (%d) أقل من آخر قراءة متسجلة للماكينة %s (%d) — العداد ما بيرجعش لورا، اتأكد من الرقم",
 			value, machineName, latest)
 	}

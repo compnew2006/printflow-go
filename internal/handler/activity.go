@@ -216,7 +216,7 @@ func (s *Server) renderActivity(w http.ResponseWriter, r *http.Request, st *stor
 		if err != nil {
 			// The only user-facing ListActivity error is a bad date
 			// range (Arabic); anything else is internal.
-			if strings.Contains(err.Error(), "التاريخ") || strings.Contains(err.Error(), "الفترة") {
+			if errors.Is(err, store.ErrValidation) {
 				page.Error = err.Error()
 				status = http.StatusUnprocessableEntity
 			} else {

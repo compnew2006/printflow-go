@@ -8,9 +8,9 @@ import (
 // ErrValidation marks a user-facing validation refusal (Task 38
 // parked minor): handlers classify it with errors.Is instead of
 // substring-matching the Arabic message, so rewording a message can
-// never silently turn a 422 into a 500. The treasury vertical is
-// migrated; other verticals still substring-classify and migrate
-// onto this sentinel as they are touched.
+// never silently turn a 422 into a 500. Every handler that used to
+// substring-classify a store refusal now keys on this sentinel
+// (treasury in Task 38, the rest in the typed-errors fix).
 var ErrValidation = errors.New("validation error")
 
 // ValidationError is a validation refusal carrying the exact Arabic

@@ -54,7 +54,7 @@ func (r *Registry) DataDir() string {
 // carrying a malformed or path-like slug is an error, never a path.
 func (r *Registry) UploadsDir(slug string) (string, error) {
 	if slug == "system" || !slugPattern.MatchString(slug) {
-		return "", fmt.Errorf("invalid tenant slug %q", slug)
+		return "", slugErrorf(ErrInvalidTenantSlug, "invalid tenant slug %q", slug)
 	}
 	return filepath.Join(r.dataDir, "tenants", slug, "uploads"), nil
 }
@@ -71,7 +71,7 @@ func (r *Registry) UploadsDir(slug string) (string, error) {
 // so a fresh login can never succeed through a stale cached handle.
 func (r *Registry) DB(slug string) (*sql.DB, error) {
 	if slug == "system" || !slugPattern.MatchString(slug) {
-		return nil, fmt.Errorf("invalid tenant slug %q", slug)
+		return nil, slugErrorf(ErrInvalidTenantSlug, "invalid tenant slug %q", slug)
 	}
 	var n int
 	if err := r.systemDB.QueryRow(

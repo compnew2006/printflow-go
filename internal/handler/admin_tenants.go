@@ -287,11 +287,10 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 // password, so they are safe to inspect — but the page shows the Arabic
 // mapping, not the raw error.
 func provisionErrorMessage(err error) string {
-	msg := err.Error()
 	switch {
-	case strings.Contains(msg, "already exists"):
+	case errors.Is(err, tenant.ErrTenantSlugExists):
 		return "الـ slug ده مستخدَم قبل كده — اختار slug تاني"
-	case strings.Contains(msg, "invalid tenant slug"):
+	case errors.Is(err, tenant.ErrInvalidTenantSlug):
 		return "الـ slug لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system"
 	default:
 		return "حاول تاني"

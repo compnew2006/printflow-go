@@ -81,16 +81,16 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (TenantUser, error) 
 	in.Login = strings.TrimSpace(in.Login)
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Login == "" {
-		return TenantUser{}, fmt.Errorf("اسم الدخول مطلوب")
+		return TenantUser{}, validationErrorf("اسم الدخول مطلوب")
 	}
 	if in.Name == "" {
-		return TenantUser{}, fmt.Errorf("اسم المستخدم مطلوب")
+		return TenantUser{}, validationErrorf("اسم المستخدم مطلوب")
 	}
 	if !auth.ValidRole(in.Role) {
-		return TenantUser{}, fmt.Errorf("اختار دور صحيح من القايمة")
+		return TenantUser{}, validationErrorf("اختار دور صحيح من القايمة")
 	}
 	if in.PasswordHash == "" {
-		return TenantUser{}, fmt.Errorf("كلمة المرور المؤقتة مطلوبة")
+		return TenantUser{}, validationErrorf("كلمة المرور المؤقتة مطلوبة")
 	}
 	if in.BranchID <= 0 {
 		in.BranchID = 1
@@ -109,7 +109,7 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (TenantUser, error) 
 		return TenantUser{}, fmt.Errorf("check user branch: %w", err)
 	}
 	if branchExists == 0 {
-		return TenantUser{}, fmt.Errorf("اختار فرع موجود من القايمة")
+		return TenantUser{}, validationErrorf("اختار فرع موجود من القايمة")
 	}
 	var duplicate int
 	if err := tx.QueryRowContext(ctx,
@@ -245,7 +245,7 @@ func (s *Store) SetUserPermissions(ctx context.Context, actorID, actorBranchID i
 	for key, allowed := range switches {
 		screen, op, ok := strings.Cut(key, ".")
 		if !ok || !auth.IsCatalogueKey(screen, op) {
-			return fmt.Errorf("مفتاح صلاحية غير معروف: %s", key)
+			return validationErrorf("مفتاح صلاحية غير معروف: %s", key)
 		}
 		parsed = append(parsed, kv{screen, op, allowed})
 	}
@@ -333,7 +333,7 @@ func (s *Store) AssignUserBranch(ctx context.Context, actorID, actorBranchID int
 		return fmt.Errorf("check assign branch: %w", err)
 	}
 	if branchExists == 0 {
-		return fmt.Errorf("اختار فرع موجود من القايمة")
+		return validationErrorf("اختار فرع موجود من القايمة")
 	}
 
 	employeePublicID = strings.TrimSpace(employeePublicID)
@@ -344,13 +344,13 @@ func (s *Store) AssignUserBranch(ctx context.Context, actorID, actorBranchID int
 			"SELECT id, user_id FROM employees WHERE public_id = ?", employeePublicID,
 		).Scan(&employeeID, &linkedUser)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("الموظف المختار غير موجود — اختار من القايمة")
+			return validationErrorf("الموظف المختار غير موجود — اختار من القايمة")
 		}
 		if err != nil {
 			return fmt.Errorf("lookup employee for link: %w", err)
 		}
 		if linkedUser.Valid && linkedUser.Int64 != userID {
-			return fmt.Errorf("الموظف ده مربوط بمستخدم تاني أصلًا — فك الربط الأول")
+			return validationErrorf("الموظف ده مربوط بمستخدم تاني أصلًا — فك الربط الأول")
 		}
 		// Clear any previous link of this user, then link the chosen one.
 		if _, err := tx.ExecContext(ctx,

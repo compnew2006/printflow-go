@@ -49,7 +49,7 @@ type Customer struct {
 func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" {
-		return Customer{}, fmt.Errorf("اسم العميل مطلوب")
+		return Customer{}, validationErrorf("اسم العميل مطلوب")
 	}
 	c.Phone = strings.TrimSpace(c.Phone)
 	tx, err := s.db.BeginTx(ctx, nil)
