@@ -14,6 +14,7 @@ import (
 	"database/sql"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/live"
 	"printflow-go/internal/templates"
 	"printflow-go/internal/tenant"
 )
@@ -48,13 +49,30 @@ const genericFailure = "اسم المستخدم أو كلمة المرور غي�
 // failed attempts.
 const lockoutMessage = "محاولات كتير غلط — استنى شوية وحاول تاني"
 
+// defaultEventsHeartbeat is how often GET /events sends a heartbeat
+// comment on an idle stream: often enough to keep proxies and the
+// browser from treating the connection as dead, rare enough to be
+// free.
+const defaultEventsHeartbeat = 30 * time.Second
+
 // Server holds the dependencies for the HTTP handlers: the database
 // (legacy single-DB mode, DB set and Reg nil) or the tenant registry
-// (multi-tenant mode, Reg set and DB nil), plus the in-memory
-// failed-login counters used for lockout.
+// (multi-tenant mode, Reg set and DB nil), the live-events hub behind
+// GET /events (Task L1), plus the in-memory failed-login counters
+// used for lockout.
 type Server struct {
 	DB  *sql.DB
 	Reg *tenant.Registry
+
+	// Hub is the SSE hub GET /events subscribes to and stage
+	// transitions publish to (Task L2). The constructors create it;
+	// a nil Hub (struct-literal Server) is replaced lazily by
+	// liveHub, so existing tests never nil-panic.
+	Hub *live.Hub
+	// EventsHeartbeat is the GET /events heartbeat interval;
+	// zero or negative means defaultEventsHeartbeat. Tests shrink
+	// it instead of sleeping.
+	EventsHeartbeat time.Duration
 
 	mu     sync.Mutex
 	failed map[string][]time.Time
@@ -63,7 +81,10 @@ type Server struct {
 // New returns a Server backed by db (legacy single-DB mode: the login
 // slug field is ignored and every handler uses db).
 func New(db *sql.DB) *Server {
-	return &Server{DB: db, failed: make(map[string][]time.Time)}
+	return &Server{
+		DB: db, Hub: live.NewHub(), EventsHeartbeat: defaultEventsHeartbeat,
+		failed: make(map[string][]time.Time),
+	}
 }
 
 // NewWithRegistry returns a Server that resolves the database per
@@ -72,7 +93,21 @@ func New(db *sql.DB) *Server {
 // "system" and the system DB only), and later handlers resolve their
 // DB from the session row only.
 func NewWithRegistry(reg *tenant.Registry) *Server {
-	return &Server{Reg: reg, failed: make(map[string][]time.Time)}
+	return &Server{
+		Reg: reg, Hub: live.NewHub(), EventsHeartbeat: defaultEventsHeartbeat,
+		failed: make(map[string][]time.Time),
+	}
+}
+
+// liveHub returns the server's SSE hub, creating it on first use when
+// the Server was built as a struct literal with a nil Hub.
+func (s *Server) liveHub() *live.Hub {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Hub == nil {
+		s.Hub = live.NewHub()
+	}
+	return s.Hub
 }
 
 // resolveUser resolves the authenticated user for r. In registry mode
