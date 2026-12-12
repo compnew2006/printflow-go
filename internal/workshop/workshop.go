@@ -19,8 +19,8 @@
 // The store interface is implemented against the real orders table by
 // store.Store (Task 26); the tests here use a fake store, the handler
 // tests use both.
-// TransitionHandler lives in internal/handler and publishes nothing
-// to SSE — the Stage 6 Task L2 publish call lands there later, not here.
+// TransitionHandler lives in internal/handler; since Task L2 it
+// publishes each successful transition to the SSE hub there, not here.
 package workshop
 
 import (

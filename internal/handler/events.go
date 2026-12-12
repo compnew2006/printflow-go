@@ -1,7 +1,9 @@
-// Live order updates over Server-Sent Events (Stage 6, Task L1,
+// Live order updates over Server-Sent Events (Stage 6, Tasks L1+L2,
 // ADR-8): GET /events streams stage changes from the live.Hub to the
-// browser (EventSource, same origin). Publishing on a stage
-// transition lands in Task L2; this task is the hub + endpoint.
+// browser (EventSource, same origin). Stage transitions publish to
+// the hub inside TransitionHandler (Task L2, workshop.go); the
+// browser client re-reads GET /orders/{publicID}/status-fragment on
+// each event instead of trusting the payload (tracking.go).
 //
 //   - Session auth required (RequireAuth: anon -> 302 /login, a
 //     must-change user -> /change-password, like every protected

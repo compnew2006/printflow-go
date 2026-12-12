@@ -93,6 +93,13 @@ func main() {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		_, _ = w.Write([]byte(static.StyleCSS))
 	})
+	// The live order-status client (Task L2), embedded and served
+	// like the stylesheet: same-origin, so CSP default-src 'self'
+	// allows it and the tracking page needs no inline script.
+	mux.HandleFunc("GET /static/live.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.LiveJS))
+	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
@@ -135,11 +142,16 @@ func main() {
 	// (audit B4 — never empty), monotonic readings, branch-scoped list.
 	mux.HandleFunc("GET /counters", srv.CountersList)
 	mux.HandleFunc("POST /counters", srv.CounterCreate)
-	// Live order updates (Task L1): SSE stream of stage changes,
-	// session-authenticated, tenant from the session only. GET, so
-	// router-wide RequireCSRF passes it through; same-origin
-	// EventSource fits the existing CSP default-src 'self'.
+	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
+	// session-authenticated, tenant from the session only, plus the
+	// status fragment the live client re-reads on each event (stage
+	// only, tenant+branch scoped, generic 404). Both GET, so
+	// router-wide RequireCSRF passes them through; same-origin
+	// EventSource/fetch fits the existing CSP default-src 'self'.
+	// Stage transitions publish to the hub inside the transition
+	// handler itself (handler.TransitionHandler).
 	mux.HandleFunc("GET /events", srv.Events)
+	mux.HandleFunc("GET /orders/{publicID}/status-fragment", srv.OrderStatusFragment)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a
