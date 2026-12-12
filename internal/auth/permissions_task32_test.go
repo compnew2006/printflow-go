@@ -48,6 +48,34 @@ func TestPermissionCatalogueShape(t *testing.T) {
 	}
 }
 
+// Honesty label (Instinct live execution 2026-12-12): the attendance
+// XLSX upload is still a stub — it validates the file and stores
+// nothing — so employees.attendance must be labelled incomplete in
+// the catalogue (Enforced=false + Note, shown on /users), never
+// claimed as a complete implemented operation. The key itself and
+// its role defaults stay: the stub endpoint still gates on it.
+func TestAttendanceSwitchLabelledIncomplete(t *testing.T) {
+	for _, sw := range auth.AllSwitches() {
+		if sw.Key() != "employees.attendance" {
+			continue
+		}
+		if sw.Enforced {
+			t.Fatal("employees.attendance marked enforced, but the import is a stub that stores nothing")
+		}
+		if sw.Note == "" {
+			t.Fatal("employees.attendance has no incomplete-operation note for /users")
+		}
+		if !auth.IsCatalogueKey("employees", "attendance") {
+			t.Fatal("employees.attendance dropped from catalogue keys")
+		}
+		if !auth.RoleDefault("management", "employees", "attendance") {
+			t.Fatal("management lost employees.attendance default; gate behaviour must stay")
+		}
+		return
+	}
+	t.Fatal("catalogue missing employees.attendance")
+}
+
 // Owner holds every catalogue key end-to-end, and an explicit deny row
 // cannot lock the owner out (documented decision). Explicit deny DOES
 // override admin/management/employee defaults; explicit grant extends

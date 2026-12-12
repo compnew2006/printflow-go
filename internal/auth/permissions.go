@@ -7,10 +7,13 @@
 // keys and endpoints that actually exist in this codebase
 // (customers.view/delete, branches.cross, workshop/designer/
 // management keys, every create/convert/finalise endpoint, …).
-// Every switch either gates a real server-side check (Enforced) or
-// carries a Note saying why it is not wired yet (a screen/endpoint
-// that does not exist) — no switch silently does nothing, which was
-// the audit's High finding against the original.
+// Every switch either gates a complete server-side operation
+// (Enforced) or carries a Note saying why it is not complete yet (a
+// screen/endpoint that does not exist, or — employees.attendance —
+// a stub endpoint that validates but stores nothing; its gate still
+// applies, only the completeness claim is withheld) — no switch
+// silently does nothing, which was the audit's High finding against
+// the original.
 //
 // Resolution order in HasPermission (fail closed):
 //
@@ -43,8 +46,9 @@ import (
 )
 
 // Switch is one catalogue permission switch: a screen, an operation
-// on it, its Arabic label for the users page, and whether a
-// server-side check enforces it today (Note explains the rest).
+// on it, its Arabic label for the users page, and whether the
+// complete operation is implemented and enforced server-side today
+// (Note explains the rest, including stubs whose gate already runs).
 type Switch struct {
 	Screen    string
 	Operation string
@@ -80,8 +84,9 @@ var ScreenSwitches = []Switch{
 }
 
 // OperationSwitches are the 30 operation switches. Each enforced one
-// names a real endpoint/check in this codebase; the rest are labelled
-// with the missing endpoint that will enforce them.
+// names a real, complete endpoint/check in this codebase; the rest
+// are labelled with what is missing (endpoint, or — attendance —
+// the import itself behind its stub).
 var OperationSwitches = []Switch{
 	{"customers", "create", "إضافة عميل", true, ""},
 	{"customers", "delete", "حذف عميل", true, ""},
@@ -93,7 +98,7 @@ var OperationSwitches = []Switch{
 	{"treasury", "wallet.create", "إضافة محفظة خزينة", true, ""},
 	{"treasury", "movement.create", "حركة خزينة (داخل/خارج)", true, ""},
 	{"employees", "create", "إضافة موظف", true, ""},
-	{"employees", "attendance", "استيراد الحضور", true, ""},
+	{"employees", "attendance", "استيراد الحضور", false, "استيراد الحضور لسه ما اتبناش — الرفع الحالي بيتحقق من الملف بس ومبيخزّنش حاجة (مرحلة جاية) — المفتاح محفوظ وهيتفعّل كامل معاه"},
 	{"counters", "record", "تسجيل قراءة عداد", true, ""},
 	{"quotations", "create", "إضافة عرض سعر", true, ""},
 	{"quotations", "convert", "تحويل عرض السعر", true, ""},
