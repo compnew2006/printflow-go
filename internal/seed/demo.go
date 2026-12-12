@@ -13,10 +13,20 @@ import (
 // with demo data matching the original OneClick Print demo audit
 // figures exactly (money is int64 piasters everywhere):
 //
-//   - 15 customers, debt total 6,027,000 (60,270 EGP), including the
-//     one audit-named row كافيه روستري / 01276543210 / 2,986,420;
-//     every other name/phone is clearly fake (عميل تجريبي NN,
-//     010000000NN).
+//   - 15 customers, RECONCILED debt total 6,027,000 (60,270 EGP) —
+//     opening + finalised invoice grands − payments, the
+//     list/profile formula — including the one audit-named row
+//     كافيه روستري / 01276543210 / 2,986,420; every other name/phone
+//     is clearly fake (عميل تجريبي NN, 010000000NN). The seed also
+//     attaches 16 finalised unpaid invoices (grands totalling
+//     8,282,100), so each customer's OPENING balance is their audit
+//     debt minus their seeded grands (the wallets' adjustment,
+//     mirrored) — otherwise the invoices would double-count on top
+//     of the audit debt. Because the seeded grands exceed the audit
+//     debt in total, 12 of the 15 openings land negative (credit in
+//     the customer's favour, which the schema and sign convention
+//     allow); they are NOT clamped — clamping would break the
+//     reconciled audit figures. Openings sum to −2,255,100.
 //   - 4 suppliers, owed total 3,350,000 (33,500 EGP).
 //   - 5 wallets whose COMPUTED balances (opening + in − out, the
 //     store's only balance definition) total 20,375,277
@@ -112,7 +122,10 @@ func SeedDemo(db *sql.DB) error {
 
 type demoParty struct {
 	name, phone string
-	balance     int64 // piasters; customers: owed BY, suppliers: owed TO
+	// balance is piasters: customers — the audit RECONCILED debt
+	// owed BY the customer (the stored opening is derived from it,
+	// see run); suppliers — owed TO the supplier, stored as-is.
+	balance int64
 }
 
 var demoCustomers = []demoParty{
@@ -131,7 +144,7 @@ var demoCustomers = []demoParty{
 	{"عميل تجريبي 13", "01000000013", 115000},
 	{"عميل تجريبي 14", "01000000014", 95000},
 	{"عميل تجريبي 15", "01000000015", 80000},
-} // total 6,027,000
+} // audit reconciled total 6,027,000; stored openings are lower (see run)
 
 var demoSuppliers = []demoParty{
 	{"مورد ورق تجريبي", "01000000101", 1500000},
@@ -232,6 +245,14 @@ var demoOrders = []demoOrder{
 	{6, "2026-12-08", "ملصقات واجهة", 10, 8000},
 }
 
+// demoOrderGrand is a seeded order invoice's grand total in
+// piasters: subtotal + 14% VAT rounded half up — the InvoiceTotals
+// rule, in the same integer form payments.go uses in SQL.
+func demoOrderGrand(o demoOrder) int64 {
+	subtotal := o.qty * o.price
+	return subtotal + (subtotal*14+50)/100
+}
+
 // validateDemoData pins the audit totals in code, so an edit to the
 // tables above that breaks a total fails the seed loudly instead of
 // silently drifting from the audit.
@@ -281,6 +302,16 @@ func validateDemoData() error {
 	if err := sum("quotations", total, 734700, len(demoQuotations), 6); err != nil {
 		return err
 	}
+	// The seeded finalised invoice grands pin the customer opening
+	// adjustment: openings = audit debt − grands must sum to
+	// 6,027,000 − 8,282,100 = −2,255,100.
+	total = 0
+	for _, o := range demoOrders {
+		total += demoOrderGrand(o)
+	}
+	if err := sum("seeded invoice grands", total, 8282100, len(demoOrders), 16); err != nil {
+		return err
+	}
 	if len(demoEmployees) != 4 || len(demoOrders) != 16 {
 		return fmt.Errorf("seed demo: internal demo data broken: employees/orders = %d/%d, want 4/16",
 			len(demoEmployees), len(demoOrders))
@@ -328,8 +359,21 @@ func (d *demoSeeder) insert(query string, args ...any) (int64, error) {
 
 func (d *demoSeeder) run() error {
 	// Customers + suppliers (tenant-level, no branch_id by design).
+	// A customer's stored balance is the OPENING balance, so it is
+	// the audit reconciled debt minus the grands of the finalised
+	// invoices seeded for them below (order i lands on customer
+	// i%len(demoCustomers), unpaid) — reconciled then equals the
+	// audit figure exactly instead of double-counting the invoices.
+	// Most openings land negative (see the package comment); that
+	// is credit in the customer's favour, never clamped.
 	customerIDs := make([]int64, len(demoCustomers))
 	for i, c := range demoCustomers {
+		opening := c.balance
+		for j, o := range demoOrders {
+			if j%len(demoCustomers) == i {
+				opening -= demoOrderGrand(o)
+			}
+		}
 		publicID, err := demoPublicID()
 		if err != nil {
 			return err
@@ -337,7 +381,7 @@ func (d *demoSeeder) run() error {
 		created := demoTS(11, 15+i%15, 10)
 		id, err := d.insert(
 			"INSERT INTO customers (public_id, name, phone, balance, created_at) VALUES (?, ?, ?, ?, ?)",
-			publicID, c.name, c.phone, c.balance, created)
+			publicID, c.name, c.phone, opening, created)
 		if err != nil {
 			return err
 		}

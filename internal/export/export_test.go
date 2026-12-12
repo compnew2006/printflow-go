@@ -161,3 +161,41 @@ func TestInvoicesCSVRecomputedTotalsAndBranchScope(t *testing.T) {
 		}
 	}
 }
+
+// TestExportCustomerBalanceLabelledOpening: customers.balance is
+// the OPENING balance only (invoices/payments never update it), so
+// both exports label it honestly as opening — the CSV header
+// الرصيد الافتتاحي and the JSON key opening_balance — instead of a
+// bare "balance" a reader would take for the reconciled debt. The
+// raw opening value itself is preserved (record fidelity: with the
+// exported invoices/payments it reconstructs the reconciled debt).
+func TestExportCustomerBalanceLabelledOpening(t *testing.T) {
+	sqldb := seedExportDB(t)
+	var buf bytes.Buffer
+	if err := export.CustomersCSV(context.Background(), sqldb, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "الرصيد الافتتاحي (جنيه)") {
+		t.Fatalf("customers CSV header does not label the opening balance honestly: %s", buf.String())
+	}
+	buf.Reset()
+	if err := export.AllJSON(context.Background(), sqldb, store.BranchScope{CrossBranch: true}, "aa", &buf); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Tables map[string][]map[string]any `json:"tables"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	customers := doc.Tables["customers"]
+	if len(customers) != 1 {
+		t.Fatalf("customers = %d rows, want 1", len(customers))
+	}
+	if got, ok := customers[0]["opening_balance"]; !ok || got != float64(12345) {
+		t.Fatalf("customers[0][opening_balance] = %v (present %v), want 12345; row: %v", got, ok, customers[0])
+	}
+	if _, ok := customers[0]["balance"]; ok {
+		t.Fatalf("customers[0] still carries a bare balance key (opening-only, mislabelled): %v", customers[0])
+	}
+}

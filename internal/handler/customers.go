@@ -15,7 +15,9 @@
 // Money: balances are int64 piasters, formatted via money.Piaster.
 // The opening balance is never bound from the create form — a
 // UI-created customer starts at 0; store.AddCustomer keeps the field
-// for seeding/import only.
+// for seeding/import only. List row balances and the total debt are
+// reconciled in the viewer's branch scope (opening + finalised
+// invoice grands − payments), matching the profile header.
 package handler
 
 import (
@@ -148,7 +150,7 @@ func (s *Server) CustomersList(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "customers", "view", "مش مسموح لك تشوف العملاء") {
 			return
 		}
-		s.renderCustomers(w, r, st, http.StatusOK, "", "", "")
+		s.renderCustomers(w, r, st, sqldb, http.StatusOK, "", "", "")
 	})(w, r)
 }
 
@@ -178,11 +180,11 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 			// limit — already carry Egyptian Arabic messages; anything
 			// else is logged and shown generic, never raw.
 			if errors.Is(err, store.ErrValidation) || limits.IsLimitError(err) {
-				s.renderCustomers(w, r, st, http.StatusUnprocessableEntity, err.Error(), name, phone)
+				s.renderCustomers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), name, phone)
 				return
 			}
 			log.Printf("create customer: %v", err)
-			s.renderCustomers(w, r, st, http.StatusInternalServerError,
+			s.renderCustomers(w, r, st, sqldb, http.StatusInternalServerError,
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
 			return
 		}
@@ -305,20 +307,28 @@ func (s *Server) loadViewableCustomer(w http.ResponseWriter, r *http.Request, st
 
 // renderCustomers renders the list at status, preserving the search
 // term from the request (query string on GET, the create form's hidden
-// q on a rejected POST) in the input and the pagination URLs.
-func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *store.Store, status int, errMsg, formName, formPhone string) {
+// q on a rejected POST) in the input and the pagination URLs. Row
+// balances and the total debt are the RECONCILED figures in the
+// viewer's branch scope (opening + finalised grands − payments, the
+// profile-header formula), so the list can never disagree with a
+// profile opened from it.
+func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string) {
+	sc, ok := sessionBranchScope(w, r, sqldb)
+	if !ok {
+		return
+	}
 	q := r.FormValue("q")
 	page := 1
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
 	}
-	customers, total, err := st.SearchCustomers(r.Context(), q, customersPageSize, (page-1)*customersPageSize)
+	customers, total, err := st.SearchCustomers(r.Context(), sc, q, customersPageSize, (page-1)*customersPageSize)
 	if err != nil {
 		log.Printf("search customers: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	debt, err := st.TotalCustomerDebt(r.Context())
+	debt, err := st.TotalCustomerDebt(r.Context(), sc)
 	if err != nil {
 		log.Printf("total customer debt: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

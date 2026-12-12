@@ -17,6 +17,13 @@
 // expenses inherit their wallet's branch (wallet-less expenses are
 // cross-branch only, exactly like the reports/expenses pages).
 //
+// customers.balance is the OPENING balance only (invoices/payments
+// never update it), so it exports under the honest name
+// opening_balance — never a bare "balance" a reader would take for
+// the reconciled debt (opening + finalised grands − payments,
+// reconstructable from the exported invoices/payments). The raw
+// opening value is preserved for record fidelity.
+//
 // All reads run in one read-only transaction: a deferred BEGIN in
 // WAL mode is a consistent snapshot that never blocks writers
 // (the DSN's _txlock=immediate applies to write transactions only;
@@ -62,6 +69,17 @@ type tableSpec struct {
 	name      string
 	columns   []string
 	scopeKind string
+}
+
+// exportedName is the name a stored column exports under. It is the
+// column name itself except where that would mislead:
+// customers.balance is the opening balance only, so it exports as
+// opening_balance (see the package comment).
+func (spec tableSpec) exportedName(column string) string {
+	if spec.name == "customers" && column == "balance" {
+		return "opening_balance"
+	}
+	return column
 }
 
 var tableSpecs = []tableSpec{
@@ -146,6 +164,9 @@ func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.Branc
 	cols := make([]string, len(spec.columns))
 	for i, c := range spec.columns {
 		cols[i] = "t." + c
+		if exported := spec.exportedName(c); exported != c {
+			cols[i] += " AS " + exported
+		}
 	}
 	query := "SELECT " + strings.Join(cols, ", ") + " FROM " + spec.name + " t"
 	var args []any
@@ -185,7 +206,7 @@ func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.Branc
 		}
 		row := make(map[string]any, len(spec.columns))
 		for i, c := range spec.columns {
-			row[c] = jsonValue(values[i])
+			row[spec.exportedName(c)] = jsonValue(values[i])
 		}
 		out = append(out, row)
 	}
@@ -207,8 +228,10 @@ func jsonValue(v any) any {
 
 // CustomersCSV writes the tenant's customers (tenant-shared, MT7 —
 // no branch filter exists for them) as CSV with a UTF-8 BOM for
-// Excel, formula-injection-safe text cells, and the balance
-// formatted as EGP decimals.
+// Excel, formula-injection-safe text cells, and the OPENING balance
+// (customers.balance — invoices/payments never update it, so it is
+// labelled الرصيد الافتتاحي, never the reconciled debt) formatted
+// as EGP decimals.
 func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
 	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -227,7 +250,7 @@ func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
 		return err
 	}
 	cw := csv.NewWriter(w)
-	if err := cw.Write([]string{"الرقم التعريفي", "الاسم", "الهاتف", "الرصيد (جنيه)", "تاريخ الإنشاء"}); err != nil {
+	if err := cw.Write([]string{"الرقم التعريفي", "الاسم", "الهاتف", "الرصيد الافتتاحي (جنيه)", "تاريخ الإنشاء"}); err != nil {
 		return err
 	}
 	for rows.Next() {

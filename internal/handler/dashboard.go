@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"html/template"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -68,9 +70,12 @@ var dashboardTiles = []dashboardTile{
 //     day), branch-scoped unless branches.cross.
 //   - أوامر شغل الشهر: work orders created this server-local month,
 //     branch-scoped likewise.
-//   - مستحقات العملاء: sum of positive customer balances (customers
-//     are tenant-wide by design; a negative balance is money owed TO
-//     the customer and never offsets another's debt).
+//   - مستحقات العملاء: the reconciled customer debt tenant-wide
+//     (store.TotalCustomerDebt cross-branch: opening + finalised
+//     grands − payments, sum of positive per-customer balances) —
+//     tenant-wide by design, exactly the customers-list total debt
+//     a cross-branch viewer sees; a reconciled-credit customer never
+//     offsets another's debt.
 //   - تنبيهات نقص المخزون: branch_stock rows at qty 0 in scope (no
 //     reorder threshold exists in the schema, so "out of stock" is
 //     the honest alert; inventing a threshold would fake it).
@@ -97,6 +102,20 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCa
 		}
 		return kpiCard{Label: label, Value: money.Piaster(v).String()}
 	}
+	// moneyValueCard is moneyCard for a figure computed by the store
+	// (the receivables total shares TotalCustomerDebt's definition
+	// instead of duplicating its SQL here).
+	moneyValueCard := func(label string, value func() (money.Piaster, error)) kpiCard {
+		if !workshop.CanSeePricing(user.Role) {
+			return kpiCard{Label: label, Value: "—"}
+		}
+		v, err := value()
+		if err != nil {
+			log.Printf("dashboard KPI %s: %v", label, err)
+			return kpiCard{Label: label, Value: "—"}
+		}
+		return kpiCard{Label: label, Value: v.String()}
+	}
 	countCard := func(label, query string, args ...any) kpiCard {
 		var v int64
 		if err := sqldb.QueryRow(query, args...).Scan(&v); err != nil {
@@ -119,8 +138,12 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCa
 			`SELECT COUNT(*) FROM orders
 			 WHERE strftime('%Y-%m',created_at,'localtime') = strftime('%Y-%m','now','localtime')`+ordersWhere,
 			ordersArgs...),
-		moneyCard("مستحقات العملاء",
-			`SELECT COALESCE(SUM(balance),0) FROM customers WHERE balance > 0`),
+		moneyValueCard("مستحقات العملاء", func() (money.Piaster, error) {
+			// Tenant-wide by design: cross-branch scope regardless
+			// of the viewer's own branch scope.
+			st := store.NewStore(sqldb, limits.Limits{})
+			return st.TotalCustomerDebt(context.Background(), store.BranchScope{CrossBranch: true})
+		}),
 		countCard("تنبيهات نقص المخزون",
 			`SELECT COUNT(*) FROM branch_stock WHERE qty = 0`+stockWhere,
 			stockArgs...),

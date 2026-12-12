@@ -36,7 +36,7 @@ func TestSearchCustomersFilters(t *testing.T) {
 	s := customerStore(t, openTenantDB(t), 500)
 	mustAddCustomer(t, s, store.Customer{Name: "كافيه روستري", Phone: "01276543210"})
 	mustAddCustomer(t, s, store.Customer{Name: "مطبعة الفجر", Phone: "01000000000"})
-	got, n, err := s.SearchCustomers(ctx, "كافيه", 20, 0)
+	got, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "كافيه", 20, 0)
 	if err != nil || n != 1 || len(got) != 1 || got[0].Name != "كافيه روستري" {
 		t.Fatalf("got n=%d %+v err=%v", n, got, err)
 	}
@@ -49,7 +49,7 @@ func TestSearchCustomersByPhoneFragment(t *testing.T) {
 	s := customerStore(t, openTenantDB(t), 500)
 	mustAddCustomer(t, s, store.Customer{Name: "كافيه روستري", Phone: "01276543210"})
 	mustAddCustomer(t, s, store.Customer{Name: "مطبعة الفجر", Phone: "01000000000"})
-	got, n, err := s.SearchCustomers(ctx, "7654", 20, 0)
+	got, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "7654", 20, 0)
 	if err != nil || n != 1 || len(got) != 1 || got[0].Phone != "01276543210" {
 		t.Fatalf("got n=%d %+v err=%v", n, got, err)
 	}
@@ -64,14 +64,14 @@ func TestSearchCustomersEscapesWildcards(t *testing.T) {
 	mustAddCustomer(t, s, store.Customer{Name: "كافيه روستري", Phone: "01276543210"})
 	mustAddCustomer(t, s, store.Customer{Name: "مطبعة الفجر", Phone: "01000000000"})
 	for _, q := range []string{"%", "_", `\`, "%%"} {
-		got, n, err := s.SearchCustomers(ctx, q, 20, 0)
+		got, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, q, 20, 0)
 		if err != nil || n != 0 || len(got) != 0 {
 			t.Fatalf("q=%q: got n=%d %+v err=%v, want no matches", q, n, got, err)
 		}
 	}
 	// A literal % in a name is still findable by searching for it.
 	mustAddCustomer(t, s, store.Customer{Name: "خصم 50% دائم", Phone: "01111111111"})
-	got, n, err := s.SearchCustomers(ctx, "50%", 20, 0)
+	got, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "50%", 20, 0)
 	if err != nil || n != 1 || len(got) != 1 || got[0].Name != "خصم 50% دائم" {
 		t.Fatalf("q=50%%: got n=%d %+v err=%v", n, got, err)
 	}
@@ -85,11 +85,11 @@ func TestSearchCustomersEmptyQueryPaginates(t *testing.T) {
 	for _, name := range []string{"عميل أ", "عميل ب", "عميل ج"} {
 		mustAddCustomer(t, s, store.Customer{Name: name})
 	}
-	page1, n, err := s.SearchCustomers(ctx, "", 2, 0)
+	page1, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "", 2, 0)
 	if err != nil || n != 3 || len(page1) != 2 {
 		t.Fatalf("page1: got n=%d len=%d err=%v", n, len(page1), err)
 	}
-	page2, n, err := s.SearchCustomers(ctx, "", 2, 2)
+	page2, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "", 2, 2)
 	if err != nil || n != 3 || len(page2) != 1 {
 		t.Fatalf("page2: got n=%d len=%d err=%v", n, len(page2), err)
 	}
@@ -97,7 +97,7 @@ func TestSearchCustomersEmptyQueryPaginates(t *testing.T) {
 		t.Fatalf("pages overlap: %+v vs %+v", page1, page2)
 	}
 	// Whitespace-only q behaves as empty.
-	got, n, err := s.SearchCustomers(ctx, "   ", 20, 0)
+	got, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "   ", 20, 0)
 	if err != nil || n != 3 || len(got) != 3 {
 		t.Fatalf("blank q: got n=%d len=%d err=%v", n, len(got), err)
 	}
@@ -117,7 +117,7 @@ func TestAddCustomerRefusedAtLimit(t *testing.T) {
 	if !strings.Contains(err.Error(), "عدد العملاء") || !strings.Contains(err.Error(), "(2)") {
 		t.Fatalf("error = %q, want the Arabic customers-limit error", err)
 	}
-	_, n, err := s.SearchCustomers(ctx, "", 20, 0)
+	_, n, err := s.SearchCustomers(ctx, store.BranchScope{CrossBranch: true}, "", 20, 0)
 	if err != nil || n != 2 {
 		t.Fatalf("after refusal: n=%d err=%v, want 2 stored", n, err)
 	}

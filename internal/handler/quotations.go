@@ -270,7 +270,7 @@ func (s *Server) renderQuotations(w http.ResponseWriter, r *http.Request, st *st
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	customers, _, err := st.SearchCustomers(r.Context(), "", 500, 0)
+	customers, _, err := st.SearchCustomers(r.Context(), sc, "", 500, 0)
 	if err != nil {
 		log.Printf("list customers for quotations: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

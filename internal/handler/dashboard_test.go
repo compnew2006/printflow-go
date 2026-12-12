@@ -171,3 +171,55 @@ func TestDashboardKPIsAreReal(t *testing.T) {
 		t.Errorf("dashboard has %d KPI values of 1, want 2 (orders + stock alerts):\n%s", n, html)
 	}
 }
+
+// TestDashboardReceivablesReconciledTenantWide: مستحقات العملاء is
+// the reconciled debt (opening + finalised grands − payments, sum
+// of positive per-customer balances), tenant-wide by design — a
+// branch-scoped management viewer (pricing visible, no
+// branches.cross) still sees the cross-branch total, exactly the
+// customers-list total debt for a cross-branch viewer. Drafts and
+// reconciled-credit customers do not count.
+func TestDashboardReceivablesReconciledTenantWide(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234524", "mgr-recv", "management") // branch 1, no branches.cross
+	seed := []string{
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+		// Customer A: opening 70.00 + branch-2 grand 570.00
+		// (subtotal 500.00) − payment 140.00 = 500.00 reconciled.
+		`INSERT INTO customers (id, public_id, name, balance) VALUES (1, 'recvcus00000000000000001', 'مدين', 7000)`,
+		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, branch_id)
+		 VALUES (1, 'recvinv00000000000000001', '301', 1, 'finalised', 1, 2)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (1, 'شغل فرع تاني', 1, 50000, 50000, 2)`,
+		`INSERT INTO payments (public_id, invoice_id, amount, method, branch_id)
+		 VALUES ('recvpay00000000000000001', 1, 14000, 'cash', 2)`,
+		// A draft never counts.
+		`INSERT INTO invoices (id, public_id, customer_id, status, created_by, branch_id)
+		 VALUES (2, 'recvinv00000000000000002', 1, 'draft', 1, 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (2, 'مسودة', 1, 99900, 99900, 1)`,
+		// Customer B: opening credit only — excluded, no offset.
+		`INSERT INTO customers (id, public_id, name, balance) VALUES (2, 'recvcus00000000000000002', 'دائن', -5000)`,
+		// Customer C: opening 25.00, no invoices.
+		`INSERT INTO customers (id, public_id, name, balance) VALUES (3, 'recvcus00000000000000003', 'افتتاحي', 2500)`,
+	}
+	for _, q := range seed {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	req.AddCookie(loginAs(t, ts, "mgr-recv"))
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	// Receivables = 500.00 + 25.00 = 525.00 (tenant-wide, reconciled).
+	if !strings.Contains(string(body), `class="kpi-value">525.00<`) {
+		t.Fatalf("dashboard receivables missing reconciled tenant-wide 525.00; body: %s", body)
+	}
+}

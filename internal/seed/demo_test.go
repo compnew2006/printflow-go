@@ -37,10 +37,14 @@ func TestSeedTotals(t *testing.T) {
 		t.Fatalf("SeedDemo: %v", err)
 	}
 
-	// Customers: 15, debt 6,027,000 piasters (60,270 EGP), including
-	// the one audit-named row.
-	if n, sum := countSum(t, tdb, "SELECT COUNT(*), COALESCE(SUM(balance),0) FROM customers"); n != 15 || sum != 6027000 {
-		t.Errorf("customers = %d rows / %d piasters, want 15 / 6027000", n, sum)
+	// Customers: 15, including the one audit-named row. The stored
+	// balance column is the OPENING balance: audit reconciled debt
+	// 6,027,000 minus the seeded finalised invoice grands 8,282,100
+	// = −2,255,100 (most openings are credit; never clamped). The
+	// reconciled audit total itself is pinned by
+	// TestSeedCustomerReconciledDebt.
+	if n, sum := countSum(t, tdb, "SELECT COUNT(*), COALESCE(SUM(balance),0) FROM customers"); n != 15 || sum != -2255100 {
+		t.Errorf("customers = %d rows / opening %d piasters, want 15 / -2255100", n, sum)
 	}
 	var phone string
 	var balance int64
@@ -49,8 +53,10 @@ func TestSeedTotals(t *testing.T) {
 	).Scan(&phone, &balance); err != nil {
 		t.Fatalf("audit customer كافيه روستري: %v", err)
 	}
-	if phone != "01276543210" || balance != 2986420 {
-		t.Errorf("كافيه روستري phone/balance = %q/%d, want 01276543210/2986420", phone, balance)
+	// كافيه روستري opening = audit 2,986,420 − seeded grands
+	// (171,000 + 91,200) = 2,724,220; reconciled stays 2,986,420.
+	if phone != "01276543210" || balance != 2724220 {
+		t.Errorf("كافيه روستري phone/opening = %q/%d, want 01276543210/2724220", phone, balance)
 	}
 
 	// Suppliers: 4, owed 3,350,000 piasters (33,500 EGP).
@@ -197,8 +203,8 @@ func TestSeedDemoIdempotent(t *testing.T) {
 	if err := seed.SeedDemo(tdb); err != nil {
 		t.Fatalf("second SeedDemo (idempotent re-run): %v", err)
 	}
-	if n, sum := countSum(t, tdb, "SELECT COUNT(*), COALESCE(SUM(balance),0) FROM customers"); n != 15 || sum != 6027000 {
-		t.Errorf("after re-run customers = %d / %d, want unchanged 15 / 6027000", n, sum)
+	if n, sum := countSum(t, tdb, "SELECT COUNT(*), COALESCE(SUM(balance),0) FROM customers"); n != 15 || sum != -2255100 {
+		t.Errorf("after re-run customers = %d / opening %d, want unchanged 15 / -2255100", n, sum)
 	}
 	if n, _ := countSum(t, tdb, "SELECT COUNT(*), 0 FROM activity_log"); n != 77 {
 		t.Errorf("after re-run activity rows = %d, want unchanged 77", n)
@@ -238,5 +244,59 @@ func TestSeedDemoRefusesNonEmptyDB(t *testing.T) {
 func TestSeedDemoNilDB(t *testing.T) {
 	if err := seed.SeedDemo(nil); err == nil {
 		t.Fatal("SeedDemo(nil) succeeded, want a clear error")
+	}
+}
+
+// TestSeedCustomerReconciledDebt: the audit debt figures are the
+// customers' RECONCILED balances (opening + finalised invoice
+// grands − payments — the list/profile formula), not the opening
+// column alone. The seed attaches 16 finalised unpaid invoices, so
+// opening balances are adjusted down by each customer's seeded
+// grands; reconciled per customer equals the audit figure and the
+// positive reconciled total is exactly 6,027,000 (60,270 EGP).
+func TestSeedCustomerReconciledDebt(t *testing.T) {
+	tdb := openTenant(t)
+	if err := seed.SeedDemo(tdb); err != nil {
+		t.Fatalf("SeedDemo: %v", err)
+	}
+	rows, err := tdb.Query(
+		`SELECT c.name, c.balance
+		   + COALESCE((SELECT SUM(sub + (sub * 14 + 50) / 100) FROM (
+		                 SELECT COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
+		                                   WHERE invoice_id = i.id), 0) AS sub
+		                   FROM invoices i
+		                  WHERE i.customer_id = c.id AND i.status = 'finalised')), 0)
+		   - COALESCE((SELECT SUM(p.amount) FROM payments p
+		                 JOIN invoices i ON i.id = p.invoice_id
+		                WHERE i.customer_id = c.id), 0)
+		   FROM customers c ORDER BY c.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var n int
+	var positiveTotal int64
+	for rows.Next() {
+		var name string
+		var reconciled int64
+		if err := rows.Scan(&name, &reconciled); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if reconciled <= 0 {
+			t.Errorf("customer %q reconciled balance = %d, want the positive audit figure", name, reconciled)
+		} else {
+			positiveTotal += reconciled
+		}
+		if name == "كافيه روستري" && reconciled != 2986420 {
+			t.Errorf("كافيه روستري reconciled = %d, want audit 2986420", reconciled)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n != 15 || positiveTotal != 6027000 {
+		t.Errorf("seeded customers = %d rows / positive reconciled %d piasters, want 15 / 6027000 (60,270 EGP)",
+			n, positiveTotal)
 	}
 }
