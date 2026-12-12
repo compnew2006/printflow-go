@@ -1,16 +1,21 @@
-// Expenses page (Stage 5, Task 24): GET /expenses (list + total),
+// Expenses page (Stage 5, Tasks 24–25): GET /expenses (list + total),
 // POST /expenses (create). Same patterns as customers (Task 23):
 // session store, CSRF, 422 Arabic, PRG. The amount is parsed strictly
 // EGP→piasters via parseMoneyEGP (no sign, no commas, no float); zero
 // is refused by the store.
 //
-// No wallet is chosen or checked yet: wallets land in Task 25, which
-// wires wallet existence + sufficient balance + the wallet movement
-// in one transaction. Until then expenses.wallet_id stays NULL —
-// never fake a balance check against a nonexistent table.
+// Task 25 adds the optional wallet picker: choosing a wallet makes
+// the store check existence + sufficient computed balance and write
+// the 'out' movement in the same transaction as the expense; leaving
+// it empty keeps the no-wallet behaviour (NULL wallet, no movement).
+// The picker offers only wallets inside the caller's branch scope
+// (session branch, or every branch with branches.cross), and a posted
+// wallet outside that scope is refused as غير موجودة.
 package handler
 
 import (
+	"database/sql"
+	"errors"
 	"html/template"
 	"log"
 	"net/http"
@@ -42,58 +47,106 @@ type expensesPage struct {
 	CSRFToken  string
 	FormLabel  string
 	FormAmount string
+	// Wallets feeds the optional wallet picker; FormWallet is the
+	// selected wallet public id echoed back after a 422.
+	Wallets    []walletRow
+	FormWallet string
+}
+
+// expenseStore builds the tenant store for the session (403 Arabic
+// for a system session, 500 otherwise), returning the tenant DB too
+// because the branches.cross check reads permissions from it.
+func (s *Server) expenseStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
+	st, sqldb, err := s.workOrderStore(r)
+	if errors.Is(err, errSystemSession) {
+		http.Error(w, "المصروفات للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+		return nil, nil, false
+	}
+	if err != nil {
+		log.Printf("expenses store: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	return st, sqldb, true
 }
 
 // ExpensesList serves GET /expenses?page=.
 func (s *Server) ExpensesList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
-		st, ok := s.sectionStore(w, r, "المصروفات للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		st, sqldb, ok := s.expenseStore(w, r)
 		if !ok {
 			return
 		}
-		s.renderExpenses(w, r, st, http.StatusOK, "", "", "")
+		sc, ok := treasuryScope(w, r, sqldb)
+		if !ok {
+			return
+		}
+		s.renderExpenses(w, r, st, sc, http.StatusOK, "", "", "", "")
 	})(w, r)
 }
 
-// ExpenseCreate serves POST /expenses with label + amount (EGP).
+// ExpenseCreate serves POST /expenses with label + amount (EGP) and an
+// optional wallet (public id; empty = no wallet).
 func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
 		if !s.checkCustomerCSRF(w, r) {
 			return
 		}
-		st, ok := s.sectionStore(w, r, "المصروفات للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		st, sqldb, ok := s.expenseStore(w, r)
+		if !ok {
+			return
+		}
+		sc, ok := treasuryScope(w, r, sqldb)
 		if !ok {
 			return
 		}
 		label := r.FormValue("label")
 		amountRaw := r.FormValue("amount")
+		walletPublicID := strings.TrimSpace(r.FormValue("wallet"))
 		amount, ok := parseMoneyEGP(amountRaw)
 		if !ok {
-			s.renderExpenses(w, r, st, http.StatusUnprocessableEntity,
-				"اكتب مبلغ المصروف بالجنيه صح — أرقام بس، زي 1500 أو 1500.50", label, amountRaw)
+			s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
+				"اكتب مبلغ المصروف بالجنيه صح — أرقام بس، زي 1500 أو 1500.50", label, amountRaw, walletPublicID)
 			return
 		}
+		var walletID int64
+		if walletPublicID != "" {
+			wallet, err := scopedWallet(r, st, sc, walletPublicID)
+			if err != nil {
+				if isTreasuryUserError(err) {
+					s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), label, amountRaw, walletPublicID)
+					return
+				}
+				log.Printf("expense wallet lookup: %v", err)
+				s.renderExpenses(w, r, st, sc, http.StatusInternalServerError,
+					"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID)
+				return
+			}
+			walletID = wallet.ID
+		}
 		if _, err := st.AddExpense(r.Context(), store.Expense{
-			Label: label, Amount: amount, CreatedBy: user.ID,
+			Label: label, Amount: amount, WalletID: walletID, CreatedBy: user.ID,
 		}); err != nil {
-			// The user-facing failures — blank label, amount <= 0 —
-			// already carry Egyptian Arabic messages.
-			if strings.Contains(err.Error(), "مطلوب") || strings.Contains(err.Error(), "أكبر من صفر") {
-				s.renderExpenses(w, r, st, http.StatusUnprocessableEntity, err.Error(), label, amountRaw)
+			// The user-facing failures — blank label, amount <= 0,
+			// unknown wallet, insufficient balance — already carry
+			// Egyptian Arabic messages.
+			if isTreasuryUserError(err) {
+				s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), label, amountRaw, walletPublicID)
 				return
 			}
 			log.Printf("create expense: %v", err)
-			s.renderExpenses(w, r, st, http.StatusInternalServerError,
-				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw)
+			s.renderExpenses(w, r, st, sc, http.StatusInternalServerError,
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID)
 			return
 		}
 		http.Redirect(w, r, "/expenses", http.StatusSeeOther)
 	})(w, r)
 }
 
-// renderExpenses renders the list at status with pagination.
-func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *store.Store, status int, errMsg, formLabel, formAmount string) {
+// renderExpenses renders the list at status with pagination and the
+// wallet picker options inside sc.
+func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, formLabel, formAmount, formWallet string) {
 	page := 1
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
@@ -101,6 +154,12 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 	expenses, total, spent, err := st.ListExpenses(r.Context(), expensesPageSize, (page-1)*expensesPageSize)
 	if err != nil {
 		log.Printf("list expenses: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	wallets, _, err := st.ListWallets(r.Context(), sc)
+	if err != nil {
+		log.Printf("list wallets for expense picker: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -117,6 +176,15 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 		CSRFToken:  token,
 		FormLabel:  formLabel,
 		FormAmount: formAmount,
+		FormWallet: formWallet,
+	}
+	for _, wallet := range wallets {
+		data.Wallets = append(data.Wallets, walletRow{
+			PublicID: wallet.PublicID,
+			Name:     wallet.Name,
+			Kind:     walletKindLabel(wallet.Kind),
+			Balance:  wallet.Balance.String(),
+		})
 	}
 	for _, e := range expenses {
 		data.Expenses = append(data.Expenses, expenseRow{

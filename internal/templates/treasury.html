@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الخزينة — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  label { display: block; margin-bottom: .8rem; }
+  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+</style>
+</head>
+<body>
+<main>
+<h1>الخزينة</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p>إجمالي أرصدة المحافظ: <strong>{{.TotalBalance}} جنيه</strong></p>
+
+<table>
+<thead>
+<tr><th>المحفظة</th><th>النوع</th><th>الرصيد (جنيه)</th></tr>
+</thead>
+<tbody>
+{{range .Wallets}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Balance}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش محافظ لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>محفظة جديدة</h2>
+<form method="post" action="/treasury/wallets">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم المحفظة
+<input type="text" name="name" value="{{.FormWalletName}}" required>
+</label>
+<label>النوع
+<select name="kind">
+<option value="cash"{{if eq .FormWalletKind "cash"}} selected{{end}}>نقدي</option>
+<option value="bank"{{if eq .FormWalletKind "bank"}} selected{{end}}>بنك</option>
+<option value="ewallet"{{if eq .FormWalletKind "ewallet"}} selected{{end}}>محفظة إلكترونية</option>
+</select>
+</label>
+<label>الرصيد الافتتاحي بالجنيه
+<input type="text" name="opening_balance" value="{{.FormOpeningBalance}}" inputmode="decimal">
+</label>
+<button type="submit">ضيف المحفظة</button>
+</form>
+
+<h2>حركة جديدة</h2>
+<form method="post" action="/treasury/movements">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>المحفظة
+<select name="wallet">
+{{range .Wallets}}<option value="{{.PublicID}}"{{if eq $.FormMovementWallet .PublicID}} selected{{end}}>{{.Name}} ({{.Balance}} جنيه)</option>
+{{end}}</select>
+</label>
+<label>نوع الحركة
+<select name="kind">
+<option value="in"{{if eq .FormMovementKind "in"}} selected{{end}}>داخل</option>
+<option value="out"{{if eq .FormMovementKind "out"}} selected{{end}}>خارج</option>
+</select>
+</label>
+<label>المبلغ بالجنيه
+<input type="text" name="amount" value="{{.FormMovementAmount}}" inputmode="decimal" required>
+</label>
+<label>الوصف
+<input type="text" name="label" value="{{.FormMovementLabel}}" required>
+</label>
+<button type="submit">سجّل الحركة</button>
+</form>
+
+<h2>الحركات</h2>
+<table>
+<thead>
+<tr><th>المحفظة</th><th>النوع</th><th>المبلغ (جنيه)</th><th>الوصف</th><th>التاريخ</th></tr>
+</thead>
+<tbody>
+{{range .Movements}}<tr><td>{{.WalletName}}</td><td>{{.Kind}}</td><td>{{.Amount}}</td><td>{{.Label}}</td><td>{{.CreatedAt}}</td></tr>
+{{else}}<tr><td colspan="5">مفيش حركات لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+<p>العدد: {{.Total}} — صفحة {{.Page}}</p>
+{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
+{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+</main>
+</body>
+</html>

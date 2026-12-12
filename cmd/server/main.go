@@ -108,12 +108,17 @@ func main() {
 	mux.HandleFunc("POST /customers", srv.CustomerCreate)
 	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
 	mux.HandleFunc("POST /customers/{publicID}/delete", srv.CustomerDelete)
-	// Suppliers + expenses (Task 24): list/create. Expenses carry no
-	// wallet yet — wallets and the balance check land in Task 25.
+	// Suppliers + expenses (Task 24): list/create. An expense may be
+	// paid from a treasury wallet (Task 25 picker + balance check).
 	mux.HandleFunc("GET /suppliers", srv.SuppliersList)
 	mux.HandleFunc("POST /suppliers", srv.SupplierCreate)
 	mux.HandleFunc("GET /expenses", srv.ExpensesList)
 	mux.HandleFunc("POST /expenses", srv.ExpenseCreate)
+	// Treasury (Task 25): wallets with computed balances + movements,
+	// branch-scoped unless branches.cross.
+	mux.HandleFunc("GET /treasury", srv.TreasuryList)
+	mux.HandleFunc("POST /treasury/wallets", srv.TreasuryWalletCreate)
+	mux.HandleFunc("POST /treasury/movements", srv.TreasuryMovementCreate)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a
