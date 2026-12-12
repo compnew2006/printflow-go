@@ -256,13 +256,10 @@ func (s *Store) ListCustomerInvoices(ctx context.Context, customerID int64) ([]I
 // payments, and with ErrCustomerNotFound for an unknown public ID.
 //
 // The delete itself is one guarded statement — DELETE ... WHERE
-// public_id = ? AND NOT EXISTS (invoices...) [AND NOT EXISTS
-// (payments...)] — so an invoice landing between a check and the
-// delete cannot slip past the guard. There is no payments table yet
-// (it arrives with a later task, linked by customer_id or via
-// invoice_id); the guard clause is added only when the table exists,
-// in the shape its columns declare, so the rule holds the day that
-// table lands without this code changing.
+// public_id = ? AND NOT EXISTS (invoices...) AND NOT EXISTS
+// (payments via invoice_id, Task F4 migration 033) — so a record
+// landing between a check and the delete cannot slip past the
+// guard.
 func (s *Store) DeleteCustomer(ctx context.Context, publicID string, userID, branchID int64) error {
 	if branchID <= 0 {
 		branchID = 1
@@ -273,15 +270,13 @@ func (s *Store) DeleteCustomer(ctx context.Context, publicID string, userID, bra
 	}
 	defer tx.Rollback()
 
-	paymentsGuard, err := paymentsGuardClause(ctx, tx)
-	if err != nil {
-		return err
-	}
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM customers
 		 WHERE public_id = ?
-		   AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.customer_id = customers.id)`+
-			paymentsGuard,
+		   AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.customer_id = customers.id)
+		   AND NOT EXISTS (SELECT 1 FROM payments
+		                   JOIN invoices ON invoices.id = payments.invoice_id
+		                   WHERE invoices.customer_id = customers.id)`,
 		publicID,
 	)
 	if err != nil {
@@ -312,45 +307,4 @@ func (s *Store) DeleteCustomer(ctx context.Context, publicID string, userID, bra
 		return fmt.Errorf("commit delete customer: %w", err)
 	}
 	return nil
-}
-
-// paymentsGuardClause returns the NOT EXISTS clause refusing a
-// customer delete when payments reference the customer, or "" when no
-// payments table exists yet. The clause is one of two fixed strings
-// chosen by the table's declared columns — never built from input.
-func paymentsGuardClause(ctx context.Context, tx *sql.Tx) (string, error) {
-	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(payments)")
-	if err != nil {
-		return "", fmt.Errorf("inspect payments table: %w", err)
-	}
-	defer rows.Close()
-	var hasCustomerID, hasInvoiceID bool
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
-			return "", fmt.Errorf("scan payments column: %w", err)
-		}
-		switch name {
-		case "customer_id":
-			hasCustomerID = true
-		case "invoice_id":
-			hasInvoiceID = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("inspect payments table: %w", err)
-	}
-	switch {
-	case hasCustomerID:
-		return ` AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.customer_id = customers.id)`, nil
-	case hasInvoiceID:
-		return ` AND NOT EXISTS (SELECT 1 FROM payments
-			JOIN invoices ON invoices.id = payments.invoice_id
-			WHERE invoices.customer_id = customers.id)`, nil
-	default:
-		return "", nil
-	}
 }

@@ -27,6 +27,17 @@
 {{end}}</tbody>
 </table>
 
+<h2>كشف حساب العميل</h2>
+<table>
+<thead>
+<tr><th>التاريخ</th><th>البيان</th><th>مدين (جنيه)</th><th>دائن (جنيه)</th><th>الرصيد المتبقي (جنيه)</th></tr>
+</thead>
+<tbody>
+{{range .Statement}}<tr><td>{{.At}}</td><td>{{.Label}}</td><td>{{if .Debit}}{{.Debit}}{{else}}—{{end}}</td><td>{{if .Credit}}{{.Credit}}{{else}}—{{end}}</td><td>{{.RunningBalance}}</td></tr>
+{{else}}<tr><td colspan="5">مفيش فواتير مقفولة ولا دفعات للعميل ده لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+
 {{if .CanPortal}}<h2>رابط بوابة العميل</h2>
 <p>رابط خاص بالعميل يشوف بيه عروضه وفواتيره وحالة شغله من غير تسجيل دخول، صالح 30 يوم.</p>
 {{range .PortalTokens}}<div>رابط شغال لحد {{.ExpiresAt}}{{.ScopeNote}}

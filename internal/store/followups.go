@@ -8,10 +8,13 @@
 //     it, and any successfully sent quote_followup notification, so
 //     chasing a quote takes it off the list for another 7 days.
 //   - unchased overdue invoices: finalised OverdueInvoiceDays or
-//     more ago with no successfully sent invoice_reminder. There is
-//     no invoice due-date or payment model yet (that is Task F4),
-//     so "overdue" is honestly defined as finalised 7+ days ago and
-//     still unchased; F4's payments/aging will refine it. A failed
+//     more ago, still owing money (Task F4: balance = grand total
+//   - SUM(payments); a fully paid invoice is never chased and a
+//     partly paid one ranks by its remaining balance), with no
+//     successfully sent invoice_reminder. There is no invoice
+//     due-date column, so "overdue" is honestly defined as
+//     finalised 7+ days ago, still owing, and still unchased. A
+//     failed
 //     reminder does not count as chased. The finalise time is the
 //     latest invoice.finalise activity_log row, NOT
 //     invoices.created_at (that is when the draft was started — an
@@ -19,9 +22,9 @@
 //     only the fallback for a finalised invoice with no finalise
 //     activity row.
 //
-// Value is piasters: a quote's stored total, an invoice's grand
-// total recomputed from its lines + VAT exactly as InvoiceTotals
-// computes it. Both lists are branch-scoped like every other
+// Value is piasters: a quote's stored total, an invoice's remaining
+// balance (grand total recomputed from its lines + VAT exactly as
+// InvoiceTotals computes it, minus its payments — Task F4). Both lists are branch-scoped like every other
 // surface (BranchScope; branches.cross sees all).
 package store
 
@@ -47,8 +50,8 @@ const (
 const QuietQuoteDays = 7
 
 // OverdueInvoiceDays is how long after finalising an invoice counts
-// as overdue for follow-up purposes (no due-date/payment model
-// exists until Task F4 — see the package comment above).
+// as overdue for follow-up purposes (no due-date column exists —
+// see the package comment above).
 const OverdueInvoiceDays = 7
 
 // Notification statuses (migration 032 CHECK).
@@ -165,25 +168,18 @@ func (s *Store) quietQuotes(ctx context.Context, sc BranchScope, now time.Time) 
 
 func (s *Store) unchasedInvoices(ctx context.Context, sc BranchScope, now time.Time) ([]FollowUp, error) {
 	cutoff := isoCutoff(now.AddDate(0, 0, -OverdueInvoiceDays))
-	// issued_at: when the invoice was finalised (latest
-	// invoice.finalise activity row), falling back to the draft's
-	// created_at only when no finalise row exists. The same
-	// expression drives the overdue filter and the Since/AgeDays
-	// the caller sees, so they can never disagree.
-	const issuedAt = `COALESCE((SELECT MAX(a.created_at) FROM activity_log a
-		                     WHERE a.action = 'invoice.finalise'
-		                       AND a.entity = 'invoice'
-		                       AND a.entity_public_id = i.public_id),
-		                    i.created_at)`
+	// issued_at (invoiceIssuedAtExpr, payments.go): when the invoice
+	// was finalised. The same expression drives the overdue filter
+	// and the Since/AgeDays the caller sees, so they can never
+	// disagree. Value is the remaining balance (Task F4).
 	query := `
 		SELECT i.public_id, COALESCE(i.number, ''),
 		       COALESCE(c.name, ''), COALESCE(c.phone, ''),
-		       COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
-		                 WHERE invoice_id = i.id), 0),
-		       i.branch_id, ` + issuedAt + ` AS issued_at
+		       ` + invoiceGrandExpr + ` - ` + invoicePaidExpr + `,
+		       i.branch_id, ` + invoiceIssuedAtExpr + ` AS issued_at
 		FROM invoices i
 		LEFT JOIN customers c ON c.id = i.customer_id
-		WHERE i.status = ? AND ` + issuedAt + ` <= ?
+		WHERE i.status = ? AND ` + invoiceIssuedAtExpr + ` <= ?
 		  AND NOT EXISTS (SELECT 1 FROM notifications n
 		                  WHERE n.entity = 'invoice'
 		                    AND n.entity_public_id = i.public_id
@@ -203,15 +199,16 @@ func (s *Store) unchasedInvoices(ctx context.Context, sc BranchScope, now time.T
 	var out []FollowUp
 	for rows.Next() {
 		f := FollowUp{Kind: FollowUpInvoice}
-		var subtotal int64
+		var balance int64
 		if err := rows.Scan(&f.PublicID, &f.Number, &f.CustomerName,
-			&f.CustomerPhone, &subtotal, &f.BranchID, &f.Since); err != nil {
+			&f.CustomerPhone, &balance, &f.BranchID, &f.Since); err != nil {
 			return nil, fmt.Errorf("scan unchased invoice: %w", err)
 		}
-		// Grand total exactly as InvoiceTotals computes it.
-		f.Value = money.Piaster(subtotal + money.RoundHalfUp(subtotal*InvoiceVATPercent, 100))
+		// Remaining balance: grand total (InvoiceTotals rule) minus
+		// payments. A settled invoice is never chased.
+		f.Value = money.Piaster(balance)
 		if f.Value <= 0 {
-			continue // nothing to chase on a zero-value invoice
+			continue // fully paid (or zero-value): nothing to chase
 		}
 		f.AgeDays = ageDays(f.Since, now)
 		out = append(out, f)

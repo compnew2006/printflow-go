@@ -242,8 +242,8 @@ func TestCustomerProfilePermissionAndInvoices(t *testing.T) {
 }
 
 // TestCustomerDeleteGuardedByInvoicesAndPayments: delete refuses (422
-// Arabic) a customer with invoices — and, once a payments table exists
-// (a later task), one with payments — and deletes a clean customer,
+// Arabic) a customer with invoices — and one whose invoice carries a
+// payment (Task F4, migration 033) — and deletes a clean customer,
 // writing one activity_log entry. No confirmation field, no delete.
 func TestCustomerDeleteGuardedByInvoicesAndPayments(t *testing.T) {
 	sqldb := openTestDB(t)
@@ -256,15 +256,19 @@ func TestCustomerDeleteGuardedByInvoicesAndPayments(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	// The payments table arrives with a later task; create its
-	// customer-linked shape here so the guard is proven against it.
-	if _, err := sqldb.Exec(
-		`CREATE TABLE payments (id INTEGER PRIMARY KEY, customer_id INTEGER, amount INTEGER)`,
-	); err != nil {
+	// A finalised invoice with a payment against it (the real
+	// migration-033 shape, linked via invoice_id).
+	res, err := sqldb.Exec(
+		`INSERT INTO invoices (public_id, number, customer_id, status, created_by)
+		 VALUES ('inv00000000000000000003', '3', ?, 'finalised', 1)`, withPayment.ID,
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
+	payInvID, _ := res.LastInsertId()
 	if _, err := sqldb.Exec(
-		"INSERT INTO payments (customer_id, amount) VALUES (?, 100)", withPayment.ID,
+		`INSERT INTO payments (public_id, invoice_id, amount, method)
+		 VALUES ('pay000000000000000000001', ?, 100, 'cash')`, payInvID,
 	); err != nil {
 		t.Fatal(err)
 	}

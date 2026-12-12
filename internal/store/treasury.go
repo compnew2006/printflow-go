@@ -16,11 +16,9 @@ import (
 // cannot drift from the ledger. Both tables carry branch_id (MT7); a
 // movement inherits its branch from its wallet.
 //
-// Invoice payments do not exist yet (no payments table or flow), so
-// nothing here invents one: when the payments task lands, it records
-// the payment row and calls AddMovementTx with kind 'in' inside the
-// SAME transaction, so the wallet ledger and the payment commit or
-// roll back together.
+// Invoice payments (Task F4) record the payment row and call
+// AddMovementTx with kind 'in' inside the SAME transaction, so the
+// wallet ledger and the payment commit or roll back together.
 
 // ErrWalletNotFound is returned when a wallet id / public id does not
 // exist. The message is the Arabic user-facing refusal.
@@ -261,7 +259,7 @@ func (s *Store) AddMovement(ctx context.Context, walletID int64, m Movement) (Mo
 }
 
 // AddMovementTx records one movement inside the caller's transaction —
-// the hook the future invoice-payment flow uses to write its 'in'
+// the hook the invoice-payment flow (Task F4) uses to write its 'in'
 // movement atomically with the payment row. The wallet must exist
 // (ErrWalletNotFound); the movement inherits the wallet's branch.
 func (s *Store) AddMovementTx(ctx context.Context, tx *sql.Tx, walletID int64, m Movement) (Movement, error) {

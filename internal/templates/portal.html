@@ -55,11 +55,11 @@
 <h2>الفواتير</h2>
 <table>
 <thead>
-<tr><th>رقم الفاتورة</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ</th></tr>
+<tr><th>رقم الفاتورة</th><th>الحالة</th><th>الإجمالي</th><th>حالة الدفع</th><th>المدفوع</th><th>المتبقي</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} جنيه</td><td>{{.CreatedAt}}</td></tr>
-{{else}}<tr><td colspan="4">مفيش فواتير لحد دلوقتي</td></tr>
+{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} جنيه</td><td>{{.PayStatus}}</td><td>{{.Paid}} جنيه</td><td>{{.Balance}} جنيه</td><td>{{.CreatedAt}}</td></tr>
+{{else}}<tr><td colspan="7">مفيش فواتير لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
