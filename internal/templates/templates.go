@@ -1,0 +1,9 @@
+// Package templates embeds the HTML templates served by the handlers.
+// Templates live here (not in a handler package) so they can be embedded
+// with go:embed, which cannot reference parent directories.
+package templates
+
+import _ "embed"
+
+//go:embed login.html
+var LoginHTML string

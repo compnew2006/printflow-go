@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تسجيل الدخول — PrintFlow</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  main { background: #fff; padding: 2rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); width: min(90vw, 22rem); }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  label { display: block; margin-bottom: 1rem; }
+  input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  button { width: 100%; padding: .6rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+<h1>تسجيل الدخول</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form method="post" action="/login">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم المستخدم
+<input type="text" name="login" autocomplete="username" required autofocus>
+</label>
+<label>كلمة المرور
+<input type="password" name="password" autocomplete="current-password" required>
+</label>
+<button type="submit">دخول</button>
+</form>
+</main>
+</body>
+</html>
