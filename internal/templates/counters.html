@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>عدادات الماكينات — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  label { display: block; margin-bottom: .8rem; }
+  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+</style>
+</head>
+<body>
+<main>
+<h1>عدادات الماكينات</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<h2>تسجيل قراءة جديدة</h2>
+<form method="post" action="/counters">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الماكينة
+<select name="machine_id" required>
+{{range .Machines}}<option value="{{.ID}}"{{if eq .ID $.FormMachineID}} selected{{end}}>{{.Name}}{{if .HasLatest}} — آخر قراءة: {{.LatestValue}}{{end}}</option>
+{{end}}</select>
+</label>
+<label>قراءة العداد
+<input type="number" name="counter_value" min="0" step="1" value="{{.FormValue}}" required>
+</label>
+<label>الهالك (ورقة)
+<input type="number" name="waste_sheets" min="0" step="1" value="{{.FormWaste}}">
+</label>
+<button type="submit">سجّل القراءة</button>
+</form>
+
+<h2>القراءات المسجلة</h2>
+<table>
+<thead>
+<tr><th>الماكينة</th><th>وقت التسجيل</th><th>العداد</th><th>الفرق عن القراءة اللي قبلها</th><th>الهالك (ورقة)</th></tr>
+</thead>
+<tbody>
+{{range .Readings}}<tr><td>{{.MachineName}}</td><td>{{.RecordedAt}}</td><td>{{.Value}}</td><td>{{if .HasDelta}}{{.Delta}}{{else}}—{{end}}</td><td>{{.Waste}}</td></tr>
+{{else}}<tr><td colspan="5">مفيش قراءات متسجلة لسه</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+</body>
+</html>
