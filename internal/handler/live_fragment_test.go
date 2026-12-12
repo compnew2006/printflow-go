@@ -348,8 +348,12 @@ func TestTrackingLiveRowsAndExternalScript(t *testing.T) {
 
 // TestLiveJSClient: the embedded client opens the tenant EventSource
 // feed, re-reads the status fragment on a stage event (never applies
-// the event's stage blindly), refreshes all rows on (re)connect, and
-// falls back to 15s polling when EventSource is unavailable/errors.
+// the event's stage blindly), refreshes all rows on (re)connect,
+// falls back to 15s polling when EventSource is unavailable/errors,
+// and guards the fragment swap with resp.redirected: an expired
+// session 302s the fragment fetch to /login, fetch follows it with
+// resp.ok true, and the login page must never be swapped into a
+// stage cell — live updates stop instead (source closed).
 func TestLiveJSClient(t *testing.T) {
 	js := static.LiveJS
 	for _, want := range []string{
@@ -362,6 +366,11 @@ func TestLiveJSClient(t *testing.T) {
 		"onerror",
 		"15000",
 		"setInterval",
+		// Expired-session guard: redirected fragment reads (302 to
+		// /login, followed by fetch) are never swapped in, and the
+		// stream is closed rather than left polling a dead session.
+		"resp.redirected",
+		"source.close()",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("live.js missing %q:\n%s", want, js)

@@ -18,6 +18,10 @@
 //   - Fallback: if EventSource is unavailable or errors, it polls
 //     the visible rows' fragments every 15s until the stream is
 //     open again (EventSource auto-reconnects on its own).
+//   - If the session expires while the page is open, the fragment
+//     fetch is redirected to /login; that response is NOT swapped
+//     in (it would paint the login page into every stage cell) and
+//     live updates stop — the page needs a reload and re-login.
 //
 // No pricing logic here, ever: the fragment carries the stage only,
 // and this script only swaps server-rendered markup.
@@ -35,11 +39,31 @@
     );
   }
 
+  // stopped is set when the session is gone (see refreshRow): no
+  // more fetches, polling or stream — only a reload + re-login can
+  // revive the page.
+  var stopped = false;
+  var pollTimer = null;
+  var source = null;
+
+  function stopLive() {
+    stopped = true;
+    stopPolling();
+    if (source) {
+      source.close();
+    }
+  }
+
   // refreshRow re-reads one order's status fragment and swaps its
-  // stage cell. A failed read (offline, session expired, order gone)
-  // leaves the cell as-is; the next event, reconnect refresh or poll
-  // retries.
+  // stage cell. A failed read (offline, order gone) leaves the cell
+  // as-is; the next event, reconnect refresh or poll retries. A
+  // redirected read means the session expired and fetch followed
+  // the 302 to /login: resp.ok is true but the body is the login
+  // page, so it is never swapped in and live updates stop.
   function refreshRow(orderID) {
+    if (stopped) {
+      return;
+    }
     var row = rowFor(orderID);
     if (!row) {
       return;
@@ -47,6 +71,10 @@
     fetch('/orders/' + encodeURIComponent(orderID) + '/status-fragment', {
       credentials: 'same-origin'
     }).then(function (resp) {
+      if (resp.redirected) {
+        stopLive();
+        return null;
+      }
       if (!resp.ok) {
         return null;
       }
@@ -71,9 +99,8 @@
     }
   }
 
-  var pollTimer = null;
   function startPolling() {
-    if (pollTimer !== null) {
+    if (stopped || pollTimer !== null) {
       return;
     }
     pollTimer = setInterval(refreshAll, 15000);
@@ -90,7 +117,7 @@
     return;
   }
 
-  var source = new EventSource('/events');
+  source = new EventSource('/events');
   source.addEventListener('stage', function (event) {
     var data;
     try {
