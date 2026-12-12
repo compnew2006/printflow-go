@@ -87,7 +87,9 @@ type Server struct {
 
 	// uploadMu serialises the storage-quota check + file store +
 	// link-row insert (Task 35) so two concurrent uploads cannot
-	// both pass CheckStorage against the same free bytes.
+	// both pass CheckStorage against the same free bytes; upload
+	// delete takes it too, so a vanishing file cannot error an
+	// in-flight DirSize walk.
 	uploadMu sync.Mutex
 }
 

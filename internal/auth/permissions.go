@@ -58,8 +58,8 @@ func (s Switch) Key() string { return PermissionKey(s.Screen, s.Operation) }
 
 // ScreenSwitches are the 16 screen switches (operation "view"): the
 // design doc's 15 pages plus machine counters. External costs and
-// fixed assets were wired in Task 33; inventory (a later stage) is
-// still labelled, not fake-enforced.
+// fixed assets were wired in Task 33; inventory was wired in Task 35
+// (catalog page + paper photos), so every screen switch is enforced.
 var ScreenSwitches = []Switch{
 	{"dashboard", "view", "لوحة التحكم", true, ""},
 	{"work_orders", "view", "أمر شغل جديد / التسعير", true, ""},

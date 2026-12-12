@@ -166,12 +166,15 @@ func (s *Server) uploadStore(w http.ResponseWriter, r *http.Request) (uploadCont
 }
 
 // parseUploadMultipart parses the multipart body defensively (the
-// router-wide RequireCSRF already parsed it — Task 27's fix — so this
-// is a no-op then; it keeps the handler protected if the middleware
-// is ever unwired) and checks the inline CSRF token, exactly like the
+// router-wide RequireCSRF already parsed it — Task 27's fix, with a
+// 1 MB maxMemory so large parts spill to temp files — so this is a
+// no-op then; it keeps the handler protected if the middleware is
+// ever unwired) and checks the inline CSRF token, exactly like the
 // attendance stub. The body cap matches RequireCSRF's 32 MB; the real
-// per-file cap is enforced by CheckFileSize in the pipeline. Callers
-// defer r.MultipartForm.RemoveAll() themselves — it must run only
+// per-file cap is enforced by CheckFileSize in the pipeline. Temp
+// file cleanup is owned by RequireCSRF (deferred there, after the
+// handler returns); callers also defer r.MultipartForm.RemoveAll()
+// as belt-and-braces for the unwired case — either way it runs only
 // after the file part has been consumed.
 func (s *Server) parseUploadMultipart(w http.ResponseWriter, r *http.Request) bool {
 	if r.MultipartForm == nil {
@@ -384,7 +387,7 @@ func (s *Server) renderDieCut(w http.ResponseWriter, r *http.Request, uc uploadC
 	page := dieCutPage{
 		Error:         errMsg,
 		OrderPublicID: orderPublicID,
-		Files:         toUploadRows(files, "/work-orders/"+orderPublicID+"/die-cut", canUpload),
+		Files:         toUploadRows(files, dieCutPath(orderPublicID), canUpload),
 		CanUpload:     canUpload,
 		CSRFToken:     token,
 	}
@@ -448,7 +451,7 @@ func (s *Server) DieCutUpload(w http.ResponseWriter, r *http.Request) {
 			s.renderDieCut(w, r, uc, r.PathValue("publicID"), ref, refusal.status, refusal.message)
 			return
 		}
-		http.Redirect(w, r, "/work-orders/"+r.PathValue("publicID")+"/die-cut", http.StatusSeeOther)
+		http.Redirect(w, r, dieCutPath(r.PathValue("publicID")), http.StatusSeeOther)
 	})(w, r)
 }
 
@@ -483,27 +486,28 @@ func (s *Server) renderCatalog(w http.ResponseWriter, r *http.Request, uc upload
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	// One query for every paper's photos, grouped here (newest first
+	// within each paper, as ListPhotoUploads orders by id DESC);
+	// branch scoping applies during grouping.
+	allPhotos, err := uc.st.ListPhotoUploads(r.Context())
+	if err != nil {
+		log.Printf("list paper photos: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	photosByPaper := make(map[int64][]store.Upload, len(papers))
+	for _, ph := range allPhotos {
+		if !sc.CrossBranch && ph.BranchID != sc.BranchID {
+			continue
+		}
+		photosByPaper[ph.PaperID] = append(photosByPaper[ph.PaperID], ph)
+	}
 	page := catalogPage{Error: errMsg, CSRFToken: token}
 	for _, p := range papers {
-		photos, err := uc.st.ListUploadsForPaper(r.Context(), p.ID)
-		if err != nil {
-			log.Printf("list paper photos: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if !sc.CrossBranch {
-			own := photos[:0]
-			for _, ph := range photos {
-				if ph.BranchID == sc.BranchID {
-					own = append(own, ph)
-				}
-			}
-			photos = own
-		}
 		page.Papers = append(page.Papers, catalogPaperRow{
 			PublicID: p.PublicID, Kind: p.Kind, GSM: p.GSM,
 			WidthMM: p.WidthMM, HeightMM: p.HeightMM,
-			Photos: toUploadRows(photos, "/catalog/papers", true),
+			Photos: toUploadRows(photosByPaper[p.ID], "/catalog/papers", true),
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -701,6 +705,11 @@ func (s *Server) UploadDelete(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "الملف غير موجود", http.StatusNotFound)
 			return
 		}
+		// Same lock as the upload pipeline's quota check + store:
+		// a delete racing CheckStorage's DirSize walk would make
+		// the walk error on the vanishing file and 500 the upload.
+		s.uploadMu.Lock()
+		defer s.uploadMu.Unlock()
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			log.Printf("upload delete file %s: %v", up.PublicID, err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -719,16 +728,36 @@ func (s *Server) UploadDelete(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
+// dieCutReturnPattern is the exact shape of the die-cut files page
+// path: the middle segment is an order public_id, validated against
+// a tight charset (public ids are 24 hex chars; the slightly wider
+// [A-Za-z0-9_-] also admits seeded/imported ids) instead of
+// blacklist checks — CR/LF, spaces, control characters, slashes,
+// dots and backslashes can never match, so nothing user-supplied is
+// echoed into a Location header unsanitised.
+var dieCutReturnPattern = regexp.MustCompile(`^/work-orders/[A-Za-z0-9_-]{1,64}/die-cut$`)
+
+// dieCutPath builds the die-cut files page path for an order
+// public_id, or "/" when the id does not fit the charset above (a
+// tampered/imported id must not reach a Location header or a form's
+// return_to verbatim).
+func dieCutPath(orderPublicID string) string {
+	path := "/work-orders/" + orderPublicID + "/die-cut"
+	if dieCutReturnPattern.MatchString(path) {
+		return path
+	}
+	return "/"
+}
+
 // safeReturnTo validates the delete form's return target against the
 // two pages that render delete forms; anything else goes home. No
 // open redirect: absolute URLs, protocol-relative and backslash
-// forms are all rejected by the prefix rules.
+// forms are all rejected by the exact-shape rules.
 func safeReturnTo(v string) string {
 	if v == "/catalog/papers" {
 		return v
 	}
-	if strings.HasPrefix(v, "/work-orders/") && strings.HasSuffix(v, "/die-cut") &&
-		!strings.ContainsAny(v, `\`) && !strings.Contains(v, "..") && len(v) <= 80 {
+	if dieCutReturnPattern.MatchString(v) {
 		return v
 	}
 	return "/"

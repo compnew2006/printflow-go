@@ -19,8 +19,10 @@ import (
 // Create and delete write their activity row in the same transaction
 // (LogTx policy: an action is never silently unaudited). The handler
 // owns the file side: it stores the file before CreateUpload and
-// removes it again if CreateUpload fails (no orphans), and removes
-// the file after DeleteUpload commits.
+// removes it again if CreateUpload fails (no orphans), and on delete
+// removes the file first, then calls DeleteUpload — if the row
+// delete fails the request is retryable (a missing file is ignored)
+// and quota, measured from disk, drops as soon as the file is gone.
 
 const (
 	UploadKindDieCut = "die_cut"
@@ -106,13 +108,15 @@ func (s *Store) ListUploadsForOrder(ctx context.Context, orderID int64) ([]Uploa
 	return s.listUploads(ctx, ` WHERE order_id = ? ORDER BY id DESC`, orderID)
 }
 
-// ListUploadsForPaper returns a catalog paper's photos, newest first.
-func (s *Store) ListUploadsForPaper(ctx context.Context, paperID int64) ([]Upload, error) {
-	return s.listUploads(ctx, ` WHERE paper_id = ? ORDER BY id DESC`, paperID)
+// ListPhotoUploads returns every catalog photo, newest first, in
+// one query — the catalog page groups them by PaperID instead of
+// querying once per paper.
+func (s *Store) ListPhotoUploads(ctx context.Context) ([]Upload, error) {
+	return s.listUploads(ctx, ` WHERE kind = ? AND paper_id IS NOT NULL ORDER BY id DESC`, UploadKindPhoto)
 }
 
-func (s *Store) listUploads(ctx context.Context, where string, arg int64) ([]Upload, error) {
-	rows, err := s.db.QueryContext(ctx, uploadSelect+where, arg)
+func (s *Store) listUploads(ctx context.Context, where string, args ...any) ([]Upload, error) {
+	rows, err := s.db.QueryContext(ctx, uploadSelect+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list uploads: %w", err)
 	}
@@ -129,9 +133,10 @@ func (s *Store) listUploads(ctx context.Context, where string, arg int64) ([]Upl
 }
 
 // DeleteUpload removes the link row and logs upload.delete in one
-// transaction. The caller removes the file from disk after this
-// commits; quota is measured from disk, so the delete frees space as
-// soon as the file is gone.
+// transaction. The caller removes the file from disk first (see the
+// package comment): quota is measured from disk, so the delete
+// frees space as soon as the file is gone, and a failed row delete
+// is retryable.
 func (s *Store) DeleteUpload(ctx context.Context, up Upload, byUser int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

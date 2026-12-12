@@ -688,3 +688,86 @@ func TestUploadPagesRender(t *testing.T) {
 		}
 	}
 }
+
+// TestUploadLargeFileRoundTripAndCSRFRejectCleansTemp (Task 35 fix
+// round): a file larger than RequireCSRF's 1 MB multipart maxMemory
+// spills to a temp file in the middleware and must still upload and
+// download byte-identical through the production wiring (middleware
+// parses, handler consumes, cleanup only after the handler returns).
+// A CSRF-rejected large multipart is 403, stores nothing, and leaves
+// no temp file behind.
+func TestUploadLargeFileRoundTripAndCSRFRejectCleansTemp(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	countTemp := func() int {
+		matches, err := filepath.Glob(filepath.Join(tmpDir, "multipart-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(matches)
+	}
+	env := newUploadEnv(t)
+
+	big := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte("x"), 2<<20)...)
+	status, body, _ := env.uploadDieCut(t, "emp1", uploadOrderBranch1, "big.pdf", big)
+	if status != http.StatusSeeOther {
+		t.Fatalf("large upload = %d, want 303; body: %s", status, body)
+	}
+	publicID, _, _ := env.latestUpload(t)
+	status, body, _ = env.get(t, "emp1", "/uploads/"+publicID)
+	if status != http.StatusOK {
+		t.Fatalf("large download = %d, want 200", status)
+	}
+	if body != string(big) {
+		t.Fatalf("downloaded %d bytes, want the uploaded %d bytes identical", len(body), len(big))
+	}
+	if n := countTemp(); n != 0 {
+		t.Fatalf("temp files after large upload = %d, want 0", n)
+	}
+
+	rows := env.uploadRows(t)
+	status, _, _ = env.postUpload(t, "emp1", "/work-orders/"+uploadOrderBranch1+"/die-cut",
+		"big.pdf", big, "attacker-token")
+	if status != http.StatusForbidden {
+		t.Fatalf("CSRF-rejected large upload = %d, want 403", status)
+	}
+	if got := env.uploadRows(t); got != rows {
+		t.Fatalf("rows after CSRF rejection = %d, want %d", got, rows)
+	}
+	if n := countTemp(); n != 0 {
+		t.Fatalf("temp files after CSRF rejection = %d, want 0", n)
+	}
+}
+
+// TestUploadDeleteReturnToValidation (Task 35 fix round): the delete
+// form's return_to is validated against the two pages that render
+// delete forms with a tight charset — CR/LF, spaces, controls or any
+// other junk in the middle segment fall back to "/" instead of being
+// echoed into the Location header.
+func TestUploadDeleteReturnToValidation(t *testing.T) {
+	env := newUploadEnv(t)
+	cases := []struct{ returnTo, wantLoc string }{
+		{"/work-orders/" + uploadOrderBranch1 + "/die-cut", "/work-orders/" + uploadOrderBranch1 + "/die-cut"},
+		{"/catalog/papers", "/catalog/papers"},
+		{"/work-orders/abc\r\nX-Injected: 1/die-cut", "/"},
+		{"/work-orders/a b/die-cut", "/"},
+		{"/work-orders/a\x00b/die-cut", "/"},
+		{"https://evil.example/die-cut", "/"},
+	}
+	for i, c := range cases {
+		if status, body, _ := env.uploadDieCut(t, "emp1", uploadOrderBranch1, "cut.svg", cleanSVG); status != http.StatusSeeOther {
+			t.Fatalf("case %d upload = %d, want 303; body: %s", i, status, body)
+		}
+		publicID, _, _ := env.latestUpload(t)
+		form := url.Values{
+			"csrf_token": {env.csrf["emp1"]}, "confirm": {"1"}, "return_to": {c.returnTo},
+		}
+		status, body, header := env.postForm(t, "emp1", "/uploads/"+publicID+"/delete", form)
+		if status != http.StatusSeeOther {
+			t.Fatalf("case %d delete = %d, want 303; body: %s", i, status, body)
+		}
+		if loc := header.Get("Location"); loc != c.wantLoc {
+			t.Fatalf("case %d return_to %q: Location = %q, want %q", i, c.returnTo, loc, c.wantLoc)
+		}
+	}
+}

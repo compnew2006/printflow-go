@@ -44,6 +44,19 @@ import (
 // fit — but if a later stage raises that cap, this limit must rise
 // with it. An unparseable or oversized multipart body is 403, fail
 // closed, since the token cannot be read.
+//
+// maxMemory is deliberately small (1 MB, Task 35 fix round): this
+// middleware runs before RequireAuth on every POST route, so a
+// maxMemory equal to the 32 MB body cap would let an unauthenticated
+// client force ~32 MB of RAM per concurrent request. At 1 MB, large
+// file parts spill to temp files on disk instead. Cleanup ownership:
+// the middleware parsed the form, so the middleware removes the temp
+// files — deferred here, so it runs on the reject paths below and
+// after next.ServeHTTP returns on success, never before the handler
+// has consumed the file part. Upload/attendance handlers also defer
+// RemoveAll (belt-and-braces for an unwired middleware; a second
+// RemoveAll is a no-op), and non-upload POST handlers leak nothing
+// because this defer covers them too.
 func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -52,10 +65,14 @@ func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 		}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				if r.MultipartForm != nil {
+					_ = r.MultipartForm.RemoveAll()
+				}
 				rejectCSRF(w, r)
 				return
 			}
+			defer func() { _ = r.MultipartForm.RemoveAll() }()
 		} else if err := r.ParseForm(); err != nil {
 			rejectCSRF(w, r)
 			return
