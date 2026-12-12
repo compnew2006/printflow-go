@@ -15,18 +15,33 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
+	"time"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
 
 var invoiceTemplate = template.Must(template.New("invoice").Parse(templates.InvoiceHTML))
+
+// invoiceLine is one line of the customer print view: label, real
+// quantity, line total — deliberately no cost/profit fields, so the
+// shop's internal numbers cannot be re-exposed by a template edit
+// (Task 17 review). The work-order page keeps its own woLine.
+type invoiceLine struct {
+	Label string
+	Qty   int
+	Total string
+}
 
 type invoicePage struct {
 	Error     string
@@ -34,7 +49,7 @@ type invoicePage struct {
 	Status    string
 	Finalised bool
 	CreatedAt string
-	Lines     []woLine
+	Lines     []invoiceLine
 	Subtotal  string
 	VAT       string
 	Grand     string
@@ -131,7 +146,7 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := st.Finalise(r.Context(), inv.ID, user.ID); err != nil {
-			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) {
+			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
@@ -145,12 +160,54 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
+// listInvoiceLines reads the invoice's stored lines for the customer
+// print view: label, the real quantity from pricing_json (Task 16
+// storage), and the stored line total. Cost/profit are never read
+// here, so they cannot reach the printed page.
+func listInvoiceLines(ctx context.Context, sqldb *sql.DB, invoiceID int64) ([]invoiceLine, error) {
+	rows, err := sqldb.QueryContext(ctx,
+		`SELECT label, qty, line_total, pricing_json FROM invoice_lines
+		 WHERE invoice_id = ? ORDER BY id`, invoiceID)
+	if err != nil {
+		return nil, fmt.Errorf("list invoice lines: %w", err)
+	}
+	defer rows.Close()
+	var lines []invoiceLine
+	for rows.Next() {
+		var label, pricingJSON string
+		var qty int
+		var lineTotal int64
+		if err := rows.Scan(&label, &qty, &lineTotal, &pricingJSON); err != nil {
+			return nil, fmt.Errorf("scan invoice line: %w", err)
+		}
+		line := invoiceLine{Label: label, Qty: qty, Total: money.Piaster(lineTotal).String()}
+		var record struct {
+			Qty int `json:"qty"`
+		}
+		if err := json.Unmarshal([]byte(pricingJSON), &record); err == nil && record.Qty > 0 {
+			line.Qty = record.Qty
+		}
+		lines = append(lines, line)
+	}
+	return lines, rows.Err()
+}
+
+// formatInvoiceDate renders the stored CreatedAt timestamp
+// (strftime '%Y-%m-%dT%H:%M:%fZ') as a readable date for the printed
+// invoice; an unparseable value is shown as stored.
+func formatInvoiceDate(createdAt string) string {
+	t, err := time.Parse("2006-01-02T15:04:05.999Z07:00", createdAt)
+	if err != nil {
+		return createdAt
+	}
+	return t.Format("2006-01-02 15:04")
+}
+
 // renderInvoice renders the print view at status. Totals are
-// recomputed from the stored lines; line quantities/costs come from
-// pricing_json via listDraftLines, exactly as the work-order page
-// shows them.
+// recomputed from the stored lines; line quantities come from
+// pricing_json via listInvoiceLines.
 func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, inv *store.Invoice, status int, errMsg string) {
-	lines, err := listDraftLines(r.Context(), sqldb, inv.ID)
+	lines, err := listInvoiceLines(r.Context(), sqldb, inv.ID)
 	if err != nil {
 		log.Printf("invoice lines: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -165,7 +222,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 	page := invoicePage{
 		Error:     errMsg,
 		Number:    inv.Number,
-		CreatedAt: inv.CreatedAt,
+		CreatedAt: formatInvoiceDate(inv.CreatedAt),
 		Lines:     lines,
 		Subtotal:  subtotal.String(),
 		VAT:       vat.String(),

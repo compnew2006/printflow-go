@@ -219,6 +219,11 @@ func TestFinaliseAssignsSequentialNumbersAndLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDraft 2: %v", err)
 	}
+	for _, inv := range []store.Invoice{first, second} {
+		if err := s.AddLine(ctx, inv.ID, store.LineInput{Label: "بند", Qty: 1, UnitPrice: 5000}); err != nil {
+			t.Fatalf("AddLine: %v", err)
+		}
+	}
 
 	got, err := s.Finalise(ctx, first.ID, 7)
 	if err != nil {
@@ -254,6 +259,9 @@ func TestFinaliseDoubleRefusedAndLinesLocked(t *testing.T) {
 	inv, err := s.CreateDraft(ctx, 7, 1)
 	if err != nil {
 		t.Fatalf("CreateDraft: %v", err)
+	}
+	if err := s.AddLine(ctx, inv.ID, store.LineInput{Label: "بند", Qty: 1, UnitPrice: 5000}); err != nil {
+		t.Fatalf("AddLine: %v", err)
 	}
 	if _, err := s.Finalise(ctx, inv.ID, 7); err != nil {
 		t.Fatalf("Finalise: %v", err)
@@ -301,5 +309,50 @@ func TestInvoiceByPublicID(t *testing.T) {
 	}
 	if _, err := s.InvoiceByPublicID(ctx, "000000000000000000000099"); !errors.Is(err, store.ErrInvoiceNotFound) {
 		t.Fatalf("unknown public ID err = %v, want ErrInvoiceNotFound", err)
+	}
+}
+
+// TestFinaliseEmptyDraftRefused (Task 17 review, Important 2): the
+// store itself refuses to finalise a draft with zero lines —
+// ErrInvoiceEmpty, no number burned, no activity_log entry, status
+// stays draft. After adding a line the same draft finalises taking
+// number 1, proving the refused attempt consumed nothing.
+func TestFinaliseEmptyDraftRefused(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := invoiceStore(t, tenantDB, 500)
+	inv, err := s.CreateDraft(ctx, 7, 1)
+	if err != nil {
+		t.Fatalf("CreateDraft: %v", err)
+	}
+	if _, err := s.Finalise(ctx, inv.ID, 7); !errors.Is(err, store.ErrInvoiceEmpty) {
+		t.Fatalf("empty Finalise err = %v, want ErrInvoiceEmpty", err)
+	}
+	var status, number string
+	if err := tenantDB.QueryRow(
+		"SELECT status, COALESCE(number, '') FROM invoices WHERE id = ?", inv.ID,
+	).Scan(&status, &number); err != nil {
+		t.Fatal(err)
+	}
+	if status != store.InvoiceStatusDraft || number != "" {
+		t.Fatalf("invoice status/number = %q/%q, want draft/''", status, number)
+	}
+	var logCount int
+	if err := tenantDB.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if logCount != 0 {
+		t.Fatalf("activity_log rows = %d, want 0", logCount)
+	}
+
+	if err := s.AddLine(ctx, inv.ID, store.LineInput{Label: "بند", Qty: 1, UnitPrice: 5000}); err != nil {
+		t.Fatalf("AddLine: %v", err)
+	}
+	got, err := s.Finalise(ctx, inv.ID, 7)
+	if err != nil {
+		t.Fatalf("Finalise after adding a line: %v", err)
+	}
+	if got.Status != store.InvoiceStatusFinalised || got.Number != "1" {
+		t.Fatalf("finalised status/number = %q/%q, want finalised/1", got.Status, got.Number)
 	}
 }

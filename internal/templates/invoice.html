@@ -17,11 +17,11 @@
 
 <table>
 <thead>
-<tr><th>البند</th><th>الكمية</th><th>التكلفة (جنيه)</th><th>الإجمالي بعد الربح (جنيه)</th></tr>
+<tr><th>البند</th><th>الكمية</th><th>الإجمالي (جنيه)</th></tr>
 </thead>
 <tbody>
-{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Cost}}</td><td>{{.AfterProfit}}</td></tr>
-{{else}}<tr><td colspan="4">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
+{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Total}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 

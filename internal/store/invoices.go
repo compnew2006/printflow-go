@@ -33,6 +33,11 @@ var ErrInvoiceNotFound = errors.New("الفاتورة غير موجودة")
 // and no duplicate activity_log entry is written.
 var ErrInvoiceAlreadyFinalised = errors.New("الفاتورة اتقفلت قبل كده — ماينفعش تتقفل مرتين")
 
+// ErrInvoiceEmpty is returned when finalise is attempted on a draft
+// with zero lines: no number is burned on a 0.00 invoice and no
+// activity_log entry is written; the invoice stays a draft.
+var ErrInvoiceEmpty = errors.New("الفاتورة فاضية — ضيف بند واحد على الأقل قبل ما تقفلها")
+
 // InvoiceVATPercent is the VAT rate applied to an invoice subtotal:
 // 14%, audit-verified against the demo. It is a constant for now; a
 // later settings task may make it tenant-configurable — do not invent
@@ -239,10 +244,13 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 // atomic under SQLite's write lock: a concurrent finalise of the same
 // invoice (or a second call after the first committed) affects zero
 // rows and is refused with ErrInvoiceAlreadyFinalised — no double
-// number, no duplicate log entry. The number subquery runs inside the
-// same guarded statement, so two concurrent finalises of different
-// invoices cannot take the same number either (numbers are UNIQUE as
-// the backstop).
+// number, no duplicate log entry. The guard also requires at least
+// one line (EXISTS on invoice_lines): finalising an empty draft is
+// refused with ErrInvoiceEmpty inside the same transaction, so no
+// number is burned on a 0.00 invoice. The number subquery runs inside
+// the same guarded statement, so two concurrent finalises of
+// different invoices cannot take the same number either (numbers are
+// UNIQUE as the backstop).
 func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -255,7 +263,8 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 		 SET status = ?,
 		     number = CAST((SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) + 1
 		                    FROM invoices WHERE number IS NOT NULL) AS TEXT)
-		 WHERE id = ? AND status = ?`,
+		 WHERE id = ? AND status = ?
+		   AND EXISTS (SELECT 1 FROM invoice_lines WHERE invoice_id = invoices.id)`,
 		InvoiceStatusFinalised, invoiceID, InvoiceStatusDraft,
 	)
 	if err != nil {
@@ -275,6 +284,10 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 		}
 		if err != nil {
 			return Invoice{}, fmt.Errorf("read invoice %d: %w", invoiceID, err)
+		}
+		if status == InvoiceStatusDraft {
+			// Still a draft, so the EXISTS guard refused: zero lines.
+			return Invoice{}, ErrInvoiceEmpty
 		}
 		return Invoice{}, ErrInvoiceAlreadyFinalised
 	}

@@ -297,3 +297,94 @@ func TestInvoiceFinaliseRequiresOwnershipAndCSRF(t *testing.T) {
 		t.Fatalf("activity_log rows = %d, want 0", logCount)
 	}
 }
+
+// TestInvoicePrintViewHidesCostAndProfit (Task 17 review, Important 1):
+// the print view goes to the customer, so the shop's cost and the
+// "after profit" wording must not appear — only label, real qty, the
+// line total, and subtotal/VAT/grand. The seeded line's cost is
+// 100.00 (cost_piasters 10000); its line total is 120.00.
+func TestInvoicePrintViewHidesCostAndProfit(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234517", "print-owner", "staff")
+	ts := newInvoiceServer(t, sqldb)
+	inv := seedInvoiceDraft(t, sqldb, userIDByLogin(t, sqldb, "print-owner"), 1)
+	cookie := loginAs(t, ts, "print-owner")
+
+	status, body := getInvoice(t, ts, inv.PublicID, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("owner GET status = %d, want 200; body: %s", status, body)
+	}
+	for _, banned := range []string{"التكلفة", "بعد الربح", "100.00"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("printed invoice leaks %q to the customer; body: %s", banned, body)
+		}
+	}
+	for _, want := range []string{"فلايرز A4", ">1000<", "120.00", "16.80", "136.80"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("printed invoice missing %q; body: %s", want, body)
+		}
+	}
+	// CreatedAt is formatted for print, not the raw stored timestamp.
+	if inv.CreatedAt != "" && strings.Contains(body, inv.CreatedAt) {
+		t.Fatalf("printed invoice shows raw CreatedAt %q; body: %s", inv.CreatedAt, body)
+	}
+}
+
+// TestInvoiceFinaliseEmptyDraftRefused (Task 17 review, Important 2):
+// finalising a draft with zero lines is refused with a clear Arabic
+// error — no number burned, no activity_log entry, status stays draft.
+// Adding a line afterwards finalises normally taking number 1.
+func TestInvoiceFinaliseEmptyDraftRefused(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234518", "empty-owner", "staff")
+	ts := newInvoiceServer(t, sqldb)
+	ownerID := userIDByLogin(t, sqldb, "empty-owner")
+	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500})
+	inv, err := st.CreateDraft(context.Background(), ownerID, 1)
+	if err != nil {
+		t.Fatalf("CreateDraft: %v", err)
+	}
+	cookie := loginAs(t, ts, "empty-owner")
+
+	_, body := getInvoice(t, ts, inv.PublicID, cookie)
+	status, body, _ := postFinalise(t, ts, inv.PublicID, extractCSRFToken(t, body), cookie)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "فاضية") {
+		t.Fatalf("empty finalise status = %d, want 422 with Arabic empty error; body: %s", status, body)
+	}
+	var dbStatus, number string
+	if err := sqldb.QueryRow(
+		"SELECT status, COALESCE(number, '') FROM invoices WHERE id = ?", inv.ID,
+	).Scan(&dbStatus, &number); err != nil {
+		t.Fatal(err)
+	}
+	if dbStatus != "draft" || number != "" {
+		t.Fatalf("invoice status/number = %q/%q, want draft/'' (no number burned)", dbStatus, number)
+	}
+	var logCount int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if logCount != 0 {
+		t.Fatalf("activity_log rows = %d, want 0", logCount)
+	}
+
+	// Add a line: finalise now succeeds and takes the first number.
+	if err := st.AddLine(context.Background(), inv.ID, store.LineInput{
+		Label: "بند", Qty: 1, UnitPrice: 5000,
+	}); err != nil {
+		t.Fatalf("AddLine: %v", err)
+	}
+	_, body = getInvoice(t, ts, inv.PublicID, cookie)
+	status, _, location := postFinalise(t, ts, inv.PublicID, extractCSRFToken(t, body), cookie)
+	if status != http.StatusSeeOther || location != "/invoices/"+inv.PublicID {
+		t.Fatalf("finalise after adding a line status/location = %d/%q, want 303 to the invoice page", status, location)
+	}
+	if err := sqldb.QueryRow(
+		"SELECT status, COALESCE(number, '') FROM invoices WHERE id = ?", inv.ID,
+	).Scan(&dbStatus, &number); err != nil {
+		t.Fatal(err)
+	}
+	if dbStatus != "finalised" || number != "1" {
+		t.Fatalf("invoice status/number = %q/%q, want finalised/1", dbStatus, number)
+	}
+}
