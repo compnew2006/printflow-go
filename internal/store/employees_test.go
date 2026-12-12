@@ -110,15 +110,21 @@ func TestListEmployeesBranchScopeAndOrderCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// orders.assignee_id references users(id) (migration 022): seed users
-	// whose ids coincide with the employee ids, then real assigned orders.
+	// orders.assignee_id references users(id) (migration 022) and the
+	// count joins through employees.user_id only (Task 32): seed users
+	// and LINK each employee to its user, then real assigned orders.
 	for _, id := range []int64{a.ID, b.ID} {
 		if _, err := tenantDB.Exec(
 			`INSERT INTO users (id, public_id, login, password_hash, name, role, must_change)
-			 VALUES (?, printf('%024d', ?), printf('user%d', ?), 'x', 'مستخدم', 'staff', 0)`,
+			 VALUES (?, printf('%024d', ?), printf('user%d', ?), 'x', 'مستخدم', 'employee', 0)`,
 			id, id, id,
 		); err != nil {
 			t.Fatalf("seed user %d: %v", id, err)
+		}
+		if _, err := tenantDB.Exec(
+			"UPDATE employees SET user_id = ? WHERE id = ?", id, id,
+		); err != nil {
+			t.Fatalf("link employee %d: %v", id, err)
 		}
 	}
 	seedAssigned := func(publicID string, assignee any) {

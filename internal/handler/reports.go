@@ -75,8 +75,10 @@ type reportTopRow struct {
 }
 
 type reportEmployeeRow struct {
-	Name       string
-	OrderCount int
+	Name string
+	// OrderCount is the linked count, or — for an employee not
+	// linked to a login user (employees.user_id, Task 32).
+	OrderCount string
 }
 
 type reportsPage struct {
@@ -116,16 +118,27 @@ func (s *Server) reportsStore(w http.ResponseWriter, r *http.Request) (*store.St
 	return st, sqldb, true
 }
 
-// ReportsPage serves GET /reports?from=&to=.
+// ReportsPage serves GET /reports?from=&to=. Gate (Task 32): the
+// pricing role rule AND the reports.view switch — workshop/designer
+// fail the role rule, an explicit reports.view deny blocks even
+// management.
 func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
+		st, sqldb, ok := s.reportsStore(w, r)
+		if !ok {
+			return
+		}
 		if !workshop.CanSeePricing(user.Role) {
 			http.Error(w, "التقارير للإدارة بس — فيها أسعار وأرباح", http.StatusForbidden)
 			return
 		}
-		st, sqldb, ok := s.reportsStore(w, r)
-		if !ok {
+		if !requirePermission(w, r, sqldb, "reports", "view", "مش مسموح لك تشوف التقارير") {
+			return
+		}
+		// The report carries profit: a management.pricing.view deny
+		// blocks it too, not just the tracking totals.
+		if !requirePermission(w, r, sqldb, "management", "pricing.view", "مش مسموح لك تشوف الأسعار والأرباح") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -235,8 +248,12 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 		})
 	}
 	for _, emp := range cur.Employees {
+		count := "—"
+		if emp.Linked {
+			count = fmt.Sprint(emp.OrderCount)
+		}
 		page.Employees = append(page.Employees, reportEmployeeRow{
-			Name: emp.Name, OrderCount: emp.OrderCount,
+			Name: emp.Name, OrderCount: count,
 		})
 	}
 	return page

@@ -22,12 +22,10 @@ import (
 // filters and each row's label always agree — an expired quote is
 // never counted as open. Branch-scoped unless branches.cross.
 //
-// Delete authorisation: the plan says "manager password re-check",
-// but no re-auth infrastructure exists yet (Task 32 defines
-// per-user permissions). The honest equivalent until then is
-// management/admin role (management.approve — the existing
-// permission pattern) + confirm=1 + CSRF. No password check is
-// faked. Deviation documented in task-29-report.md.
+// Delete authorisation: management.approve + confirm=1 + CSRF
+// (Task 32 decision: quotation delete stays on management.approve —
+// there is deliberately no separate quotations.delete switch, and an
+// explicit deny of management.approve removes it).
 
 var quotationsTemplate = template.Must(template.New("quotations").Parse(templates.QuotationsHTML))
 
@@ -86,11 +84,14 @@ func quotationFilter(r *http.Request) string {
 	}
 }
 
-// QuotationsList serves GET /quotations?status=.
+// QuotationsList serves GET /quotations?status= (quotations.view).
 func (s *Server) QuotationsList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.quotationsStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "quotations", "view", "مش مسموح لك تشوف عروض الأسعار") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -111,6 +112,9 @@ func (s *Server) QuotationCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, ok := s.quotationsStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "quotations", "create", "مش مسموح لك تضيف عروض أسعار") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -173,6 +177,9 @@ func (s *Server) QuotationConvert(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, ok := s.quotationsStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "quotations", "convert", "مش مسموح لك تحوّل عروض أسعار") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)

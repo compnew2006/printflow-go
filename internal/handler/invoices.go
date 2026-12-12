@@ -6,12 +6,16 @@
 // the draft, assigns its number, and writes the activity_log entry
 // (store.Finalise, one transaction).
 //
-// Access (audit IDOR fix + MT7 branch delta): the invoice is visible
-// only to its creator, and only in the session user's branch unless
-// the user holds branches.cross (checked via auth.HasPermission).
-// Both rules apply: branches.cross bypasses the branch rule, never
-// ownership. An unknown public ID is 404; a known one the user may not
-// see is 403.
+// Access (audit IDOR fix + MT7 branch delta + Task 32 decision): the
+// invoice is visible to its creator, or to a management viewer
+// (management.approve or management.pricing.view — admin/owner hold
+// both by default, explicit deny rows remove them), and only in the
+// session user's branch unless the user holds branches.cross.
+// branches.cross bypasses the branch rule, never the
+// creator/management rule; invoices.view is required of everyone
+// (workshop/designer hold neither it nor a management key, so prices
+// never reach them). An unknown public ID is 404; a known one the
+// user may not see is 403.
 package handler
 
 import (
@@ -59,12 +63,16 @@ type invoicePage struct {
 	CSRFToken      string
 }
 
-// sessionBranchID is the branch the session user belongs to. Until
-// Task 32 adds users.branch_id, every session user is in the default
-// branch (1); Task 32 changes this one function to read the user's
-// stored branch and the check below stays as is.
+// sessionBranchID is the branch the session user belongs to:
+// users.branch_id resolved at session resolution (migration 026; a
+// legacy NULL already resolved to the default branch 1 there). A nil
+// user or a super-admin (BranchID 0, no tenant) falls back to 1 —
+// tenant handlers refuse system sessions before scope matters.
 func sessionBranchID(user *auth.User) int64 {
-	return 1
+	if user == nil || user.BranchID <= 0 {
+		return 1
+	}
+	return user.BranchID
 }
 
 // loadAccessibleInvoice resolves the {publicID} path value to an
@@ -92,7 +100,10 @@ func (s *Server) loadAccessibleInvoice(w http.ResponseWriter, r *http.Request) (
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return nil, nil, nil, false
 	}
-	if inv.CreatedBy != user.ID {
+	if !requirePermission(w, r, sqldb, "invoices", "view", "مش مسموح لك تشوف الفواتير") {
+		return nil, nil, nil, false
+	}
+	if inv.CreatedBy != user.ID && !canViewAnyInvoice(sqldb, user) {
 		http.Error(w, "الفاتورة دي مش بتاعتك", http.StatusForbidden)
 		return nil, nil, nil, false
 	}
@@ -109,6 +120,21 @@ func (s *Server) loadAccessibleInvoice(w http.ResponseWriter, r *http.Request) (
 		}
 	}
 	return st, sqldb, &inv, true
+}
+
+// canViewAnyInvoice reports whether user is a management viewer of
+// invoices (Task 32 decision): management.approve or
+// management.pricing.view. Management/admin/owner hold both by
+// default; explicit deny rows remove the privilege; workshop and
+// designer hold neither. Branch scope still applies on top.
+func canViewAnyInvoice(sqldb *sql.DB, user *auth.User) bool {
+	for _, key := range [][2]string{{"management", "approve"}, {"management", "pricing.view"}} {
+		ok, err := auth.HasPermission(sqldb, user, key[0], key[1])
+		if err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 // InvoiceView serves GET /invoices/{publicID}.
@@ -143,6 +169,9 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, inv, ok := s.loadAccessibleInvoice(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "finalise", "مش مسموح لك تقفل فواتير") {
 			return
 		}
 		if _, err := st.Finalise(r.Context(), inv.ID, user.ID); err != nil {

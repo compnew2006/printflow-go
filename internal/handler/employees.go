@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"printflow-go/internal/store"
@@ -38,7 +39,9 @@ type employeeRow struct {
 	FridayOff    bool
 	OvertimeX15  bool
 	GraceMinutes int
-	OrderCount   int
+	// OrderCount is the count through the employees.user_id link, or
+	// — when the employee is not linked to a login user (Task 32).
+	OrderCount string
 }
 
 type employeesPage struct {
@@ -85,11 +88,14 @@ func (s *Server) employeesStore(w http.ResponseWriter, r *http.Request) (*store.
 	return st, sqldb, true
 }
 
-// EmployeesList serves GET /employees.
+// EmployeesList serves GET /employees (employees.view).
 func (s *Server) EmployeesList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.employeesStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "employees", "view", "مش مسموح لك تشوف الموظفين") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -111,6 +117,9 @@ func (s *Server) EmployeeCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, ok := s.employeesStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "employees", "create", "مش مسموح لك تضيف موظفين") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -211,6 +220,9 @@ func (s *Server) AttendanceImportStub(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if !requirePermission(w, r, sqldb, "employees", "attendance", "مش مسموح لك تستورد الحضور") {
+			return
+		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
@@ -259,6 +271,10 @@ func (s *Server) renderEmployees(w http.ResponseWriter, r *http.Request, st *sto
 	data.Notice = notice
 	data.CSRFToken = token
 	for _, emp := range employees {
+		orderCount := "—"
+		if emp.UserID != 0 {
+			orderCount = strconv.Itoa(emp.OrderCount)
+		}
 		data.Employees = append(data.Employees, employeeRow{
 			Name:         emp.Name,
 			Salary:       emp.Salary.String(),
@@ -268,7 +284,7 @@ func (s *Server) renderEmployees(w http.ResponseWriter, r *http.Request, st *sto
 			FridayOff:    emp.FridayOff,
 			OvertimeX15:  emp.OvertimeX15,
 			GraceMinutes: emp.GraceMinutes,
-			OrderCount:   emp.OrderCount,
+			OrderCount:   orderCount,
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

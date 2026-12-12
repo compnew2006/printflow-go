@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -63,6 +64,32 @@ type User struct {
 	Name       string
 	Role       string
 	MustChange bool
+	// BranchID is the branch the user belongs to (users.branch_id,
+	// migration 026). A NULL stored value (legacy users) resolves to
+	// the default branch 1 at session resolution, so BranchID is
+	// always >= 1 for a tenant user; branches.cross — never a missing
+	// branch — is what opens every branch. Super-admins carry 0 (no
+	// tenant, no branch).
+	BranchID int64
+}
+
+// userCtxKey is THE canonical request-context key for the
+// authenticated user (Task 32 dual-key resolution). handler and
+// middleware both store and read through WithUser/UserFromContext, so
+// a handler wrapped by either package's RequireAuth reads the same
+// user through either accessor — there is no second key to drift.
+type userCtxKey struct{}
+
+// WithUser returns ctx carrying user as the authenticated user.
+func WithUser(ctx context.Context, user *User) context.Context {
+	return context.WithValue(ctx, userCtxKey{}, user)
+}
+
+// UserFromContext returns the authenticated user stored by WithUser,
+// or nil when there is none.
+func UserFromContext(r *http.Request) *User {
+	u, _ := r.Context().Value(userCtxKey{}).(*User)
+	return u
 }
 
 // CreateSession creates a session row for userID lasting ttl and returns
@@ -138,11 +165,12 @@ func UserFromRequest(r *http.Request, sqldb *sql.DB) (*User, error) {
 	var expiresAt string
 	var mustChange int
 	err = sqldb.QueryRow(
-		`SELECT u.id, u.public_id, u.login, u.name, u.role, u.must_change, s.expires_at
+		`SELECT u.id, u.public_id, u.login, u.name, u.role, u.must_change,
+		        COALESCE(u.branch_id, 1), s.expires_at
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.token_hash = ? AND u.active = 1`,
 		HashSessionToken(c.Value),
-	).Scan(&u.ID, &u.PublicID, &u.Login, &u.Name, &u.Role, &mustChange, &expiresAt)
+	).Scan(&u.ID, &u.PublicID, &u.Login, &u.Name, &u.Role, &mustChange, &u.BranchID, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

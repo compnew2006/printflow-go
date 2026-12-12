@@ -27,10 +27,16 @@ package limits
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"printflow-go/internal/storage"
 )
+
+// ErrUsersLimit is the sentinel CheckUsers wraps when the tenant is
+// at its users limit (Task 32), so callers map it to 422 with
+// errors.Is instead of matching the Arabic message text.
+var ErrUsersLimit = errors.New("وصلت للحد الأقصى لعدد المستخدمين")
 
 // Limits is the effective set of limits for one tenant: the plan defaults
 // with any per-key tenant_limits overrides applied.
@@ -126,7 +132,7 @@ func CheckUsers(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxUsers {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد المستخدمين (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxUsers)
+		return fmt.Errorf("%w (%d) — تواصل مع الإدارة لزيادة الحد", ErrUsersLimit, lim.MaxUsers)
 	}
 	return nil
 }

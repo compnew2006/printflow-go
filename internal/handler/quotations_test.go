@@ -43,7 +43,7 @@ func TestQuotationsAnonymousRedirects(t *testing.T) {
 
 func TestQuotationsCreateListConvertDelete(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234531", "staff-q", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234531", "staff-q", "employee")
 	cust := seedCustomer(t, sqldb, "عميل العروض", "", 0)
 	// One expired quote seeded directly: must not inflate open header.
 	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3, MaxCustomers: 500})

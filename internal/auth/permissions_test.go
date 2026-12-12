@@ -1,9 +1,5 @@
 // Tests for the permission-key model (internal/auth/permissions.go).
-//
-// TDD: written before the implementation (RED first). The boundary
-// under test: no user_permissions table exists yet (Task 32's job) and
-// the MT8 roles do not exist yet, so only the admin roles that exist
-// today may pass; every other role fails closed.
+// Task 32 catalogue/override tests live in permissions_task32_test.go.
 package auth_test
 
 import (
@@ -80,12 +76,10 @@ func TestHasPermission(t *testing.T) {
 	}
 }
 
-// TestHasPermissionMT8Roles pins the MT8 role → key mapping (workshop /
-// management / designer). Each role holds exactly its own keys and
-// nothing else; admin roles still hold everything; unknown roles stay
-// denied (fail closed). The mapping lives in auth.roleKeys and is the
-// single place Task 32 consults when it adds the user_permissions
-// table.
+// TestHasPermissionMT8Roles pins the MT8 role semantics inside the
+// Task 32 role defaults: workshop/designer hold their own keys,
+// management sees everything but holds no transition key, admin and
+// owner hold everything, unknown roles stay denied (fail closed).
 func TestHasPermissionMT8Roles(t *testing.T) {
 	sqldb, err := db.Open(t.TempDir() + "/app.db")
 	if err != nil {
@@ -145,7 +139,9 @@ func TestHasPermissionMT8Roles(t *testing.T) {
 	allowed("management", "designer", "view")
 	denied("management", "workshop", "transition")
 	denied("management", "designer", "transition")
-	denied("management", "customers", "view")
+	allowed("management", "customers", "view")
+	denied("management", "branches", "cross")
+	denied("management", "users", "create")
 
 	// Admin roles still hold everything, including the new keys.
 	allowed("admin", "workshop", "transition")
@@ -154,12 +150,15 @@ func TestHasPermissionMT8Roles(t *testing.T) {
 	allowed("super_admin", "workshop", "transition")
 	allowed("super_admin", "management", "pricing.view")
 
+	// Owner (Task 32) holds everything end-to-end.
+	allowed("owner", "workshop", "view")
+	allowed("owner", "management", "pricing.view")
+	allowed("owner", "users", "permissions")
+
 	// Unknown roles stay denied, even for the new keys.
 	denied("staff", "workshop", "view")
 	denied("staff", "workshop", "transition")
 	denied("staff", "designer", "view")
 	denied("staff", "management", "pricing.view")
-	denied("owner", "workshop", "view")
-	denied("owner", "management", "pricing.view")
 	denied("", "workshop", "view")
 }

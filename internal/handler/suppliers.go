@@ -7,6 +7,7 @@
 package handler
 
 import (
+	"database/sql"
 	"errors"
 	"html/template"
 	"log"
@@ -46,25 +47,28 @@ type suppliersPage struct {
 // system session, 500 otherwise). It reuses workOrderStore — the one
 // session→tenant→limits resolution — so these pages can never drift
 // from the other tenant pages.
-func (s *Server) sectionStore(w http.ResponseWriter, r *http.Request, systemMsg string) (*store.Store, bool) {
-	st, _, err := s.workOrderStore(r)
+func (s *Server) sectionStore(w http.ResponseWriter, r *http.Request, systemMsg string) (*store.Store, *sql.DB, bool) {
+	st, sqldb, err := s.workOrderStore(r)
 	if errors.Is(err, errSystemSession) {
 		http.Error(w, systemMsg, http.StatusForbidden)
-		return nil, false
+		return nil, nil, false
 	}
 	if err != nil {
 		log.Printf("section store: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return nil, false
+		return nil, nil, false
 	}
-	return st, true
+	return st, sqldb, true
 }
 
-// SuppliersList serves GET /suppliers?page=.
+// SuppliersList serves GET /suppliers?page= (suppliers.view).
 func (s *Server) SuppliersList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
-		st, ok := s.sectionStore(w, r, "الموردين للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		st, sqldb, ok := s.sectionStore(w, r, "الموردين للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "suppliers", "view", "مش مسموح لك تشوف الموردين") {
 			return
 		}
 		s.renderSuppliers(w, r, st, http.StatusOK, "", "", "")
@@ -78,8 +82,11 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 		if !s.checkCustomerCSRF(w, r) {
 			return
 		}
-		st, ok := s.sectionStore(w, r, "الموردين للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		st, sqldb, ok := s.sectionStore(w, r, "الموردين للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "suppliers", "create", "مش مسموح لك تضيف موردين") {
 			return
 		}
 		name := r.FormValue("name")

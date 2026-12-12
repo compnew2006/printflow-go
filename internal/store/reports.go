@@ -117,15 +117,17 @@ type TopService struct {
 	Amount    money.Piaster
 }
 
-// EmployeePerformance is one employee's assigned-order count, reusing
-// Task 27's EmployeeOrderCounts (all assigned orders, not just the
-// report period — orders carry no completion date to period-filter
-// honestly; the page labels it as such). See EmployeeOrderCounts for
-// the id-equality caveat.
+// EmployeePerformance is one employee's assigned-order count (all
+// assigned orders, not just the report period — orders carry no
+// completion date to period-filter honestly; the page labels it as
+// such). The count joins through the employees.user_id link only
+// (Task 32): Linked is false for an unlinked employee, whose count
+// the page shows as —, never a coinciding user id's orders.
 type EmployeePerformance struct {
 	EmployeeID int64
 	Name       string
 	OrderCount int
+	Linked     bool
 }
 
 // MonthlySummary is the whole report for one inclusive period. All
@@ -503,15 +505,12 @@ func (s *Store) summaryEmployees(ctx context.Context, sc BranchScope, sum *Month
 	if err != nil {
 		return err
 	}
-	counts, err := s.EmployeeOrderCounts(ctx)
-	if err != nil {
-		return err
-	}
 	for _, emp := range employees {
 		sum.Employees = append(sum.Employees, EmployeePerformance{
 			EmployeeID: emp.ID,
 			Name:       emp.Name,
-			OrderCount: counts[emp.ID],
+			OrderCount: emp.OrderCount,
+			Linked:     emp.UserID != 0,
 		})
 	}
 	sort.Slice(sum.Employees, func(i, j int) bool {

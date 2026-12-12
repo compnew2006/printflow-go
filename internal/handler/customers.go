@@ -7,12 +7,10 @@
 // pagination URLs, and across the create redirect, so a search never
 // silently resets; IDOR — customers are addressed by public ID only,
 // an unknown (or numeric row) ID is 404 with no customer data in the
-// body, and the profile checks customers.view inside the handler via
-// auth.HasPermission (the Task 17 branches.cross pattern). Routes are
-// deliberately NOT wrapped in RequirePermission until Task 32 defines
-// per-user permissions — today that would 403 every non-admin user on
-// the whole section; the in-handler check keeps admin paths working
-// and fails closed for the profile (and delete, which lives on it).
+// body. Permissions (Task 32): list/profile require customers.view,
+// create requires customers.create, and delete requires its OWN
+// customers.delete — not customers.view — so a view-only user cannot
+// delete and a delete-granted user is not blocked by a revoked view.
 //
 // Money: balances are int64 piasters, formatted via money.Piaster.
 // The opening balance is never bound from the create form — a
@@ -119,11 +117,14 @@ func (s *Server) checkCustomerCSRF(w http.ResponseWriter, r *http.Request) bool 
 	return true
 }
 
-// CustomersList serves GET /customers?q=&page=.
+// CustomersList serves GET /customers?q=&page= (customers.view).
 func (s *Server) CustomersList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
-		st, _, ok := s.customerStore(w, r)
+		st, sqldb, ok := s.customerStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "customers", "view", "مش مسموح لك تشوف العملاء") {
 			return
 		}
 		s.renderCustomers(w, r, st, http.StatusOK, "", "", "")
@@ -138,8 +139,11 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		if !s.checkCustomerCSRF(w, r) {
 			return
 		}
-		st, _, ok := s.customerStore(w, r)
+		st, sqldb, ok := s.customerStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "customers", "create", "مش مسموح لك تضيف عملاء") {
 			return
 		}
 		name := r.FormValue("name")
@@ -195,18 +199,41 @@ func (s *Server) CustomerDelete(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		cust, ok := s.loadViewableCustomer(w, r, st, sqldb)
-		if !ok {
+		// Delete has its own permission (Task 32): customers.delete,
+		// checked before resolving the id so existence is not probed,
+		// and NOT customers.view.
+		if !requirePermission(w, r, sqldb, "customers", "delete", "مش مسموح لك تحذف عملاء") {
 			return
 		}
+		cust, err := st.CustomerByPublicID(r.Context(), r.PathValue("publicID"))
+		if errors.Is(err, store.ErrCustomerNotFound) {
+			http.Error(w, "العميل غير موجود", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("customer lookup for delete: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		// Error re-renders show the profile only to a customers.view
+		// holder; a delete-only user gets the plain Arabic error, so
+		// the delete endpoint never leaks profile data past the view
+		// switch.
+		failDelete := func(status int, msg string) {
+			if canView, err := auth.HasPermission(sqldb, user, "customers", "view"); err == nil && canView {
+				s.renderCustomerProfile(w, r, st, cust, status, msg)
+				return
+			}
+			http.Error(w, msg, status)
+		}
 		if r.FormValue("confirm") != "1" {
-			s.renderCustomerProfile(w, r, st, cust, http.StatusUnprocessableEntity,
+			failDelete(http.StatusUnprocessableEntity,
 				"علّم على تأكيد الحذف الأول عشان نمسح العميل")
 			return
 		}
-		err := st.DeleteCustomer(r.Context(), cust.PublicID, user.ID, sessionBranchID(user))
+		err = st.DeleteCustomer(r.Context(), cust.PublicID, user.ID, sessionBranchID(user))
 		if errors.Is(err, store.ErrCustomerHasRecords) {
-			s.renderCustomerProfile(w, r, st, cust, http.StatusUnprocessableEntity, err.Error())
+			failDelete(http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 		if errors.Is(err, store.ErrCustomerNotFound) {
@@ -215,7 +242,7 @@ func (s *Server) CustomerDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			log.Printf("delete customer: %v", err)
-			s.renderCustomerProfile(w, r, st, cust, http.StatusInternalServerError,
+			failDelete(http.StatusInternalServerError,
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية")
 			return
 		}

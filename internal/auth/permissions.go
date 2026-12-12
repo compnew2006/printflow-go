@@ -1,47 +1,199 @@
-// Permission keys and the server-side permission check.
+// Permission catalogue and the server-side permission check (Task 32).
 //
-// Permission keys are "screen.op" (for example "customers.view"): the
-// screen is one of the 16 screens and the operation one of the 30
-// operations of the original system. The full screen/operation
-// catalogue and the per-user permission rows are NOT defined here —
-// they arrive with Task 32 (users + server-enforced permissions UI).
+// The catalogue is the original system's 16 screen switches + 30
+// operation switches. The audit reports never enumerated the exact
+// switches, so the catalogue is defined here from the design doc's
+// 15 pages + the counters page (= 16 screens) and from the permission
+// keys and endpoints that actually exist in this codebase
+// (customers.view/delete, branches.cross, workshop/designer/
+// management keys, every create/convert/finalise endpoint, …).
+// Every switch either gates a real server-side check (Enforced) or
+// carries a Note saying why it is not wired yet (a screen/endpoint
+// that does not exist) — no switch silently does nothing, which was
+// the audit's High finding against the original.
 //
-// Boundary (fail closed): today the only stored permission data is the
-// users.role column, read from the database at session resolution
-// (auth.UserFromRequest joins sessions to users; the role never comes
-// from the request). There is no user_permissions table yet, so a role
-// holds only the keys its entry in roleKeys grants (MT8) or, for the
-// admin roles, everything. Unknown roles hold nothing.
+// Resolution order in HasPermission (fail closed):
 //
-// MT8 roles (design doc §و + ADR-8):
+//  1. owner / super_admin: every key. An explicit deny row can never
+//     lock the owner out of their own shop (documented decision; the
+//     permissions UI also refuses to edit an owner's switches).
+//  2. An explicit permissions row for the user (migration 026):
+//     allowed = 0 denies even when the role default allows (explicit
+//     deny wins), allowed = 1 grants even when the role default
+//     denies. This is what makes a persisted switch change take
+//     effect on the very next request.
+//  3. The role default (roleDefaults below; admin = every key).
+//     Unknown roles (legacy "staff", "cashier", …) hold nothing.
 //
-//   - workshop: workshop.view, workshop.transition
-//   - designer: designer.view, designer.transition
-//   - management: management.pricing.view, management.approve, plus
-//     workshop.view and designer.view — management sees everything,
-//     stages included — but NOT the transition keys: moving a stage
-//     forward is the workshop's (or the designer's) job, and the move
-//     itself is decided by workshop.ValidTransition. A management
-//     backward move is gated on management.approve.
-//   - admin / super_admin: every key (IsAdminRole, unchanged).
-//   - "owner" is NOT in roleKeys: it is named in the brief's
-//     CanSeePricing but is not a stored role in the design doc, so it
-//     fails closed here. Task 32 must define it (or confirm owner ==
-//     admin) before granting it anything; workshop.CanSeePricing and
-//     workshop.ValidTransition already treat it as privileged, in the
-//     pure functions, per the brief's literal wording.
+// Roles: owner (all), admin (all by default, deny rows still apply;
+// only an owner may create an owner or edit an owner's switches),
+// management (sees everything incl. pricing/reports/activity and
+// users.view, but NOT workshop/designer transitions, NOT
+// branches.cross, NOT user administration — existing MT8 semantics),
+// employee (the day-to-day subset: customers/quotations/invoices/
+// suppliers/expenses/counters/work-order pricing, no treasury,
+// employees, reports, activity or users), workshop and designer
+// (their MT8 keys plus dashboard/tracking; workshop also counters).
 package auth
 
-import "database/sql"
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+)
 
-// roleKeys maps a stored non-admin role to exactly the permission keys
-// it holds. It is the single place Task 32 consults when it adds the
-// user_permissions table: per-user rows will replace (not extend) this
-// map's authority for the roles they cover.
-var roleKeys = map[string][]string{
-	"workshop":   {"workshop.view", "workshop.transition"},
-	"designer":   {"designer.view", "designer.transition"},
-	"management": {"management.pricing.view", "management.approve", "workshop.view", "designer.view"},
+// Switch is one catalogue permission switch: a screen, an operation
+// on it, its Arabic label for the users page, and whether a
+// server-side check enforces it today (Note explains the rest).
+type Switch struct {
+	Screen    string
+	Operation string
+	Label     string
+	Enforced  bool
+	Note      string
+}
+
+// Key is the dotted permission key, e.g. "customers.delete".
+func (s Switch) Key() string { return PermissionKey(s.Screen, s.Operation) }
+
+// ScreenSwitches are the 16 screen switches (operation "view"): the
+// design doc's 15 pages plus machine counters. The three screens that
+// do not exist yet (external costs / inventory / fixed assets — later
+// stages) are labelled, not fake-enforced.
+var ScreenSwitches = []Switch{
+	{"dashboard", "view", "لوحة التحكم", true, ""},
+	{"work_orders", "view", "أمر شغل جديد / التسعير", true, ""},
+	{"tracking", "view", "تتبع أوامر الشغل", true, ""},
+	{"quotations", "view", "عروض الأسعار", true, ""},
+	{"treasury", "view", "الخزينة", true, ""},
+	{"customers", "view", "العملاء", true, ""},
+	{"suppliers", "view", "الموردون", true, ""},
+	{"expenses", "view", "المصروفات", true, ""},
+	{"external_costs", "view", "تكاليف الشغل الخارجي", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"inventory", "view", "الخامات والمخزون", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"assets", "view", "الأصول الثابتة", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"employees", "view", "الموظفون والمرتبات", true, ""},
+	{"counters", "view", "عدادات الماكينات", true, ""},
+	{"activity", "view", "سجل النشاط", true, ""},
+	{"reports", "view", "التقارير", true, ""},
+	{"users", "view", "المستخدمون والصلاحيات", true, ""},
+}
+
+// OperationSwitches are the 30 operation switches. Each enforced one
+// names a real endpoint/check in this codebase; the rest are labelled
+// with the missing endpoint that will enforce them.
+var OperationSwitches = []Switch{
+	{"customers", "create", "إضافة عميل", true, ""},
+	{"customers", "delete", "حذف عميل", true, ""},
+	{"customers", "edit", "تعديل عميل", false, "مفيش شاشة تعديل عميل لسه — المفتاح محفوظ وهيتفعّل معاها"},
+	{"suppliers", "create", "إضافة مورد", true, ""},
+	{"suppliers", "delete", "حذف مورد", false, "مفيش حذف مورد لسه — المفتاح محفوظ وهيتفعّل معاه"},
+	{"expenses", "create", "إضافة مصروف", true, ""},
+	{"expenses", "delete", "حذف مصروف", false, "مفيش حذف مصروف لسه — المفتاح محفوظ وهيتفعّل معاه"},
+	{"treasury", "wallet.create", "إضافة محفظة خزينة", true, ""},
+	{"treasury", "movement.create", "حركة خزينة (داخل/خارج)", true, ""},
+	{"employees", "create", "إضافة موظف", true, ""},
+	{"employees", "attendance", "استيراد الحضور", true, ""},
+	{"counters", "record", "تسجيل قراءة عداد", true, ""},
+	{"quotations", "create", "إضافة عرض سعر", true, ""},
+	{"quotations", "convert", "تحويل عرض السعر", true, ""},
+	{"invoices", "view", "عرض فاتورة", true, ""},
+	{"invoices", "create", "إنشاء فاتورة / إضافة بند", true, ""},
+	{"invoices", "finalise", "إقفال فاتورة", true, ""},
+	{"workshop", "view", "عرض الورشة", true, ""},
+	{"workshop", "transition", "تحريك مرحلة (ورشة)", true, ""},
+	{"designer", "view", "عرض التصميم", true, ""},
+	{"designer", "transition", "تحريك مرحلة (تصميم)", true, ""},
+	{"management", "approve", "اعتماد الإدارة (رجوع مرحلة / حذف عرض)", true, ""},
+	{"management", "pricing.view", "رؤية الأسعار والأرباح", true, ""},
+	{"branches", "cross", "رؤية كل الفروع", true, ""},
+	{"stages", "settings", "إعدادات المراحل", true, ""},
+	{"users", "create", "إضافة مستخدم", true, ""},
+	{"users", "permissions", "تعديل صلاحيات المستخدمين", true, ""},
+	{"users", "assign", "تعيين فرع / ربط موظف بمستخدم", true, ""},
+	{"reports", "export", "تصدير التقارير", false, "التصدير لسه ما اتبناش (مرحلة الطباعة/التصدير) — المفتاح محفوظ وهيتفعّل معاه"},
+	{"activity", "export", "تصدير سجل النشاط", false, "التصدير لسه ما اتبناش (مرحلة الطباعة/التصدير) — المفتاح محفوظ وهيتفعّل معاه"},
+}
+
+// AllSwitches returns the full catalogue: 16 screens + 30 operations.
+func AllSwitches() []Switch {
+	all := make([]Switch, 0, len(ScreenSwitches)+len(OperationSwitches))
+	all = append(all, ScreenSwitches...)
+	all = append(all, OperationSwitches...)
+	return all
+}
+
+var catalogueKeys = func() map[string]bool {
+	m := make(map[string]bool, 46)
+	for _, sw := range AllSwitches() {
+		m[sw.Key()] = true
+	}
+	return m
+}()
+
+// IsCatalogueKey reports whether screen.operation is a catalogue
+// switch. The permissions POST rejects anything else, so a forged
+// form cannot invent keys.
+func IsCatalogueKey(screen, op string) bool {
+	return catalogueKeys[PermissionKey(screen, op)]
+}
+
+// Roles are the stored tenant roles a user can be created with.
+// super_admin is deliberately absent: it lives in the system DB and
+// is never a tenant user.
+var Roles = []string{"owner", "admin", "management", "employee", "workshop", "designer"}
+
+// ValidRole reports whether role is a creatable tenant role.
+func ValidRole(role string) bool {
+	for _, r := range Roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// roleDefaults maps a role to the catalogue keys it holds before any
+// per-user permissions row overrides them. owner/super_admin/admin
+// are handled in RoleDefault (every key), not listed here.
+var roleDefaults = map[string][]string{
+	"management": {
+		// All 16 screens.
+		"dashboard.view", "work_orders.view", "tracking.view", "quotations.view",
+		"treasury.view", "customers.view", "suppliers.view", "expenses.view",
+		"external_costs.view", "inventory.view", "assets.view", "employees.view",
+		"counters.view", "activity.view", "reports.view", "users.view",
+		// Operations: everything except the transitions (MT8: moving
+		// work forward is the workshop's/designer's job), branches.cross
+		// (existing semantics: management is branch-scoped until granted)
+		// and user administration (admin/owner only).
+		"customers.create", "customers.delete", "customers.edit",
+		"suppliers.create", "suppliers.delete",
+		"expenses.create", "expenses.delete",
+		"treasury.wallet.create", "treasury.movement.create",
+		"employees.create", "employees.attendance",
+		"counters.record",
+		"quotations.create", "quotations.convert",
+		"invoices.view", "invoices.create", "invoices.finalise",
+		"workshop.view", "designer.view",
+		"management.approve", "management.pricing.view",
+		"stages.settings", "reports.export", "activity.export",
+	},
+	"employee": {
+		"dashboard.view", "work_orders.view", "tracking.view", "quotations.view",
+		"customers.view", "suppliers.view", "expenses.view", "counters.view",
+		"customers.create", "suppliers.create", "expenses.create",
+		"counters.record", "quotations.create", "quotations.convert",
+		"invoices.view", "invoices.create", "invoices.finalise",
+	},
+	"workshop": {
+		"dashboard.view", "tracking.view", "counters.view",
+		"workshop.view", "workshop.transition", "counters.record",
+	},
+	"designer": {
+		"dashboard.view", "tracking.view",
+		"designer.view", "designer.transition",
+	},
 }
 
 // PermissionKey builds the permission key for an operation on a
@@ -51,37 +203,118 @@ func PermissionKey(screen, op string) string {
 }
 
 // IsAdminRole reports whether role is one of the admin roles that
-// exist today ("admin" for a tenant admin, "super_admin" for a
-// system-DB super-admin session). Admins hold every permission.
+// existed before Task 32 ("admin" for a tenant admin, "super_admin"
+// for a system-DB super-admin session). Owner is NOT an admin role
+// here — it is its own, stronger role (see IsOwnerRole); callers that
+// mean "may administer users" use CanAdministerUsers.
 func IsAdminRole(role string) bool {
 	return role == "admin" || role == "super_admin"
 }
 
-// HasPermission reports whether user may perform op on screen.
-//
-// The check reads the user's stored permissions from db — today that
-// is only the users.role column (already read from db at session
-// resolution and carried on user.Role; never a request field). A nil
-// user is denied. An admin role is allowed. Any other role is allowed
-// only when the key is in its roleKeys entry; with no
-// user_permissions table yet (Task 32) there is nothing else stored
-// that could grant it, so the only honest answer for any other key is
-// no.
-//
-// db, screen and op are kept in the signature so Task 32's per-user
-// lookup lands here without changing callers; db is unused until then.
+// IsOwnerRole reports whether role is the tenant owner: every
+// permission, immune to explicit deny rows, and the only role that
+// may create another owner or edit an owner's switches.
+func IsOwnerRole(role string) bool { return role == "owner" }
+
+// CanAdministerUsers reports whether role may administer tenant users
+// (create users, edit permissions, assign branch/employee link):
+// owner or tenant admin. A super-admin session has no tenant and is
+// refused by the tenant-store resolution before this matters.
+func CanAdministerUsers(role string) bool {
+	return role == "owner" || role == "admin"
+}
+
+// RoleDefault reports whether role holds screen.op by default, before
+// per-user permissions rows. owner/super_admin/admin hold every key;
+// unknown roles hold nothing (fail closed).
+func RoleDefault(role, screen, op string) bool {
+	if IsOwnerRole(role) || IsAdminRole(role) {
+		return true
+	}
+	key := PermissionKey(screen, op)
+	for _, k := range roleDefaults[role] {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// HasPermission reports whether user may perform op on screen,
+// reading the user's explicit permissions rows from db (the tenant DB
+// holding the session — never anything from the request). See the
+// package comment for the resolution order. A nil user is denied. A
+// nil db falls back to role defaults only (callers without a tenant
+// DB, e.g. a system session, where owner/super_admin short-circuit
+// before any query anyway). A database error fails closed: the error
+// is returned and callers must deny.
 func HasPermission(db *sql.DB, user *User, screen, op string) (bool, error) {
 	if user == nil {
 		return false, nil
 	}
-	if IsAdminRole(user.Role) {
+	if IsOwnerRole(user.Role) || user.Role == "super_admin" {
 		return true, nil
 	}
-	key := PermissionKey(screen, op)
-	for _, k := range roleKeys[user.Role] {
-		if k == key {
-			return true, nil
+	if db != nil {
+		var allowed int
+		err := db.QueryRow(
+			`SELECT allowed FROM permissions
+			  WHERE user_id = ? AND screen = ? AND operation = ?`,
+			user.ID, screen, op,
+		).Scan(&allowed)
+		switch {
+		case err == nil:
+			return allowed != 0, nil
+		case errors.Is(err, sql.ErrNoRows):
+			// No override row: fall through to the role default.
+		default:
+			return false, fmt.Errorf("permission check %s: %w", PermissionKey(screen, op), err)
 		}
 	}
-	return false, nil
+	return RoleDefault(user.Role, screen, op), nil
+}
+
+// EffectivePermissions returns the effective allowed state of every
+// catalogue switch for user (role defaults overridden by the user's
+// permissions rows in db), keyed by dotted key. The users page renders
+// its switches from this — display only; enforcement is always
+// HasPermission on the server at request time.
+func EffectivePermissions(db *sql.DB, user *User) (map[string]bool, error) {
+	effective := make(map[string]bool, 46)
+	if user == nil {
+		return effective, nil
+	}
+	overrides := map[string]bool{}
+	if db != nil && !IsOwnerRole(user.Role) && user.Role != "super_admin" {
+		rows, err := db.Query(
+			`SELECT screen, operation, allowed FROM permissions WHERE user_id = ?`, user.ID,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("effective permissions: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var screen, op string
+			var allowed int
+			if err := rows.Scan(&screen, &op, &allowed); err != nil {
+				return nil, fmt.Errorf("effective permissions: %w", err)
+			}
+			overrides[PermissionKey(screen, op)] = allowed != 0
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("effective permissions: %w", err)
+		}
+	}
+	for _, sw := range AllSwitches() {
+		if IsOwnerRole(user.Role) || user.Role == "super_admin" {
+			effective[sw.Key()] = true
+			continue
+		}
+		if allowed, ok := overrides[sw.Key()]; ok {
+			effective[sw.Key()] = allowed
+			continue
+		}
+		effective[sw.Key()] = RoleDefault(user.Role, sw.Screen, sw.Operation)
+	}
+	return effective, nil
 }
