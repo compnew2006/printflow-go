@@ -24,6 +24,12 @@
 // the job stage, never sends a message, and never changes a price —
 // the result page shows the order's measured labour minutes so far
 // (start/stop pairs) for the costing comparison, nothing more.
+//
+// A re-scan of the same job within 60 seconds of its last recorded
+// scan is a duplicate (store dedupe): nothing is recorded and the
+// page says so in Arabic, still showing the current minutes. The
+// permission/CSRF/branch/404 checks all run before the dedupe, in
+// the same order as a normal scan.
 package handler
 
 import (
@@ -43,6 +49,7 @@ var scanTemplate = template.Must(template.New("scan").Parse(templates.ScanHTML))
 type scanPage struct {
 	Error         string
 	Scanned       bool
+	Duplicate     bool
 	OrderPublicID string
 	LabourMinutes int
 	CSRFToken     string
@@ -119,7 +126,8 @@ func (s *Server) ScanCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.renderScan(w, r, http.StatusOK, scanPage{
-			Scanned:       true,
+			Scanned:       !scan.Duplicate,
+			Duplicate:     scan.Duplicate,
 			OrderPublicID: scan.OrderPublicID,
 			LabourMinutes: scan.LabourMinutes,
 		})

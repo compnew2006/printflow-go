@@ -213,3 +213,86 @@ func TestInvoiceCarriesPayCode(t *testing.T) {
 		}
 	}
 }
+
+// TestScanDuplicateWithinWindow (Instinct #91): a second scan of the
+// same job seconds later records nothing and tells the user in
+// Arabic it was already recorded moments ago, showing the current
+// labour minutes; once the last scan is older than the window, a
+// scan records normally again.
+func TestScanDuplicateWithinWindow(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234541", "workshop", "workshop")
+	if _, err := sqldb.Exec(
+		`INSERT INTO orders (public_id, branch_id, stage_id) VALUES ('` + scanHandlerOrderID + `', 1, 3)`); err != nil {
+		t.Fatal(err)
+	}
+	var orderID int64
+	if err := sqldb.QueryRow(`SELECT id FROM orders WHERE public_id = ?`, scanHandlerOrderID).Scan(&orderID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec(
+		`INSERT INTO floor_scans (public_id, order_id, branch_id, scanned_by, scanned_at)
+		 VALUES ('0123456789abcdef01234569', ?, 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-45 minutes'))`,
+		orderID); err != nil {
+		t.Fatal(err)
+	}
+	ts := newScanServer(t, sqldb)
+	workshop := loginAs(t, ts, "workshop")
+	_, page := getPage(t, ts, "/scan", workshop)
+	csrf := extractCSRFToken(t, page)
+	post := func() (int, string) {
+		t.Helper()
+		resp := postForm(t, ts.URL+"/scan", url.Values{
+			"csrf_token": {csrf}, "code": {"JOB-" + scanHandlerOrderID},
+		}, []*http.Cookie{workshop})
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+
+	status, body := post()
+	if status != http.StatusOK || strings.Contains(body, "اتسجل من لحظات") {
+		t.Fatalf("first scan = %d; body: %s", status, body)
+	}
+	if got := scanCount(t, sqldb); got != 2 {
+		t.Fatalf("floor_scans after first scan = %d, want 2", got)
+	}
+
+	// Immediate re-scan: duplicate note + current minutes, no row,
+	// no extra activity row.
+	status, body = post()
+	if status != http.StatusOK {
+		t.Fatalf("duplicate scan = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, "اتسجل من لحظات") {
+		t.Fatalf("duplicate scan missing Arabic duplicate note; body: %s", body)
+	}
+	if !strings.Contains(body, "45") || !strings.Contains(body, "دقيقة") {
+		t.Fatalf("duplicate scan missing current labour minutes; body: %s", body)
+	}
+	if got := scanCount(t, sqldb); got != 2 {
+		t.Fatalf("floor_scans after duplicate = %d, want 2", got)
+	}
+	var logged int
+	if err := sqldb.QueryRow(
+		`SELECT COUNT(*) FROM activity_log WHERE action = 'workshop.scan'`).Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	if logged != 1 {
+		t.Fatalf("workshop.scan activity rows = %d, want 1", logged)
+	}
+
+	// Age the last scan past the window: scanning records again.
+	if _, err := sqldb.Exec(
+		`UPDATE floor_scans SET scanned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-61 seconds')
+		 WHERE id = (SELECT MAX(id) FROM floor_scans WHERE order_id = ?)`, orderID); err != nil {
+		t.Fatal(err)
+	}
+	status, body = post()
+	if status != http.StatusOK || strings.Contains(body, "اتسجل من لحظات") {
+		t.Fatalf("scan after window = %d; body: %s", status, body)
+	}
+	if got := scanCount(t, sqldb); got != 3 {
+		t.Fatalf("floor_scans after window scan = %d, want 3", got)
+	}
+}
