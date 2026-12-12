@@ -2,7 +2,7 @@
 // GET /users (users.view — revoking it blocks the page itself, the
 // audit High fix), POST /users (create, admin/owner + users.create),
 // POST /users/{publicID}/permissions (admin/owner + users.permissions,
-// persists the 16 screen + 31 operation switches), POST
+// persists the 16 screen + 39 operation switches), POST
 // /users/{publicID}/branch (admin/owner + users.assign: branch +
 // employee link). Enforcement is server-side on every request via
 // auth.HasPermission; hiding a form here is never the enforcement.
