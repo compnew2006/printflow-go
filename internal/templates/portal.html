@@ -69,7 +69,7 @@
 <tr><th>فاتورة</th><th>المرحلة</th><th>ميعاد التسليم</th></tr>
 </thead>
 <tbody>
-{{range .Jobs}}<tr><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td>{{.Stage}}{{if .Ready}} — جاهز للاستلام{{end}}</td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td></tr>
+{{range .Jobs}}<tr data-order-id="{{.PublicID}}"><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>{{if .Ready}} — جاهز للاستلام{{end}}</td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td></tr>
 {{else}}<tr><td colspan="3">مفيش شغل قيد الإنتاج دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
@@ -84,5 +84,6 @@
 {{end}}</tbody>
 </table>
 </main>
+<script src="/static/live.js" defer></script>
 </body>
 </html>

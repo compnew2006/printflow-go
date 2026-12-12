@@ -357,13 +357,18 @@ type PortalInvoice struct {
 
 // PortalJob is one in-production order: stage display name, due date
 // and its invoice number. No money, no assignee, no branch internals.
+// PublicID + CanonicalStage/StageColour carry the live row (Task
+// F10): the same data-order-id / stage-badge shape the tracking page
+// renders, so the shared live.js client can re-render the cell.
 type PortalJob struct {
-	PublicID      string
-	Stage         string
-	DueDate       string
-	InvoiceNumber string
-	Ready         bool
-	CreatedAt     string
+	PublicID       string
+	Stage          string
+	CanonicalStage string
+	StageColour    string
+	DueDate        string
+	InvoiceNumber  string
+	Ready          bool
+	CreatedAt      string
 }
 
 // PortalData is everything the portal page renders for one customer.
@@ -451,7 +456,8 @@ func (s *Store) PortalDataFor(ctx context.Context, customerID, branchID int64) (
 	// (stage is not تم التسليم), soonest due first.
 	clause, args = portalBranchClause("o", branchID)
 	rows, err = s.db.QueryContext(ctx,
-		`SELECT o.public_id, st.name, COALESCE(o.due_date, ''),
+		`SELECT o.public_id, st.name, st.colour, o.stage_id,
+		        COALESCE(o.due_date, ''),
 		        COALESCE(i.number, ''), o.ready_for_delivery, o.created_at
 		   FROM orders o
 		   JOIN stages st ON st.id = o.stage_id
@@ -467,17 +473,61 @@ func (s *Store) PortalDataFor(ctx context.Context, customerID, branchID int64) (
 	for rows.Next() {
 		var job PortalJob
 		var ready int
-		if err := rows.Scan(&job.PublicID, &job.Stage, &job.DueDate,
+		var stageID int64
+		if err := rows.Scan(&job.PublicID, &job.Stage, &job.StageColour,
+			&stageID, &job.DueDate,
 			&job.InvoiceNumber, &ready, &job.CreatedAt); err != nil {
 			return PortalData{}, fmt.Errorf("scan portal job: %w", err)
 		}
 		job.Ready = ready != 0
+		if canonical, ok := canonicalStageName(stageID); ok {
+			job.CanonicalStage = canonical
+		}
 		data.Jobs = append(data.Jobs, job)
 	}
 	if err := rows.Err(); err != nil {
 		return PortalData{}, fmt.Errorf("portal jobs: %w", err)
 	}
 	return data, nil
+}
+
+// PortalOrderStatus is one order's current stage for the live portal
+// surface (Task F10): the SSE subscription gate and the status
+// fragment both read it. Stage only — no money, no assignee.
+type PortalOrderStatus struct {
+	Stage          string
+	CanonicalStage string
+	StageColour    string
+	Ready          bool
+}
+
+// PortalOrderStatus returns the stage of ONE of the customer's own
+// orders under the token's branch scope, or sql.ErrNoRows when the
+// order is unknown, another customer's, or outside the branch scope —
+// indistinguishable, so the handler's generic 404 leaks nothing.
+// Unlike PortalDataFor's jobs it does not hide delivered orders: a
+// portal page open while the job is delivered must still re-render
+// تم التسليم live (the row leaves the list on the next page load).
+func (s *Store) PortalOrderStatus(ctx context.Context, customerID, branchID int64, publicID string) (PortalOrderStatus, error) {
+	clause, args := portalBranchClause("o", branchID)
+	var status PortalOrderStatus
+	var ready int
+	var stageID int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT st.name, st.colour, o.stage_id, o.ready_for_delivery
+		   FROM orders o
+		   JOIN stages st ON st.id = o.stage_id
+		   JOIN invoices i ON i.id = o.invoice_id
+		  WHERE o.public_id = ? AND i.customer_id = ?`+clause,
+		append([]any{publicID, customerID}, args...)...,
+	).Scan(&status.Stage, &status.StageColour, &stageID, &ready)
+	if err == nil {
+		status.Ready = ready != 0
+		if canonical, ok := canonicalStageName(stageID); ok {
+			status.CanonicalStage = canonical
+		}
+	}
+	return status, err
 }
 
 func scanPortalInvoice(rows *sql.Rows) (PortalInvoice, error) {
