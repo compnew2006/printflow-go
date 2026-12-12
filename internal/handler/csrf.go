@@ -17,6 +17,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"printflow-go/internal/auth"
 )
@@ -34,18 +35,28 @@ import (
 // to /login instead of the plain 403 — the enforcement is identical,
 // only the error page differs, exactly as FIX-2b scoped it.
 //
-// Note on ParseForm: on a multipart upload it parses up to 32 MB into
-// memory. Stage 8 uploads cap at 20 MB per file, so they fit — but if
-// a later stage raises that cap past 32 MB, this middleware must stop
-// parsing multipart bodies (or raise the limit) before the upload
-// routes are wired through it.
+// Multipart uploads (Task 27 attendance stub, Stage 8 for real): the
+// CSRF token travels inside the multipart body, and ParseForm alone
+// does NOT read multipart bodies — it would 403 every upload. So a
+// multipart POST is parsed with ParseMultipartForm first (which also
+// populates r.Form for the handler), with the body capped at 32 MB
+// via MaxBytesReader: Stage 8 uploads cap at 20 MB per file, so they
+// fit — but if a later stage raises that cap, this limit must rise
+// with it. An unparseable or oversized multipart body is 403, fail
+// closed, since the token cannot be read.
 func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if err := r.ParseForm(); err != nil {
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
+			if err := r.ParseMultipartForm(32 << 20); err != nil {
+				rejectCSRF(w, r)
+				return
+			}
+		} else if err := r.ParseForm(); err != nil {
 			rejectCSRF(w, r)
 			return
 		}
