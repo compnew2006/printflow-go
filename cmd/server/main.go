@@ -135,6 +135,11 @@ func main() {
 	// (audit B4 — never empty), monotonic readings, branch-scoped list.
 	mux.HandleFunc("GET /counters", srv.CountersList)
 	mux.HandleFunc("POST /counters", srv.CounterCreate)
+	// Live order updates (Task L1): SSE stream of stage changes,
+	// session-authenticated, tenant from the session only. GET, so
+	// router-wide RequireCSRF passes it through; same-origin
+	// EventSource fits the existing CSP default-src 'self'.
+	mux.HandleFunc("GET /events", srv.Events)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a
