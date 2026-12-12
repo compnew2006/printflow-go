@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 
 	"printflow-go/internal/money"
@@ -20,16 +19,21 @@ import (
 // the plan says "external-work costs page listing manual invoice
 // lines for the selected period" — so the source is invoice lines,
 // not a separate entity. A line counts when its pricing_json tab is
-// "external" and its invoice is finalised. Honest gap: no pricing
-// tab produces tab=external lines yet (the work-order form prices
-// offset/digital today; the external tab's formula is still
-// [يحتاج تحققًا] in the design doc), so the page reads empty until
-// that producer lands — it invents no rows in the meantime.
+// "external" and its invoice is finalised. The producer exists on
+// main: the work-order external tab (priceExternalLine) records
+// external_cost_piasters (the bought-in cost) and margin_pct, and
+// finishBasisLine adds qty plus cost_piasters — the latter already
+// margin-inflated (ExternalCost applies the margin), so it is NOT
+// what was paid outside.
 //
-// Amount per line: the recorded cost (pricing_json cost_piasters,
-// the calculators' convention — see reports.go) when present and
-// valid; otherwise qty x unit_price recomputed. The stored
+// Amount per line: external_cost_piasters when present and valid,
+// else cost_piasters (older/manual records), else UNKNOWN: the
+// line is listed, labelled unknown, and excluded from the total.
+// qty x unit_price is never invented as a cost, and the stored
 // line_total is never read (house rule: totals are recomputed).
+// Qty comes from pricing_json qty (the producer stores qty=1 in
+// the column); the stored qty is only a fallback for records
+// without one.
 
 // FixedAsset is one recorded fixed asset. Value is int64 piasters,
 // zero allowed, never negative.
@@ -141,9 +145,12 @@ type ExternalCost struct {
 	InvoicePublicID string
 	Label           string
 	Qty             int
-	// Amount is the line's cost: pricing_json cost_piasters when
-	// recorded, else qty x unit_price recomputed.
+	// Amount is the line's external cost: pricing_json
+	// external_cost_piasters preferred over margin-inflated
+	// cost_piasters. Unknown lines carry Amount 0 and are
+	// excluded from the total.
 	Amount   money.Piaster
+	Unknown  bool
 	Date     string // invoice created_at, as stored
 	BranchID int64
 }
@@ -157,7 +164,7 @@ func (s *Store) ListExternalCosts(ctx context.Context, sc BranchScope, from, to 
 	if _, _, err := parseReportPeriod(from, to); err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT i.public_id, i.created_at, i.branch_id, l.label, l.qty, l.unit_price, l.pricing_json
+	query := `SELECT i.public_id, i.created_at, i.branch_id, l.label, l.qty, l.pricing_json
 		 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`
 	args := []any{InvoiceStatusFinalised, from, to}
@@ -175,25 +182,30 @@ func (s *Store) ListExternalCosts(ctx context.Context, sc BranchScope, from, to 
 	var total money.Piaster
 	for rows.Next() {
 		var c ExternalCost
-		var unitPrice int64
 		var pricingJSON string
 		if err := rows.Scan(&c.InvoicePublicID, &c.Date, &c.BranchID,
-			&c.Label, &c.Qty, &unitPrice, &pricingJSON); err != nil {
+			&c.Label, &c.Qty, &pricingJSON); err != nil {
 			return nil, 0, fmt.Errorf("scan external cost: %w", err)
 		}
-		if pricingJSONTab(pricingJSON) != "external" {
+		record, ok := parseExternalPricing(pricingJSON)
+		if !ok {
 			continue
 		}
-		if cost, ok := pricingJSONCost(pricingJSON); ok {
-			c.Amount = money.Piaster(cost)
-		} else {
-			if unitPrice > 0 && int64(c.Qty) > math.MaxInt64/unitPrice {
-				return nil, 0, fmt.Errorf("external cost line amount overflow")
-			}
-			c.Amount = money.Piaster(int64(c.Qty) * unitPrice)
+		if record.Qty != nil && *record.Qty > 0 {
+			c.Qty = *record.Qty
+		}
+		switch {
+		case record.ExternalCostPiasters != nil && *record.ExternalCostPiasters >= 0:
+			c.Amount = money.Piaster(*record.ExternalCostPiasters)
+		case record.CostPiasters != nil && *record.CostPiasters >= 0:
+			c.Amount = money.Piaster(*record.CostPiasters)
+		default:
+			c.Unknown = true
 		}
 		costs = append(costs, c)
-		total += c.Amount
+		if !c.Unknown {
+			total += c.Amount
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("list external costs: %w", err)
@@ -201,14 +213,21 @@ func (s *Store) ListExternalCosts(ctx context.Context, sc BranchScope, from, to 
 	return costs, total, nil
 }
 
-// pricingJSONTab extracts the pricing tab from pricing_json; a
-// missing/malformed document has no tab.
-func pricingJSONTab(pricingJSON string) string {
-	var record struct {
-		Tab string `json:"tab"`
-	}
+// externalPricing is the tab=external pricing_json record as the
+// producer writes it (priceExternalLine + finishBasisLine).
+type externalPricing struct {
+	Tab                  string `json:"tab"`
+	Qty                  *int   `json:"qty"`
+	ExternalCostPiasters *int64 `json:"external_cost_piasters"`
+	CostPiasters         *int64 `json:"cost_piasters"`
+}
+
+// parseExternalPricing returns the record only for a well-formed
+// tab=external document; anything else is not an external line.
+func parseExternalPricing(pricingJSON string) (externalPricing, bool) {
+	var record externalPricing
 	if err := json.Unmarshal([]byte(pricingJSON), &record); err != nil {
-		return ""
+		return externalPricing{}, false
 	}
-	return record.Tab
+	return record, record.Tab == "external"
 }

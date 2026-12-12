@@ -197,17 +197,17 @@ func TestCostsEmptyStateAndExternalLines(t *testing.T) {
 		`INSERT INTO invoices (id, public_id, status, created_by, created_at, branch_id)
 		 VALUES (1, 'inv000000000000000000201', 'finalised', 1, '2026-12-10T12:00:00.000Z', 1)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (1, 'طباعة خارجية', 1, 50000, 999, '{"tab":"external","cost_piasters":40000}', 1)`,
+		 VALUES (1, 'طباعة خارجية', 1, 50000, 999, '{"tab":"external","qty":250,"external_cost_piasters":40000,"cost_piasters":50000}', 1)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
 		 VALUES (1, 'تجليد خارجي', 2, 10000, 999, '{"tab":"external"}', 1)`,
 		`INSERT INTO invoices (id, public_id, status, created_by, created_at, branch_id)
 		 VALUES (2, 'inv000000000000000000202', 'finalised', 1, '2026-11-20T12:00:00.000Z', 1)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (2, 'خارجي نوفمبر', 1, 90000, 90000, '{"tab":"external","cost_piasters":90000}', 1)`,
+		 VALUES (2, 'خارجي نوفمبر', 1, 90000, 90000, '{"tab":"external","qty":10,"external_cost_piasters":90000,"cost_piasters":99000}', 1)`,
 		`INSERT INTO invoices (id, public_id, status, created_by, created_at, branch_id)
 		 VALUES (3, 'inv000000000000000000203', 'finalised', 1, '2026-12-12T12:00:00.000Z', 2)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (3, 'خارجي فرع تاني', 1, 11000, 11000, '{"tab":"external","cost_piasters":11000}', 2)`,
+		 VALUES (3, 'خارجي فرع تاني', 1, 11000, 11000, '{"tab":"external","qty":7,"external_cost_piasters":11000,"cost_piasters":12100}', 2)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := sqldb.Exec(stmt); err != nil {
@@ -219,12 +219,12 @@ func TestCostsEmptyStateAndExternalLines(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /costs seeded status = %d; body: %s", status, body)
 	}
-	for _, want := range []string{"طباعة خارجية", "400.00", "تجليد خارجي", "200.00", "600.00"} {
+	for _, want := range []string{"طباعة خارجية", "400.00", "<td>250</td>", "تجليد خارجي", "غير معروف", "مش محسوبة في الإجمالي"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("costs page missing %q; body: %s", want, body)
 		}
 	}
-	for _, banned := range []string{"خارجي نوفمبر", "خارجي فرع تاني", "لا توجد تكاليف شغل خارجي"} {
+	for _, banned := range []string{"خارجي نوفمبر", "خارجي فرع تاني", "لا توجد تكاليف شغل خارجي", "500.00", "600.00", "200.00"} {
 		if strings.Contains(body, banned) {
 			t.Fatalf("costs page must not contain %q; body: %s", banned, body)
 		}

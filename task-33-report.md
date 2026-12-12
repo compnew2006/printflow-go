@@ -55,14 +55,16 @@ empty until that producer lands. It invents no rows meanwhile.
 
 - Store: scoped list + exact totals (branch vs cross-branch),
   blank/negative refusal, zero allowed; external costs: finalised +
-  tab + period + branch filtering, cost_piasters preferred,
-  qty×unit_price fallback, tampered line_total ignored, bad/reversed
+  tab + period + branch filtering, external_cost_piasters
+  100000 preferred over cost_piasters 125000, qty 500 from
+  pricing_json over stored 1, costless line unknown + excluded,
+  tampered line_total ignored, bad/reversed
   dates refused.
 - Handler: assets empty state 200 exact + 0.00, create exact
   piasters/branch/activity + total, invalid (blank/negative/abc/
   comma/3-decimals/bad date) 422 storing nothing; anon 302 both
   pages; employee 403 both + POST; deny-row management 403 both;
-  costs empty state exact, seeded lines exact total 600.00, period
+  costs empty state exact, seeded lines exact total 400.00 (external cost, not the 500.00 margin cost; unknown line labelled + exclusion note), period
   filter excludes November/other-branch, bad dates 422 Arabic;
   no-inline assertions.
 
@@ -70,3 +72,9 @@ empty until that producer lands. It invents no rows meanwhile.
 
 `gofmt -l .` clean, `go vet ./...` clean, `go build ./...` clean,
 full `go test ./...` green (Go 1.27.5, CGO_ENABLED=0).
+
+## Review round 1 fix
+
+The three items above (external-cost preference, pricing_json qty,
+unknown-excluded instead of qty×unit_price, producer text
+corrected). Targeted store+handler tests green, gofmt/vet clean.

@@ -73,9 +73,11 @@ func TestAddAssetRejectsBlankNameAndNegativeValue(t *testing.T) {
 }
 
 // TestListExternalCosts: only finalised invoices' tab=external lines
-// inside the period and branch scope; the amount is the recorded
-// cost_piasters when present, else qty x unit_price recomputed
-// (never the stored line_total).
+// inside the period and branch scope. The amount prefers
+// external_cost_piasters (the bought-in cost) over cost_piasters
+// (margin-inflated); qty comes from pricing_json (stored qty is 1);
+// a line with neither cost field is Unknown and excluded from the
+// total — never qty x unit_price, never the stored line_total.
 func TestListExternalCosts(t *testing.T) {
 	ctx := context.Background()
 	db := openTenantDB(t)
@@ -86,8 +88,9 @@ func TestListExternalCosts(t *testing.T) {
 		`INSERT INTO invoices (id, public_id, status, created_by, created_at, branch_id)
 		 VALUES (1, 'inv000000000000000000101', 'finalised', 1, '2026-12-10T12:00:00.000Z', 1)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (1, 'طباعة خارجية', 1, 50000, 999, '{"tab":"external","cost_piasters":40000}', 1)`,
-		// In period, branch 1, external without recorded cost: 2 x 100.00.
+		 VALUES (1, 'طباعة خارجية', 1, 50000, 999, '{"tab":"external","qty":500,"external_cost_piasters":100000,"cost_piasters":125000}', 1)`,
+		// In period, branch 1, external with NO cost fields: unknown,
+		// excluded from the total (not 2 x 100.00).
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
 		 VALUES (1, 'تجليد خارجي', 2, 10000, 999, '{"tab":"external"}', 1)`,
 		// Offset line on the same invoice: not external.
@@ -102,12 +105,12 @@ func TestListExternalCosts(t *testing.T) {
 		`INSERT INTO invoices (id, public_id, status, created_by, created_at, branch_id)
 		 VALUES (3, 'inv000000000000000000103', 'finalised', 1, '2026-11-20T12:00:00.000Z', 1)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (3, 'خارجي نوفمبر', 1, 90000, 90000, '{"tab":"external","cost_piasters":90000}', 1)`,
+		 VALUES (3, 'خارجي نوفمبر', 1, 90000, 90000, '{"tab":"external","qty":10,"external_cost_piasters":90000,"cost_piasters":99000}', 1)`,
 		// Other branch: excluded unless cross-branch.
 		`INSERT INTO invoices (id, public_id, status, created_by, created_at, branch_id)
 		 VALUES (4, 'inv000000000000000000104', 'finalised', 1, '2026-12-12T12:00:00.000Z', 2)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-		 VALUES (4, 'خارجي فرع تاني', 1, 11000, 11000, '{"tab":"external","cost_piasters":11000}', 2)`,
+		 VALUES (4, 'خارجي فرع تاني', 1, 11000, 11000, '{"tab":"external","qty":7,"external_cost_piasters":11000,"cost_piasters":12100}', 2)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
@@ -119,15 +122,23 @@ func TestListExternalCosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(costs) != 2 || total != money.Piaster(60000) {
-		t.Fatalf("branch 1 Dec: %d costs total %d, want 2 / 60000 (%+v)", len(costs), total, costs)
+	if len(costs) != 2 || total != money.Piaster(100000) {
+		t.Fatalf("branch 1 Dec: %d costs total %d, want 2 / 100000 (%+v)", len(costs), total, costs)
+	}
+	// external_cost_piasters 100000 wins over margin-inflated
+	// cost_piasters 125000; qty 500 from pricing_json, not stored 1.
+	if costs[0].Amount != money.Piaster(100000) || costs[0].Qty != 500 || costs[0].Unknown {
+		t.Fatalf("first cost = %+v, want amount 100000 qty 500 known", costs[0])
+	}
+	if !costs[1].Unknown || costs[1].Amount != 0 {
+		t.Fatalf("costless line = %+v, want Unknown with amount 0 excluded", costs[1])
 	}
 	costs, total, err = s.ListExternalCosts(ctx, store.BranchScope{BranchID: 1, CrossBranch: true}, "2026-12-01", "2026-12-31")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(costs) != 3 || total != money.Piaster(71000) {
-		t.Fatalf("cross-branch Dec: %d costs total %d, want 3 / 71000", len(costs), total)
+	if len(costs) != 3 || total != money.Piaster(111000) {
+		t.Fatalf("cross-branch Dec: %d costs total %d, want 3 / 111000", len(costs), total)
 	}
 	if _, _, err := s.ListExternalCosts(ctx, store.BranchScope{BranchID: 1}, "2026-13-01", "2026-12-31"); err == nil {
 		t.Fatal("bad from date accepted")

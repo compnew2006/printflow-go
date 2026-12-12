@@ -4,9 +4,11 @@
 // (default: current month), with the exact total and the clean
 // empty state «لا توجد تكاليف شغل خارجي» + 0.00, keeping the
 // original's own empty message «لا توجد فواتير بها بنود يدوية في
-// الفترة المحددة» under it. The source definition and its honest
-// gap (no tab=external producer yet) are documented in
-// store/assets.go; there is no separate external-costs table.
+// الفترة المحددة» under it. The source definition is documented
+// in store/assets.go (producer: the work-order external tab on
+// main); there is no separate external-costs table. Lines with no
+// recorded cost are labelled «غير معروف» and excluded from the
+// total, with a note saying so.
 //
 // Gate: external_costs.view (Task 32 catalogue, wired now).
 // Branch-scoped unless branches.cross. Bad dates are 422 Arabic
@@ -34,11 +36,12 @@ type costRow struct {
 }
 
 type costsPage struct {
-	Error string
-	From  string
-	To    string
-	Costs []costRow
-	Total string
+	Error        string
+	From         string
+	To           string
+	Costs        []costRow
+	Total        string
+	UnknownCount int
 }
 
 // CostsList serves GET /costs (external_costs.view).
@@ -73,10 +76,15 @@ func (s *Server) CostsList(w http.ResponseWriter, r *http.Request) {
 		}
 		page := costsPage{From: from, To: to, Total: total.String()}
 		for _, c := range costs {
+			amount := c.Amount.String()
+			if c.Unknown {
+				amount = "غير معروف"
+				page.UnknownCount++
+			}
 			page.Costs = append(page.Costs, costRow{
 				Label:  c.Label,
 				Qty:    c.Qty,
-				Amount: c.Amount.String(),
+				Amount: amount,
 				Date:   formatInvoiceDate(c.Date),
 			})
 		}
