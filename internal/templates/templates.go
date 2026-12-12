@@ -19,3 +19,6 @@ var WorkshopHTML string
 
 //go:embed management.html
 var ManagementHTML string
+
+//go:embed workorder.html
+var WorkOrderHTML string

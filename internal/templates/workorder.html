@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>أمر شغل جديد — PrintFlow</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+  .tabs span, .tabs button { padding: .4rem .7rem; border: 1px solid #ccc; border-radius: 999px; background: #eef4ff; }
+  .tabs button:disabled { background: #eee; color: #777; cursor: not-allowed; }
+  label { display: block; margin-bottom: .8rem; }
+  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  input[type="checkbox"] { display: inline; width: auto; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0 1rem; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
+  .warning { color: #7a4d00; background: #fff4d6; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+  .totals { margin-top: .8rem; line-height: 1.9; }
+</style>
+</head>
+<body>
+<main>
+<h1>أمر شغل جديد</h1>
+
+<nav class="tabs" aria-label="أنواع الشغل">
+  <span>أوفست</span>
+  <span>ديجيتال</span>
+  {{range .DisabledTabs}}<button type="button" disabled>{{.}} — قريبًا — تُبنى في المرحلة 4</button>
+  {{end}}
+</nav>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Suggestion}}<p class="notice">{{.Suggestion}}</p>{{end}}
+{{if .Warning}}<p class="warning">{{.Warning}}</p>{{end}}
+
+<h2>أوفست</h2>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="offset">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (نسخة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>الورق
+<select name="paper_id" required>
+{{range .Papers}}<option value="{{.ID}}">{{.Kind}} {{.GSM}} جرام — {{.WidthMM}}×{{.HeightMM}} مم — {{.PricePerSheet}} جنيه/فرخ</option>
+{{end}}</select>
+</label>
+<label>الماكينة
+<select name="machine_id" required>
+{{range .Machines}}<option value="{{.ID}}">{{.Name}} — زنكة {{.PlatePrice}} + طبع {{.ImpressionPrice}} جنيه/لون</option>
+{{end}}</select>
+</label>
+<label>عدد الألوان
+<input type="number" name="colours" min="1" value="1" required>
+</label>
+<label>النسخ في الفرخ (سيبها فاضية لو كتبت مقاس الشغلانة وهنقترحها)
+<input type="number" name="pieces_per_sheet" min="1">
+</label>
+<label>هالك (فرخ)
+<input type="number" name="waste_sheets" min="0" value="0" required>
+</label>
+<label>عرض الشغلانة (سم)
+<input type="text" name="item_w_cm" inputmode="decimal" placeholder="21">
+</label>
+<label>طول الشغلانة (سم)
+<input type="text" name="item_h_cm" inputmode="decimal" placeholder="29.7">
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<fieldset>
+<legend>التشطيب</legend>
+{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.Basis}})</label>
+{{end}}</fieldset>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>ديجيتال</h2>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="digital">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (نسخة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>عرض الشغلانة (سم)
+<input type="text" name="item_w_cm" inputmode="decimal" required>
+</label>
+<label>طول الشغلانة (سم)
+<input type="text" name="item_h_cm" inputmode="decimal" required>
+</label>
+<label>عرض الورق (سم)
+<input type="text" name="paper_w_cm" inputmode="decimal" required>
+</label>
+<label>طول الورق (سم)
+<input type="text" name="paper_h_cm" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<fieldset>
+<legend>شرائح سعر الفرخ (من فرخ — لفرخ — السعر بالجنيه)</legend>
+<div class="row">
+<label>من <input type="number" name="tier_min_1" min="0"></label>
+<label>لحد <input type="number" name="tier_max_1" min="0"></label>
+<label>السعر <input type="text" name="tier_price_1" inputmode="decimal"></label>
+<label>من <input type="number" name="tier_min_2" min="0"></label>
+<label>لحد <input type="number" name="tier_max_2" min="0"></label>
+<label>السعر <input type="text" name="tier_price_2" inputmode="decimal"></label>
+<label>من <input type="number" name="tier_min_3" min="0"></label>
+<label>لحد <input type="number" name="tier_max_3" min="0"></label>
+<label>السعر <input type="text" name="tier_price_3" inputmode="decimal"></label>
+</div>
+</fieldset>
+<fieldset>
+<legend>التشطيب</legend>
+{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.Basis}})</label>
+{{end}}</fieldset>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>المسودة</h2>
+{{if .Lines}}
+<table>
+<thead><tr><th>الشغلانة</th><th>الكمية</th><th>التكلفة</th><th>بعد الربح</th></tr></thead>
+<tbody>
+{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Cost}}</td><td>{{.AfterProfit}}</td></tr>
+{{end}}</tbody>
+</table>
+<div class="totals">
+<div>الإجمالي قبل الضريبة: {{.Subtotal}} جنيه</div>
+<div>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
+<div><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
+</div>
+{{else}}
+<p>المسودة فاضية لسه — ضيف شغلانة من فوق.</p>
+{{end}}
+</main>
+</body>
+</html>

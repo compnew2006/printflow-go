@@ -1,0 +1,449 @@
+package handler_test
+
+import (
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/db"
+	"printflow-go/internal/handler"
+	"printflow-go/internal/tenant"
+)
+
+// newWorkOrderServer wires the work-order routes the way cmd/server/main.go
+// does: exact patterns behind the router-wide RequireCSRF.
+func newWorkOrderServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
+	t.Helper()
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
+	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func getWorkOrder(t *testing.T, ts *httptest.Server, cookie *http.Cookie) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/work-orders/new", nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+// seedReferencePaper inserts the audit reference paper (كوشيه 150g 70×100
+// @ 6.00 EGP/sheet) and returns its id plus the seeded SM102 machine id and
+// the seeded قص/سولفان finishing ids.
+func seedReferenceCatalog(t *testing.T, sqldb *sql.DB) (paperID, machineID, cutID, laminationID string) {
+	t.Helper()
+	res, err := sqldb.Exec(
+		`INSERT INTO papers (public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets)
+		 VALUES ('paperref0000000000000001', 'كوشيه', 150, 700, 1000, 600, 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	paperID = itoa(id)
+	if err := sqldb.QueryRow("SELECT id FROM machines WHERE name = 'SM102'").Scan(&machineID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.QueryRow("SELECT id FROM finishing_services WHERE label = 'قص'").Scan(&cutID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.QueryRow("SELECT id FROM finishing_services WHERE label = 'سولفان'").Scan(&laminationID); err != nil {
+		t.Fatal(err)
+	}
+	return paperID, machineID, cutID, laminationID
+}
+
+func itoa(id int64) string {
+	if id == 0 {
+		return "0"
+	}
+	var digits []byte
+	for id > 0 {
+		digits = append([]byte{byte('0' + id%10)}, digits...)
+		id /= 10
+	}
+	return string(digits)
+}
+
+// offsetReferenceForm is the audit reference job: فلايرز A4, qty 1000,
+// كوشيه 150g 70×100 @ 6.00, 8 pcs/sheet, SM102, 1 colour, waste 5,
+// finishing قص 0.05/pc + سولفان 3/sheet/face, profit 20%.
+func offsetReferenceForm(csrf, paperID, machineID, cutID, laminationID string) url.Values {
+	return url.Values{
+		"csrf_token":       {csrf},
+		"tab":              {"offset"},
+		"label":            {"فلايرز A4"},
+		"qty":              {"1000"},
+		"paper_id":         {paperID},
+		"machine_id":       {machineID},
+		"colours":          {"1"},
+		"pieces_per_sheet": {"8"},
+		"waste_sheets":     {"5"},
+		"item_w_cm":        {"21"},
+		"item_h_cm":        {"29.7"},
+		"finishing_id":     {cutID, laminationID},
+		"profit_pct":       {"20"},
+	}
+}
+
+func draftLineCount(t *testing.T, sqldb *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM invoice_lines").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestWorkOrderAnonymousRedirectsToLogin(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	status, _ := getWorkOrder(t, ts, nil)
+	if status != http.StatusFound {
+		t.Fatalf("anonymous GET status = %d, want 302", status)
+	}
+}
+
+func TestWorkOrderPageShowsElevenTabsNineDisabled(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	status, body := getWorkOrder(t, ts, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200; body: %s", status, body)
+	}
+	for _, tab := range []string{"أوفست", "ديجيتال"} {
+		if !strings.Contains(body, tab) {
+			t.Fatalf("page missing functional tab %q", tab)
+		}
+	}
+	if got := strings.Count(body, "قريبًا — تُبنى في المرحلة 4"); got != 9 {
+		t.Fatalf("disabled «قريبًا» tabs = %d, want 9", got)
+	}
+	if got := strings.Count(body, "disabled"); got < 9 {
+		t.Fatalf("disabled attributes = %d, want at least 9", got)
+	}
+}
+
+func TestWorkOrderRejectsNegativeQty(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, cutID, laminationID)
+	form.Set("qty", "-100")
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST qty=-100 status = %d, want 422; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "الكمية") {
+		t.Fatalf("422 body must mention الكمية; body: %s", respBody)
+	}
+	if n := draftLineCount(t, sqldb); n != 0 {
+		t.Fatalf("draft lines = %d, want 0 (draft unchanged)", n)
+	}
+}
+
+func TestWorkOrderRejectsNegativeProfit(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, cutID, laminationID)
+	form.Set("profit_pct", "-50")
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST profit=-50 status = %d, want 422; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "الربح") {
+		t.Fatalf("422 body must mention الربح; body: %s", respBody)
+	}
+	if n := draftLineCount(t, sqldb); n != 0 {
+		t.Fatalf("draft lines = %d, want 0 (draft unchanged)", n)
+	}
+}
+
+func TestWorkOrderRejectsEmptyLabel(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, cutID, laminationID)
+	form.Set("label", "  ")
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST empty label status = %d, want 422; body: %s", resp.StatusCode, body)
+	}
+	if n := draftLineCount(t, sqldb); n != 0 {
+		t.Fatalf("draft lines = %d, want 0", n)
+	}
+}
+
+// The audit reference job must price finishing INTO the total (B1 fix):
+// cost 1450.00, after 20% profit 1740.00 — never the original's 1010/1212.
+// A client-supplied total field must be ignored entirely.
+func TestWorkOrderOffsetReferenceFinishingInTotal(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, cutID, laminationID)
+	form.Set("total", "1") // tampered client total: must be ignored
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	for _, want := range []string{"1450.00", "1740.00", "فلايرز A4"} {
+		if !strings.Contains(string(respBody), want) {
+			t.Fatalf("response missing %q; body: %s", want, respBody)
+		}
+	}
+	for _, banned := range []string{"1010.00", "1212.00"} {
+		if strings.Contains(string(respBody), banned) {
+			t.Fatalf("response contains broken original total %q", banned)
+		}
+	}
+	var lineTotal int64
+	var pricingJSON string
+	if err := sqldb.QueryRow("SELECT line_total, pricing_json FROM invoice_lines").Scan(&lineTotal, &pricingJSON); err != nil {
+		t.Fatal(err)
+	}
+	if lineTotal != 174000 {
+		t.Fatalf("stored line_total = %d piasters, want 174000", lineTotal)
+	}
+	if !strings.Contains(pricingJSON, "145000") || !strings.Contains(pricingJSON, "174000") {
+		t.Fatalf("pricing_json must capture cost/after-profit inputs, got %s", pricingJSON)
+	}
+}
+
+// The draft lives in the DB (ADR-5): a second GET shows the same lines.
+func TestWorkOrderDraftSurvivesSecondGET(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, cutID, laminationID)
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST status = %d, want 200", resp.StatusCode)
+	}
+	status, body := getWorkOrder(t, ts, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("second GET status = %d, want 200", status)
+	}
+	for _, want := range []string{"فلايرز A4", "1740.00", "1983.60"} { // line, subtotal, +14% VAT grand
+		if !strings.Contains(body, want) {
+			t.Fatalf("second GET missing %q (draft not persisted/recomputed); body: %s", want, body)
+		}
+	}
+	var drafts int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM invoices WHERE status = 'draft'").Scan(&drafts); err != nil {
+		t.Fatal(err)
+	}
+	if drafts != 1 {
+		t.Fatalf("draft invoices = %d, want exactly 1 (reused, not recreated per GET)", drafts)
+	}
+}
+
+func TestWorkOrderDigitalLine(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	// 100 cards 9×5cm on 32×45cm paper: imposition 30/sheet → 4 sheets;
+	// tier 1–100 @ 25.00 → cost 100.00, +20% profit → 120.00.
+	form := url.Values{
+		"csrf_token":   {extractCSRFToken(t, body)},
+		"tab":          {"digital"},
+		"label":        {"كروت شخصية"},
+		"qty":          {"100"},
+		"item_w_cm":    {"9"},
+		"item_h_cm":    {"5"},
+		"paper_w_cm":   {"32"},
+		"paper_h_cm":   {"45"},
+		"tier_min_1":   {"1"},
+		"tier_max_1":   {"100"},
+		"tier_price_1": {"25.00"},
+		"profit_pct":   {"20"},
+	}
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST digital status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	for _, want := range []string{"100.00", "120.00", "كروت شخصية"} {
+		if !strings.Contains(string(respBody), want) {
+			t.Fatalf("digital response missing %q; body: %s", want, respBody)
+		}
+	}
+	if n := draftLineCount(t, sqldb); n != 1 {
+		t.Fatalf("draft lines = %d, want 1", n)
+	}
+}
+
+func TestWorkOrderDigitalRejectsBadMoney(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := url.Values{
+		"csrf_token":   {extractCSRFToken(t, body)},
+		"tab":          {"digital"},
+		"label":        {"كروت"},
+		"qty":          {"100"},
+		"item_w_cm":    {"9"},
+		"item_h_cm":    {"5"},
+		"paper_w_cm":   {"32"},
+		"paper_h_cm":   {"45"},
+		"tier_min_1":   {"1"},
+		"tier_max_1":   {"100"},
+		"tier_price_1": {"-25"},
+		"profit_pct":   {"20"},
+	}
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST negative tier price status = %d, want 422; body: %s", resp.StatusCode, body)
+	}
+	if n := draftLineCount(t, sqldb); n != 0 {
+		t.Fatalf("draft lines = %d, want 0", n)
+	}
+}
+
+// Pieces-per-sheet suggestion + the 1005-sheet trap warning: entering
+// 1 pc/sheet for an A4 item on a 70×100 sheet (fits 8) must warn.
+func TestWorkOrderSuggestsPiecesAndWarns(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, _, _ := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, "", "")
+	form.Del("finishing_id")
+	form.Set("qty", "10")
+	form.Set("pieces_per_sheet", "1")
+	form.Set("waste_sheets", "0")
+	form.Set("profit_pct", "0")
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(string(respBody), "تحذير") || !strings.Contains(string(respBody), "8") {
+		t.Fatalf("response must warn and suggest 8 pcs/sheet; body: %s", respBody)
+	}
+}
+
+func TestWorkOrderPostWithoutCSRFForbidden(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, sqldb)
+	cookie := loginSession(t, ts)
+	form := offsetReferenceForm("", paperID, machineID, cutID, laminationID)
+	form.Del("csrf_token")
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST without CSRF status = %d, want 403", resp.StatusCode)
+	}
+	if n := draftLineCount(t, sqldb); n != 0 {
+		t.Fatalf("draft lines = %d, want 0", n)
+	}
+}
+
+// Registry mode (production wiring): the store is built for the session's
+// tenant, and the reference job prices identically there.
+func TestWorkOrderRegistryMode(t *testing.T) {
+	sysdb, err := db.OpenSystem(t.TempDir() + "/system.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sysdb.Close() })
+	dir := t.TempDir()
+	if _, err := tenant.Provision(sysdb, dir, "Tenant A", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	reg := tenant.NewRegistry(sysdb, dir)
+	tenantDB, err := reg.DB("aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenantDB.Exec("UPDATE users SET must_change = 0 WHERE login = 'admin-a'"); err != nil {
+		t.Fatal(err)
+	}
+	paperID, machineID, cutID, laminationID := seedReferenceCatalog(t, tenantDB)
+
+	srv := handler.NewWithRegistry(reg)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
+	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+
+	csrfCookie, token := getLoginCSRF(t, ts)
+	form := url.Values{"slug": {"aa"}, "login": {"admin-a"}, "password": {"pass-a"}, "csrf_token": {token}}
+	resp := postForm(t, ts.URL+"/login", form, []*http.Cookie{csrfCookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("tenant login status = %d, want 302", resp.StatusCode)
+	}
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == auth.SessionCookieName {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("no session cookie")
+	}
+	status, body := getWorkOrder(t, ts, session)
+	if status != http.StatusOK {
+		t.Fatalf("registry GET status = %d, want 200; body: %s", status, body)
+	}
+	line := offsetReferenceForm(extractCSRFToken(t, body), paperID, machineID, cutID, laminationID)
+	resp = postForm(t, ts.URL+"/work-orders/new/lines", line, []*http.Cookie{session})
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(respBody), "1740.00") {
+		t.Fatalf("registry POST status = %d, want 200 with 1740.00; body: %s", resp.StatusCode, respBody)
+	}
+	if n := draftLineCount(t, tenantDB); n != 1 {
+		t.Fatalf("tenant draft lines = %d, want 1", n)
+	}
+}

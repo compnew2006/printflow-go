@@ -45,6 +45,8 @@ func main() {
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 	mux.HandleFunc("/change-password", srv.ChangePassword)
+	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
+	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
 
 	// Listen first (not ListenAndServe) so PORT=0 works and the real
 	// bound address can be printed.
