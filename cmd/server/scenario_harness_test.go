@@ -225,12 +225,22 @@ func (c *scenarioClient) logout() scenarioResp {
 // with a forced password change.
 func scenarioServer(t *testing.T) string {
 	t.Helper()
+	base, _ := scenarioServerWithDir(t)
+	return base
+}
+
+// scenarioServerWithDir is scenarioServer plus the DATA_DIR, for the
+// batch 2 scenarios whose documented seed shortcut writes catalog /
+// branch rows the UI cannot create yet (see scenario_batch2_test.go).
+func scenarioServerWithDir(t *testing.T) (string, string) {
+	t.Helper()
 	// Deliberately NOT t.Parallel: 13 concurrent `go build` + server
 	// subprocesses flaked under CPU contention (listening-line
 	// timeouts). Serial batch 1 takes ~2 minutes; reliability wins.
-	base, _ := startRealServer(t, filepath.Join(t.TempDir(), "data"),
+	dataDir := filepath.Join(t.TempDir(), "data")
+	base, _ := startRealServer(t, dataDir,
 		"PRINTFLOW_ADMIN_PASSWORD="+scenarioBootPassword)
-	return base
+	return base, dataDir
 }
 
 // scenarioSuperAdmin logs the bootstrapped super-admin in and
@@ -270,6 +280,8 @@ func scenarioCreateTenant(t *testing.T, super *scenarioClient, name, slug, admin
 // change completed. Setup is entirely real UI flows.
 type scenarioShop struct {
 	base          string
+	dataDir       string
+	super         *scenarioClient
 	owner         *scenarioClient
 	slug          string
 	ownerLogin    string
@@ -278,10 +290,12 @@ type scenarioShop struct {
 
 func newScenarioShop(t *testing.T) scenarioShop {
 	t.Helper()
-	base := scenarioServer(t)
+	base, dataDir := scenarioServerWithDir(t)
 	super := scenarioSuperAdmin(t, base)
 	shop := scenarioShop{
 		base:          base,
+		dataDir:       dataDir,
+		super:         super,
 		slug:          "scenario-shop",
 		ownerLogin:    "owner",
 		ownerPassword: scenarioOwnerPassword,
