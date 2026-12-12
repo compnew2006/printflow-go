@@ -10,3 +10,9 @@ var LoginHTML string
 
 //go:embed admin_tenants.html
 var AdminTenantsHTML string
+
+//go:embed workshop.html
+var WorkshopHTML string
+
+//go:embed management.html
+var ManagementHTML string
