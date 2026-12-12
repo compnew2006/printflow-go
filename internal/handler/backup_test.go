@@ -371,6 +371,8 @@ func TestBackupRestoreExportFlow(t *testing.T) {
 // pages are gated by OPERATION switches (not screen switches).
 // Revoking any of those switches must block the full export —
 // a revoked invoices.view must not be bypassed via all.json.
+// Shipments/shipment_events (Task F8) joined the export under
+// shipments.view; the same rule applies (Instinct 2026-12-12).
 func TestAllJSONRevokedOperationSwitches(t *testing.T) {
 	h := newBackupHarness(t)
 	aaDB := seedBackupTenant(t, h)
@@ -386,6 +388,7 @@ func TestAllJSONRevokedOperationSwitches(t *testing.T) {
 		{"designer", "view"},
 		{"workshop", "view"},
 		{"activity", "export"},
+		{"shipments", "view"},
 	} {
 		if _, err := aaDB.Exec(
 			`INSERT INTO permissions (user_id, screen, operation, allowed)
@@ -393,8 +396,13 @@ func TestAllJSONRevokedOperationSwitches(t *testing.T) {
 			key.screen, key.op); err != nil {
 			t.Fatal(err)
 		}
-		if status, _ := h.get(t, "/export/all.json", manager); status != http.StatusForbidden {
+		status, body := h.get(t, "/export/all.json", manager)
+		if status != http.StatusForbidden {
 			t.Fatalf("manager all.json with %s.%s revoked = %d, want 403", key.screen, key.op, status)
+		}
+		if strings.Contains(string(body), `"shipments"`) ||
+			strings.Contains(string(body), `"shipment_events"`) {
+			t.Fatalf("manager all.json with %s.%s revoked leaked shipment data: %s", key.screen, key.op, body)
 		}
 		if _, err := aaDB.Exec(
 			`DELETE FROM permissions WHERE screen = ? AND operation = ?
