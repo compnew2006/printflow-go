@@ -769,9 +769,11 @@ func cssTrigger(value string) bool {
 // rejected outright (an embedded data:text/css import could itself
 // import externally, and no die-cut file needs one), image-set(...)
 // is rejected outright (its string form fetches without url(...)),
-// every url(...) and image(...) target must pass checkRef (so
-// image("#fragment") and image("data:image/png;...") stay allowed,
-// image("https://...") does not), and the script vectors
+// every url(...) target and every image(...) source — the whole
+// fallback list, not only the first — must pass checkRef (so
+// image("#fragment",red) and image("data:image/png;...") stay
+// allowed, image("#fragment","https://...") does not), and the
+// script vectors
 // javascript:/vbscript:/expression()/behavior: are rejected.
 //
 // This is normalisation-based checking, not a full CSS parser:
@@ -991,76 +993,243 @@ func cssURLTargets(normalized string) []string {
 	}
 }
 
-// cssImageTargets extracts the source of every CSS image(...)
+// cssImageTargets extracts every source of every CSS image(...)
 // function in normalized CSS (see normalizeCSS) — the CSS Images 4
 // string form background:image("https://..."), including nested in
-// cross-fade(image('...'),red). A quoted source is returned as-is
-// for checkRef, so image("#fragment") and an embedded
-// data:image/png|jpeg|gif stay allowed. An image(url(...)) source
-// is not returned: cssURLTargets already governs that target. An
-// unquoted token is returned too and held to checkRef (stricter
-// than CSS, where image(red) is a colour fallback — no die-cut
-// file uses it, and strictness here cannot wave a fetch through).
-// The name must stand alone: myimage(...) is a different function
-// that fetches nothing, and image-set(...) is rejected outright in
-// checkCSS, not parsed here. An unterminated image("... yields its
-// source up to the end of input, failing checkRef closed.
+// cross-fade(image('...'),red), and the whole fallback list
+// image("#a","https://..."): the argument list is scanned entire,
+// so a fragment or embedded-raster first source cannot wave an
+// external fallback through. Every quoted string anywhere in the
+// list is returned for checkRef, so image("#fragment","#b") and an
+// embedded data:image/png|jpeg|gif stay allowed. Every
+// comma-separated unquoted token at the top level of the list is
+// returned too, except a final colour / ltr / rtl keyword
+// (image("#a",red)) and a leading ltr/rtl direction tag
+// (image(ltr "#a",red)); a lone image(red) is still returned and
+// held to checkRef (stricter than CSS — no die-cut file uses it,
+// and strictness here cannot wave a fetch through). A url(...)
+// source is not returned: cssURLTargets already governs that
+// target; a nested image(...) source is governed by its own
+// argument list. Any other function at the top level of the list
+// is returned by name and so rejected, except a final colour
+// function (image("#a",rgb(255,0,0))). The name must stand alone:
+// myimage(...) is a different function that fetches nothing, and
+// image-set(...) is rejected outright in checkCSS, not parsed
+// here. An unterminated image("... or image(#a,https://... yields
+// its sources up to the end of input, failing checkRef closed.
+//
+// The scan is a single pass with a parenthesis stack: each frame
+// records the top-level items of one image(...) list, evaluated
+// when its closing paren (or end of input) is reached, so nested
+// image(...) lists are checked without rescanning.
 func cssImageTargets(normalized string) []string {
+	type item struct {
+		value    string
+		quoted   bool
+		function bool
+		segment  int
+	}
+	type frame struct {
+		image   bool
+		items   []item
+		segment int
+	}
 	var targets []string
-	for i := 0; i < len(normalized); {
-		j := strings.Index(normalized[i:], "image")
-		if j < 0 {
-			return targets
+	var stack []frame
+	imageDepth := 0
+	// evaluate appends the unquoted top-level targets of a closed
+	// image frame; quoted items were appended as they were scanned.
+	evaluate := func(f frame) {
+		if len(f.items) == 0 {
+			targets = append(targets, "")
+			return
 		}
-		i += j
-		if i > 0 {
-			prev := normalized[i-1]
-			if prev == '-' || prev == '_' || prev >= 0x80 ||
-				('a' <= prev && prev <= 'z') || ('0' <= prev && prev <= '9') {
-				i += len("image")
+		for idx, it := range f.items {
+			if it.quoted {
 				continue
 			}
-		}
-		rest := strings.TrimLeft(normalized[i+len("image"):], " \t\r\n\f")
-		if !strings.HasPrefix(rest, "(") {
-			i += len("image")
-			continue
-		}
-		rest = strings.TrimLeft(rest[1:], " \t\r\n\f")
-		// Advance past this image( whatever the source form, so a
-		// nested image( inside it is still found on later passes
-		// only if it sits after the source — cross-fade's inner
-		// image( is the one found first, which is the point.
-		i = len(normalized) - len(rest)
-		if rest == "" {
-			targets = append(targets, "")
-			return targets
-		}
-		if q := rest[0]; q == '"' || q == '\'' {
-			rest = rest[1:]
-			end := strings.IndexByte(rest, q)
-			if end < 0 {
-				targets = append(targets, rest)
-				return targets
+			last := idx == len(f.items)-1
+			if it.function {
+				if it.value == "url" || it.value == "image" {
+					continue
+				}
+				if last && idx > 0 && isCSSColorFunction(it.value) {
+					continue
+				}
+				targets = append(targets, it.value)
+				continue
 			}
-			targets = append(targets, rest[:end])
-			i = len(normalized) - len(rest) + end + 1
-			continue
+			if last && idx > 0 &&
+				(it.value == "ltr" || it.value == "rtl" || isCSSColorKeyword(it.value)) {
+				continue
+			}
+			if (it.value == "ltr" || it.value == "rtl") &&
+				idx+1 < len(f.items) && f.items[idx+1].segment == it.segment {
+				continue
+			}
+			targets = append(targets, it.value)
 		}
-		end := strings.IndexAny(rest, ",) \t\r\n\f")
-		token := rest
-		if end >= 0 {
-			token = rest[:end]
+	}
+	record := func(it item) {
+		if len(stack) > 0 && stack[len(stack)-1].image {
+			top := &stack[len(stack)-1]
+			it.segment = top.segment
+			top.items = append(top.items, it)
 		}
-		if !strings.HasPrefix(token, "url(") {
-			targets = append(targets, token)
+	}
+	push := func(image bool) {
+		stack = append(stack, frame{image: image})
+		if image {
+			imageDepth++
 		}
-		if end < 0 {
-			return targets
+	}
+	pop := func() {
+		if len(stack) == 0 {
+			return
 		}
-		i = len(normalized) - len(rest) + end
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.image {
+			imageDepth--
+			evaluate(top)
+		}
+	}
+	isSpace := func(c byte) bool {
+		return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'
+	}
+	for i := 0; i < len(normalized); {
+		c := normalized[i]
+		switch {
+		case isSpace(c):
+			i++
+		case c == ',':
+			if len(stack) > 0 && stack[len(stack)-1].image {
+				stack[len(stack)-1].segment++
+			}
+			i++
+		case c == ')':
+			pop()
+			i++
+		case c == '(':
+			// A parenthesised group with no function name inside
+			// an image list is no source grammar; record it so it
+			// fails checkRef rather than hiding its contents.
+			record(item{value: "("})
+			push(false)
+			i++
+		case c == '"' || c == '\'':
+			rest := normalized[i+1:]
+			end := strings.IndexByte(rest, c)
+			var value string
+			if end < 0 {
+				value = rest
+				i = len(normalized)
+			} else {
+				value = rest[:end]
+				i += 1 + end + 1
+			}
+			if imageDepth > 0 {
+				targets = append(targets, value)
+			}
+			record(item{value: value, quoted: true})
+		default:
+			start := i
+			for i < len(normalized) {
+				c = normalized[i]
+				if isSpace(c) || c == ',' || c == '(' || c == ')' || c == '"' || c == '\'' {
+					break
+				}
+				i++
+			}
+			token := normalized[start:i]
+			// A function name is the trailing identifier run of
+			// the token, so .image( and foo:image( still count
+			// as image( while myimage( and -webkit-image( do not.
+			name := token
+			for j := len(token) - 1; j >= 0; j-- {
+				b := token[j]
+				if b == '-' || b == '_' || b >= 0x80 ||
+					('a' <= b && b <= 'z') || ('0' <= b && b <= '9') {
+					continue
+				}
+				name = token[j+1:]
+				break
+			}
+			// Function form: '(' next, whitespace tolerated.
+			j := i
+			for j < len(normalized) && isSpace(normalized[j]) {
+				j++
+			}
+			if j < len(normalized) && normalized[j] == '(' {
+				if name == "" {
+					name = token
+				}
+				record(item{value: name, function: true})
+				push(name == "image")
+				i = j + 1
+				continue
+			}
+			record(item{value: token})
+		}
+	}
+	for len(stack) > 0 {
+		pop()
 	}
 	return targets
+}
+
+// isCSSColorFunction reports whether name is a CSS colour function,
+// allowed as the final image(...) fallback: image("#a",rgb(0,0,0)).
+func isCSSColorFunction(name string) bool {
+	switch name {
+	case "rgb", "rgba", "hsl", "hsla", "hwb",
+		"lab", "lch", "oklab", "oklch", "color", "color-mix":
+		return true
+	}
+	return false
+}
+
+// isCSSColorKeyword reports whether token is a CSS named colour
+// (plus transparent/currentcolor), allowed as the final image(...)
+// fallback: image("#a",red). Normalized CSS is already lowercased.
+func isCSSColorKeyword(token string) bool {
+	switch token {
+	case "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure",
+		"beige", "bisque", "black", "blanchedalmond", "blue",
+		"blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
+		"chocolate", "coral", "cornflowerblue", "cornsilk", "crimson",
+		"currentcolor", "cyan", "darkblue", "darkcyan", "darkgoldenrod",
+		"darkgray", "darkgreen", "darkgrey", "darkkhaki", "darkmagenta",
+		"darkolivegreen", "darkorange", "darkorchid", "darkred",
+		"darksalmon", "darkseagreen", "darkslateblue", "darkslategray",
+		"darkslategrey", "darkturquoise", "darkviolet", "deeppink",
+		"deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick",
+		"floralwhite", "forestgreen", "fuchsia", "gainsboro",
+		"ghostwhite", "gold", "goldenrod", "gray", "green",
+		"greenyellow", "grey", "honeydew", "hotpink", "indianred",
+		"indigo", "ivory", "khaki", "lavender", "lavenderblush",
+		"lawngreen", "lemonchiffon", "lightblue", "lightcoral",
+		"lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen",
+		"lightgrey", "lightpink", "lightsalmon", "lightseagreen",
+		"lightskyblue", "lightslategray", "lightslategrey",
+		"lightsteelblue", "lightyellow", "lime", "limegreen", "linen",
+		"magenta", "maroon", "mediumaquamarine", "mediumblue",
+		"mediumorchid", "mediumpurple", "mediumseagreen",
+		"mediumslateblue", "mediumspringgreen", "mediumturquoise",
+		"mediumvioletred", "midnightblue", "mintcream", "mistyrose",
+		"moccasin", "navajowhite", "navy", "oldlace", "olive",
+		"olivedrab", "orange", "orangered", "orchid", "palegoldenrod",
+		"palegreen", "paleturquoise", "palevioletred", "papayawhip",
+		"peachpuff", "peru", "pink", "plum", "powderblue", "purple",
+		"rebeccapurple", "red", "rosybrown", "royalblue", "saddlebrown",
+		"salmon", "sandybrown", "seagreen", "seashell", "sienna",
+		"silver", "skyblue", "slateblue", "slategray", "slategrey",
+		"snow", "springgreen", "steelblue", "tan", "teal", "thistle",
+		"tomato", "transparent", "turquoise", "violet", "wheat",
+		"white", "whitesmoke", "yellow", "yellowgreen":
+		return true
+	}
+	return false
 }
 
 func isAllLetters(s string) bool {

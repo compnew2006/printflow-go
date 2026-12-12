@@ -194,6 +194,14 @@ func TestSanitizeSVGAcceptsClean(t *testing.T) {
 		{"css image embedded raster string", `<svg xmlns="http://www.w3.org/2000/svg"><rect style="background:image('data:image/png;base64,iVBORw0KGgo=')"/></svg>`},
 		{"css cross-fade embedded raster", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:cross-fade(image('data:image/gif;base64,R0lGODlh'),red)}</style></svg>`},
 		{"css image url fragment", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image(url(#grad))}</style></svg>`},
+		// Fix round 2: image() fallback list — a fragment/embedded
+		// first source with a colour or fragment fallback is clean.
+		{"css image fragment with colour fallback", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image("#a",red)}</style></svg>`},
+		{"css image fragment with fragment fallback", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image("#a","#b")}</style></svg>`},
+		{"css image embedded raster with colour fallback", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image("data:image/png;base64,iVBORw0=",red)}</style></svg>`},
+		{"css image url fragment with colour fallback", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image(url(#a),red)}</style></svg>`},
+		{"css image direction tag fragment colour", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image(ltr "#a",red)}</style></svg>`},
+		{"css image fragment with rtl fallback", `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image("#a",rtl)}</style></svg>`},
 		{"animate style to plain css", `<svg xmlns="http://www.w3.org/2000/svg"><rect><animate attributeName="style" values="fill:red;fill:blue"/></rect></svg>`},
 		{"animate background-image to fragment url", `<svg xmlns="http://www.w3.org/2000/svg"><rect><animate attributeName="background-image" values="url(#grad)"/></rect></svg>`},
 		{"doctype system w3c dtd", `<!DOCTYPE svg SYSTEM "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>`},
@@ -332,6 +340,20 @@ func TestSanitizeSVGRejects(t *testing.T) {
 		{"style image string relative", `<svg><style>.a{background:image('photo.jpg')}</style></svg>`},
 		{"fill attribute image string https", `<svg><rect fill="image('https://evil.example/x.png')"/></svg>`},
 		{"animate background-image values image string https", `<svg><rect><animate attributeName="background-image" values="image('https://evil.example/x.png')"/></rect></svg>`},
+		// Fix round 2 (re-review residual): image() fallback
+		// arguments after the first source are loadable images too —
+		// a fragment/embedded first argument must not wave an
+		// external fallback through.
+		{"style image fragment then https fallback", `<svg><style>.a{background:image("#a","https://evil.example/x.png")}</style></svg>`},
+		{"style image embedded raster then https fallback", `<svg><style>.a{background:image("data:image/png;base64,iVBORw0=","https://evil.example/x.png")}</style></svg>`},
+		{"style image url fragment then https fallback", `<svg><style>.a{background:image(url(#a),"https://evil.example/x.png")}</style></svg>`},
+		{"style image unquoted fragment then https fallback", `<svg><style>.a{background:image(#a,https://evil.example/x.png)}</style></svg>`},
+		{"style image fragment then relative fallback", `<svg><style>.a{background:image("#a",photo.jpg)}</style></svg>`},
+		{"style cross-fade image fragment then https fallback", `<svg><style>.a{background:cross-fade(image("#a","https://evil.example/x.png"),red)}</style></svg>`},
+		{"fill attribute image fragment then https fallback", `<svg><rect fill="image('#a','https://evil.example/x.png')"/></svg>`},
+		{"animate background-image values image fragment then https fallback", `<svg><rect><animate attributeName="background-image" values="image('#a','https://evil.example/x.png')"/></rect></svg>`},
+		{"style image fragment colour then https fallback", `<svg><style>.a{background:image("#a",red,"https://evil.example/x.png")}</style></svg>`},
+		{"style nested image fragment then https fallback", `<svg><style>.a{background:image(image(#a,https://evil.example/x.png))}</style></svg>`},
 		// Fix round finding 4: DOCTYPE external DTD identifiers are
 		// allowlisted to W3C SVG DTDs; anything else (and the
 		// xml-model PI / applet element) is rejected.
