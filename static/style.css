@@ -275,3 +275,23 @@ body.activity-page th, body.activity-page td {
 body.activity-page .note { color: #555; font-size: .9rem; }
 body.activity-page nav { margin-top: 1rem; }
 body.activity-page nav a { margin-inline-end: 1rem; }
+
+/* Stage badges (FIX-BADGE-CSP): CSP default-src 'self' blocks inline
+   style attributes, so badge colours are classes here, never inline.
+   Seeded stage colours (migration 022) map one class each; a
+   tenant-custom colour falls back to --neutral. The base .stage
+   shape also lives here (it was in tracking.html's inline <style>,
+   which CSP blocks too). */
+
+.stage { display: inline-block; padding: .1rem .5rem; border-radius: 999px; color: #fff; }
+.stage-badge--grey { background: #6b7280; }
+.stage-badge--purple { background: #8b5cf6; }
+.stage-badge--blue { background: #2563eb; }
+.stage-badge--amber { background: #d97706; }
+.stage-badge--green { background: #059669; }
+.stage-badge--dark { background: #374151; }
+.stage-badge--neutral { background: #6b7280; }
+
+/* Quotations delete-confirm checkbox: inline next to its label,
+   not the block/full-width default input shape. */
+.confirm-check { display: inline; width: auto; }

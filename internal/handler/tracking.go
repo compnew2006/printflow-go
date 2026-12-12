@@ -37,6 +37,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"printflow-go/internal/auth"
@@ -66,7 +67,7 @@ type trackingRow struct {
 	CustomerName   string
 	Stage          string
 	CanonicalStage string
-	StageColour    string
+	StageClass     string // badge colour class, see stageBadgeClass
 	DueDate        string
 	AssigneeName   string
 	Overdue        bool
@@ -182,7 +183,7 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 			CustomerName:   o.CustomerName,
 			Stage:          o.Stage,
 			CanonicalStage: o.CanonicalStage,
-			StageColour:    o.StageColour,
+			StageClass:     stageBadgeClass(o.StageColour),
 			DueDate:        o.DueDate,
 			AssigneeName:   o.AssigneeName,
 			Overdue:        o.Overdue,
@@ -250,13 +251,45 @@ func (s *Server) WorkOrderStageTransition(w http.ResponseWriter, r *http.Request
 	})(w, r)
 }
 
-// statusFragmentTemplate is the live status fragment: the stage
-// badge only, exactly the markup the tracking row's stage cell
-// holds, so live.js can swap it in verbatim. html/template escapes
-// the tenant-renamable stage name (and sanitises the colour in the
-// style attribute); the data carries no prices at all.
+// stageBadgeClass maps a stage colour to its badge class in
+// /static/style.css. CSP default-src 'self' blocks inline style
+// attributes, so the colour can never be inlined (badges rendered
+// grey in a real browser — FIX-BADGE-CSP). The seeded colours
+// (migration 022) each have a class; stage colour is tenant-editable
+// in the DB, so any custom colour falls back to the neutral class
+// rather than weakening the CSP with 'unsafe-inline'.
+func stageBadgeClass(colour string) string {
+	switch strings.ToLower(colour) {
+	case "#6b7280": // جديد
+		return "stage-badge--grey"
+	case "#8b5cf6": // تصميم
+		return "stage-badge--purple"
+	case "#2563eb": // طباعة
+		return "stage-badge--blue"
+	case "#d97706": // تشطيب
+		return "stage-badge--amber"
+	case "#059669": // جاهز للتسليم
+		return "stage-badge--green"
+	case "#374151": // تم التسليم
+		return "stage-badge--dark"
+	default: // tenant-custom colour
+		return "stage-badge--neutral"
+	}
+}
+
+// statusFragment is the live fragment's data: the stage badge only,
+// exactly the markup the tracking row's stage cell holds, so live.js
+// can swap it in verbatim.
+type statusFragment struct {
+	Stage      string
+	StageClass string
+}
+
+// statusFragmentTemplate renders the fragment; html/template escapes
+// the tenant-renamable stage name, the colour travels as a CSS class
+// (see stageBadgeClass), and the data carries no prices at all.
 var statusFragmentTemplate = template.Must(template.New("status-fragment").Parse(
-	`<span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span>`,
+	`<span class="stage {{.StageClass}}">{{.Stage}}</span>`,
 ))
 
 // OrderStatusFragment serves GET /orders/{publicID}/status-fragment
@@ -292,7 +325,9 @@ func (s *Server) OrderStatusFragment(w http.ResponseWriter, r *http.Request) {
 		// The fragment IS the current state the client re-reads
 		// after an event; a cached copy would defeat the re-read.
 		w.Header().Set("Cache-Control", "no-store")
-		_ = statusFragmentTemplate.Execute(w, status)
+		_ = statusFragmentTemplate.Execute(w, statusFragment{
+			Stage: status.Stage, StageClass: stageBadgeClass(status.StageColour),
+		})
 	})(w, r)
 }
 
