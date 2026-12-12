@@ -56,10 +56,10 @@ type FixedAsset struct {
 func (s *Store) AddAsset(ctx context.Context, a FixedAsset) (FixedAsset, error) {
 	a.Name = strings.TrimSpace(a.Name)
 	if a.Name == "" {
-		return FixedAsset{}, fmt.Errorf("اسم الأصل مطلوب")
+		return FixedAsset{}, validationErrorf("اسم الأصل مطلوب")
 	}
 	if a.Value < 0 {
-		return FixedAsset{}, fmt.Errorf("قيمة الأصل ما ينفعش تكون بالسالب")
+		return FixedAsset{}, validationErrorf("قيمة الأصل ما ينفعش تكون بالسالب")
 	}
 	if a.BranchID <= 0 {
 		a.BranchID = 1

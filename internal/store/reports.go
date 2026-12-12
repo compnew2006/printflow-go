@@ -43,14 +43,14 @@ const reportDateLayout = "2006-01-02"
 func parseReportPeriod(from, to string) (time.Time, time.Time, error) {
 	f, err := time.Parse(reportDateLayout, from)
 	if err != nil {
-		return time.Time{}, time.Time{}, fmt.Errorf("تاريخ البداية مش صح — اكتبه بصيغة سنة-شهر-يوم")
+		return time.Time{}, time.Time{}, validationErrorf("تاريخ البداية مش صح — اكتبه بصيغة سنة-شهر-يوم")
 	}
 	t, err := time.Parse(reportDateLayout, to)
 	if err != nil {
-		return time.Time{}, time.Time{}, fmt.Errorf("تاريخ النهاية مش صح — اكتبه بصيغة سنة-شهر-يوم")
+		return time.Time{}, time.Time{}, validationErrorf("تاريخ النهاية مش صح — اكتبه بصيغة سنة-شهر-يوم")
 	}
 	if t.Before(f) {
-		return time.Time{}, time.Time{}, fmt.Errorf("تاريخ البداية لازم يكون قبل تاريخ النهاية أو زيّه")
+		return time.Time{}, time.Time{}, validationErrorf("تاريخ البداية لازم يكون قبل تاريخ النهاية أو زيّه")
 	}
 	return f, t, nil
 }

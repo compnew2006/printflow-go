@@ -82,10 +82,10 @@ func validHHMM(s string) bool {
 func (s *Store) AddEmployee(ctx context.Context, emp Employee) (Employee, error) {
 	emp.Name = strings.TrimSpace(emp.Name)
 	if emp.Name == "" {
-		return Employee{}, fmt.Errorf("اسم الموظف مطلوب")
+		return Employee{}, validationErrorf("اسم الموظف مطلوب")
 	}
 	if emp.Salary < 0 {
-		return Employee{}, fmt.Errorf("المرتب ما ينفعش يكون بالسالب")
+		return Employee{}, validationErrorf("المرتب ما ينفعش يكون بالسالب")
 	}
 	emp.WorkStart = strings.TrimSpace(emp.WorkStart)
 	if emp.WorkStart == "" {
@@ -96,10 +96,10 @@ func (s *Store) AddEmployee(ctx context.Context, emp Employee) (Employee, error)
 		emp.WorkEnd = "17:00"
 	}
 	if !validHHMM(emp.WorkStart) || !validHHMM(emp.WorkEnd) {
-		return Employee{}, fmt.Errorf("وقت الشغل لازم يكون بصيغة HH:MM — زي 09:00 و 17:00")
+		return Employee{}, validationErrorf("وقت الشغل لازم يكون بصيغة HH:MM — زي 09:00 و 17:00")
 	}
 	if emp.GraceMinutes < 0 || emp.GraceMinutes > 120 {
-		return Employee{}, fmt.Errorf("دقايق السماح لازم تكون من 0 لـ 120 دقيقة")
+		return Employee{}, validationErrorf("دقايق السماح لازم تكون من 0 لـ 120 دقيقة")
 	}
 	if emp.BranchID <= 0 {
 		emp.BranchID = 1

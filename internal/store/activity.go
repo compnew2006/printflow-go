@@ -192,11 +192,11 @@ func activityWhere(sc BranchScope, f ActivityFilter) (string, []any, error) {
 			continue
 		}
 		if _, err := time.Parse("2006-01-02", d); err != nil {
-			return "", nil, fmt.Errorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
+			return "", nil, validationErrorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
 		}
 	}
 	if from != "" && to != "" && from > to {
-		return "", nil, fmt.Errorf("تاريخ البداية بعد تاريخ النهاية — راجع الفترة")
+		return "", nil, validationErrorf("تاريخ البداية بعد تاريخ النهاية — راجع الفترة")
 	}
 	if from != "" {
 		conds = append(conds, "date(a.created_at) >= ?")

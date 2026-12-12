@@ -122,10 +122,8 @@ func (s *Server) AssetCreate(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			// The user-facing failures (blank name, negative value)
-			// already carry Egyptian Arabic messages; anything else
-			// is ours. The store messages are the only ones with
-			// Arabic, so match on the known prefixes.
-			if strings.Contains(err.Error(), "اسم الأصل") || strings.Contains(err.Error(), "قيمة الأصل") {
+			// carry store.ErrValidation; anything else is ours.
+			if errors.Is(err, store.ErrValidation) {
 				s.renderAssets(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), name, valueRaw, acquiredAt)
 				return
 			}
