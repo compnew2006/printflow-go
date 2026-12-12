@@ -1,0 +1,198 @@
+/* PrintFlow Go — the one hand-written stylesheet (Task 9).
+   No external fonts or assets: system font stack only, so the
+   Content-Security-Policy (default-src 'self') is satisfied.
+   Page-specific rules are scoped by a body class (auth-page,
+   admin-page, order-page) because the pages migrated off inline
+   <style> blocks — which CSP blocks — when SecurityHeaders was
+   wired around the mux. */
+
+body {
+  font-family: system-ui, sans-serif;
+  background: #f4f4f4;
+  color: #1a1a1a;
+  margin: 0;
+}
+
+.error {
+  color: #b00020;
+  background: #fdecea;
+  padding: .5rem;
+  border-radius: 4px;
+}
+
+/* Dashboard shell (layout.html + dashboard.html) */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: #fff;
+  padding: .75rem 1rem;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .1);
+}
+
+.topbar .brand { font-weight: bold; }
+.topbar .greeting { margin-inline-start: auto; }
+.topbar button { padding: .4rem .9rem; font-size: 1rem; cursor: pointer; }
+
+.page {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.kpi-card {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+
+.kpi-label { color: #555; }
+.kpi-value { font-size: 1.8rem; font-weight: bold; }
+
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 1rem;
+}
+
+.tile {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
+  padding: 1.25rem 1rem;
+  color: inherit;
+  text-decoration: none;
+  font-size: 1.05rem;
+  text-align: center;
+}
+
+.tile:hover, .tile:focus { outline: 2px solid #1a73e8; }
+
+/* Login + change-password (auth-page) */
+
+body.auth-page {
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+}
+
+body.auth-page main {
+  background: #fff;
+  padding: 2rem;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
+  width: min(90vw, 22rem);
+}
+
+body.auth-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.auth-page label { display: block; margin-bottom: 1rem; }
+
+body.auth-page input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: .25rem;
+  padding: .5rem;
+  font-size: 1rem;
+}
+
+body.auth-page button {
+  width: 100%;
+  padding: .6rem;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+body.auth-page .note { color: #555; font-size: .9rem; }
+body.auth-page .logout { margin-top: 1rem; }
+
+body.auth-page .logout button {
+  background: none;
+  border: none;
+  color: #555;
+  text-decoration: underline;
+  width: auto;
+  padding: 0;
+  font-size: .9rem;
+}
+
+/* Tenant admin (admin-page) */
+
+body.admin-page { padding: 1rem; }
+body.admin-page main { max-width: 56rem; margin: 0 auto; }
+
+body.admin-page section {
+  background: #fff;
+  padding: 1rem 1.5rem;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
+  margin-bottom: 1rem;
+}
+
+body.admin-page h1 { font-size: 1.4rem; }
+body.admin-page h2 { font-size: 1.1rem; margin-top: 0; }
+body.admin-page label { display: block; margin-bottom: .75rem; }
+
+body.admin-page input, body.admin-page select {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: .25rem;
+  padding: .5rem;
+  font-size: 1rem;
+}
+
+body.admin-page button { padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
+body.admin-page .limits label { display: inline-block; width: 48%; margin-left: 1%; }
+body.admin-page .tenant { border-top: 1px solid #ddd; padding-top: 1rem; margin-top: 1rem; }
+body.admin-page .tenant:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+
+/* Workshop + management order views (order-page) */
+
+body.order-page { padding: 1rem; }
+
+body.order-page main {
+  background: #fff;
+  padding: 1.5rem;
+  border-radius: 8px;
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+body.order-page h1 { font-size: 1.3rem; margin-top: 0; }
+body.order-page dl { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; }
+body.order-page dt { font-weight: bold; }
+body.order-page dd { margin: 0; }
+
+body.order-page .stages {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+body.order-page .stages li {
+  padding: .4rem .7rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+}
+
+body.order-page .stages li.current {
+  background: #1a73e8;
+  color: #fff;
+  border-color: #1a73e8;
+}
