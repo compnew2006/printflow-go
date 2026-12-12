@@ -271,11 +271,14 @@ func (s *Server) WorkOrderStageTransition(w http.ResponseWriter, r *http.Request
 
 // statusFragmentTemplate is the live status fragment: the stage
 // badge only, exactly the markup the tracking row's stage cell
-// holds, so live.js can swap it in verbatim. html/template escapes
-// the tenant-renamable stage name (and sanitises the colour in the
+// holds, so live.js can swap it in verbatim. data-stage carries the
+// CANONICAL stage name (FIX-SELECT-LIVE) so live.js can also sync
+// the row's «نقل لمرحلة» select, whose option values are canonical;
+// the badge text stays the tenant-renamable display name.
+// html/template escapes both (and sanitises the colour in the
 // style attribute); the data carries no prices at all.
 var statusFragmentTemplate = template.Must(template.New("status-fragment").Parse(
-	`<span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span>`,
+	`<span class="stage" data-stage="{{.CanonicalStage}}" style="background:{{.StageColour}}">{{.Stage}}</span>`,
 ))
 
 // OrderStatusFragment serves GET /orders/{publicID}/status-fragment
