@@ -116,6 +116,20 @@ func seedInvoices(t *testing.T, tenantDB *sql.DB, n int, createdAt time.Time) {
 	}
 }
 
+// seedCustomers inserts n rows into the real customers table (Task 22,
+// migration 019).
+func seedCustomers(t *testing.T, tenantDB *sql.DB, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if _, err := tenantDB.Exec(
+			"INSERT INTO customers (public_id, name) VALUES (?, ?)",
+			fmt.Sprintf("pub-customer-%d", i), fmt.Sprintf("Customer %d", i),
+		); err != nil {
+			t.Fatalf("seed customer %d: %v", i, err)
+		}
+	}
+}
+
 // seedRows inserts n rows with created_at set to now, so they count as
 // "this month" — the reason the month-count tests below work
 // (TestWorkOrdersLastMonthNotCounted / TestInvoicesLastMonthNotCounted
@@ -174,8 +188,9 @@ func TestUsersUnderLimitAllowed(t *testing.T) {
 
 func TestCustomer501Rejected(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "customers")
-	seedRows(t, tenantDB, "customers", 500)
+	// The real customers table exists since Task 22 (migration 019), so
+	// seed it directly — no temp table is created.
+	seedCustomers(t, tenantDB, 500)
 	expectLimitError(t, limits.CheckCustomers(tenantDB, defaultLimits()),
 		"للحد الأقصى لعدد العملاء (500)")
 }
