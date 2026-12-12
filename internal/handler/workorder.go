@@ -1,9 +1,19 @@
-// Work-order page (Stage 3, Task 16): GET /work-orders/new renders the
-// 11-tab shell — offset and digital functional, the other nine tabs
-// disabled with «قريبًا» (Stage 4 builds them; no fake forms) — plus the
-// current draft's lines and totals recomputed from the stored lines.
-// POST /work-orders/new/lines prices one offset or digital job
-// SERVER-side via the pricing package and appends it to the draft.
+// Work-order page (Stage 3, Task 16; Stage 4, Task 21): GET
+// /work-orders/new renders all 11 tabs functional, plus the current
+// draft's lines and totals recomputed from the stored lines. POST
+// /work-orders/new/lines prices one job SERVER-side via the pricing
+// package (tab discriminator in the form) and appends it to the draft.
+//
+// HONESTY RULE (Task 21): the nine Stage 4 tabs price through basis
+// formulas that are [يحتاج تحققًا] until the Stage 4 checkpoint
+// compares them against the original, so every such section is
+// labelled «تسعير مبدئي — لسه بيتراجع» in the UI and its pricing_json
+// carries pricing_basis=basis_pending_verification. Paper prints &
+// services has no pricing function: it is an honest services line
+// (label + qty + unit price validated server-side), no invented
+// formula. For the basis tabs the form carries the calculator inputs
+// (unit prices, tiers, material) explicitly — there are no catalog
+// tables for them yet, and none are invented.
 //
 // Money rules: paper/machine/finishing prices are read from the tenant
 // catalog in the database, never from the form; the only money the form
@@ -47,19 +57,11 @@ import (
 
 var workOrderTemplate = template.Must(template.New("workorder").Parse(templates.WorkOrderHTML))
 
-// disabledTabs are the nine Stage 4 tabs, in audit order. They render as
-// disabled buttons — visible, honest, and not fake forms.
-var disabledTabs = []string{
-	"أوت دور / إن دور + DTF",
-	"سلك سكرين",
-	"ليزر",
-	"كرتون",
-	"شغل خارجي",
-	"منتجات بيع مباشر",
-	"مطبوعات ورقية وخدمات",
-	"دفاتر NCR",
-	"كتب ونوتات",
-}
+// laserMaterials is the exact-match material list for the laser tab
+// (the audit's materials; pricing.LaserCost validates against the same
+// list). Rendered as the form's options and checked server-side — an
+// unknown material is a 422, never a silent default.
+var laserMaterials = []string{"أكريليك", "MDF", "خشب", "جلد", "زجاج", "معدن"}
 
 // legacyLimits mirrors the seeded 'default' plan for legacy single-DB
 // mode, which has no system DB to resolve limits from. Production runs
@@ -97,19 +99,19 @@ type woLine struct {
 }
 
 type woPage struct {
-	Error        string
-	Notice       string
-	Suggestion   string
-	Warning      string
-	CSRFToken    string
-	DisabledTabs []string
-	Papers       []store.Paper
-	Machines     []woMachine
-	Finishing    []woFinishing
-	Lines        []woLine
-	Subtotal     string
-	VAT          string
-	Grand        string
+	Error          string
+	Notice         string
+	Suggestion     string
+	Warning        string
+	CSRFToken      string
+	LaserMaterials []string
+	Papers         []store.Paper
+	Machines       []woMachine
+	Finishing      []woFinishing
+	Lines          []woLine
+	Subtotal       string
+	VAT            string
+	Grand          string
 }
 
 // WorkOrderNew serves GET /work-orders/new.
@@ -276,7 +278,7 @@ func (s *Server) currentDraft(ctx context.Context, st *store.Store, sqldb *sql.D
 func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, draftID int64, status int, errMsg, notice, suggestion, warning string) {
 	page := woPage{
 		Error: errMsg, Notice: notice, Suggestion: suggestion, Warning: warning,
-		DisabledTabs: disabledTabs, Subtotal: "0.00", VAT: "0.00", Grand: "0.00",
+		LaserMaterials: laserMaterials, Subtotal: "0.00", VAT: "0.00", Grand: "0.00",
 	}
 	token, err := s.sessionCSRFToken(r)
 	if err != nil {
@@ -470,10 +472,13 @@ type pricedLine struct {
 	warning     string
 }
 
-// priceWorkOrderLine parses and validates the offset/digital form and
-// prices it. It returns a non-empty Egyptian Arabic validation message
-// (for HTTP 422) instead of a priced line on any bad input — including
-// the audit's accepted qty −100 and profit −50%, which must now fail.
+// priceWorkOrderLine parses and validates one tab's form and prices it.
+// It returns a non-empty Egyptian Arabic validation message (for HTTP
+// 422) instead of a priced line on any bad input — including the
+// audit's accepted qty −100 and profit −50%, which must now fail.
+// Label, qty and profit % are common to all 11 tabs; finishing is an
+// offset/digital input only, loaded inside those branches so a
+// finishing_id sent to another tab is never silently priced in.
 func priceWorkOrderLine(r *http.Request, sqldb *sql.DB) (pricedLine, string) {
 	label := strings.TrimSpace(r.FormValue("label"))
 	if label == "" {
@@ -487,18 +492,301 @@ func priceWorkOrderLine(r *http.Request, sqldb *sql.DB) (pricedLine, string) {
 	if !ok || profitPct < 0 || profitPct > 1000 {
 		return pricedLine{}, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول"
 	}
-	finishing, msg := selectedFinishing(r, sqldb)
-	if msg != "" {
-		return pricedLine{}, msg
-	}
 	switch r.FormValue("tab") {
-	case "offset":
-		return priceOffsetLine(r, sqldb, label, qty, profitPct, finishing)
-	case "digital":
+	case "offset", "digital":
+		finishing, msg := selectedFinishing(r, sqldb)
+		if msg != "" {
+			return pricedLine{}, msg
+		}
+		if r.FormValue("tab") == "offset" {
+			return priceOffsetLine(r, sqldb, label, qty, profitPct, finishing)
+		}
 		return priceDigitalLine(r, label, qty, profitPct, finishing)
+	case "outdoor":
+		return priceOutdoorLine(r, label, qty, profitPct)
+	case "silkscreen":
+		return priceSilkscreenLine(r, label, qty, profitPct)
+	case "laser":
+		return priceLaserLine(r, label, qty, profitPct)
+	case "carton":
+		return priceCartonLine(r, label, qty, profitPct)
+	case "external":
+		return priceExternalLine(r, label, qty, profitPct)
+	case "direct":
+		return priceDirectLine(r, label, qty, profitPct)
+	case "services":
+		return priceServicesLine(r, label, qty, profitPct)
+	case "ncr":
+		return priceNCRLine(r, label, qty, profitPct)
+	case "books":
+		return priceBooksLine(r, label, qty, profitPct)
 	default:
 		return pricedLine{}, "نوع الشغلانة مش معروف"
 	}
+}
+
+// finishBasisLine runs one Stage 4 basis cost through the shared
+// pipeline: the Task 16 overflow cap BEFORE pricing.Total multiplies
+// cost × profitPct (the basis functions guard their own composition
+// against int64 wrap, but a fitting cost can still exceed the cap),
+// then Total, then the pricing_json record stamped as basis pricing
+// pending verification. The caller fills record with the tab's inputs.
+func finishBasisLine(tab, label string, qty, profitPct int, cost money.Piaster, record map[string]any) (pricedLine, string) {
+	if costExceedsCap(cost) {
+		return pricedLine{}, tooLargeMsg
+	}
+	afterProfit, _, _, _, err := pricing.Total(cost, profitPct, 0, 0)
+	if err != nil {
+		return pricedLine{}, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول"
+	}
+	record["tab"] = tab
+	record["label"] = label
+	record["qty"] = qty
+	record["profit_pct"] = profitPct
+	record["pricing_basis"] = "basis_pending_verification"
+	record["cost_piasters"] = int64(cost)
+	record["after_profit_piasters"] = int64(afterProfit)
+	return pricedLine{label: label, afterProfit: afterProfit, pricingJSON: marshalRecord(record)}, ""
+}
+
+// moneyField parses a required EGP money input (strict grammar, never
+// negative — parseMoneyEGP has no sign) into piasters.
+func moneyField(r *http.Request, field, name string) (money.Piaster, string) {
+	amount, ok := parseMoneyEGP(r.FormValue(field))
+	if !ok {
+		return 0, name + " لازم يكون مبلغ بالجنيه صفر أو أكتر — السعر السالب مش مقبول"
+	}
+	return amount, ""
+}
+
+// intField parses a required integer input bounded to [min, max].
+func intField(r *http.Request, field, name string, min, max int) (int, string) {
+	n, ok := parseIntField(r.FormValue(field))
+	if !ok || n < min || n > max {
+		return 0, name + " لازم يكون رقم صحيح في حدود معقولة"
+	}
+	return n, ""
+}
+
+// decimalField parses a required positive decimal input (metres,
+// minutes — physical quantities, never money), capped like parseDim.
+func decimalField(r *http.Request, field, name string) (float64, string) {
+	dim, ok := parsePositiveDecimal(strings.TrimSpace(r.FormValue(field)))
+	if !ok {
+		return 0, name + " لازم يكون رقم أكبر من صفر"
+	}
+	return dim, ""
+}
+
+func priceOutdoorLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	widthM, msg := decimalField(r, "width_m", "العرض بالمتر")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	heightM, msg := decimalField(r, "height_m", "الطول بالمتر")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	pricePerSqM, msg := moneyField(r, "price_per_sqm", "سعر المتر المربع")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	// Inputs are pre-validated, so a pricing error here is the
+	// overflow guard — report it as too-large, never wrap.
+	cost, err := pricing.OutdoorCost(widthM, heightM, pricePerSqM, qty)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("outdoor", label, qty, profitPct, cost, map[string]any{
+		"width_m": widthM, "height_m": heightM, "price_per_sqm_piasters": int64(pricePerSqM),
+	})
+}
+
+func priceSilkscreenLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	colours, msg := intField(r, "colours", "عدد الألوان", 1, 100)
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	pricePerColour, msg := moneyField(r, "price_per_colour", "سعر اللون")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	cost, err := pricing.SilkscreenCost(colours, qty, pricePerColour)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("silkscreen", label, qty, profitPct, cost, map[string]any{
+		"colours": colours, "price_per_colour_piasters": int64(pricePerColour),
+	})
+}
+
+func priceLaserLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	// Minutes are the job's total laser time (the basis formula has no
+	// per-piece term); qty is recorded as the piece count.
+	minutes, msg := decimalField(r, "minutes", "دقايق الليزر")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	pricePerMinute, msg := moneyField(r, "price_per_minute", "سعر الدقيقة")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	material := strings.TrimSpace(r.FormValue("material"))
+	known := false
+	for _, m := range laserMaterials {
+		if material == m {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return pricedLine{}, "اختار الخامة من القايمة: " + strings.Join(laserMaterials, "، ")
+	}
+	cost, err := pricing.LaserCost(minutes, pricePerMinute, material)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("laser", label, qty, profitPct, cost, map[string]any{
+		"minutes": minutes, "price_per_minute_piasters": int64(pricePerMinute), "material": material,
+	})
+}
+
+func priceCartonLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	unitPrice, msg := moneyField(r, "unit_price", "سعر العلبة")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	cost, err := pricing.CartonCost(qty, unitPrice)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("carton", label, qty, profitPct, cost, map[string]any{
+		"unit_price_piasters": int64(unitPrice),
+	})
+}
+
+func priceExternalLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	// external_cost is the total bought-in cost of the job; the margin
+	// is the basis formula. profit_pct still applies on top via Total
+	// (the form defaults it to 0 so margin is not double-counted
+	// unless the user asks for both).
+	externalCost, msg := moneyField(r, "external_cost", "تكلفة الشغل الخارجي")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	marginPct, msg := intField(r, "margin_pct", "نسبة الهامش", 0, 1000)
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	cost, err := pricing.ExternalCost(externalCost, marginPct)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("external", label, qty, profitPct, cost, map[string]any{
+		"external_cost_piasters": int64(externalCost), "margin_pct": marginPct,
+	})
+}
+
+func priceDirectLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	// Tier rows parsed strictly (Task 21): a row is all-or-nothing,
+	// except max may be left empty for the open-ended top tier
+	// (DirectSaleCost's MaxSheets == 0, which then requires min >= 1).
+	var tiers []pricing.PriceTier
+	var tierRecord []map[string]any
+	for i := 1; i <= 3; i++ {
+		minS := strings.TrimSpace(r.FormValue(fmt.Sprintf("tier_min_%d", i)))
+		maxS := strings.TrimSpace(r.FormValue(fmt.Sprintf("tier_max_%d", i)))
+		priceS := strings.TrimSpace(r.FormValue(fmt.Sprintf("tier_price_%d", i)))
+		if minS == "" && maxS == "" && priceS == "" {
+			continue
+		}
+		minQty, okMin := parseIntField(minS)
+		maxQty, okMax := 0, true
+		if maxS != "" {
+			maxQty, okMax = parseIntField(maxS)
+		}
+		price, okPrice := parseMoneyEGP(priceS)
+		if !okMin || !okMax || !okPrice ||
+			minQty < 0 || minQty > 10_000_000 || maxQty < 0 || maxQty > 10_000_000 ||
+			(maxQty == 0 && minQty < 1) || (maxQty != 0 && maxQty < minQty) {
+			return pricedLine{}, "شريحة السعر مش صح — راجع من/لحد والسعر (سيب «لحد» فاضية لآخر شريحة مفتوحة، والسعر بالجنيه وماينفعش يكون سالب)"
+		}
+		tiers = append(tiers, pricing.PriceTier{MinSheets: minQty, MaxSheets: maxQty, PricePerSheet: price})
+		tierRecord = append(tierRecord, map[string]any{
+			"min_qty": minQty, "max_qty": maxQty, "unit_price_piasters": int64(price),
+		})
+	}
+	if len(tiers) == 0 {
+		return pricedLine{}, "اكتب شريحة سعر واحدة على الأقل لسعر الوحدة"
+	}
+	cost, err := pricing.DirectSaleCost(qty, tiers)
+	if err != nil {
+		// Tiers are pre-validated, so this is an uncovered quantity or
+		// the overflow guard; the tier message covers the common case
+		// and the cap check in finishBasisLine covers the rest. An
+		// overflow-scale covered tier still lands here, so name both.
+		return pricedLine{}, "مفيش شريحة سعر بتغطي الكمية دي — راجع الشرائح، أو الأرقام كبيرة زيادة عن اللزوم"
+	}
+	return finishBasisLine("direct", label, qty, profitPct, cost, map[string]any{
+		"tiers": tierRecord,
+	})
+}
+
+// priceServicesLine is paper prints & services: an honest services
+// line, qty × unit price, both validated server-side. There is no
+// pricing function for this tab and none is invented.
+func priceServicesLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	unitPrice, msg := moneyField(r, "unit_price", "سعر الوحدة")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	if rateExceedsCap(unitPrice, qty) {
+		return pricedLine{}, tooLargeMsg
+	}
+	cost := money.Piaster(int64(unitPrice) * int64(qty))
+	return finishBasisLine("services", label, qty, profitPct, cost, map[string]any{
+		"unit_price_piasters": int64(unitPrice),
+	})
+}
+
+func priceNCRLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	copies, msg := intField(r, "copies", "عدد النسخ (أصل وصور)", 1, 100)
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	colours, msg := intField(r, "colours", "عدد الألوان", 1, 100)
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	unitPrice, msg := moneyField(r, "unit_price", "سعر الوحدة")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	cost, err := pricing.NCRCost(copies, colours, qty, unitPrice)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("ncr", label, qty, profitPct, cost, map[string]any{
+		"copies": copies, "colours": colours, "unit_price_piasters": int64(unitPrice),
+	})
+}
+
+func priceBooksLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
+	pages, msg := intField(r, "pages", "عدد الصفحات", 1, 100_000)
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	bindingPrice, msg := moneyField(r, "binding_price", "سعر التجليد للصفحة")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	cost, err := pricing.BooksCost(pages, qty, bindingPrice)
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("books", label, qty, profitPct, cost, map[string]any{
+		"pages": pages, "binding_price_piasters": int64(bindingPrice),
+	})
 }
 
 func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPct int, finishing []pricing.FinishingService) (pricedLine, string) {
@@ -773,9 +1061,15 @@ func requiredDim(r *http.Request, field, name string) (float64, string) {
 	return dim, ""
 }
 
-// parseDim parses a centimetre dimension: a plain positive decimal, no
-// NaN/Inf, no exponent tricks beyond ParseFloat's grammar checks.
+// parseDim parses a centimetre dimension.
 func parseDim(raw string) (float64, bool) {
+	return parsePositiveDecimal(raw)
+}
+
+// parsePositiveDecimal parses a physical quantity (cm, metres,
+// minutes): a plain positive decimal, no NaN/Inf, no exponent tricks
+// beyond ParseFloat's grammar checks, capped at 10,000.
+func parsePositiveDecimal(raw string) (float64, bool) {
 	if raw == "" || strings.ContainsAny(raw, ",eE") {
 		return 0, false
 	}
