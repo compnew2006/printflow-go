@@ -2,19 +2,40 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"printflow-go/internal/config"
 	"printflow-go/internal/db"
 	"printflow-go/internal/handler"
+	"printflow-go/internal/middleware"
+	"printflow-go/internal/seed"
 	"printflow-go/internal/tenant"
+	"printflow-go/static"
 )
 
 func main() {
+	// -seed (Task 9): seed the first per-tenant admin from the
+	// PF_TENANT_SLUG / PF_ADMIN_LOGIN / PF_ADMIN_PASSWORD env vars,
+	// then exit without serving. It runs before config.Load so
+	// seeding needs only those three vars (plus DATA_DIR, same
+	// default as the server) — no SESSION_SECRET, no port, and no
+	// super-admin bootstrap side effect.
+	seedFlag := flag.Bool("seed", false, "seed the first per-tenant admin from PF_TENANT_SLUG, PF_ADMIN_LOGIN and PF_ADMIN_PASSWORD, then exit")
+	flag.Parse()
+	if *seedFlag {
+		if err := runSeed(); err != nil {
+			fmt.Fprintf(os.Stderr, "seed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config: %v\n", err)
@@ -31,6 +52,30 @@ func main() {
 	}
 	defer systemDB.Close()
 
+	// First super-admin bootstrap (FIX-BOOT, HANDOFF §7): on an empty
+	// system DB, PRINTFLOW_ADMIN_PASSWORD creates login "admin" with a
+	// forced password change at first login. Once any super-admin
+	// exists the env password is ignored (never a reset). The password
+	// itself is never logged.
+	adminPassword := os.Getenv("PRINTFLOW_ADMIN_PASSWORD")
+	created, err := seed.BootstrapSuperAdmin(systemDB, adminPassword)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bootstrap super-admin: %v\n", err)
+		os.Exit(1)
+	}
+	if created {
+		fmt.Println("created first super-admin \"admin\" from PRINTFLOW_ADMIN_PASSWORD; password change forced at first login")
+	} else if adminPassword == "" {
+		var superAdmins int
+		if err := systemDB.QueryRow("SELECT COUNT(*) FROM super_admins").Scan(&superAdmins); err != nil {
+			fmt.Fprintf(os.Stderr, "bootstrap super-admin: check existing super-admins: %v\n", err)
+			os.Exit(1)
+		}
+		if superAdmins == 0 {
+			fmt.Fprintln(os.Stderr, "warning: no super-admin exists and PRINTFLOW_ADMIN_PASSWORD is not set; set PRINTFLOW_ADMIN_PASSWORD and restart to create the first super-admin (login \"admin\")")
+		}
+	}
+
 	reg := tenant.NewRegistry(systemDB, cfg.DataDir)
 	srv := handler.NewWithRegistry(reg)
 
@@ -41,6 +86,13 @@ func main() {
 	// redirect to /login — rotating the login CSRF token and breaking
 	// a form already open in the browser (Instinct finding 2 [P0]).
 	mux.HandleFunc("GET /{$}", srv.Home)
+	// The one hand-written stylesheet, embedded (Task 9). Public:
+	// the login page needs it before any session exists. No external
+	// fonts or assets, so CSP default-src 'self' is satisfied.
+	mux.HandleFunc("GET /static/style.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		_, _ = w.Write([]byte(static.StyleCSS))
+	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
@@ -49,6 +101,13 @@ func main() {
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
 	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
+	// Tenant-admin (super-admin only, enforced by the handlers'
+	// requireSuperAdmin). These were missing from the router, so
+	// /admin/tenants 404'd from the normal run command even after a
+	// super-admin login (FIX-WIRE, Instinct Stage 1A blocker 1).
+	mux.HandleFunc("/admin/tenants", srv.AdminTenants)
+	mux.HandleFunc("/admin/tenants/{slug}/limits", srv.AdminTenantLimits)
+	mux.HandleFunc("/admin/tenants/{slug}/suspend", srv.AdminTenantSuspend)
 
 	// Listen first (not ListenAndServe) so PORT=0 works and the real
 	// bound address can be printed.
@@ -58,11 +117,63 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("PrintFlow Go listening on %s\n", listener.Addr())
-	// Router-wide CSRF (Task 8): every POST must carry a valid token.
-	// RequireCSRF acts only on POST, so wrapping the whole mux is
-	// safe — GETs (including /favicon.ico) pass through untouched.
-	if err := http.Serve(listener, srv.RequireCSRF(mux)); err != nil {
+	// SecurityHeaders (Task 7, wired in Task 9 — Instinct Stage 1A
+	// blocker 2) is the outermost wrap so EVERY normal-run response
+	// carries CSP / X-Frame-Options / nosniff, including redirects,
+	// 404s, and CSRF rejections. Inside it, router-wide CSRF
+	// (Task 8): every POST must carry a valid token. RequireCSRF
+	// acts only on POST, so wrapping the whole mux is safe — GETs
+	// (including /favicon.ico) pass through untouched.
+	if err := http.Serve(listener, middleware.SecurityHeaders(srv.RequireCSRF(mux))); err != nil {
 		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// runSeed implements `server -seed`: create the first admin of the
+// tenant named by PF_TENANT_SLUG, with login PF_ADMIN_LOGIN and
+// password PF_ADMIN_PASSWORD (all three required). The tenant is
+// resolved through the registry, so an unknown, suspended, or
+// malformed slug fails clearly and creates no tenant file. On
+// success it prints the tenant slug and login once — never the
+// password. A duplicate login fails without overwriting (see
+// seed.SeedTenantAdmin).
+func runSeed() error {
+	slug := strings.TrimSpace(os.Getenv("PF_TENANT_SLUG"))
+	login := strings.TrimSpace(os.Getenv("PF_ADMIN_LOGIN"))
+	password := os.Getenv("PF_ADMIN_PASSWORD")
+	var missing []string
+	if slug == "" {
+		missing = append(missing, "PF_TENANT_SLUG")
+	}
+	if login == "" {
+		missing = append(missing, "PF_ADMIN_LOGIN")
+	}
+	if password == "" {
+		missing = append(missing, "PF_ADMIN_PASSWORD")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing required env: %s", strings.Join(missing, ", "))
+	}
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		dataDir = "./data" // same default as config.Load
+	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return fmt.Errorf("data dir: %w", err)
+	}
+	systemDB, err := db.OpenSystem(filepath.Join(dataDir, "system.db"))
+	if err != nil {
+		return fmt.Errorf("system db: %w", err)
+	}
+	defer systemDB.Close()
+	tenantDB, err := tenant.NewRegistry(systemDB, dataDir).DB(slug)
+	if err != nil {
+		return fmt.Errorf("tenant %q: %w", slug, err)
+	}
+	if err := seed.SeedTenantAdmin(tenantDB, login, password); err != nil {
+		return err
+	}
+	fmt.Printf("seeded admin %s for tenant %s\n", login, slug)
+	return nil
 }
