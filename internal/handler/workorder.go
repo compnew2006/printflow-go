@@ -114,7 +114,9 @@ type woPage struct {
 	Grand          string
 }
 
-// WorkOrderNew serves GET /work-orders/new.
+// WorkOrderNew serves GET /work-orders/new (work_orders.view — the
+// pricing page; workshop/designer do not hold it, so prices and
+// profit never reach them here either).
 func (s *Server) WorkOrderNew(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -125,6 +127,9 @@ func (s *Server) WorkOrderNew(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !requirePermission(w, r, sqldb, "work_orders", "view", "مش مسموح لك تفتح صفحة أمر الشغل والتسعير") {
 			return
 		}
 		// First visit creates the draft (brief/ADR-5); later visits
@@ -164,6 +169,9 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تضيف بنود فواتير") {
 			return
 		}
 		// Validate and price first: a rejected line leaves the draft

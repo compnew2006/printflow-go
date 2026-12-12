@@ -6,7 +6,6 @@
 package middleware
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 
@@ -64,17 +63,17 @@ func SingleDBResolver(db *sql.DB) Resolver {
 	}
 }
 
-type userCtxKey struct{}
-
 // UserFromContext returns the authenticated user stored by RequireAuth
-// or RequirePermission, or nil when there is none.
+// or RequirePermission, or nil when there is none. It reads the ONE
+// canonical context key (auth.WithUser, Task 32 dual-key resolution),
+// so it also reads a user stored by handler.RequireAuth — and
+// handler.UserFromContext reads one stored here.
 func UserFromContext(r *http.Request) *auth.User {
-	u, _ := r.Context().Value(userCtxKey{}).(*auth.User)
-	return u
+	return auth.UserFromContext(r)
 }
 
 func withUser(r *http.Request, u *auth.User) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), userCtxKey{}, u))
+	return r.WithContext(auth.WithUser(r.Context(), u))
 }
 
 // RequireAuth redirects to /login when the request carries no valid

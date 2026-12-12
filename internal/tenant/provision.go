@@ -20,7 +20,9 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
 
 // Provision validates slug, creates dataDir/tenants/<slug>/ + uploads/,
 // opens the tenant DB with db.Open (full tenant migrations), seeds the
-// tenant admin user (bcrypt cost 12, must_change=1), and inserts the
+// tenant creator as role "owner" (bcrypt cost 12, must_change=1 — the
+// creator owns the tenant, so an owner always exists; see
+// seed.SeedTenantAdmin), and inserts the
 // tenant row into the system registry.
 //
 // The registry insert runs inside a transaction: any failure creating the
@@ -94,14 +96,14 @@ func Provision(systemDB *sql.DB, dataDir, name, slug, plan, adminLogin, adminPas
 	publicID, err := newPublicID()
 	if err != nil {
 		cleanup()
-		return Tenant{}, fmt.Errorf("generate admin public id: %w", err)
+		return Tenant{}, fmt.Errorf("generate owner public id: %w", err)
 	}
 	if _, err := tdb.Exec(
-		"INSERT INTO users (public_id, login, password_hash, name, role, must_change) VALUES (?, ?, ?, ?, 'admin', 1)",
+		"INSERT INTO users (public_id, login, password_hash, name, role, must_change) VALUES (?, ?, ?, ?, 'owner', 1)",
 		publicID, adminLogin, hash, adminLogin,
 	); err != nil {
 		cleanup()
-		return Tenant{}, fmt.Errorf("seed tenant admin: %w", err)
+		return Tenant{}, fmt.Errorf("seed tenant owner: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

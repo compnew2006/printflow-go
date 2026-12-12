@@ -105,19 +105,34 @@ func (s *Server) trackingStore(w http.ResponseWriter, r *http.Request) (*store.S
 	return st, sqldb, true
 }
 
-// canManageStages reports whether user may edit stage settings:
-// management/admin only, via the management.approve key (management
-// holds it, admins hold everything — the existing permission pattern).
+// canManageStages reports whether user may edit stage settings: the
+// stages.settings key (Task 32; management/admin/owner hold it by
+// default, an explicit deny removes it).
 func canManageStages(sqldb *sql.DB, user *auth.User) bool {
-	ok, err := auth.HasPermission(sqldb, user, "management", "approve")
+	ok, err := auth.HasPermission(sqldb, user, "stages", "settings")
 	return err == nil && ok
 }
 
-// TrackingList serves GET /work-orders and GET /work-orders?late=1.
+// TrackingList serves GET /work-orders and GET /work-orders?late=1
+// (tracking.view; a workshop/designer user additionally needs their
+// workshop.view/designer.view key, so revoking it closes their view
+// without touching anyone else's).
 func (s *Server) TrackingList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
 		st, sqldb, ok := s.trackingStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "tracking", "view", "مش مسموح لك تشوف تتبع أوامر الشغل") {
+			return
+		}
+		if user.Role == "workshop" &&
+			!requirePermission(w, r, sqldb, "workshop", "view", "مش مسموح لك تشوف عرض الورشة") {
+			return
+		}
+		if user.Role == "designer" &&
+			!requirePermission(w, r, sqldb, "designer", "view", "مش مسموح لك تشوف عرض التصميم") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -152,7 +167,11 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	showPricing := workshop.CanSeePricing(user.Role)
+	// Pricing needs BOTH the role rule (workshop/designer never) and
+	// the management.pricing.view switch (Task 32: an explicit deny
+	// hides prices even from management).
+	pricingKey, pricingErr := auth.HasPermission(sqldb, user, "management", "pricing.view")
+	showPricing := workshop.CanSeePricing(user.Role) && pricingErr == nil && pricingKey
 	page := trackingPage{
 		Error:           errMsg,
 		LateOnly:        lateOnly,
@@ -279,17 +298,22 @@ func stageBadgeClass(colour string) string {
 
 // statusFragment is the live fragment's data: the stage badge only,
 // exactly the markup the tracking row's stage cell holds, so live.js
-// can swap it in verbatim.
+// can swap it in verbatim. CanonicalStage travels as data-stage
+// (FIX-SELECT-LIVE) so live.js can also sync the row's «نقل لمرحلة»
+// select, whose option values are canonical; Stage stays the
+// tenant-renamable display name.
 type statusFragment struct {
-	Stage      string
-	StageClass string
+	Stage          string
+	CanonicalStage string
+	StageClass     string
 }
 
 // statusFragmentTemplate renders the fragment; html/template escapes
-// the tenant-renamable stage name, the colour travels as a CSS class
-// (see stageBadgeClass), and the data carries no prices at all.
+// the tenant-renamable stage name and the canonical data-stage, the
+// colour travels as a CSS class (see stageBadgeClass) — never an
+// inline style, CSP blocks it — and the data carries no prices.
 var statusFragmentTemplate = template.Must(template.New("status-fragment").Parse(
-	`<span class="stage {{.StageClass}}">{{.Stage}}</span>`,
+	`<span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>`,
 ))
 
 // OrderStatusFragment serves GET /orders/{publicID}/status-fragment
@@ -326,7 +350,9 @@ func (s *Server) OrderStatusFragment(w http.ResponseWriter, r *http.Request) {
 		// after an event; a cached copy would defeat the re-read.
 		w.Header().Set("Cache-Control", "no-store")
 		_ = statusFragmentTemplate.Execute(w, statusFragment{
-			Stage: status.Stage, StageClass: stageBadgeClass(status.StageColour),
+			Stage:          status.Stage,
+			CanonicalStage: status.CanonicalStage,
+			StageClass:     stageBadgeClass(status.StageColour),
 		})
 	})(w, r)
 }

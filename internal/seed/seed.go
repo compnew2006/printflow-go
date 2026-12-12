@@ -11,9 +11,12 @@ import (
 	"printflow-go/internal/auth"
 )
 
-// SeedTenantAdmin creates the first admin user of one tenant in its
-// tenant DB (the `-seed` command, Task 9): role "admin" — exactly
-// the role tenant.Provision seeds — bcrypt cost 12 via
+// SeedTenantAdmin creates the first user of one tenant in its
+// tenant DB (the `-seed` command, Task 9): role "owner" — exactly
+// the role tenant.Provision seeds, because the tenant creator owns
+// the tenant (review-32 lockout fix: an owner always exists, is
+// deny-immune, and is the only role that may create another owner;
+// seeding "admin" made owner unreachable). bcrypt cost 12 via
 // auth.HashPassword, must_change=1 so the password is changed at
 // first login, and a random 24-hex public_id. The display name
 // defaults to the login, as in Provision. The password is only ever
@@ -56,13 +59,13 @@ func SeedTenantAdmin(tenantDB *sql.DB, login, password string) error {
 		return fmt.Errorf("seed tenant admin: generate public id: %w", err)
 	}
 	if _, err := tenantDB.Exec(
-		"INSERT INTO users (public_id, login, password_hash, name, role, must_change) VALUES (?, ?, ?, ?, 'admin', 1)",
+		"INSERT INTO users (public_id, login, password_hash, name, role, must_change) VALUES (?, ?, ?, ?, 'owner', 1)",
 		hex.EncodeToString(raw[:]), login, hash, login,
 	); err != nil {
 		// The UNIQUE(login) constraint is the backstop for a race
 		// with the existence check above; either way the existing
 		// row is untouched.
-		return fmt.Errorf("seed tenant admin: insert admin %q: %w", login, err)
+		return fmt.Errorf("seed tenant admin: insert owner %q: %w", login, err)
 	}
 	return nil
 }

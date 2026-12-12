@@ -110,17 +110,24 @@ func TestListEmployeesBranchScopeAndAssigneeCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// orders.assignee_id references users(id) (migration 022): seed users
-	// whose ids coincide with the employee ids, then real assigned orders.
-	// FIX-EMP-COUNT: the counts belong to those USER accounts, never to
-	// the employees who happen to share the numeric id.
+	// orders.assignee_id references users(id) (migration 022) and the
+	// employee count joins through employees.user_id only (Task 32):
+	// seed users whose ids coincide with the employee ids and LINK
+	// each employee to its user, then real assigned orders. The user
+	// counts are the USER accounts' (FIX-EMP-COUNT); the employee
+	// counts reach the employees only through the explicit link.
 	for _, id := range []int64{a.ID, b.ID} {
 		if _, err := tenantDB.Exec(
 			`INSERT INTO users (id, public_id, login, password_hash, name, role, must_change)
-			 VALUES (?, printf('%024d', ?), printf('user%d', ?), 'x', printf('مستخدم %d', ?), 'staff', 0)`,
+			 VALUES (?, printf('%024d', ?), printf('user%d', ?), 'x', printf('مستخدم %d', ?), 'employee', 0)`,
 			id, id, id, id,
 		); err != nil {
 			t.Fatalf("seed user %d: %v", id, err)
+		}
+		if _, err := tenantDB.Exec(
+			"UPDATE employees SET user_id = ? WHERE id = ?", id, id,
+		); err != nil {
+			t.Fatalf("link employee %d: %v", id, err)
 		}
 	}
 	seedAssigned := func(publicID string, assignee any) {
@@ -156,19 +163,28 @@ func TestListEmployeesBranchScopeAndAssigneeCounts(t *testing.T) {
 		}
 	}
 
+	// The per-user map (keyed by USER id) agrees.
+	byUser, err := s.EmployeeOrderCounts(ctx)
+	if err != nil {
+		t.Fatalf("EmployeeOrderCounts: %v", err)
+	}
+	if byUser[a.ID] != 2 || byUser[b.ID] != 1 || len(byUser) != 2 {
+		t.Fatalf("EmployeeOrderCounts = %v, want {%d:2 %d:1}", byUser, a.ID, b.ID)
+	}
+
 	branch1, err := s.ListEmployees(ctx, store.BranchScope{BranchID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(branch1) != 1 || branch1[0].Name != "أحمد" ||
-		branch1[0].HourlyRate != money.Piaster(2917) {
-		t.Fatalf("branch1 list = %+v, want only أحمد, hourly 2917", branch1)
+	if len(branch1) != 1 || branch1[0].Name != "أحمد" || branch1[0].OrderCount != 2 ||
+		branch1[0].UserID != a.ID || branch1[0].HourlyRate != money.Piaster(2917) {
+		t.Fatalf("branch1 list = %+v, want only أحمد linked, 2 orders, hourly 2917", branch1)
 	}
 	cross, err := s.ListEmployees(ctx, store.BranchScope{CrossBranch: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cross) != 2 || cross[1].Name != "سارة" {
-		t.Fatalf("cross list = %+v, want both employees", cross)
+	if len(cross) != 2 || cross[1].Name != "سارة" || cross[1].OrderCount != 1 {
+		t.Fatalf("cross list = %+v, want both employees with linked counts 2/1", cross)
 	}
 }

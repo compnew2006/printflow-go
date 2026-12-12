@@ -419,26 +419,39 @@ func (s *Store) OrderBranch(ctx context.Context, publicID string) (int64, error)
 }
 
 // OrderStatus is one order's current stage for the live status
-// fragment (Task L2): the display stage name + colour and the
-// order's branch (for scoping). It deliberately carries nothing
-// else — no customer, no invoice, no prices — so the fragment built
-// from it is workshop-safe for every role.
+// fragment (Task L2): the display stage name + colour, the
+// canonical workshop.Stages name (FIX-SELECT-LIVE: the fragment's
+// data-stage, matching the tracking row's transition-select option
+// values so live.js can sync the select — the display name cannot,
+// it is tenant-renamable) and the order's branch (for scoping). It
+// deliberately carries nothing else — no customer, no invoice, no
+// prices — so the fragment built from it is workshop-safe for every
+// role.
 type OrderStatus struct {
-	Stage       string
-	StageColour string
-	BranchID    int64
+	Stage          string
+	CanonicalStage string
+	StageColour    string
+	BranchID       int64
 }
 
 // OrderStatus returns the order's current display stage, or
 // sql.ErrNoRows for an unknown public id. Stage is the (possibly
 // renamed) display name from the stages table — callers rendering
 // it must escape it, like every tenant-renamable string.
+// CanonicalStage is empty only if stage_id is outside the seeded
+// 1-6 range (corrupt data); the fragment then syncs nothing.
 func (s *Store) OrderStatus(ctx context.Context, publicID string) (OrderStatus, error) {
 	var status OrderStatus
+	var stageID int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT st.name, st.colour, o.branch_id
+		`SELECT st.name, st.colour, o.branch_id, o.stage_id
 		 FROM orders o JOIN stages st ON st.id = o.stage_id
 		 WHERE o.public_id = ?`, publicID,
-	).Scan(&status.Stage, &status.StageColour, &status.BranchID)
+	).Scan(&status.Stage, &status.StageColour, &status.BranchID, &stageID)
+	if err == nil {
+		if canonical, ok := canonicalStageName(stageID); ok {
+			status.CanonicalStage = canonical
+		}
+	}
 	return status, err
 }

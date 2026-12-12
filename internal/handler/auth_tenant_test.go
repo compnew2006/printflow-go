@@ -81,7 +81,7 @@ func whoamiHandler(reg *tenant.Registry) http.HandlerFunc {
 		}
 		var login string
 		if err := sqldb.QueryRow(
-			"SELECT login FROM users WHERE role = 'admin' ORDER BY id LIMIT 1",
+			"SELECT login FROM users WHERE role = 'owner' ORDER BY id LIMIT 1",
 		).Scan(&login); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return

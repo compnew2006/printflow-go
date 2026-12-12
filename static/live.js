@@ -8,7 +8,13 @@
 //     CSP default-src 'self' covers it, and this file itself is the
 //     external script that CSP allows — no inline script anywhere).
 //   - On a stage event it re-reads that row's server fragment,
-//     GET /orders/{id}/status-fragment, and swaps the stage cell.
+//     GET /orders/{id}/status-fragment, swaps the stage cell, and
+//     syncs the row's «نقل لمرحلة» select to the fragment's
+//     data-stage (the canonical stage name the server rendered —
+//     no stage names live in this script), so the select never
+//     shows a stale stage until reload. The select is left alone
+//     while it is focused (the user is mid-interaction with it);
+//     the next event, reconnect refresh or poll syncs it then.
 //     It NEVER applies the event payload blindly: the hub drops
 //     events for slow subscribers, so the fragment (current server
 //     state) is the only truth. The event is just a "this order
@@ -54,6 +60,30 @@
     }
   }
 
+  // syncSelect points the row's transition select at the stage the
+  // just-swapped fragment carries in data-stage. Only when a
+  // matching option exists (an unknown/empty value changes
+  // nothing), and never while the select is focused — fighting the
+  // user mid-interaction would be worse than a briefly stale
+  // select; the next refresh after blur syncs it.
+  function syncSelect(row, cell) {
+    var badge = cell.querySelector('[data-stage]');
+    var select = row.querySelector('select[name="stage"]');
+    if (!badge || !select) {
+      return;
+    }
+    if (document.activeElement === select) {
+      return;
+    }
+    var stage = badge.getAttribute('data-stage');
+    for (var i = 0; i < select.options.length; i++) {
+      if (select.options[i].value === stage) {
+        select.value = stage;
+        return;
+      }
+    }
+  }
+
   // refreshRow re-reads one order's status fragment and swaps its
   // stage cell. A failed read (offline, order gone) leaves the cell
   // as-is; the next event, reconnect refresh or poll retries. A
@@ -86,6 +116,7 @@
       var cell = row.querySelector('[data-stage-cell]');
       if (cell) {
         cell.innerHTML = html;
+        syncSelect(row, cell);
       }
     }).catch(function () {
       // Offline or aborted: keep the current cell.

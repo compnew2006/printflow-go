@@ -2,7 +2,6 @@
 package handler
 
 import (
-	"context"
 	"html/template"
 	"log"
 	"net"
@@ -154,13 +153,13 @@ func (s *Server) sessionDB(r *http.Request) (*sql.DB, error) {
 	return sqldb, err
 }
 
-type userCtxKey struct{}
-
 // UserFromContext returns the authenticated user stored by RequireAuth,
-// or nil when there is none.
+// or nil when there is none. It reads the ONE canonical context key
+// (auth.WithUser, Task 32 dual-key resolution), so it also reads a
+// user stored by middleware.RequireAuth/RequirePermission — and
+// middleware.UserFromContext reads one stored here.
 func UserFromContext(r *http.Request) *auth.User {
-	u, _ := r.Context().Value(userCtxKey{}).(*auth.User)
-	return u
+	return auth.UserFromContext(r)
 }
 
 // RequireAuth redirects to /login when the request carries no valid
@@ -191,7 +190,7 @@ func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.H
 			http.Redirect(w, r, "/change-password", http.StatusFound)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userCtxKey{}, user)))
+		next(w, r.WithContext(auth.WithUser(r.Context(), user)))
 	}
 }
 
@@ -203,6 +202,18 @@ func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.H
 func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
+		// dashboard.view screen switch (Task 32): enforced server-side
+		// like every other screen. A super-admin session holds every
+		// key; a tenant user whose dashboard.view was revoked gets 403
+		// here (they can still reach /change-password and /logout).
+		sqldb, err := s.sessionDB(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !requirePermission(w, r, sqldb, "dashboard", "view", "مش مسموح لك تفتح لوحة التحكم") {
+			return
+		}
 		csrfToken, err := s.sessionCSRFToken(r)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -330,6 +341,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	var hash string
 	var active int
 	var userPublicID string
+	userBranchID := int64(1)
 	if superAdmin {
 		err = authDB.QueryRow(
 			"SELECT id, password_hash FROM super_admins WHERE login = ?", login,
@@ -337,8 +349,8 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		active = 1
 	} else {
 		err = authDB.QueryRow(
-			"SELECT id, password_hash, active, public_id FROM users WHERE login = ?", login,
-		).Scan(&userID, &hash, &active, &userPublicID)
+			"SELECT id, password_hash, active, public_id, COALESCE(branch_id, 1) FROM users WHERE login = ?", login,
+		).Scan(&userID, &hash, &active, &userPublicID, &userBranchID)
 	}
 	// err covers sql.ErrNoRows (unknown login): same generic failure, no
 	// hint about whether the login exists. Any DB error also fails
@@ -359,7 +371,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	// session already exists.
 	if !superAdmin {
 		if err := store.LogActivityDB(r.Context(), authDB, userID,
-			"auth.login", "user", userPublicID, 1); err != nil {
+			"auth.login", "user", userPublicID, userBranchID); err != nil {
 			log.Printf("activity log auth.login user %d: %v", userID, err)
 		}
 	}
@@ -437,7 +449,7 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 			}
 			if logoutUser != nil && logoutUser.Role != "super_admin" {
 				if err := store.LogActivityDB(r.Context(), sqldb, logoutUser.ID,
-					"auth.logout", "user", logoutUser.PublicID, 1); err != nil {
+					"auth.logout", "user", logoutUser.PublicID, sessionBranchID(logoutUser)); err != nil {
 					log.Printf("activity log auth.logout user %d: %v", logoutUser.ID, err)
 				}
 			}

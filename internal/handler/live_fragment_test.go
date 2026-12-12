@@ -253,6 +253,44 @@ func TestStatusFragmentEscapesRenamedStage(t *testing.T) {
 	}
 }
 
+// TestStatusFragmentCarriesCanonicalDataStage (FIX-SELECT-LIVE): the
+// fragment carries the machine-readable current stage in data-stage
+// so live.js can sync the row's «نقل لمرحلة» select without a reload.
+// The value is the CANONICAL workshop.Stages name (the select's
+// option value), never the tenant-renamed display name — a rename
+// must not break the sync. It tracks transitions too.
+func TestStatusFragmentCarriesCanonicalDataStage(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedTrackingData(t, sqldb)
+	if _, err := sqldb.Exec(
+		"UPDATE stages SET name = 'قسم التصميم' WHERE name = 'تصميم'",
+	); err != nil {
+		t.Fatal(err)
+	}
+	_, ts := newLiveServer(t, sqldb)
+	session := loginAs(t, ts, "workshop")
+	csrf := getLogoutCSRF(t, ts, session)
+
+	status, body, _ := getCustomers(t, ts, "/orders/"+trackingOrderLate+"/status-fragment", session)
+	if status != http.StatusOK {
+		t.Fatalf("fragment = %d, want 200; body: %s", status, body)
+	}
+	if !strings.Contains(body, `data-stage="تصميم"`) {
+		t.Fatalf("fragment missing canonical data-stage=\"تصميم\" (display renamed); body: %s", body)
+	}
+	if !strings.Contains(body, "قسم التصميم") {
+		t.Fatalf("fragment missing renamed display name; body: %s", body)
+	}
+
+	if status := postLiveStage(t, ts, session, csrf, trackingOrderLate, "طباعة"); status != http.StatusSeeOther {
+		t.Fatalf("workshop تصميم→طباعة = %d, want 303", status)
+	}
+	status, body, _ = getCustomers(t, ts, "/orders/"+trackingOrderLate+"/status-fragment", session)
+	if status != http.StatusOK || !strings.Contains(body, `data-stage="طباعة"`) {
+		t.Fatalf("fragment after transition = %d %q, want 200 with data-stage=\"طباعة\"", status, body)
+	}
+}
+
 // TestStatusFragmentCrossTenant404: registry mode — tenant A's
 // session asking for tenant B's order fragment gets the generic 404;
 // its own order's fragment works.
@@ -330,6 +368,11 @@ func TestTrackingLiveRowsAndExternalScript(t *testing.T) {
 		if !strings.Contains(body, "data-stage-cell") {
 			t.Fatalf("%s tracking page missing identifiable stage cell; body: %s", login, body)
 		}
+		// The server-rendered badge carries the same canonical
+		// data-stage the live fragment swaps in (FIX-SELECT-LIVE).
+		if !strings.Contains(body, `data-stage="تصميم"`) {
+			t.Fatalf("%s tracking page badge missing canonical data-stage; body: %s", login, body)
+		}
 		if !strings.Contains(body, `<script src="/static/live.js" defer></script>`) {
 			t.Fatalf("%s tracking page missing external live.js; body: %s", login, body)
 		}
@@ -371,6 +414,16 @@ func TestLiveJSClient(t *testing.T) {
 		// stream is closed rather than left polling a dead session.
 		"resp.redirected",
 		"source.close()",
+		// FIX-SELECT-LIVE: after the fragment swap the row's
+		// «نقل لمرحلة» select is synced from the fragment's
+		// data-stage (server state only, no stage names in JS),
+		// only when a matching option exists, and never while the
+		// user is interacting with that select (focused).
+		"getAttribute('data-stage')",
+		`select[name="stage"]`,
+		"document.activeElement",
+		"select.options",
+		"select.value = stage",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("live.js missing %q:\n%s", want, js)

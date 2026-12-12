@@ -36,14 +36,12 @@ var transitionKeys = [][2]string{
 // TransitionHandler returns the POST /work-orders/{publicID}/stage
 // endpoint for store.
 //
-// Wiring (binding): wrap it with Server.RequireAuth — NOT
-// middleware.RequireAuth — because this handler reads the user via
-// handler.UserFromContext, and the two accessors store under different
-// context keys (ledger: dual keys must be decided before the first
-// route is wrapped; a handler wrapped with middleware.RequireAuth that
-// reads via handler.UserFromContext gets nil). Production wiring is
-// WorkOrderStageTransition (Task 26, tracking.go), which does exactly
-// this around the real, branch-scoped store.
+// Wiring: wrap it with Server.RequireAuth (production wiring is
+// WorkOrderStageTransition, Task 26, tracking.go, around the real
+// branch-scoped store). The dual context keys were resolved in
+// Task 32 — handler and middleware share the one canonical
+// auth.WithUser key — so either RequireAuth now stores a user this
+// handler can read.
 //
 // Checks, in order: POST only (405) → authenticated user (403 when
 // the wrapper was skipped) → per-session CSRF, the same primitive as

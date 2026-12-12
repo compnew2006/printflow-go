@@ -28,7 +28,10 @@ var countersTemplate = template.Must(template.New("counters").Parse(templates.Co
 
 // Bounds for the posted integers: a counter reading and a waste count
 // are non-negative and sanity-capped so a typo cannot store an absurd
-// value that then blocks every future (monotonic) reading.
+// value that then blocks every future (monotonic) reading. The caps
+// are part of the documented behaviour (HANDOFF/README): counter
+// value at most 2,000,000,000, waste at most 10,000,000 sheets; the
+// validation messages below name them so a refusal is self-explaining.
 const (
 	maxCounterValue = 2_000_000_000
 	maxWasteSheets  = 10_000_000
@@ -62,11 +65,14 @@ func (s *Server) countersStore(w http.ResponseWriter, r *http.Request) (*store.S
 	return st, sqldb, true
 }
 
-// CountersList serves GET /counters.
+// CountersList serves GET /counters (counters.view).
 func (s *Server) CountersList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.countersStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "counters", "view", "مش مسموح لك تشوف عدادات الماكينات") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -90,6 +96,9 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if !requirePermission(w, r, sqldb, "counters", "record", "مش مسموح لك تسجل قراءات عداد") {
+			return
+		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
@@ -108,7 +117,7 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 		value, ok := parseIntField(form.FormValue)
 		if !ok || value < 0 || value > maxCounterValue {
 			s.renderCounters(w, r, st, sc, http.StatusUnprocessableEntity,
-				"قراءة العداد لازم تكون رقم صحيح مش بالسالب", form)
+				"قراءة العداد لازم تكون رقم صحيح من 0 لحد 2,000,000,000", form)
 			return
 		}
 		waste := 0
@@ -116,7 +125,7 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 			parsed, ok := parseIntField(form.FormWaste)
 			if !ok || parsed < 0 || parsed > maxWasteSheets {
 				s.renderCounters(w, r, st, sc, http.StatusUnprocessableEntity,
-					"الهالك لازم يكون رقم صحيح مش بالسالب", form)
+					"الهالك لازم يكون رقم صحيح من 0 لحد 10,000,000", form)
 				return
 			}
 			waste = parsed
@@ -151,7 +160,7 @@ func isCounterUserError(err error) bool {
 // and the form echoes. The dropdown always comes from the catalog
 // machines (audit B4) and the readings list is branch-scoped.
 func (s *Server) renderCounters(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg string, form countersPage) {
-	machines, err := st.Machines(r.Context())
+	machines, err := st.Machines(r.Context(), sc)
 	if err != nil {
 		log.Printf("list machines: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

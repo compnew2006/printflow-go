@@ -49,12 +49,9 @@ func stageIndex(stage string) int {
 }
 
 // isPrivilegedRole reports whether role may move a stage either way:
-// the admin roles (Task 7: they hold every permission) and "owner",
-// named alongside them in the brief's CanSeePricing. "owner" is not
-// a stored role in the design doc — it is handled here, in the pure
-// state machine, so the machine never dead-ends a privileged user;
-// auth.HasPermission stays fail-closed for it until Task 32 defines
-// the role (see permissions.go).
+// the admin roles and "owner" (Task 32 defined owner end-to-end:
+// auth.HasPermission grants it every key, so the pure state machine
+// and the permission check now agree).
 func isPrivilegedRole(role string) bool {
 	return auth.IsAdminRole(role) || role == "owner"
 }
