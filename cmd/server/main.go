@@ -45,6 +45,13 @@ func main() {
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 	mux.HandleFunc("/change-password", srv.ChangePassword)
+	// Tenant-admin (super-admin only, enforced by the handlers'
+	// requireSuperAdmin). These were missing from the router, so
+	// /admin/tenants 404'd from the normal run command even after a
+	// super-admin login (FIX-WIRE, Instinct Stage 1A blocker 1).
+	mux.HandleFunc("/admin/tenants", srv.AdminTenants)
+	mux.HandleFunc("/admin/tenants/{slug}/limits", srv.AdminTenantLimits)
+	mux.HandleFunc("/admin/tenants/{slug}/suspend", srv.AdminTenantSuspend)
 
 	// Listen first (not ListenAndServe) so PORT=0 works and the real
 	// bound address can be printed.
