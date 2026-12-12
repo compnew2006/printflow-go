@@ -174,6 +174,17 @@ func main() {
 	mux.HandleFunc("GET /assets", srv.AssetsList)
 	mux.HandleFunc("POST /assets", srv.AssetCreate)
 	mux.HandleFunc("GET /costs", srv.CostsList)
+	// Uploads (Task 35): die-cut files per work order, catalog paper
+	// photos, authenticated attachment download by upload public_id,
+	// and confirm-step delete. Permission/branch gates inside the
+	// handlers; multipart CSRF via the router-wide RequireCSRF
+	// (Task 27 multipart parsing) plus the in-handler check.
+	mux.HandleFunc("GET /work-orders/{publicID}/die-cut", srv.DieCutFilesPage)
+	mux.HandleFunc("POST /work-orders/{publicID}/die-cut", srv.DieCutUpload)
+	mux.HandleFunc("GET /catalog/papers", srv.CatalogPapersPage)
+	mux.HandleFunc("POST /catalog/papers/{publicID}/photo", srv.PaperPhotoUpload)
+	mux.HandleFunc("GET /uploads/{publicID}", srv.UploadDownload)
+	mux.HandleFunc("POST /uploads/{publicID}/delete", srv.UploadDelete)
 	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
 	// session-authenticated, tenant from the session only, plus the
 	// status fragment the live client re-reads on each event (stage

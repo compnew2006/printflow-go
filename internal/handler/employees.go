@@ -205,7 +205,10 @@ func (s *Server) AttendanceImportStub(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.MultipartForm == nil {
 			r.Body = http.MaxBytesReader(w, r.Body, attendanceMaxBytes+(1<<20))
-			if err := r.ParseMultipartForm(attendanceMaxBytes); err != nil &&
+			// 1 MB maxMemory like RequireCSRF: spill to temp files
+			// (removed by the defer below), never buffer the whole
+			// body in RAM.
+			if err := r.ParseMultipartForm(1 << 20); err != nil &&
 				!errors.Is(err, http.ErrNotMultipart) {
 				// Unparseable or oversized body: the CSRF token cannot
 				// be trusted to be readable — fail closed like

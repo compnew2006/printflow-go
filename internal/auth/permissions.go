@@ -7,10 +7,13 @@
 // keys and endpoints that actually exist in this codebase
 // (customers.view/delete, branches.cross, workshop/designer/
 // management keys, every create/convert/finalise endpoint, …).
-// Every switch either gates a real server-side check (Enforced) or
-// carries a Note saying why it is not wired yet (a screen/endpoint
-// that does not exist) — no switch silently does nothing, which was
-// the audit's High finding against the original.
+// Every switch either gates a complete server-side operation
+// (Enforced) or carries a Note saying why it is not complete yet (a
+// screen/endpoint that does not exist, or — employees.attendance —
+// a stub endpoint that validates but stores nothing; its gate still
+// applies, only the completeness claim is withheld) — no switch
+// silently does nothing, which was the audit's High finding against
+// the original.
 //
 // Resolution order in HasPermission (fail closed):
 //
@@ -43,8 +46,9 @@ import (
 )
 
 // Switch is one catalogue permission switch: a screen, an operation
-// on it, its Arabic label for the users page, and whether a
-// server-side check enforces it today (Note explains the rest).
+// on it, its Arabic label for the users page, and whether the
+// complete operation is implemented and enforced server-side today
+// (Note explains the rest, including stubs whose gate already runs).
 type Switch struct {
 	Screen    string
 	Operation string
@@ -58,8 +62,8 @@ func (s Switch) Key() string { return PermissionKey(s.Screen, s.Operation) }
 
 // ScreenSwitches are the 16 screen switches (operation "view"): the
 // design doc's 15 pages plus machine counters. External costs and
-// fixed assets were wired in Task 33; inventory (a later stage) is
-// still labelled, not fake-enforced.
+// fixed assets were wired in Task 33; inventory was wired in Task 35
+// (catalog page + paper photos), so every screen switch is enforced.
 var ScreenSwitches = []Switch{
 	{"dashboard", "view", "لوحة التحكم", true, ""},
 	{"work_orders", "view", "أمر شغل جديد / التسعير", true, ""},
@@ -70,7 +74,7 @@ var ScreenSwitches = []Switch{
 	{"suppliers", "view", "الموردون", true, ""},
 	{"expenses", "view", "المصروفات", true, ""},
 	{"external_costs", "view", "تكاليف الشغل الخارجي", true, ""},
-	{"inventory", "view", "الخامات والمخزون", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"inventory", "view", "الخامات والمخزون", true, ""}, // Task 35: gates the catalog page + paper photos
 	{"assets", "view", "الأصول الثابتة", true, ""},
 	{"employees", "view", "الموظفون والمرتبات", true, ""},
 	{"counters", "view", "عدادات الماكينات", true, ""},
@@ -80,8 +84,9 @@ var ScreenSwitches = []Switch{
 }
 
 // OperationSwitches are the 30 operation switches. Each enforced one
-// names a real endpoint/check in this codebase; the rest are labelled
-// with the missing endpoint that will enforce them.
+// names a real, complete endpoint/check in this codebase; the rest
+// are labelled with what is missing (endpoint, or — attendance —
+// the import itself behind its stub).
 var OperationSwitches = []Switch{
 	{"customers", "create", "إضافة عميل", true, ""},
 	{"customers", "delete", "حذف عميل", true, ""},
@@ -93,7 +98,7 @@ var OperationSwitches = []Switch{
 	{"treasury", "wallet.create", "إضافة محفظة خزينة", true, ""},
 	{"treasury", "movement.create", "حركة خزينة (داخل/خارج)", true, ""},
 	{"employees", "create", "إضافة موظف", true, ""},
-	{"employees", "attendance", "استيراد الحضور", true, ""},
+	{"employees", "attendance", "استيراد الحضور", false, "استيراد الحضور لسه ما اتبناش — الرفع الحالي بيتحقق من الملف بس ومبيخزّنش حاجة (مرحلة جاية) — المفتاح محفوظ وهيتفعّل كامل معاه"},
 	{"counters", "record", "تسجيل قراءة عداد", true, ""},
 	{"quotations", "create", "إضافة عرض سعر", true, ""},
 	{"quotations", "convert", "تحويل عرض السعر", true, ""},
