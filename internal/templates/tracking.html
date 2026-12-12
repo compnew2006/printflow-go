@@ -21,7 +21,7 @@
 <table>
 <thead>
 <tr>
-<th>أمر الشغل</th><th>العميل</th><th>المرحلة</th><th>تاريخ التسليم</th><th>المسؤول</th>{{if .ShowPricing}}<th>الإجمالي (جنيه)</th>{{end}}<th>نقل لمرحلة</th>
+<th>أمر الشغل</th><th>العميل</th><th>المرحلة</th><th>تاريخ التسليم</th><th>المسؤول</th>{{if .ShowPricing}}<th>الإجمالي (جنيه)</th>{{end}}<th>نقل لمرحلة</th><th>ملفات القص</th>
 </tr>
 </thead>
 <tbody>
@@ -41,8 +41,9 @@
 <button type="submit">انقل</button>
 </form>
 </td>
+<td><a href="/work-orders/{{.PublicID}}/die-cut">ملفات القص</a></td>
 </tr>
-{{else}}<tr><td colspan="7">مفيش أوامر شغل{{if .LateOnly}} متأخرة{{end}} لسه</td></tr>
+{{else}}<tr><td colspan="8">مفيش أوامر شغل{{if .LateOnly}} متأخرة{{end}} لسه</td></tr>
 {{end}}</tbody>
 </table>
 

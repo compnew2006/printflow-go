@@ -47,6 +47,18 @@ func (r *Registry) DataDir() string {
 	return r.dataDir
 }
 
+// UploadsDir returns the tenant's uploads directory,
+// dataDir/tenants/<slug>/uploads/ — beside the tenant DB, outside any
+// web root (Task 35). The slug is re-validated against slugPattern
+// before it becomes a path component (reviewer M2): a session row
+// carrying a malformed or path-like slug is an error, never a path.
+func (r *Registry) UploadsDir(slug string) (string, error) {
+	if slug == "system" || !slugPattern.MatchString(slug) {
+		return "", fmt.Errorf("invalid tenant slug %q", slug)
+	}
+	return filepath.Join(r.dataDir, "tenants", slug, "uploads"), nil
+}
+
 // DB returns the cached database handle for slug, lazily opening
 // dataDir/tenants/<slug>/app.db via db.Open. The slug must be a
 // registered, active tenant: unknown, inactive, malformed, or

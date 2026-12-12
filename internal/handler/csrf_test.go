@@ -1,11 +1,15 @@
 package handler_test
 
 import (
+	"bytes"
 	"database/sql"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,4 +202,87 @@ func TestRequireCSRFLoginRejectionShowsArabicPage(t *testing.T) {
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	checkLoginCSRF403Page(t, resp, string(body), "middleware, malformed form")
+}
+
+// TestRequireCSRFMultipartSpillsToDiskAndCleansUp (Task 35 fix round):
+// RequireCSRF wraps the whole mux and parses multipart bodies before
+// auth, so its ParseMultipartForm maxMemory must be small (1 MB) —
+// a large part spills to a temp file instead of being buffered whole
+// in RAM by an unauthenticated client. The probe handler deliberately
+// does NOT RemoveAll itself: cleanup is the middleware's job, after
+// the handler returns on the success path and before the 403 on the
+// reject path, so no temp file may survive either response.
+func TestRequireCSRFMultipartSpillsToDiskAndCleansUp(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	countTemp := func() int {
+		matches, err := filepath.Glob(filepath.Join(tmpDir, "multipart-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(matches)
+	}
+
+	sqldb := openTestDB(t)
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/probe", func(w http.ResponseWriter, r *http.Request) {
+		// Report how many spilled temp files exist while the handler
+		// runs: >0 proves the body was not held whole in RAM, and
+		// that cleanup did not run before the handler could read it.
+		w.Header().Set("X-Temp-Files", strconv.Itoa(countTemp()))
+		w.WriteHeader(http.StatusOK)
+	})
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	defer ts.Close()
+
+	cookie, token := getLoginCSRF(t, ts)
+	big := bytes.Repeat([]byte("x"), 2<<20) // > 1 MB maxMemory
+	postMultipart := func(csrf string) (int, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		if err := mw.WriteField("csrf_token", csrf); err != nil {
+			t.Fatal(err)
+		}
+		fw, err := mw.CreateFormFile("file", "big.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(big); err != nil {
+			t.Fatal(err)
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/probe", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.AddCookie(cookie)
+		resp, err := noRedirectClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header.Get("X-Temp-Files")
+	}
+
+	status, during := postMultipart(token)
+	if status != http.StatusOK {
+		t.Fatalf("valid multipart POST /probe = %d, want 200", status)
+	}
+	if n, err := strconv.Atoi(during); err != nil || n < 1 {
+		t.Fatalf("temp files during handler = %q, want >= 1 (body spilled to disk, not RAM)", during)
+	}
+	if n := countTemp(); n != 0 {
+		t.Fatalf("temp files after success = %d, want 0 (middleware cleanup)", n)
+	}
+
+	status, _ = postMultipart("attacker-token")
+	if status != http.StatusForbidden {
+		t.Fatalf("wrong-token multipart POST /probe = %d, want 403", status)
+	}
+	if n := countTemp(); n != 0 {
+		t.Fatalf("temp files after CSRF rejection = %d, want 0", n)
+	}
 }

@@ -75,8 +75,22 @@ type Server struct {
 	// it instead of sleeping.
 	EventsHeartbeat time.Duration
 
+	// UploadsDir is the uploads directory for legacy single-DB mode
+	// (Task 35). Registry mode ignores it and resolves
+	// data/tenants/<slug>/uploads/ per session; legacy mode has no
+	// tenant slug, so the directory must be configured explicitly —
+	// empty means uploads answer 500 rather than guessing a path.
+	UploadsDir string
+
 	mu     sync.Mutex
 	failed map[string][]time.Time
+
+	// uploadMu serialises the storage-quota check + file store +
+	// link-row insert (Task 35) so two concurrent uploads cannot
+	// both pass CheckStorage against the same free bytes; upload
+	// delete takes it too, so a vanishing file cannot error an
+	// in-flight DirSize walk.
+	uploadMu sync.Mutex
 }
 
 // New returns a Server backed by db (legacy single-DB mode: the login

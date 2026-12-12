@@ -85,3 +85,9 @@ var AssetsHTML string
 
 //go:embed costs.html
 var CostsHTML string
+
+//go:embed diecut.html
+var DieCutHTML string
+
+//go:embed catalog.html
+var CatalogHTML string

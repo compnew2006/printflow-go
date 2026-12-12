@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ملفات القص — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="diecut-page">
+<main>
+<h1>ملفات قص أمر الشغل</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="filters"><a href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
+
+{{if .CanUpload}}
+<h2>رفع ملف قص جديد</h2>
+<form class="upload-form" method="post" action="/work-orders/{{.OrderPublicID}}/die-cut" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الملف (SVG أو PDF أو AI أو JPG أو PNG — لحد 10 ميجا)
+<input type="file" name="file" accept=".svg,.pdf,.ai,.jpg,.jpeg,.png" required>
+</label>
+<button type="submit">ارفع الملف</button>
+</form>
+{{end}}
+
+<h2>الملفات المرفوعة</h2>
+<table>
+<thead>
+<tr><th>اسم الملف</th><th>الحجم</th><th>اترفع</th><th>تنزيل</th>{{if .CanUpload}}<th>حذف</th>{{end}}</tr>
+</thead>
+<tbody>
+{{range .Files}}<tr>
+<td>{{.OriginalName}}</td>
+<td>{{.SizeLabel}}</td>
+<td>{{.CreatedAt}}</td>
+<td><a href="/uploads/{{.PublicID}}">نزّل</a></td>
+{{if .CanDelete}}<td>
+<form class="delete-form" method="post" action="/uploads/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="return_to" value="{{.ReturnTo}}">
+<label><input type="checkbox" name="confirm" value="1"> تأكيد الحذف</label>
+<button type="submit">احذف</button>
+</form>
+</td>{{end}}
+</tr>
+{{else}}<tr><td colspan="5">مفيش ملفات قص مرفوعة لأمر الشغل ده لسه</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+</body>
+</html>
