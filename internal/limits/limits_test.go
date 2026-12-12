@@ -1,9 +1,10 @@
 // Package limits_test verifies per-tenant limits enforcement (MT4).
 //
-// The real work_orders and invoices tables do not exist until Tasks 15/26,
-// so the month-count tests use minimal in-test temp tables with the same
-// shape (id, created_at) that the real tables will have. The real tables
-// are wired in their own tasks; no real migrations are created here.
+// The real work_orders table does not exist until Task 26, so its
+// month-count tests use a minimal in-test temp table with the same shape
+// (id, created_at) that the real table will have. Invoices are real since
+// Task 15 (migration 017) and branches since MT7 (015), so those tests
+// seed the real tables.
 package limits_test
 
 import (
@@ -74,8 +75,8 @@ func seedUsers(t *testing.T, tenantDB *sql.DB, n int) {
 
 // createCountTable creates a minimal in-test temp table with the shape the
 // real table will have: an id and a created_at timestamp. Used for
-// customers, branches, employees, work_orders and invoices, whose real
-// tables do not exist until their own tasks.
+// customers, employees and work_orders, whose real tables do not exist
+// until their own tasks.
 func createCountTable(t *testing.T, tenantDB *sql.DB, name string) {
 	t.Helper()
 	if _, err := tenantDB.Exec(fmt.Sprintf(
@@ -96,6 +97,21 @@ func seedBranches(t *testing.T, tenantDB *sql.DB, n int) {
 			fmt.Sprintf("pub-branch-%d", i), fmt.Sprintf("Branch %d", i),
 		); err != nil {
 			t.Fatalf("seed branch %d: %v", i, err)
+		}
+	}
+}
+
+// seedInvoices inserts n rows into the real invoices table (Task 15,
+// migration 017) with the given created_at.
+func seedInvoices(t *testing.T, tenantDB *sql.DB, n int, createdAt time.Time) {
+	t.Helper()
+	stamp := createdAt.UTC().Format("2006-01-02T15:04:05.000Z")
+	for i := 0; i < n; i++ {
+		if _, err := tenantDB.Exec(
+			"INSERT INTO invoices (public_id, created_by, created_at) VALUES (?, 1, ?)",
+			fmt.Sprintf("pub-invoice-%d", i), stamp,
+		); err != nil {
+			t.Fatalf("seed invoice %d: %v", i, err)
 		}
 	}
 }
@@ -185,16 +201,16 @@ func TestWorkOrdersLastMonthNotCounted(t *testing.T) {
 
 func TestInvoice501InMonthRejected(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "invoices")
-	seedRows(t, tenantDB, "invoices", 500)
+	// The real invoices table exists since Task 15 (migration 017), so
+	// seed it directly — no temp table is created.
+	seedInvoices(t, tenantDB, 500, time.Now())
 	expectLimitError(t, limits.CheckInvoicesMonth(tenantDB, defaultLimits()),
 		"للحد الأقصى لعدد الفواتير في الشهر (500)")
 }
 
 func TestInvoicesLastMonthNotCounted(t *testing.T) {
 	tenantDB := openTenantDB(t)
-	createCountTable(t, tenantDB, "invoices")
-	seedOldRows(t, tenantDB, "invoices", 500)
+	seedInvoices(t, tenantDB, 500, time.Now().AddDate(0, -1, 0))
 	if err := limits.CheckInvoicesMonth(tenantDB, defaultLimits()); err != nil {
 		t.Fatalf("last month's invoices must not count, got error: %v", err)
 	}
