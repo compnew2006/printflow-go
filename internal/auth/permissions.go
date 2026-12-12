@@ -57,9 +57,9 @@ type Switch struct {
 func (s Switch) Key() string { return PermissionKey(s.Screen, s.Operation) }
 
 // ScreenSwitches are the 16 screen switches (operation "view"): the
-// design doc's 15 pages plus machine counters. The three screens that
-// do not exist yet (external costs / inventory / fixed assets — later
-// stages) are labelled, not fake-enforced.
+// design doc's 15 pages plus machine counters. External costs and
+// fixed assets were wired in Task 33; inventory (a later stage) is
+// still labelled, not fake-enforced.
 var ScreenSwitches = []Switch{
 	{"dashboard", "view", "لوحة التحكم", true, ""},
 	{"work_orders", "view", "أمر شغل جديد / التسعير", true, ""},
@@ -69,9 +69,9 @@ var ScreenSwitches = []Switch{
 	{"customers", "view", "العملاء", true, ""},
 	{"suppliers", "view", "الموردون", true, ""},
 	{"expenses", "view", "المصروفات", true, ""},
-	{"external_costs", "view", "تكاليف الشغل الخارجي", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"external_costs", "view", "تكاليف الشغل الخارجي", true, ""},
 	{"inventory", "view", "الخامات والمخزون", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
-	{"assets", "view", "الأصول الثابتة", false, "الشاشة لسه ما اتبنتش (مرحلة جاية) — المفتاح محفوظ وهيتفعّل معاها"},
+	{"assets", "view", "الأصول الثابتة", true, ""},
 	{"employees", "view", "الموظفون والمرتبات", true, ""},
 	{"counters", "view", "عدادات الماكينات", true, ""},
 	{"activity", "view", "سجل النشاط", true, ""},

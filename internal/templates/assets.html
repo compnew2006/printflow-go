@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الأصول الثابتة — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="assets-page">
+<main>
+<h1>الأصول الثابتة</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p>عدد الأصول: {{.Count}} — إجمالي القيمة: <strong>{{.TotalValue}} جنيه</strong></p>
+
+{{if .Assets}}
+<table>
+<thead>
+<tr><th>الأصل</th><th>القيمة (جنيه)</th><th>تاريخ الشراء</th></tr>
+</thead>
+<tbody>
+{{range .Assets}}<tr><td>{{.Name}}</td><td>{{.Value}}</td><td>{{.AcquiredAt}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}
+<p class="empty">لا توجد أصول مسجلة</p>
+{{end}}
+
+<h2>أصل جديد</h2>
+<form method="post" action="/assets">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم الأصل
+<input type="text" name="name" value="{{.FormName}}" required>
+</label>
+<label>القيمة بالجنيه
+<input type="text" name="value" value="{{.FormValue}}" inputmode="decimal" required>
+</label>
+<label>تاريخ الشراء (اختياري)
+<input type="date" name="acquired_at" value="{{.FormAcquiredAt}}">
+</label>
+<button type="submit">سجّل الأصل</button>
+</form>
+</main>
+</body>
+</html>

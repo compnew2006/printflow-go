@@ -164,6 +164,12 @@ func main() {
 	mux.HandleFunc("POST /users", srv.UserCreate)
 	mux.HandleFunc("POST /users/{publicID}/permissions", srv.UserPermissionsUpdate)
 	mux.HandleFunc("POST /users/{publicID}/branch", srv.UserBranchAssign)
+	// Fixed assets + external-work costs (Task 33): dashboard tile
+	// targets /assets and /costs; assets.view / external_costs.view
+	// gates inside the handlers.
+	mux.HandleFunc("GET /assets", srv.AssetsList)
+	mux.HandleFunc("POST /assets", srv.AssetCreate)
+	mux.HandleFunc("GET /costs", srv.CostsList)
 	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
 	// session-authenticated, tenant from the session only, plus the
 	// status fragment the live client re-reads on each event (stage

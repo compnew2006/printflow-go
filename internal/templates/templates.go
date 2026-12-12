@@ -79,3 +79,9 @@ var ActivityHTML string
 
 //go:embed users.html
 var UsersHTML string
+
+//go:embed assets.html
+var AssetsHTML string
+
+//go:embed costs.html
+var CostsHTML string
