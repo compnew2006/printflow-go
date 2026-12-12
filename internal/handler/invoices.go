@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/barcode"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -75,6 +76,11 @@ type invoicePage struct {
 	// rows, and — for an invoices.payment holder with a balance
 	// left — the record-payment form (PaymentAction + the invoice
 	// branch's wallets). The print copy never carries the form.
+	// PayCode is the scan-to-pay code (Task F9), finalised invoices
+	// only — a draft is not payable yet. It is the code string
+	// itself; the QR image is a documented follow-up (no QR library
+	// is vendored — see internal/barcode).
+	PayCode       string
 	Paid          string
 	Balance       string
 	PayStatus     string
@@ -296,6 +302,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 	if inv.Status == store.InvoiceStatusFinalised {
 		page.Status = "مقفولة"
 		page.Finalised = true
+		page.PayCode = barcode.PayCode(inv.PublicID)
 		paid, balance, err := st.InvoiceBalance(r.Context(), inv.ID)
 		if err != nil {
 			log.Printf("invoice balance: %v", err)

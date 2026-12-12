@@ -169,3 +169,9 @@ var PurchaseOrderHTML string
 //
 //go:embed shipments.html
 var ShipmentsHTML string
+
+// ScanHTML is the workshop floor-scan page (Task F9): the JOB- code
+// form plus the measured labour minutes after a scan.
+//
+//go:embed scan.html
+var ScanHTML string
