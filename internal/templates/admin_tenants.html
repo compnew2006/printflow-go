@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إدارة المستأجرين — PrintFlow</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { max-width: 56rem; margin: 0 auto; }
+  section { background: #fff; padding: 1rem 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); margin-bottom: 1rem; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 0; }
+  label { display: block; margin-bottom: .75rem; }
+  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  button { padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  .limits label { display: inline-block; width: 48%; margin-left: 1%; }
+  .tenant { border-top: 1px solid #ddd; padding-top: 1rem; margin-top: 1rem; }
+  .tenant:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>إدارة المستأجرين</h1>
+<p><a href="/">رجوع للرئيسية</a></p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<section>
+<h2>إنشاء مستأجر جديد</h2>
+<form method="post" action="/admin/tenants">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم المطبعة
+<input type="text" name="name" autocomplete="off" required>
+</label>
+<label>الـ slug (حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف)
+<input type="text" name="slug" autocomplete="off" required>
+</label>
+<label>الخطة
+<select name="plan">
+{{range .Plans}}<option value="{{.}}">{{.}}</option>{{end}}
+</select>
+</label>
+<label>اسم دخول أدمن المستأجر
+<input type="text" name="admin_login" autocomplete="off" required>
+</label>
+<label>كلمة مرور أدمن المستأجر
+<input type="password" name="admin_password" autocomplete="new-password" required>
+</label>
+<button type="submit">إنشاء المستأجر</button>
+</form>
+</section>
+
+<section>
+<h2>المستأجرون</h2>
+{{range .Tenants}}
+<div class="tenant">
+<h3>{{.Name}} — {{.Slug}}</h3>
+<p>الخطة: {{.Plan}} — الحالة: {{.Status}}</p>
+<form method="post" action="/admin/tenants/{{.Slug}}/limits">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<div class="limits">
+<label>أقصى عدد مستخدمين
+<input type="number" name="max_users" min="0" step="1" value="{{.Limits.MaxUsers}}" required>
+</label>
+<label>أقصى عدد عملاء
+<input type="number" name="max_customers" min="0" step="1" value="{{.Limits.MaxCustomers}}" required>
+</label>
+<label>أقصى أوامر شغل في الشهر
+<input type="number" name="max_work_orders_month" min="0" step="1" value="{{.Limits.MaxWorkOrdersMonth}}" required>
+</label>
+<label>أقصى فواتير في الشهر
+<input type="number" name="max_invoices_month" min="0" step="1" value="{{.Limits.MaxInvoicesMonth}}" required>
+</label>
+<label>أقصى عدد فروع
+<input type="number" name="max_branches" min="0" step="1" value="{{.Limits.MaxBranches}}" required>
+</label>
+<label>أقصى عدد موظفين
+<input type="number" name="max_employees" min="0" step="1" value="{{.Limits.MaxEmployees}}" required>
+</label>
+<label>أقصى مساحة رفع (بايت)
+<input type="number" name="max_storage_bytes" min="0" step="1" value="{{.Limits.MaxStorageBytes}}" required>
+</label>
+<label>أقصى حجم ملف (بايت)
+<input type="number" name="max_file_bytes" min="0" step="1" value="{{.Limits.MaxFileBytes}}" required>
+</label>
+</div>
+<button type="submit">حفظ الحدود</button>
+</form>
+{{if eq .Status "active"}}
+<form method="post" action="/admin/tenants/{{.Slug}}/suspend">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">إيقاف المستأجر</button>
+</form>
+{{end}}
+</div>
+{{else}}
+<p>مفيش مستأجرين لسه.</p>
+{{end}}
+</section>
+</main>
+</body>
+</html>
