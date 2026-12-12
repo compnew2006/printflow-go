@@ -7,9 +7,11 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"printflow-go/internal/auth"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -90,12 +92,16 @@ type reportAssigneeRow struct {
 }
 
 type reportsPage struct {
-	Error       string
-	From        string
-	To          string
-	PrevFrom    string
-	PrevTo      string
-	HasSummary  bool
+	Error      string
+	From       string
+	To         string
+	PrevFrom   string
+	PrevTo     string
+	HasSummary bool
+	// CanExport/ExportURL render the CSV export link (Task 36) only
+	// for holders of reports.export; the endpoint re-checks anyway.
+	CanExport   bool
+	ExportURL   string
 	Rows        []reportRow
 	Collections []reportCollectionRow
 	// CollectionsTotal is the signed net the components sum to.
@@ -174,7 +180,14 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		s.renderReports(w, http.StatusOK, buildReportsPage(current, previous, prevFrom, prevTo, sc))
+		page := buildReportsPage(current, previous, prevFrom, prevTo, sc)
+		// Export link visibility only — fail closed (hide) on error;
+		// the export endpoint enforces reports.export itself.
+		if canExport, err := auth.HasPermission(sqldb, user, "reports", "export"); err == nil && canExport {
+			page.CanExport = true
+			page.ExportURL = "/reports/export.csv?from=" + url.QueryEscape(from) + "&to=" + url.QueryEscape(to)
+		}
+		s.renderReports(w, http.StatusOK, page)
 	})(w, r)
 }
 
@@ -273,14 +286,23 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 	return page
 }
 
-// percentChange formats (cur-prev)/prev as a signed one-decimal
-// percentage. A non-positive previous value has no honest percentage,
-// so it shows — (never a divide-by-zero, never a flipped sign).
-func percentChange(cur, prev int64) string {
+// percentChangeTenths is (cur-prev)/prev in tenths of a percent;
+// ok=false when prev is not positive (no honest percentage — never a
+// divide-by-zero, never a flipped sign).
+func percentChangeTenths(cur, prev int64) (int64, bool) {
 	if prev <= 0 {
+		return 0, false
+	}
+	return money.RoundHalfUp((cur-prev)*1000, prev), true
+}
+
+// percentChange formats percentChangeTenths as a signed one-decimal
+// percentage, or — when there is no honest percentage.
+func percentChange(cur, prev int64) string {
+	tenths, ok := percentChangeTenths(cur, prev)
+	if !ok {
 		return "—"
 	}
-	tenths := money.RoundHalfUp((cur-prev)*1000, prev)
 	if tenths == 0 {
 		return "0.0%"
 	}

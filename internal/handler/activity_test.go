@@ -143,10 +143,15 @@ func TestActivityWiringWalletExpenseLogin(t *testing.T) {
 		t.Fatalf("create wallet = %d; body: %s", status, body)
 	}
 
+	var walletPublicID string
+	if err := sqldb.QueryRow(
+		`SELECT public_id FROM wallets WHERE name = 'خزنة النشاط'`).Scan(&walletPublicID); err != nil {
+		t.Fatal(err)
+	}
 	_, body, _ = getCustomers(t, ts, "/expenses", mgr)
 	csrf = extractCSRFToken(t, body)
 	status, body, _ = postCustomerForm(t, ts, "/expenses", url.Values{
-		"csrf_token": {csrf}, "label": {"حبر"}, "amount": {"40"},
+		"csrf_token": {csrf}, "label": {"حبر"}, "amount": {"40"}, "wallet": {walletPublicID},
 	}, mgr)
 	if status != http.StatusSeeOther {
 		t.Fatalf("create expense = %d; body: %s", status, body)

@@ -1,4 +1,5 @@
-// Invoice save/print view + finalise (Stage 3, Task 17):
+// Invoice save/print view + finalise (Stage 3, Task 17; print copy
+// route Task 36, see export.go):
 // GET /invoices/{publicID} renders the print-friendly invoice — lines
 // with the real quantity read from pricing_json (Task 16 storage:
 // qty=1 × after-profit, real qty in pricing_json), totals recomputed
@@ -48,6 +49,7 @@ type invoiceLine struct {
 }
 
 type invoicePage struct {
+	PublicID  string
 	Error     string
 	Number    string
 	Status    string
@@ -144,7 +146,7 @@ func (s *Server) InvoiceView(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		s.renderInvoice(w, r, st, sqldb, inv, http.StatusOK, "")
+		s.renderInvoice(w, r, st, sqldb, inv, http.StatusOK, "", false)
 	})(w, r)
 }
 
@@ -180,7 +182,7 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := st.Finalise(r.Context(), inv.ID, user.ID); err != nil {
 			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) {
-				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error())
+				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}
 			log.Printf("invoice finalise: %v", err)
@@ -236,10 +238,12 @@ func formatInvoiceDate(createdAt string) string {
 	return t.Format("2006-01-02 15:04")
 }
 
-// renderInvoice renders the print view at status. Totals are
+// renderInvoice renders the invoice view at status — the working
+// page, or with printView the customer print copy (Task 36: same
+// data, print template, never the finalise form). Totals are
 // recomputed from the stored lines; line quantities come from
 // pricing_json via listInvoiceLines.
-func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, inv *store.Invoice, status int, errMsg string) {
+func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, inv *store.Invoice, status int, errMsg string, printView bool) {
 	lines, err := listInvoiceLines(r.Context(), sqldb, inv.ID)
 	if err != nil {
 		log.Printf("invoice lines: %v", err)
@@ -253,6 +257,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		return
 	}
 	page := invoicePage{
+		PublicID:  inv.PublicID,
 		Error:     errMsg,
 		Number:    inv.Number,
 		CreatedAt: formatInvoiceDate(inv.CreatedAt),
@@ -264,6 +269,9 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 	if inv.Status == store.InvoiceStatusFinalised {
 		page.Status = "مقفولة"
 		page.Finalised = true
+	} else if printView {
+		// Print copy: no finalise form, no CSRF token on paper.
+		page.Status = "مسودة"
 	} else {
 		page.Status = "مسودة"
 		token, err := s.sessionCSRFToken(r)
@@ -276,5 +284,9 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
+	if printView {
+		_ = invoicePrintTemplate.Execute(w, page)
+		return
+	}
 	_ = invoiceTemplate.Execute(w, page)
 }

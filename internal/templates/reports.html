@@ -25,6 +25,8 @@
 {{if .HasSummary}}
 <p>الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
 
+{{if .CanExport}}<p><a href="{{.ExportURL}}">تصدير التقرير CSV</a></p>{{end}}
+
 <h2>الملخص والمقارنة</h2>
 <table>
 <thead>
