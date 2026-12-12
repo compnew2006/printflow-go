@@ -32,9 +32,13 @@ const sessionTTL = 12 * time.Hour
 
 // Lockout: failed logins are counted per login+IP; maxFailedLogins
 // failures inside lockoutWindow lock further attempts out with 429.
+// The counter map is capped at maxFailedKeys keys and stale keys are
+// pruned on every recordFailure/isLocked call, so an attacker varying
+// login/IP cannot grow it without limit.
 const (
 	maxFailedLogins = 5
 	lockoutWindow   = 15 * time.Minute
+	maxFailedKeys   = 1000
 )
 
 // genericFailure is the only message a failed login ever shows: it never
@@ -233,7 +237,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		setCSRFCookie(w, token)
+		setCSRFCookie(w, r, token)
 		renderLogin(w, "", http.StatusOK, token)
 		return
 	}
@@ -319,6 +323,10 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearFailures(key)
+	// Secure only over HTTPS: the deployment is local-only HTTP
+	// today, so an unconditional Secure flag would stop the browser
+	// sending the cookie at all. r.TLS is non-nil exactly when the
+	// request arrived over HTTPS.
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.SessionCookieName,
 		Value:    token,
@@ -326,14 +334,23 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(sessionTTL.Seconds()),
 		Expires:  time.Now().Add(sessionTTL),
 		HttpOnly: true,
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 // Logout revokes the current session (POST /logout) and clears the
-// cookie, then redirects to /login. The cookie is cleared even when
-// there is no session row to delete.
+// cookie, then redirects to /login.
+//
+// The logout is honest: when the session row cannot be deleted (the
+// database holding it errors, or DeleteSession errors), logout answers
+// 500 and does NOT clear the cookie and does NOT redirect to /login
+// as if it had succeeded — the session survives, so the user can retry.
+// A missing session row (DeleteSession succeeds deleting 0 rows) is
+// still a successful logout: the cookie is cleared and the user is
+// redirected to /login. The same holds when there is no session cookie
+// at all, or when the session resolves to no database.
 //
 // CSRF: the submitted token is validated against the per-session token
 // stored in the sessions row BEFORE any session deletion, so a forged
@@ -359,13 +376,25 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" {
-		// Best effort: the cookie is cleared regardless of the outcome.
-		// The session row is deleted from the database holding it (the
-		// system DB for a super-admin session, the tenant DB otherwise).
-		if sqldb, err := s.sessionDB(r); err == nil && sqldb != nil {
-			_ = auth.DeleteSession(sqldb, c.Value)
+		// Delete the session row from the database holding it (the
+		// system DB for a super-admin session, the tenant DB
+		// otherwise). Any failure here is a 500 with the cookie
+		// kept: reporting success while the row survives would leave
+		// the user logged in after believing they logged out.
+		sqldb, err := s.sessionDB(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if sqldb != nil {
+			if err := auth.DeleteSession(sqldb, c.Value); err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
 		}
 	}
+	// The clear carries the same Secure value as the set path for this
+	// request scheme, or the browser will not clear the cookie.
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.SessionCookieName,
 		Value:    "",
@@ -373,6 +402,7 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0).UTC(),
 		HttpOnly: true,
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/login", http.StatusFound)
@@ -555,7 +585,10 @@ func renderChangePassword(w http.ResponseWriter, msg string, status int, csrfTok
 // setCSRFCookie sets the double-submit CSRF cookie for the login form.
 // HttpOnly: the token is rendered into the form server-side, so no
 // script needs to read it. One hour is ample for filling in a login form.
-func setCSRFCookie(w http.ResponseWriter, token string) {
+// Secure only over HTTPS (r.TLS != nil): the deployment is local-only
+// HTTP today, so an unconditional Secure flag would stop the browser
+// sending the cookie at all.
+func setCSRFCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.CSRFCookieName,
 		Value:    token,
@@ -563,6 +596,7 @@ func setCSRFCookie(w http.ResponseWriter, token string) {
 		MaxAge:   3600,
 		Expires:  time.Now().Add(time.Hour),
 		HttpOnly: true,
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -591,18 +625,26 @@ func lockoutKey(slug, login, ip string) string {
 }
 
 // isLocked reports whether key has reached maxFailedLogins failures
-// inside the lockout window.
+// inside the lockout window. Stale keys are pruned first, so a key
+// whose failures are all older than the window never lingers.
 func (s *Server) isLocked(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.pruneStaleLocked()
 	return len(s.recentFailuresLocked(key)) >= maxFailedLogins
 }
 
 // recordFailure counts a failed login for key, dropping attempts older
-// than the lockout window.
+// than the lockout window. Stale keys are pruned first, and when a new
+// key would push the map past maxFailedKeys the key with the oldest
+// recorded failure is evicted first, so the map stays bounded.
 func (s *Server) recordFailure(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.pruneStaleLocked()
+	if _, ok := s.failed[key]; !ok && len(s.failed) >= maxFailedKeys {
+		s.evictOldestLocked()
+	}
 	s.failed[key] = append(s.recentFailuresLocked(key), time.Now())
 }
 
@@ -611,6 +653,44 @@ func (s *Server) clearFailures(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.failed, key)
+}
+
+// pruneStaleLocked deletes every key whose recorded failures are all
+// older than the lockout window, and drops per-key failures older than
+// the window. Callers must hold s.mu.
+func (s *Server) pruneStaleLocked() {
+	for key := range s.failed {
+		kept := s.recentFailuresLocked(key)
+		if len(kept) == 0 {
+			delete(s.failed, key)
+		} else {
+			s.failed[key] = kept
+		}
+	}
+}
+
+// evictOldestLocked removes the key whose earliest recorded failure is
+// the oldest, freeing one slot when a new key would exceed
+// maxFailedKeys. The choice is deterministic (ties break by map
+// iteration order, which is acceptable: any single eviction keeps the
+// cap). Callers must hold s.mu.
+func (s *Server) evictOldestLocked() {
+	var oldestKey string
+	var oldestTime time.Time
+	found := false
+	for key, failures := range s.failed {
+		if len(failures) == 0 {
+			continue
+		}
+		// Failures are appended in chronological order, so [0] is the
+		// earliest recorded failure for the key.
+		if !found || failures[0].Before(oldestTime) {
+			oldestKey, oldestTime, found = key, failures[0], true
+		}
+	}
+	if found {
+		delete(s.failed, oldestKey)
+	}
 }
 
 // recentFailuresLocked returns key's failures inside the lockout window.
