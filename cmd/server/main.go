@@ -131,6 +131,10 @@ func main() {
 	mux.HandleFunc("GET /employees", srv.EmployeesList)
 	mux.HandleFunc("POST /employees", srv.EmployeeCreate)
 	mux.HandleFunc("POST /employees/attendance", srv.AttendanceImportStub)
+	// Machine counters (Task 28): dropdown from the catalog machines
+	// (audit B4 — never empty), monotonic readings, branch-scoped list.
+	mux.HandleFunc("GET /counters", srv.CountersList)
+	mux.HandleFunc("POST /counters", srv.CounterCreate)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a

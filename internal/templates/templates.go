@@ -64,3 +64,6 @@ var TrackingHTML string
 
 //go:embed employees.html
 var EmployeesHTML string
+
+//go:embed counters.html
+var CountersHTML string
