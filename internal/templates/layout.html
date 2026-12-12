@@ -1,0 +1,20 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+<span class="brand">PrintFlow</span>
+<span class="greeting">أهلاً {{.Name}}</span>
+<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form>
+</header>
+<main class="page">
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{end}}

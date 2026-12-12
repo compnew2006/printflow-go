@@ -9,6 +9,10 @@ import (
 
 // PriceTier is a per-sheet price for a sheet-count range, inclusive on
 // both ends: it applies when MinSheets <= sheets <= MaxSheets.
+// MaxSheets == 0 means open-ended (the "501+" top tier): it applies to
+// any sheet count >= MinSheets, and then MinSheets must be >= 1 — so a
+// zero-value PriceTier{} is invalid, never a silent zero price.
+// MaxSheets < 0 is invalid.
 type PriceTier struct {
 	MinSheets     int
 	MaxSheets     int
@@ -80,7 +84,7 @@ func DigitalCost(in DigitalInput) (DigitalBreakdown, error) {
 			return DigitalBreakdown{}, fmt.Errorf("pricing: digital tier %d-%d price per sheet must be >= 0, got %d",
 				tier.MinSheets, tier.MaxSheets, tier.PricePerSheet)
 		}
-		if tier.MinSheets < 0 || tier.MaxSheets < tier.MinSheets {
+		if tier.MinSheets < 0 || tier.MaxSheets < 0 || (tier.MaxSheets == 0 && tier.MinSheets < 1) || (tier.MaxSheets != 0 && tier.MaxSheets < tier.MinSheets) {
 			return DigitalBreakdown{}, fmt.Errorf("pricing: digital tier range %d-%d sheets is invalid",
 				tier.MinSheets, tier.MaxSheets)
 		}
@@ -96,7 +100,7 @@ func DigitalCost(in DigitalInput) (DigitalBreakdown, error) {
 	var pricePerSheet money.Piaster
 	found := false
 	for _, tier := range in.Tiers {
-		if sheets >= tier.MinSheets && sheets <= tier.MaxSheets {
+		if sheets >= tier.MinSheets && (tier.MaxSheets == 0 || sheets <= tier.MaxSheets) {
 			pricePerSheet = tier.PricePerSheet
 			found = true
 			break // first matching tier wins

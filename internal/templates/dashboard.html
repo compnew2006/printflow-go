@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>لوحة التحكم</h1>
+<section class="kpi-grid" aria-label="مؤشرات">
+{{range .KPIs}}<div class="kpi-card"><span class="kpi-label">{{.Label}}</span><span class="kpi-value">{{.Value}}</span></div>
+{{end}}</section>
+<nav class="tile-grid" aria-label="أقسام النظام">
+{{range .Tiles}}<a class="tile" href="{{.Href}}">{{.Label}}</a>
+{{end}}</nav>
+{{end}}

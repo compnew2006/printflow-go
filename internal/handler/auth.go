@@ -3,8 +3,6 @@ package handler
 
 import (
 	"context"
-	"fmt"
-	"html"
 	"html/template"
 	"net"
 	"net/http"
@@ -160,9 +158,11 @@ func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.H
 	}
 }
 
-// Home is the protected landing page (GET /). It is a minimal placeholder
-// until the dashboard lands in a later task. The logout form carries the
-// per-session CSRF token from the sessions row.
+// Home is the protected landing page (GET /): the dashboard shell
+// (Task 9) — layout + dashboard templates rendered through
+// html/template, with the 4 KPI cards, the 15 navigation tiles, and
+// the logout form carrying the per-session CSRF token from the
+// sessions row (see dashboard.go).
 func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -171,15 +171,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head><meta charset="utf-8"><title>PrintFlow</title></head>
-<body><main><h1>أهلاً %s</h1>
-<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="%s"><button type="submit">تسجيل الخروج</button></form>
-</main></body>
-</html>
-`, html.EscapeString(user.Name), html.EscapeString(csrfToken))
+		renderDashboard(w, user.Name, csrfToken)
 	})(w, r)
 }
 

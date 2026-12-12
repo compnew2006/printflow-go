@@ -22,3 +22,21 @@ var ManagementHTML string
 
 //go:embed workorder.html
 var WorkOrderHTML string
+
+// LayoutHTML is the shared page shell (Task 9): header with the
+// greeting and logout form, plus the external stylesheet link. It
+// defines the "layout" template and renders the "content" template
+// defined by the page template parsed alongside it (dashboard.html).
+// The stylesheet itself is embedded by the static package at the
+// repository root — go:embed cannot reference parent directories, so
+// it cannot be embedded from here.
+//
+//go:embed layout.html
+var LayoutHTML string
+
+// DashboardHTML is the dashboard content (Task 9): the 4 KPI cards
+// and 15 navigation tiles, defining the "content" template the
+// layout renders.
+//
+//go:embed dashboard.html
+var DashboardHTML string
