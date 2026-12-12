@@ -287,19 +287,49 @@ func TestScenario_Limits_SmallLimitsRefuseInArabic(t *testing.T) {
 		requireContains(t, "وصلت للحد الأقصى لعدد الفواتير في الشهر (1)", "invoices limit message")
 }
 
-// DEFECT D2 (batch 2): max_work_orders_month is editable in the
-// super-admin UI and stored, but nothing enforces it —
-// limits.CheckWorkOrdersMonth has no caller, and finalise creates
-// the work order unconditionally. With the cap at 0 the order must
-// not be created; today it is. Kept failing as the regression test.
+// D2 regression (batch 2): max_work_orders_month is enforced at
+// finalise (PR #103). Intended semantics (coordinator decision,
+// 2026-12-13): blocking finalise at the cap is correct — finalising
+// without a work order would break tracking/production. So at cap 0
+// the finalise POST is refused 422 in Arabic, the invoice stays a
+// numberless draft, and no order reaches tracking; once the
+// super-admin raises the cap, the same draft finalises and its
+// order appears.
 func TestScenario_Limits_WorkOrdersMonthEnforced(t *testing.T) {
 	shop := newScenarioShop(t)
 	scenarioSetLimits(t, shop, map[string]string{"max_work_orders_month": "0"})
 
 	scenarioMustAddLine(t, shop.owner, scenarioServicesLine("شغلانة فوق الحد", "1", "100.00"))
-	scenarioFinalise(t, shop.owner, scenarioDraftInvoiceID(t, shop.owner))
+	invoiceID := scenarioDraftInvoiceID(t, shop.owner)
+
+	// At cap 0, finalise is refused in Arabic (not a 303 success).
+	shop.owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "GET draft invoice")
+	shop.owner.post("/invoices/"+invoiceID+"/finalise", url.Values{}).
+		requireStatus(t, http.StatusUnprocessableEntity, "POST finalise at zero work-orders cap").
+		requireContains(t, "وصلت للحد الأقصى لعدد أوامر الشغل في الشهر (0)", "work-orders limit message")
+
+	// The invoice is untouched: still the same draft, no number.
+	if got := scenarioDraftInvoiceID(t, shop.owner); got != invoiceID {
+		t.Fatalf("draft invoice after refusal = %s, want same draft %s", got, invoiceID)
+	}
+	shop.owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "invoice after refusal").
+		requireContains(t, "مسودة — لسه ما اتقفلتش", "invoice remains draft").
+		requireNotContains(t, "رقم الفاتورة:", "draft has no number")
 	shop.owner.get("/work-orders").requireStatus(t, http.StatusOK, "GET /work-orders").
 		requireContains(t, "مفيش أوامر شغل", "no order may exist at a zero monthly cap")
+
+	// Raising the cap in the super-admin limits UI unblocks the
+	// very same draft: finalise succeeds (303) and the order
+	// appears in tracking.
+	scenarioSetLimits(t, shop, map[string]string{"max_work_orders_month": "500"})
+	scenarioFinalise(t, shop.owner, invoiceID)
+	shop.owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "invoice after raise").
+		requireContains(t, "رقم الفاتورة: 1", "invoice number issued after raise")
+	tracking := shop.owner.get("/work-orders").requireStatus(t, http.StatusOK, "GET /work-orders after raise").
+		requireNotContains(t, "مفيش أوامر شغل", "order exists after raise")
+	if !regexp.MustCompile(`data-order-id="[0-9a-f]+"`).MatchString(tracking.body) {
+		t.Fatalf("tracking page shows no order after cap raise:\n%s", tracking.body)
+	}
 }
 
 // --- Branch isolation ----------------------------------------------------

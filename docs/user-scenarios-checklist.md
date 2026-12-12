@@ -42,11 +42,16 @@ bcrypt cost 12 + a server build per scenario.)
 `origin/main` `169e752`, PR #106 D6 fix; merge commit `28aa52e`):
 **46/47 pass, 1 fail**, `go test` 655.993s (wall 11m1.934s, exit 1).
 Batch 1: 13/13 · batch 2: 10/11 · batch 3: 17/17 · batch 4: 6/6.
-The single failure is the D2 regression test — see D2 below: the
-cap is now enforced (422 + Arabic message, invoice stays draft),
-but the test helper still expects finalise to succeed (303) before
-asserting no order exists, so the test itself needs updating to
-assert the 422 refusal. No app code was changed in this branch.
+The single failure was the D2 regression test's outdated
+expectation — see D2 below. The coordinator confirmed blocking
+finalise at the cap is the intended semantics, the test was updated
+to assert the 422 Arabic refusal end-to-end (invoice stays a
+numberless draft, no order; raising the cap lets the same draft
+finalise and its order appear), and it now passes standalone
+(2026-12-13, 8.24s). So all 47 scenarios have passing evidence —
+46 from the full-suite run plus this one re-run on its own; the
+full suite has not been re-run as a single 47/47 run. No app code
+was changed in this branch.
 
 Status values: ✅ pass · ❌ fail (defect, evidence below) ·
 ⏳ fix merged, re-run evidence pending · ⬜ planned (not
@@ -90,12 +95,12 @@ list/create/suspend tenants before the forced change happens.
 failing as the regression test. **Resolved:** fixed by PR #101
 (merged to main); 2026-12-13 full re-run passes (3.96s).
 
-## Batch 2 — limits / branches / roles / pricing / invoice (implemented, 10/11 pass 2026-12-13)
+## Batch 2 — limits / branches / roles / pricing / invoice (implemented, 11/11 pass 2026-12-13 — 10 in full run + D2 standalone re-run)
 
 | Scenario | Test | Status | Evidence |
 |---|---|---|---|
 | Small limits set in super-admin UI refuse in Arabic at cap: users (2), customers (2), employees (1), invoices/month (1) | `TestScenario_Limits_SmallLimitsRefuseInArabic` | ✅ pass | 2026-12-13 full re-run |
-| Work-orders/month cap enforced (cap 0) | `TestScenario_Limits_WorkOrdersMonthEnforced` | ❌ fail (test expectation, see D2) | PR #103 enforces cap: finalise 422 + Arabic cap message, invoice stays draft; helper expected 303 — 2026-12-13 full re-run (7.44s) |
+| Work-orders/month cap enforced (cap 0): finalise 422 Arabic, invoice stays numberless draft, no order; cap raised in super-admin UI → same draft finalises 303, order in tracking | `TestScenario_Limits_WorkOrdersMonthEnforced` | ✅ pass | PR #103 enforces cap; test updated to intended semantics (see D2) — 2026-12-13 standalone re-run pass (8.24s) after 46/47 full run |
 | Branch isolation: branch A sees no branch-B order/total/wallet, balance scope 0.00 vs 114.00, direct order URL + stage move 404, invoice 403 | `TestScenario_Branches_IsolationOrderWalletBalance` | ✅ pass | 2026-12-13 full re-run (branch 2 + invoice link via documented seed shortcut) |
 | Branch-2 user's draft/order lands in branch 2 | `TestScenario_Branches_DraftLandsInCreatorBranch` | ✅ pass | D3 fixed by PR #104; 2026-12-13 full re-run (10.33s) |
 | Customer profile invoice list branch-scoped | `TestScenario_Branches_ProfileInvoiceListScoped` | ✅ pass | D4 fixed by PR #102; 2026-12-13 full re-run (15.29s) |
@@ -128,11 +133,18 @@ defect behaviour is gone.** Finalise is now refused with 422 and
 The failure is in the test: `scenarioFinalise` requires 303 success
 (`scenario_batch2_test.go:300`: `POST finalise: status = 422, want
 303`), so it aborts before the «مفيش أوامر شغل» assertion. The
-regression test needs updating to assert the 422 Arabic refusal
-(and no order) instead of a successful finalise; whether blocking
-finalise entirely (vs finalising without an order) is the intended
-product semantics is for the coordinator/owner to confirm. No app
-code changed in this branch.
+regression test needed updating to assert the 422 Arabic refusal
+(and no order) instead of a successful finalise. **Resolved
+2026-12-13:** the coordinator confirmed blocking finalise at the
+cap is the intended semantics (finalising without a work order
+would break tracking/production; PR #103 review verified tx
+rollback, numberless draft, no order). The test now asserts the
+full flow: cap 0 → finalise 422 + Arabic cap message, invoice
+remains the same numberless draft, no order in tracking; cap
+raised via the super-admin limits UI → the same draft finalises
+(303, invoice number 1) and its order appears in tracking.
+Standalone re-run passes (8.24s). No app code changed in this
+branch.
 
 ### Defect D3 — draft always created in branch 1
 
@@ -232,4 +244,5 @@ sites) belonged on main in its own PR, not in this test branch.
 **Resolved:** fixed by PR #106, merged to main as `169e752`;
 this branch merged `origin/main` (`28aa52e`) and the 2026-12-13
 full-suite re-run builds and runs all 47 scenarios (46 pass,
-1 fail — the D2 test-expectation failure above).
+1 fail — the D2 test-expectation failure above, since fixed in
+the test and passing standalone; see D2).
