@@ -149,6 +149,10 @@ func main() {
 	mux.HandleFunc("POST /quotations", srv.QuotationCreate)
 	mux.HandleFunc("POST /quotations/{publicID}/convert", srv.QuotationConvert)
 	mux.HandleFunc("POST /quotations/{publicID}/delete", srv.QuotationDelete)
+	// Reports (Task 30): equal-days comparison (B6), named
+	// collections components (B8), wallet reconciliation.
+	// CanSeePricing gate inside the handler (workshop/designer 403).
+	mux.HandleFunc("GET /reports", srv.ReportsPage)
 	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
 	// session-authenticated, tenant from the session only, plus the
 	// status fragment the live client re-reads on each event (stage
