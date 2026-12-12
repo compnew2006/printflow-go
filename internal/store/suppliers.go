@@ -32,7 +32,7 @@ type Supplier struct {
 func (s *Store) AddSupplier(ctx context.Context, sup Supplier) (Supplier, error) {
 	sup.Name = strings.TrimSpace(sup.Name)
 	if sup.Name == "" {
-		return Supplier{}, fmt.Errorf("اسم المورد مطلوب")
+		return Supplier{}, validationErrorf("اسم المورد مطلوب")
 	}
 	sup.Phone = strings.TrimSpace(sup.Phone)
 	publicID, err := newPublicID()

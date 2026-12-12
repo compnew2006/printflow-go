@@ -17,12 +17,13 @@
 package handler
 
 import (
+	"errors"
 	"html/template"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
+	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
 
@@ -61,9 +62,10 @@ func (s *Server) CostsList(w http.ResponseWriter, r *http.Request) {
 		from, to := reportPeriodParams(r, time.Now())
 		costs, total, err := st.ListExternalCosts(r.Context(), sc, from, to)
 		if err != nil {
-			// Date validation errors carry Arabic; anything else is
-			// ours. The store validates the period before querying,
-			// so a bad period never reaches the database.
+			// Date validation errors carry store.ErrValidation;
+			// anything else is ours. The store validates the period
+			// before querying, so a bad period never reaches the
+			// database.
 			if isArabicUserError(err) {
 				s.renderCosts(w, http.StatusUnprocessableEntity, costsPage{
 					Error: err.Error(), From: from, To: to, Total: "0.00",
@@ -92,11 +94,12 @@ func (s *Server) CostsList(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// isArabicUserError reports whether err is one of the store's Arabic
+// isArabicUserError reports whether err is one of the store's
 // date-validation refusals (422), as opposed to an internal failure
-// (500) — the isTreasuryUserError pattern.
+// (500) — the isTreasuryUserError pattern: typed sentinel only,
+// never the Arabic message text.
 func isArabicUserError(err error) bool {
-	return strings.Contains(err.Error(), "تاريخ")
+	return errors.Is(err, store.ErrValidation)
 }
 
 func (s *Server) renderCosts(w http.ResponseWriter, status int, page costsPage) {

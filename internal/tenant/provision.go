@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,30 @@ import (
 // letters, digits or dashes. Uppercase is rejected, so the reserved slug
 // 'system' can never be smuggled in with different casing.
 var slugPattern = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
+
+// Typed slug refusals: callers (the super-admin handler) classify
+// with errors.Is instead of substring-matching the English message,
+// so rewording a message cannot silently change the Arabic reply.
+var (
+	ErrInvalidTenantSlug = errors.New("invalid tenant slug")
+	ErrTenantSlugExists  = errors.New("tenant slug already exists")
+)
+
+// slugError carries the exact message shown/logged today while
+// reporting its sentinel via Is — the sentinel text never leaks
+// into Error().
+type slugError struct {
+	sentinel error
+	msg      string
+}
+
+func (e *slugError) Error() string { return e.msg }
+
+func (e *slugError) Is(target error) bool { return target == e.sentinel }
+
+func slugErrorf(sentinel error, format string, args ...any) error {
+	return &slugError{sentinel: sentinel, msg: fmt.Sprintf(format, args...)}
+}
 
 // Provision validates slug, creates dataDir/tenants/<slug>/ + uploads/,
 // opens the tenant DB with db.Open (full tenant migrations), seeds the
@@ -32,7 +57,7 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
 // any file.
 func Provision(systemDB *sql.DB, dataDir, name, slug, plan, adminLogin, adminPassword string) (Tenant, error) {
 	if slug == "system" || !slugPattern.MatchString(slug) {
-		return Tenant{}, fmt.Errorf("invalid tenant slug %q: must match ^[a-z0-9-]{2,32}$ and not be 'system'", slug)
+		return Tenant{}, slugErrorf(ErrInvalidTenantSlug, "invalid tenant slug %q: must match ^[a-z0-9-]{2,32}$ and not be 'system'", slug)
 	}
 	hash, err := auth.HashPassword(adminPassword)
 	if err != nil {
@@ -55,7 +80,7 @@ func Provision(systemDB *sql.DB, dataDir, name, slug, plan, adminLogin, adminPas
 		return Tenant{}, fmt.Errorf("check duplicate slug: %w", err)
 	}
 	if existing > 0 {
-		return Tenant{}, fmt.Errorf("tenant slug %q already exists", slug)
+		return Tenant{}, slugErrorf(ErrTenantSlugExists, "tenant slug %q already exists", slug)
 	}
 
 	res, err := tx.Exec(

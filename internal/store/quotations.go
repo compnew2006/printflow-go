@@ -82,11 +82,11 @@ func (q Quotation) DisplayStatus(today string) string {
 // fill), and a given customer_id must exist.
 func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error) {
 	if q.Total < 0 {
-		return Quotation{}, fmt.Errorf("إجمالي عرض السعر ما ينفعش يكون بالسالب")
+		return Quotation{}, validationErrorf("إجمالي عرض السعر ما ينفعش يكون بالسالب")
 	}
 	q.ValidUntil = strings.TrimSpace(q.ValidUntil)
 	if _, err := time.Parse("2006-01-02", q.ValidUntil); err != nil {
-		return Quotation{}, fmt.Errorf("تاريخ صلاحية العرض مطلوب ولازم يكون تاريخ صحيح")
+		return Quotation{}, validationErrorf("تاريخ صلاحية العرض مطلوب ولازم يكون تاريخ صحيح")
 	}
 	q.CustomerName = strings.TrimSpace(q.CustomerName)
 	if q.CustomerID > 0 {
@@ -94,7 +94,7 @@ func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error
 		err := s.db.QueryRowContext(ctx,
 			"SELECT name FROM customers WHERE id = ?", q.CustomerID).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
-			return Quotation{}, fmt.Errorf("العميل ده مش موجود — اختار عميل من القايمة")
+			return Quotation{}, validationErrorf("العميل ده مش موجود — اختار عميل من القايمة")
 		}
 		if err != nil {
 			return Quotation{}, fmt.Errorf("look up quotation customer: %w", err)
@@ -104,7 +104,7 @@ func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error
 		}
 	}
 	if q.CustomerName == "" {
-		return Quotation{}, fmt.Errorf("اسم العميل مطلوب لعرض السعر")
+		return Quotation{}, validationErrorf("اسم العميل مطلوب لعرض السعر")
 	}
 	if q.BranchID <= 0 {
 		q.BranchID = 1

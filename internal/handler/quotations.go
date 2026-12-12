@@ -241,14 +241,11 @@ func (s *Server) QuotationDelete(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
+// isQuotationUserError reports whether err is one of the store's
+// user-facing refusals (422), as opposed to an internal failure
+// (500) — typed sentinel only, never the Arabic message text.
 func isQuotationUserError(err error) bool {
-	msg := err.Error()
-	for _, frag := range []string{"بالسالب", "صلاحية العرض", "مش موجود", "اسم العميل مطلوب"} {
-		if strings.Contains(msg, frag) {
-			return true
-		}
-	}
-	return false
+	return errors.Is(err, store.ErrValidation)
 }
 
 func (s *Server) renderQuotations(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, status int, errMsg string, form quotationsPage) {

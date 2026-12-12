@@ -13,7 +13,6 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -92,7 +91,7 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
 		if _, err := st.AddSupplier(r.Context(), store.Supplier{Name: name, Phone: phone}); err != nil {
-			if strings.Contains(err.Error(), "مطلوب") {
+			if errors.Is(err, store.ErrValidation) {
 				s.renderSuppliers(w, r, st, http.StatusUnprocessableEntity, err.Error(), name, phone)
 				return
 			}

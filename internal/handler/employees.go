@@ -178,15 +178,12 @@ func (s *Server) EmployeeCreate(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// isEmployeeUserError reports whether err is one of the store's Arabic
-// user-facing refusals (422), as opposed to an internal failure (500).
+// isEmployeeUserError reports whether err is one of the store's
+// user-facing refusals (422), as opposed to an internal failure
+// (500) — typed sentinel (or the limits path) only, never the
+// Arabic message text.
 func isEmployeeUserError(err error) bool {
-	if limits.IsLimitError(err) {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "مطلوب") || strings.Contains(msg, "بالسالب") ||
-		strings.Contains(msg, "وقت الشغل") || strings.Contains(msg, "دقايق السماح")
+	return limits.IsLimitError(err) || errors.Is(err, store.ErrValidation)
 }
 
 // AttendanceImportStub serves POST /employees/attendance. It is a stub:

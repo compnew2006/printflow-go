@@ -146,13 +146,11 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// isCounterUserError reports whether err is one of the store's Arabic
-// user-facing refusals (422), as opposed to an internal failure (500).
+// isCounterUserError reports whether err is one of the store's
+// user-facing refusals (422), as opposed to an internal failure
+// (500) — typed sentinel only, never the Arabic message text.
 func isCounterUserError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "الماكينة دي مش موجودة") ||
-		strings.Contains(msg, "ما بيرجعش لورا") ||
-		strings.Contains(msg, "بالسالب")
+	return errors.Is(err, store.ErrValidation)
 }
 
 // renderCounters renders the page at status, with an optional error

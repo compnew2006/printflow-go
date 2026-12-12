@@ -220,7 +220,7 @@ func (s *Server) UserCreate(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			if errors.Is(err, store.ErrDuplicateLogin) || errors.Is(err, limits.ErrUsersLimit) ||
-				strings.Contains(err.Error(), "مطلوب") || strings.Contains(err.Error(), "اختار") {
+				errors.Is(err, store.ErrValidation) {
 				fail(http.StatusUnprocessableEntity, err.Error())
 				return
 			}
@@ -285,7 +285,7 @@ func (s *Server) UserPermissionsUpdate(w http.ResponseWriter, r *http.Request) {
 				s.renderUsers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
 				return
 			}
-			if strings.Contains(err.Error(), "غير معروف") {
+			if errors.Is(err, store.ErrValidation) {
 				s.renderUsers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
 				return
 			}
@@ -371,8 +371,10 @@ func (s *Server) UserBranchAssign(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := st.AssignUserBranch(r.Context(), actor.ID, sessionBranchID(actor),
 			target.PublicID, branchID, r.FormValue("employee_public_id")); err != nil {
-			if strings.Contains(err.Error(), "اختار") || strings.Contains(err.Error(), "مربوط") ||
-				strings.Contains(err.Error(), "غير موجود") {
+			// ErrUserNotFound keeps its old 422 (its message used to
+			// match the «غير موجود» substring); the validation
+			// refusals carry store.ErrValidation.
+			if errors.Is(err, store.ErrValidation) || errors.Is(err, store.ErrUserNotFound) {
 				s.renderUsers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
 				return
 			}
