@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>رابط بوابة العميل — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="portal-link-page">
+<main>
+<h1>رابط بوابة {{.CustomerName}}</h1>
+<p>انسخ الرابط ده وابعته للعميل دلوقتي — <strong>مش هيظهر تاني</strong> بعد ما تسيب الصفحة دي، لأنه مش متخزن عندنا بصورته الأصلية.</p>
+<p><a href="{{.PortalURL}}">{{.PortalURL}}</a></p>
+<p>الرابط صالح لحد {{.ExpiresAt}}{{.ScopeNote}}، وإصدار رابط جديد بنفس النطاق بيلغي الرابط اللي قبله.</p>
+<p><a href="{{.ProfileURL}}">رجوع لملف العميل</a></p>
+</main>
+</body>
+</html>

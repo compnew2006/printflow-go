@@ -99,6 +99,27 @@ var DieCutHTML string
 //go:embed catalog.html
 var CatalogHTML string
 
+// PortalHTML is the customer portal page (Task F1): Arabic RTL, no
+// JavaScript, no admin navigation — the customer's own quotes,
+// invoices and in-production jobs only, plus the proofs placeholder
+// until Task F2 lands.
+//
+//go:embed portal.html
+var PortalHTML string
+
+// PortalInvoiceHTML is one finalised invoice as the portal customer
+// sees it (Task F1): lines + totals, nothing internal.
+//
+//go:embed portal_invoice.html
+var PortalInvoiceHTML string
+
+// PortalLinkHTML is the one-time management page showing a freshly
+// issued portal link (Task F1). The raw token renders here once and
+// is stored nowhere.
+//
+//go:embed portal_link.html
+var PortalLinkHTML string
+
 // ErrorHTML is the generic error page (Task 38): rendered for the
 // generic 403/404/500 responses only, with a fixed Arabic message —
 // no error text, path, stack, or version ever reaches it.

@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+	"strings"
 
 	"printflow-go/internal/templates"
 	"printflow-go/static"
@@ -138,7 +139,13 @@ func Recover(next http.Handler) http.Handler {
 		rw := &recoverWriter{ResponseWriter: w}
 		defer func() {
 			if rec := recover(); rec != nil {
-				log.Printf("panic serving %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+				path := r.URL.Path
+				if strings.HasPrefix(path, "/p/") {
+					// Portal URLs carry the customer's credential
+					// (Task F1): never write it to the server log.
+					path = "/p/[redacted]"
+				}
+				log.Printf("panic serving %s %s: %v\n%s", r.Method, path, rec, debug.Stack())
 				if !rw.wrote {
 					WriteErrorPage(w, http.StatusInternalServerError)
 				}

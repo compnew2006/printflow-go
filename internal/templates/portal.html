@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>بوابة العميل — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="portal-page">
+<main>
+<h1>أهلًا {{.CustomerName}}</h1>
+<p>دي صفحتك عند المطبعة: عروض الأسعار والفواتير وحالة شغلك. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
+
+<h2>عروض الأسعار</h2>
+<table>
+<thead>
+<tr><th>رقم العرض</th><th>الحالة</th><th>الإجمالي</th><th>صالح لحد</th></tr>
+</thead>
+<tbody>
+{{range .Quotes}}<tr><td>{{.Number}}</td><td>{{.Status}}</td><td>{{.Total}} جنيه</td><td>{{.ValidUntil}}</td></tr>
+{{else}}<tr><td colspan="4">مفيش عروض أسعار لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>البروفات</h2>
+<p>اعتماد البروفات لسه ما اتفعّلش هنا — هنبلغك أول ما يبقى متاح.</p>
+
+<h2>الفواتير</h2>
+<table>
+<thead>
+<tr><th>رقم الفاتورة</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ</th></tr>
+</thead>
+<tbody>
+{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} جنيه</td><td>{{.CreatedAt}}</td></tr>
+{{else}}<tr><td colspan="4">مفيش فواتير لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>شغلك قيد الإنتاج</h2>
+<table>
+<thead>
+<tr><th>فاتورة</th><th>المرحلة</th><th>ميعاد التسليم</th></tr>
+</thead>
+<tbody>
+{{range .Jobs}}<tr><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td>{{.Stage}}{{if .Ready}} — جاهز للاستلام{{end}}</td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش شغل قيد الإنتاج دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+</body>
+</html>

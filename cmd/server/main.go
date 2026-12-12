@@ -138,6 +138,14 @@ func main() {
 	mux.HandleFunc("POST /customers", srv.CustomerCreate)
 	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
 	mux.HandleFunc("POST /customers/{publicID}/delete", srv.CustomerDelete)
+	// Customer portal (Stage 10, Task F1): management issue/revoke
+	// (auth + CSRF + customers.portal + branch scope inside the
+	// handlers) and the no-login customer surface. The portal GETs
+	// read no session; every dead/foreign token is one generic 404.
+	mux.HandleFunc("POST /customers/{publicID}/portal-token", srv.PortalTokenIssue)
+	mux.HandleFunc("POST /customers/{publicID}/portal-token/{tokenPublicID}/revoke", srv.PortalTokenRevoke)
+	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
+	mux.HandleFunc("GET /p/{token}/invoices/{publicID}", srv.PortalInvoicePage)
 	// Suppliers + expenses (Task 24): list/create. An expense may be
 	// paid from a treasury wallet (Task 25 picker + balance check).
 	mux.HandleFunc("GET /suppliers", srv.SuppliersList)

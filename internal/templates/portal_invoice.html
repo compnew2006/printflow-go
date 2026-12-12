@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>فاتورة {{.Number}} — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="portal-page">
+<main>
+<h1>فاتورة رقم {{.Number}}</h1>
+<p>الحالة: {{.Status}} · التاريخ: {{.CreatedAt}}</p>
+
+<table>
+<thead>
+<tr><th>البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr>
+</thead>
+<tbody>
+{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.UnitPrice}} جنيه</td><td>{{.Total}} جنيه</td></tr>
+{{end}}</tbody>
+</table>
+
+<p>المجموع: {{.Subtotal}} جنيه</p>
+<p>ضريبة القيمة المضافة: {{.VAT}} جنيه</p>
+<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+
+<p><a href="{{.BackURL}}">رجوع لصفحتك</a></p>
+</main>
+</body>
+</html>

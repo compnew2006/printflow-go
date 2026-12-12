@@ -27,6 +27,19 @@
 {{end}}</tbody>
 </table>
 
+{{if .CanPortal}}<h2>رابط بوابة العميل</h2>
+<p>رابط خاص بالعميل يشوف بيه عروضه وفواتيره وحالة شغله من غير تسجيل دخول، صالح 30 يوم.</p>
+{{range .PortalTokens}}<div>رابط شغال لحد {{.ExpiresAt}}{{.ScopeNote}}
+<form method="post" action="{{.RevokeAction}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">إلغاء الرابط</button>
+</form></div>
+{{end}}{{if .PortalOtherScopeLive}}<p>في رابط بوابة تاني شغال برّه نطاق فرعك — عشان يتلغي لازم حد معاه صلاحية كل الفروع (branches.cross).</p>
+{{end}}<form method="post" action="{{.PortalIssueAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit">إصدار رابط بوابة جديد</button>
+</form>
+{{end}}
 <h2>حذف العميل</h2>
 <form method="post" action="{{.DeleteAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
