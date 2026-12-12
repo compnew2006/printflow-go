@@ -144,3 +144,37 @@ func TestReportsBadDatesAndDefaultMonth(t *testing.T) {
 		t.Fatalf("empty comparison must show — for %% change; body: %s", body)
 	}
 }
+
+// TopServices amounts are gross line sums (before discount and VAT),
+// unlike the summary «المبيعات قبل الضريبة» row, which is net of
+// discount — the table header and the cost-unknown note must say so.
+func TestReportsTopServicesHeaderGrossLabel(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedReportPageData(t, sqldb)
+	// One cost-unknown finalised line in the period (50.00 gross).
+	for _, stmt := range []string{
+		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, created_at, branch_id)
+		 VALUES (3, 'inv000000000000000000003', '3', NULL, 'finalised', 1, '2026-12-12T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (3, 'خدمة مجهولة التكلفة', 1, 5000, 5000, '{}', 1)`,
+	} {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+	ts := newReportsServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	status, body, _ := getCustomers(t, ts, "/reports?from=2026-12-01&to=2026-12-31", cookie)
+	if status != http.StatusOK {
+		t.Fatalf("reports status = %d; body: %s", status, body)
+	}
+	for _, want := range []string{
+		"<th>المبيعات قبل الخصم والضريبة</th>",  // TopServices header: gross
+		"<td>المبيعات قبل الضريبة</td>",         // summary row: net, unchanged
+		"مبيعاته قبل الخصم والضريبة 50.00 جنيه", // cost-unknown note: gross
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("reports page missing %q; body: %s", want, body)
+		}
+	}
+}

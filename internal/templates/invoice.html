@@ -63,7 +63,7 @@
 
 {{if .DiscountAction}}<form method="post" action="{{.DiscountAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<label>نسبة الخصم % <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}" required></label>
+<label>نسبة الخصم % <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}"></label>
 <button type="submit">سجل الخصم</button>
 </form>
 {{end}}{{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">

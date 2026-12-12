@@ -76,6 +76,12 @@ func activityLabel(labels map[string]string, code string) string {
 	if label, ok := labels[code]; ok {
 		return label
 	}
+	// Discount sets carry old->new percent in the action code
+	// ("invoice.discount:10->0", store.SetInvoiceDiscount — the log
+	// has no details column); translate the prefix, keep the percents.
+	if pcts, ok := strings.CutPrefix(code, "invoice.discount:"); ok {
+		return "عدّل خصم فاتورة (" + pcts + "%)"
+	}
 	return code
 }
 
