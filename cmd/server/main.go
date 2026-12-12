@@ -101,6 +101,13 @@ func main() {
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
 	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
+	// Customers (Task 23): list/search/create, IDOR-safe profile by
+	// public ID, guarded delete. No RequirePermission wrap until
+	// Task 32 — the profile checks customers.view inside the handler.
+	mux.HandleFunc("GET /customers", srv.CustomersList)
+	mux.HandleFunc("POST /customers", srv.CustomerCreate)
+	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
+	mux.HandleFunc("POST /customers/{publicID}/delete", srv.CustomerDelete)
 	// Tenant-admin (super-admin only, enforced by the handlers'
 	// requireSuperAdmin). These were missing from the router, so
 	// /admin/tenants 404'd from the normal run command even after a

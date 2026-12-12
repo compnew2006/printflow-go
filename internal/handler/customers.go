@@ -1,0 +1,358 @@
+// Customers pages (Stage 5, Task 23): GET /customers (search +
+// pagination + total debt), POST /customers (create), GET
+// /customers/{publicID} (IDOR-safe profile), POST
+// /customers/{publicID}/delete (guarded delete).
+//
+// Audit fixes: B2 — the search term is preserved in the input, in the
+// pagination URLs, and across the create redirect, so a search never
+// silently resets; IDOR — customers are addressed by public ID only,
+// an unknown (or numeric row) ID is 404 with no customer data in the
+// body, and the profile checks customers.view inside the handler via
+// auth.HasPermission (the Task 17 branches.cross pattern). Routes are
+// deliberately NOT wrapped in RequirePermission until Task 32 defines
+// per-user permissions — today that would 403 every non-admin user on
+// the whole section; the in-handler check keeps admin paths working
+// and fails closed for the profile (and delete, which lives on it).
+//
+// Money: balances are int64 piasters, formatted via money.Piaster.
+// The opening balance is never bound from the create form — a
+// UI-created customer starts at 0; store.AddCustomer keeps the field
+// for seeding/import only.
+package handler
+
+import (
+	"database/sql"
+	"errors"
+	"html/template"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+)
+
+var (
+	customersTemplate       = template.Must(template.New("customers").Parse(templates.CustomersHTML))
+	customerProfileTemplate = template.Must(template.New("customer_profile").Parse(templates.CustomerProfileHTML))
+)
+
+const customersPageSize = 20
+
+type customerRow struct {
+	Name       string
+	Phone      string
+	Balance    string
+	ProfileURL string
+}
+
+type customersPage struct {
+	Error     string
+	Query     string
+	Customers []customerRow
+	Total     int
+	TotalDebt string
+	Page      int
+	PrevURL   string
+	NextURL   string
+	CSRFToken string
+	FormName  string
+	FormPhone string
+}
+
+type customerInvoiceRow struct {
+	Number    string
+	Status    string
+	CreatedAt string
+	URL       string
+}
+
+type customerProfilePage struct {
+	Error        string
+	Name         string
+	Phone        string
+	Balance      string
+	CreatedAt    string
+	Invoices     []customerInvoiceRow
+	DeleteAction string
+	CSRFToken    string
+}
+
+// customerStore builds the tenant store for the session, writing the
+// error response itself (403 system session, 500 otherwise). It reuses
+// workOrderStore — the one session→tenant→limits resolution — so the
+// customers pages can never drift from the other tenant pages.
+func (s *Server) customerStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
+	st, sqldb, err := s.workOrderStore(r)
+	if errors.Is(err, errSystemSession) {
+		http.Error(w, "العملاء للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+		return nil, nil, false
+	}
+	if err != nil {
+		log.Printf("customers store: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	return st, sqldb, true
+}
+
+// checkCustomerCSRF validates the per-session CSRF token on a POST
+// form, writing 403 (or 500) itself. Same primitive as the invoice
+// finalise POST; the router-wide RequireCSRF is defence in depth.
+func (s *Server) checkCustomerCSRF(w http.ResponseWriter, r *http.Request) bool {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	storedToken, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return false
+	}
+	if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+// CustomersList serves GET /customers?q=&page=.
+func (s *Server) CustomersList(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, _, ok := s.customerStore(w, r)
+		if !ok {
+			return
+		}
+		s.renderCustomers(w, r, st, http.StatusOK, "", "", "")
+	})(w, r)
+}
+
+// CustomerCreate serves POST /customers. Only name and phone are read
+// from the form — an opening-balance field, if posted, is ignored.
+func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, _, ok := s.customerStore(w, r)
+		if !ok {
+			return
+		}
+		name := r.FormValue("name")
+		phone := r.FormValue("phone")
+		if _, err := st.AddCustomer(r.Context(), store.Customer{Name: name, Phone: phone}); err != nil {
+			// The user-facing failures — blank name and the customers
+			// limit — already carry Egyptian Arabic messages; anything
+			// else is logged and shown generic, never raw.
+			if strings.Contains(err.Error(), "مطلوب") || strings.Contains(err.Error(), "الحد الأقصى") {
+				s.renderCustomers(w, r, st, http.StatusUnprocessableEntity, err.Error(), name, phone)
+				return
+			}
+			log.Printf("create customer: %v", err)
+			s.renderCustomers(w, r, st, http.StatusInternalServerError,
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
+			return
+		}
+		// Post/Redirect/Get back to the list, keeping the search the
+		// user was looking at (B2) when there was one.
+		target := "/customers"
+		if q := strings.TrimSpace(r.FormValue("q")); q != "" {
+			target += "?q=" + url.QueryEscape(q)
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+	})(w, r)
+}
+
+// CustomerProfile serves GET /customers/{publicID}.
+func (s *Server) CustomerProfile(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, sqldb, ok := s.customerStore(w, r)
+		if !ok {
+			return
+		}
+		cust, ok := s.loadViewableCustomer(w, r, st, sqldb)
+		if !ok {
+			return
+		}
+		s.renderCustomerProfile(w, r, st, cust, http.StatusOK, "")
+	})(w, r)
+}
+
+// CustomerDelete serves POST /customers/{publicID}/delete.
+func (s *Server) CustomerDelete(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, ok := s.customerStore(w, r)
+		if !ok {
+			return
+		}
+		cust, ok := s.loadViewableCustomer(w, r, st, sqldb)
+		if !ok {
+			return
+		}
+		if r.FormValue("confirm") != "1" {
+			s.renderCustomerProfile(w, r, st, cust, http.StatusUnprocessableEntity,
+				"علّم على تأكيد الحذف الأول عشان نمسح العميل")
+			return
+		}
+		err := st.DeleteCustomer(r.Context(), cust.PublicID, user.ID, sessionBranchID(user))
+		if errors.Is(err, store.ErrCustomerHasRecords) {
+			s.renderCustomerProfile(w, r, st, cust, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if errors.Is(err, store.ErrCustomerNotFound) {
+			http.Error(w, "العميل غير موجود", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("delete customer: %v", err)
+			s.renderCustomerProfile(w, r, st, cust, http.StatusInternalServerError,
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية")
+			return
+		}
+		http.Redirect(w, r, "/customers", http.StatusSeeOther)
+	})(w, r)
+}
+
+// loadViewableCustomer enforces customers.view (inside the handler,
+// per the Task 32 wiring rule) and then resolves the {publicID} path
+// value. The permission check runs first, so a user without it cannot
+// probe which public IDs exist; an unknown ID for a permitted user is
+// 404. Neither error body carries customer data.
+func (s *Server) loadViewableCustomer(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB) (store.Customer, bool) {
+	user := UserFromContext(r)
+	canView, err := auth.HasPermission(sqldb, user, "customers", "view")
+	if err != nil {
+		log.Printf("customers.view check: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return store.Customer{}, false
+	}
+	if !canView {
+		http.Error(w, "مش مسموح لك تشوف ملفات العملاء", http.StatusForbidden)
+		return store.Customer{}, false
+	}
+	cust, err := st.CustomerByPublicID(r.Context(), r.PathValue("publicID"))
+	if errors.Is(err, store.ErrCustomerNotFound) {
+		http.Error(w, "العميل غير موجود", http.StatusNotFound)
+		return store.Customer{}, false
+	}
+	if err != nil {
+		log.Printf("customer lookup: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return store.Customer{}, false
+	}
+	return cust, true
+}
+
+// renderCustomers renders the list at status, preserving the search
+// term from the request (query string on GET, the create form's hidden
+// q on a rejected POST) in the input and the pagination URLs.
+func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *store.Store, status int, errMsg, formName, formPhone string) {
+	q := r.FormValue("q")
+	page := 1
+	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
+		page = n
+	}
+	customers, total, err := st.SearchCustomers(r.Context(), q, customersPageSize, (page-1)*customersPageSize)
+	if err != nil {
+		log.Printf("search customers: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	debt, err := st.TotalCustomerDebt(r.Context())
+	if err != nil {
+		log.Printf("total customer debt: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	token, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	data := customersPage{
+		Error:     errMsg,
+		Query:     q,
+		Total:     total,
+		TotalDebt: debt.String(),
+		Page:      page,
+		CSRFToken: token,
+		FormName:  formName,
+		FormPhone: formPhone,
+	}
+	for _, c := range customers {
+		data.Customers = append(data.Customers, customerRow{
+			Name:       c.Name,
+			Phone:      c.Phone,
+			Balance:    c.Balance.String(),
+			ProfileURL: "/customers/" + c.PublicID,
+		})
+	}
+	pageURL := func(p int) string {
+		values := url.Values{}
+		if strings.TrimSpace(q) != "" {
+			values.Set("q", q)
+		}
+		values.Set("page", strconv.Itoa(p))
+		return "/customers?" + values.Encode()
+	}
+	if page > 1 {
+		data.PrevURL = pageURL(page - 1)
+	}
+	if page*customersPageSize < total {
+		data.NextURL = pageURL(page + 1)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = customersTemplate.Execute(w, data)
+}
+
+// renderCustomerProfile renders the profile at status, listing the
+// customer's invoices by customer_id (empty state when none).
+func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, st *store.Store, cust store.Customer, status int, errMsg string) {
+	invoices, err := st.ListCustomerInvoices(r.Context(), cust.ID)
+	if err != nil {
+		log.Printf("customer invoices: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	token, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	data := customerProfilePage{
+		Error:        errMsg,
+		Name:         cust.Name,
+		Phone:        cust.Phone,
+		Balance:      cust.Balance.String(),
+		CreatedAt:    formatInvoiceDate(cust.CreatedAt),
+		DeleteAction: "/customers/" + cust.PublicID + "/delete",
+		CSRFToken:    token,
+	}
+	for _, inv := range invoices {
+		row := customerInvoiceRow{
+			Number:    inv.Number,
+			CreatedAt: formatInvoiceDate(inv.CreatedAt),
+			URL:       "/invoices/" + inv.PublicID,
+		}
+		if inv.Status == store.InvoiceStatusFinalised {
+			row.Status = "مقفولة"
+		} else {
+			row.Status = "مسودة"
+			if row.Number == "" {
+				row.Number = "مسودة — لسه مفيش رقم"
+			}
+		}
+		data.Invoices = append(data.Invoices, row)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = customerProfileTemplate.Execute(w, data)
+}
