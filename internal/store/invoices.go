@@ -120,7 +120,7 @@ func (s *Store) CreateDraft(ctx context.Context, userID int64, branchID int64) (
 		if err := limits.CheckInvoicesMonth(tx, s.lim); err != nil {
 			return Invoice{}, err
 		}
-		return Invoice{}, fmt.Errorf("وصلت للحد الأقصى لعدد الفواتير في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxInvoicesMonth)
+		return Invoice{}, limits.NewLimitError("وصلت للحد الأقصى لعدد الفواتير في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxInvoicesMonth)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

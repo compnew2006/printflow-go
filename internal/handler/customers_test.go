@@ -345,3 +345,49 @@ func TestCustomersAnonymousAndCSRF(t *testing.T) {
 		t.Fatalf("delete without CSRF status = %d, want 403; body: %s", status, body)
 	}
 }
+
+// TestCustomerCreateAtLimitIs422: legacy limits cap customers at 500,
+// so the 501st create is refused with the Arabic limit message at 422
+// (not the generic 500) and stores nothing — same class as
+// FIX-EMP-LIMIT.
+func TestCustomerCreateAtLimitIs422(t *testing.T) {
+	sqldb := openTestDB(t)
+	tx, err := sqldb.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 500; i++ {
+		if _, err := tx.Exec(
+			"INSERT INTO customers (public_id, name) VALUES (?, ?)",
+			fmt.Sprintf("custlimit%017d", i), fmt.Sprintf("عميل %d", i),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	ts := newCustomerServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+	_, body, _ := getCustomers(t, ts, "/customers", cookie)
+	csrf := extractCSRFToken(t, body)
+
+	status, body, _ := postCustomerForm(t, ts, "/customers", url.Values{
+		"csrf_token": {csrf},
+		"name":       {"العميل الزيادة"},
+		"phone":      {"01012345678"},
+	}, cookie)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("501st customer status = %d, want 422; body: %s", status, body)
+	}
+	if !strings.Contains(body, "وصلت للحد الأقصى لعدد العملاء (500)") {
+		t.Fatalf("501st customer body missing Arabic limit message; body: %s", body)
+	}
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM customers").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 500 {
+		t.Fatalf("customers = %d, want 500 (limit-refused create stored nothing)", n)
+	}
+}

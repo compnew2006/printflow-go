@@ -198,12 +198,12 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 // renderWorkOrderStoreError renders a draft-create/AddLine failure
 // without leaking raw internal error text to the page. The one
 // user-facing failure — the invoices/month limit, whose message is
-// already Egyptian Arabic («الحد الأقصى…») — keeps its message at 422;
+// already Egyptian Arabic («وصلت للحد الأقصى…») — keeps its message at 422;
 // anything else is logged server-side and shown as a generic Arabic
 // 500. (AddLine's own Arabic validation errors are unreachable from
 // here: label/qty/unit-price are validated before the call.)
 func (s *Server) renderWorkOrderStoreError(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, draftID int64, err error) {
-	if strings.Contains(err.Error(), "الحد الأقصى") {
+	if limits.IsLimitError(err) {
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
 		return
 	}

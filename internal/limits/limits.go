@@ -27,6 +27,7 @@ package limits
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"printflow-go/internal/storage"
@@ -43,6 +44,38 @@ type Limits struct {
 	MaxEmployees       int
 	MaxStorageBytes    int64
 	MaxFileBytes       int64
+}
+
+// ErrLimitReached marks a plan-limit refusal. Every Check* function
+// returns it (wrapped in a LimitError carrying the Arabic message), so
+// callers classify with errors.Is / IsLimitError instead of matching
+// Arabic substrings — the messages say «وصلت للحد الأقصى…», which does
+// NOT contain «الحد الأقصى», and substring filters silently missed
+// every limit error (FIX-EMP-LIMIT).
+var ErrLimitReached = errors.New("limit reached")
+
+// LimitError is a plan-limit refusal: Error() is the Egyptian Arabic
+// message shown to the user, and errors.Is(err, ErrLimitReached) is
+// true.
+type LimitError struct {
+	message string
+}
+
+func (e *LimitError) Error() string { return e.message }
+
+func (e *LimitError) Is(target error) bool { return target == ErrLimitReached }
+
+// NewLimitError builds a LimitError with a formatted Arabic message.
+// Store fallbacks that re-derive a limit refusal after a guarded
+// insert use it so their errors classify the same as Check* errors.
+func NewLimitError(format string, args ...any) error {
+	return &LimitError{message: fmt.Sprintf(format, args...)}
+}
+
+// IsLimitError reports whether err is a plan-limit refusal (422 with
+// its Arabic message), as opposed to an internal failure (500).
+func IsLimitError(err error) bool {
+	return errors.Is(err, ErrLimitReached)
 }
 
 // Querier is the minimal query surface a count check needs. It is
@@ -126,7 +159,7 @@ func CheckUsers(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxUsers {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد المستخدمين (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxUsers)
+		return NewLimitError("وصلت للحد الأقصى لعدد المستخدمين (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxUsers)
 	}
 	return nil
 }
@@ -140,7 +173,7 @@ func CheckCustomers(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxCustomers {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد العملاء (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxCustomers)
+		return NewLimitError("وصلت للحد الأقصى لعدد العملاء (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxCustomers)
 	}
 	return nil
 }
@@ -154,7 +187,7 @@ func CheckEmployees(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxEmployees {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد الموظفين (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxEmployees)
+		return NewLimitError("وصلت للحد الأقصى لعدد الموظفين (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxEmployees)
 	}
 	return nil
 }
@@ -168,7 +201,7 @@ func CheckBranches(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxBranches {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد الفروع (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxBranches)
+		return NewLimitError("وصلت للحد الأقصى لعدد الفروع (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxBranches)
 	}
 	return nil
 }
@@ -184,7 +217,7 @@ func CheckWorkOrdersMonth(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxWorkOrdersMonth {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد أوامر الشغل في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxWorkOrdersMonth)
+		return NewLimitError("وصلت للحد الأقصى لعدد أوامر الشغل في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxWorkOrdersMonth)
 	}
 	return nil
 }
@@ -200,7 +233,7 @@ func CheckInvoicesMonth(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxInvoicesMonth {
-		return fmt.Errorf("وصلت للحد الأقصى لعدد الفواتير في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxInvoicesMonth)
+		return NewLimitError("وصلت للحد الأقصى لعدد الفواتير في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxInvoicesMonth)
 	}
 	return nil
 }
@@ -208,7 +241,7 @@ func CheckInvoicesMonth(db Querier, lim Limits) error {
 // CheckFileSize rejects a single upload larger than MaxFileBytes.
 func CheckFileSize(size int64, lim Limits) error {
 	if size > lim.MaxFileBytes {
-		return fmt.Errorf("حجم الملف أكبر من الحد الأقصى المسموح (%s) — تواصل مع الإدارة لزيادة الحد", storage.FormatBytes(lim.MaxFileBytes))
+		return NewLimitError("حجم الملف أكبر من الحد الأقصى المسموح (%s) — تواصل مع الإدارة لزيادة الحد", storage.FormatBytes(lim.MaxFileBytes))
 	}
 	return nil
 }
@@ -220,7 +253,13 @@ func CheckFileSize(size int64, lim Limits) error {
 // A missing directory counts as 0 used (storage.DirSize's semantics).
 // The signature and the Egyptian Arabic error message are unchanged.
 func CheckStorage(dir string, newBytes int64, lim Limits) error {
-	return storage.CheckQuota(dir, newBytes, lim.MaxStorageBytes)
+	err := storage.CheckQuota(dir, newBytes, lim.MaxStorageBytes)
+	if errors.Is(err, storage.ErrQuotaExceeded) {
+		// Re-wrap as a LimitError (message unchanged) so storage
+		// refusals classify with IsLimitError like every other limit.
+		return NewLimitError("%s", err.Error())
+	}
+	return err
 }
 
 // countRows returns the number of rows in table. The table name is always

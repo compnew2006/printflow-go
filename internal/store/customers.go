@@ -78,7 +78,7 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		if err := limits.CheckCustomers(tx, s.lim); err != nil {
 			return Customer{}, err
 		}
-		return Customer{}, fmt.Errorf("وصلت للحد الأقصى لعدد العملاء (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxCustomers)
+		return Customer{}, limits.NewLimitError("وصلت للحد الأقصى لعدد العملاء (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxCustomers)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
