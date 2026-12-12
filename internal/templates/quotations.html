@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>عروض الأسعار — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  label { display: block; margin-bottom: .8rem; }
+  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+  .filters a { margin-inline-end: 1rem; }
+  .filters a.active { font-weight: bold; }
+  td form { display: inline-block; margin-inline-end: .5rem; }
+  td button { padding: .3rem .7rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+<h1>عروض الأسعار</h1>
+<p>عروض مفتوحة: {{.OpenCount}} — إجمالي المفتوح: {{.OpenTotal}} جنيه</p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="filters">
+<a href="/quotations?status=all"{{if eq .Filter "all"}} class="active"{{end}}>الكل</a>
+<a href="/quotations?status=open"{{if eq .Filter "open"}} class="active"{{end}}>مفتوح</a>
+<a href="/quotations?status=converted"{{if eq .Filter "converted"}} class="active"{{end}}>اتحوّل</a>
+<a href="/quotations?status=expired"{{if eq .Filter "expired"}} class="active"{{end}}>منتهي</a>
+</p>
+
+<h2>عرض سعر جديد</h2>
+<form method="post" action="/quotations">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>العميل
+<select name="customer_id">
+<option value="">— عميل غير مسجل (اكتب اسمه تحت) —</option>
+{{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.FormCustomerID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<label>اسم العميل (لو مش مسجل)
+<input type="text" name="customer_name" value="{{.FormCustomerName}}">
+</label>
+<label>الإجمالي (جنيه)
+<input type="text" name="total" inputmode="decimal" value="{{.FormTotal}}" required>
+</label>
+<label>صالح لحد تاريخ
+<input type="date" name="valid_until" value="{{.FormValidUntil}}" required>
+</label>
+<button type="submit">احفظ عرض السعر</button>
+</form>
+
+<h2>عروض الأسعار</h2>
+<table>
+<thead>
+<tr><th>رقم العرض</th><th>العميل</th><th>الإجمالي (جنيه)</th><th>صالح لحد</th><th>الحالة</th><th>إجراءات</th></tr>
+</thead>
+<tbody>
+{{range .Quotations}}<tr><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Total}}</td><td>{{.ValidUntil}}</td><td>{{.DisplayStatus}}</td>
+<td>{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label><input type="checkbox" name="confirm" value="1" style="display:inline;width:auto"> تأكيد الحذف</label> <button type="submit">احذف</button></form>{{end}}</td></tr>
+{{else}}<tr><td colspan="6">مفيش عروض أسعار في الحالة دي</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+</body>
+</html>

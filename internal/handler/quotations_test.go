@@ -1,0 +1,138 @@
+package handler_test
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"printflow-go/internal/handler"
+	"printflow-go/internal/limits"
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
+)
+
+func newQuotationsServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
+	t.Helper()
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /quotations", srv.QuotationsList)
+	mux.HandleFunc("POST /quotations", srv.QuotationCreate)
+	mux.HandleFunc("POST /quotations/{publicID}/convert", srv.QuotationConvert)
+	mux.HandleFunc("POST /quotations/{publicID}/delete", srv.QuotationDelete)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestQuotationsAnonymousRedirects(t *testing.T) {
+	ts := newQuotationsServer(t, openTestDB(t))
+	status, _, location := getCustomers(t, ts, "/quotations", nil)
+	if status != http.StatusFound || location != "/login" {
+		t.Fatalf("anon = %d -> %q, want 302 /login", status, location)
+	}
+}
+
+func TestQuotationsCreateListConvertDelete(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234531", "staff-q", "staff")
+	cust := seedCustomer(t, sqldb, "عميل العروض", "", 0)
+	// One expired quote seeded directly: must not inflate open header.
+	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3, MaxCustomers: 500})
+	expired, err := st.AddQuotation(context.Background(), store.Quotation{
+		CustomerName: "منتهي قديم", Total: money.Piaster(50000), ValidUntil: "2020-01-01", BranchID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newQuotationsServer(t, sqldb)
+	admin := loginAs(t, ts, "admin")
+	status, body, _ := getCustomers(t, ts, "/quotations", admin)
+	if status != http.StatusOK || !strings.Contains(body, "عميل العروض") {
+		t.Fatalf("GET = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, "عروض مفتوحة: 0") {
+		t.Fatalf("open header must exclude expired; body: %s", body)
+	}
+	csrf := extractCSRFToken(t, body)
+	validUntil := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
+
+	// Invalid total/date -> 422, nothing stored.
+	for _, form := range []url.Values{
+		{"csrf_token": {csrf}, "customer_id": {strconv.FormatInt(cust.ID, 10)}, "total": {"abc"}, "valid_until": {validUntil}},
+		{"csrf_token": {csrf}, "customer_id": {strconv.FormatInt(cust.ID, 10)}, "total": {"-5"}, "valid_until": {validUntil}},
+		{"csrf_token": {csrf}, "customer_id": {strconv.FormatInt(cust.ID, 10)}, "total": {"100"}, "valid_until": {"not-a-date"}},
+		{"csrf_token": {csrf}, "customer_id": {"99999"}, "total": {"100"}, "valid_until": {validUntil}},
+	} {
+		status, body, _ = postCustomerForm(t, ts, "/quotations", form, admin)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid create %v = %d, want 422; body: %s", form, status, body)
+		}
+	}
+	// Valid create -> PRG, open count 1.
+	status, body, location := postCustomerForm(t, ts, "/quotations", url.Values{
+		"csrf_token": {csrf}, "customer_id": {strconv.FormatInt(cust.ID, 10)},
+		"total": {"1234.50"}, "valid_until": {validUntil},
+	}, admin)
+	if status != http.StatusSeeOther || location != "/quotations" {
+		t.Fatalf("create = %d/%q; body: %s", status, location, body)
+	}
+	status, body, _ = getCustomers(t, ts, "/quotations?status=open", admin)
+	if status != http.StatusOK || !strings.Contains(body, "عروض مفتوحة: 1") ||
+		!strings.Contains(body, "عميل العروض") || strings.Contains(body, "منتهي قديم") {
+		t.Fatalf("open filter wrong; body: %s", body)
+	}
+	// Expired filter shows expired only, labelled منتهي.
+	status, body, _ = getCustomers(t, ts, "/quotations?status=expired", admin)
+	if !strings.Contains(body, "منتهي قديم") || strings.Contains(body, "<td>"+validUntil+"</td>") {
+		t.Fatalf("expired filter wrong; body: %s", body)
+	}
+	var pub string
+	if err := sqldb.QueryRow(`SELECT public_id FROM quotations WHERE customer_name='عميل العروض'`).Scan(&pub); err != nil {
+		t.Fatal(err)
+	}
+	// Convert -> PRG; second convert -> 422 Arabic.
+	status, _, _ = postCustomerForm(t, ts, "/quotations/"+pub+"/convert", url.Values{"csrf_token": {csrf}}, admin)
+	if status != http.StatusSeeOther {
+		t.Fatalf("convert = %d", status)
+	}
+	status, body, _ = postCustomerForm(t, ts, "/quotations/"+pub+"/convert", url.Values{"csrf_token": {csrf}}, admin)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "اتحوّل") {
+		t.Fatalf("double convert = %d; body: %s", status, body)
+	}
+	// Delete by non-manager -> 403, row survives.
+	staff := loginAs(t, ts, "staff-q")
+	_, staffBody, _ := getCustomers(t, ts, "/quotations", staff)
+	staffCSRF := extractCSRFToken(t, staffBody)
+	status, _, _ = postCustomerForm(t, ts, "/quotations/"+expired.PublicID+"/delete",
+		url.Values{"csrf_token": {staffCSRF}, "confirm": {"1"}}, staff)
+	if status != http.StatusForbidden {
+		t.Fatalf("staff delete = %d, want 403", status)
+	}
+	// Manager without confirm -> 422; with confirm -> PRG + activity log.
+	status, _, _ = postCustomerForm(t, ts, "/quotations/"+expired.PublicID+"/delete",
+		url.Values{"csrf_token": {csrf}}, admin)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("delete no confirm = %d, want 422", status)
+	}
+	status, _, _ = postCustomerForm(t, ts, "/quotations/"+expired.PublicID+"/delete",
+		url.Values{"csrf_token": {csrf}, "confirm": {"1"}}, admin)
+	if status != http.StatusSeeOther {
+		t.Fatalf("manager delete = %d", status)
+	}
+	var n, logs int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM quotations").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("quotations = %d, %v; want 1", n, err)
+	}
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM activity_log WHERE action='quotation.delete'`).Scan(&logs); err != nil || logs != 1 {
+		t.Fatalf("delete logs = %d, %v; want 1", logs, err)
+	}
+}

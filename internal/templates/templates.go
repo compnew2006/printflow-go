@@ -67,3 +67,6 @@ var EmployeesHTML string
 
 //go:embed counters.html
 var CountersHTML string
+
+//go:embed quotations.html
+var QuotationsHTML string
