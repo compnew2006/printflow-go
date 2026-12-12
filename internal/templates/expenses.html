@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المصروفات — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  label { display: block; margin-bottom: .8rem; }
+  input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+</style>
+</head>
+<body>
+<main>
+<h1>المصروفات</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p>إجمالي المصروفات: <strong>{{.TotalSpent}} جنيه</strong></p>
+
+<table>
+<thead>
+<tr><th>الوصف</th><th>المبلغ (جنيه)</th><th>التاريخ</th></tr>
+</thead>
+<tbody>
+{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.SpentAt}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش مصروفات لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+<p>العدد: {{.Total}} — صفحة {{.Page}}</p>
+{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
+{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+
+<h2>مصروف جديد</h2>
+<form method="post" action="/expenses">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الوصف
+<input type="text" name="label" value="{{.FormLabel}}" required>
+</label>
+<label>المبلغ بالجنيه
+<input type="text" name="amount" value="{{.FormAmount}}" inputmode="decimal" required>
+</label>
+<button type="submit">سجّل المصروف</button>
+</form>
+</main>
+</body>
+</html>

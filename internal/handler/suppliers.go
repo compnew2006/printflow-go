@@ -1,0 +1,143 @@
+// Suppliers page (Stage 5, Task 24): GET /suppliers (list + total
+// owed), POST /suppliers (create). Same patterns as customers
+// (Task 23): session store, CSRF, 422 Arabic, PRG, and the opening
+// balance is never bound from the create form — a UI-created supplier
+// starts at 0; store.AddSupplier keeps the field for seeding/import
+// only. Positive balance = amount owed TO the supplier.
+package handler
+
+import (
+	"errors"
+	"html/template"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+)
+
+var suppliersTemplate = template.Must(template.New("suppliers").Parse(templates.SuppliersHTML))
+
+const suppliersPageSize = 20
+
+type supplierRow struct {
+	Name    string
+	Phone   string
+	Balance string
+}
+
+type suppliersPage struct {
+	Error     string
+	Suppliers []supplierRow
+	Total     int
+	TotalOwed string
+	Page      int
+	PrevURL   string
+	NextURL   string
+	CSRFToken string
+	FormName  string
+	FormPhone string
+}
+
+// sectionStore builds the tenant store for the session, writing the
+// error response itself (403 with the section's Arabic message for a
+// system session, 500 otherwise). It reuses workOrderStore — the one
+// session→tenant→limits resolution — so these pages can never drift
+// from the other tenant pages.
+func (s *Server) sectionStore(w http.ResponseWriter, r *http.Request, systemMsg string) (*store.Store, bool) {
+	st, _, err := s.workOrderStore(r)
+	if errors.Is(err, errSystemSession) {
+		http.Error(w, systemMsg, http.StatusForbidden)
+		return nil, false
+	}
+	if err != nil {
+		log.Printf("section store: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, false
+	}
+	return st, true
+}
+
+// SuppliersList serves GET /suppliers?page=.
+func (s *Server) SuppliersList(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, ok := s.sectionStore(w, r, "الموردين للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		if !ok {
+			return
+		}
+		s.renderSuppliers(w, r, st, http.StatusOK, "", "", "")
+	})(w, r)
+}
+
+// SupplierCreate serves POST /suppliers. Only name and phone are read
+// from the form — an opening-balance field, if posted, is ignored.
+func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, ok := s.sectionStore(w, r, "الموردين للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		if !ok {
+			return
+		}
+		name := r.FormValue("name")
+		phone := r.FormValue("phone")
+		if _, err := st.AddSupplier(r.Context(), store.Supplier{Name: name, Phone: phone}); err != nil {
+			if strings.Contains(err.Error(), "مطلوب") {
+				s.renderSuppliers(w, r, st, http.StatusUnprocessableEntity, err.Error(), name, phone)
+				return
+			}
+			log.Printf("create supplier: %v", err)
+			s.renderSuppliers(w, r, st, http.StatusInternalServerError,
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
+			return
+		}
+		http.Redirect(w, r, "/suppliers", http.StatusSeeOther)
+	})(w, r)
+}
+
+// renderSuppliers renders the list at status with pagination.
+func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *store.Store, status int, errMsg, formName, formPhone string) {
+	page := 1
+	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
+		page = n
+	}
+	suppliers, total, owed, err := st.ListSuppliers(r.Context(), suppliersPageSize, (page-1)*suppliersPageSize)
+	if err != nil {
+		log.Printf("list suppliers: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	token, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	data := suppliersPage{
+		Error:     errMsg,
+		Total:     total,
+		TotalOwed: owed.String(),
+		Page:      page,
+		CSRFToken: token,
+		FormName:  formName,
+		FormPhone: formPhone,
+	}
+	for _, sup := range suppliers {
+		data.Suppliers = append(data.Suppliers, supplierRow{
+			Name:    sup.Name,
+			Phone:   sup.Phone,
+			Balance: sup.Balance.String(),
+		})
+	}
+	if page > 1 {
+		data.PrevURL = "/suppliers?page=" + strconv.Itoa(page-1)
+	}
+	if page*suppliersPageSize < total {
+		data.NextURL = "/suppliers?page=" + strconv.Itoa(page+1)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = suppliersTemplate.Execute(w, data)
+}
