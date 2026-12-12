@@ -69,8 +69,11 @@ type User struct {
 // stored. A per-session CSRF token is generated at the same time and
 // stored in the row (sessions.csrf_token, migration 004); the logout
 // form renders it, and POST /logout validates the submitted value
-// against it.
-func CreateSession(sqldb *sql.DB, userID int64, ttl time.Duration) (string, error) {
+// against it. tenantSlug is the slug the user logged in with ("system"
+// for a super-admin session) and is stored on the row
+// (sessions.tenant_slug, tenant migration 005 / system migration 002),
+// so later handlers resolve the tenant database from the session only.
+func CreateSession(sqldb *sql.DB, userID int64, tenantSlug string, ttl time.Duration) (string, error) {
 	token, err := NewSessionToken()
 	if err != nil {
 		return "", err
@@ -81,8 +84,8 @@ func CreateSession(sqldb *sql.DB, userID int64, ttl time.Duration) (string, erro
 	}
 	expiresAt := time.Now().UTC().Add(ttl).Format(time.RFC3339Nano)
 	if _, err := sqldb.Exec(
-		"INSERT INTO sessions (user_id, token_hash, csrf_token, expires_at) VALUES (?, ?, ?, ?)",
-		userID, HashSessionToken(token), csrfToken, expiresAt,
+		"INSERT INTO sessions (user_id, token_hash, csrf_token, tenant_slug, expires_at) VALUES (?, ?, ?, ?, ?)",
+		userID, HashSessionToken(token), csrfToken, tenantSlug, expiresAt,
 	); err != nil {
 		return "", err
 	}
@@ -151,5 +154,42 @@ func UserFromRequest(r *http.Request, sqldb *sql.DB) (*User, error) {
 	if !time.Now().UTC().Before(exp) {
 		return nil, nil
 	}
+	return &u, nil
+}
+
+// SuperAdminFromRequest resolves the super-admin for the session cookie
+// on r against the system DB, or (nil, nil) when there is no cookie, no
+// such session, or the session expired. The returned User carries Role
+// "super_admin" and Name = login (super_admins has neither column).
+// Super-admin sessions live in the system DB (system migration 002),
+// never in a tenant database.
+func SuperAdminFromRequest(r *http.Request, systemDB *sql.DB) (*User, error) {
+	c, err := r.Cookie(SessionCookieName)
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	var u User
+	var expiresAt string
+	err = systemDB.QueryRow(
+		`SELECT sa.id, sa.public_id, sa.login, s.expires_at
+		   FROM sessions s JOIN super_admins sa ON sa.id = s.user_id
+		  WHERE s.token_hash = ?`,
+		HashSessionToken(c.Value),
+	).Scan(&u.ID, &u.PublicID, &u.Login, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
+	if err != nil {
+		return nil, err
+	}
+	if !time.Now().UTC().Before(exp) {
+		return nil, nil
+	}
+	u.Name = u.Login
+	u.Role = "super_admin"
 	return &u, nil
 }

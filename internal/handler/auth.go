@@ -16,6 +16,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/templates"
+	"printflow-go/internal/tenant"
 )
 
 // loginTemplate is the embedded login page (RTL, Egyptian Arabic).
@@ -40,18 +41,73 @@ const genericFailure = "اسم المستخدم أو كلمة المرور غي�
 // failed attempts.
 const lockoutMessage = "محاولات كتير غلط — استنى شوية وحاول تاني"
 
-// Server holds the dependencies for the HTTP handlers: the tenant DB and
-// the in-memory failed-login counters used for lockout.
+// Server holds the dependencies for the HTTP handlers: the database
+// (legacy single-DB mode, DB set and Reg nil) or the tenant registry
+// (multi-tenant mode, Reg set and DB nil), plus the in-memory
+// failed-login counters used for lockout.
 type Server struct {
-	DB *sql.DB
+	DB  *sql.DB
+	Reg *tenant.Registry
 
 	mu     sync.Mutex
 	failed map[string][]time.Time
 }
 
-// New returns a Server backed by db.
+// New returns a Server backed by db (legacy single-DB mode: the login
+// slug field is ignored and every handler uses db).
 func New(db *sql.DB) *Server {
 	return &Server{DB: db, failed: make(map[string][]time.Time)}
+}
+
+// NewWithRegistry returns a Server that resolves the database per
+// request from the session's tenant slug (MT3): login resolves the
+// slug against the registry (super-admin uses the reserved slug
+// "system" and the system DB only), and later handlers resolve their
+// DB from the session row only.
+func NewWithRegistry(reg *tenant.Registry) *Server {
+	return &Server{Reg: reg, failed: make(map[string][]time.Time)}
+}
+
+// resolveUser resolves the authenticated user for r. In registry mode
+// the session's database is found first (the system DB for a
+// super-admin session, the tenant DB otherwise) and the user is loaded
+// from that database. In legacy single-DB mode the user is loaded from
+// s.DB.
+func (s *Server) resolveUser(r *http.Request) (*auth.User, error) {
+	if s.Reg == nil {
+		return auth.UserFromRequest(r, s.DB)
+	}
+	c, err := r.Cookie(auth.SessionCookieName)
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	sqldb, slug, err := s.Reg.SessionDB(c.Value)
+	if err != nil {
+		return nil, err
+	}
+	if sqldb == nil {
+		return nil, nil
+	}
+	if slug == "system" {
+		return auth.SuperAdminFromRequest(r, sqldb)
+	}
+	return auth.UserFromRequest(r, sqldb)
+}
+
+// sessionDB returns the database holding the session cookie on r: the
+// system DB for a super-admin session, the tenant DB for a tenant
+// session, or nil when there is no session. Legacy single-DB servers
+// always return s.DB.
+func (s *Server) sessionDB(r *http.Request) (*sql.DB, error) {
+	if s.Reg == nil {
+		return s.DB, nil
+	}
+	c, err := r.Cookie(auth.SessionCookieName)
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	sqldb, _, err := s.Reg.SessionDB(c.Value)
+	return sqldb, err
 }
 
 type userCtxKey struct{}
@@ -67,7 +123,7 @@ func UserFromContext(r *http.Request) *auth.User {
 // session, and otherwise calls next with the user in the request context.
 func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, err := auth.UserFromRequest(r, s.DB)
+		user, err := s.resolveUser(r)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -106,7 +162,14 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 // Login serves GET /login (the login form) and POST /login (authenticate).
 // A successful login sets the pf_session cookie and redirects to /.
 // A failed login renders the form again with status 401 and the generic
-// failure message. No tenant slug field yet: MT3 adds it.
+// failure message. The form carries a tenant slug field (MT3): the slug
+// is matched against the registry first, the password is then checked
+// in the resolved database only, and the session stores the slug, so
+// later handlers resolve their database from the session only. The
+// super-admin logs in with the reserved slug "system" and gets the
+// system DB only, never a tenant file. An unknown slug fails with the
+// same generic message as a wrong password. In legacy single-DB mode
+// the slug field is ignored and the single database is used.
 //
 // CSRF: the pre-login form has no session yet, so it uses a double-submit
 // cookie. GET /login generates a fresh token, sets it as the pf_csrf
@@ -116,7 +179,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 // victim into the attacker's account and cannot burn the lockout budget.
 func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		if user, err := auth.UserFromRequest(r, s.DB); err == nil && user != nil {
+		if user, err := s.resolveUser(r); err == nil && user != nil {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
@@ -145,9 +208,10 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	csrfToken := csrfCookie.Value
+	slug := strings.TrimSpace(r.FormValue("slug"))
 	login := strings.TrimSpace(r.FormValue("login"))
 	password := r.FormValue("password")
-	key := lockoutKey(login, clientIP(r))
+	key := lockoutKey(slug, login, clientIP(r))
 	if s.isLocked(key) {
 		renderLogin(w, lockoutMessage, http.StatusTooManyRequests, csrfToken)
 		return
@@ -163,12 +227,40 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
+	// Resolve the database for the slug first: an unknown slug fails
+	// with the generic message, and the password is only ever checked
+	// in the resolved database. The super-admin slug "system" resolves
+	// to the system DB only, never to a tenant file.
+	var authDB *sql.DB
+	superAdmin := false
+	if s.Reg != nil {
+		if slug == "system" {
+			authDB = s.Reg.SystemDB()
+			superAdmin = true
+		} else {
+			resolved, err := s.Reg.DB(slug)
+			if err != nil {
+				fail()
+				return
+			}
+			authDB = resolved
+		}
+	} else {
+		authDB = s.DB
+	}
 	var userID int64
 	var hash string
 	var active int
-	err = s.DB.QueryRow(
-		"SELECT id, password_hash, active FROM users WHERE login = ?", login,
-	).Scan(&userID, &hash, &active)
+	if superAdmin {
+		err = authDB.QueryRow(
+			"SELECT id, password_hash FROM super_admins WHERE login = ?", login,
+		).Scan(&userID, &hash)
+		active = 1
+	} else {
+		err = authDB.QueryRow(
+			"SELECT id, password_hash, active FROM users WHERE login = ?", login,
+		).Scan(&userID, &hash, &active)
+	}
 	// err covers sql.ErrNoRows (unknown login): same generic failure, no
 	// hint about whether the login exists. Any DB error also fails
 	// closed with the generic message.
@@ -176,7 +268,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	token, err := auth.CreateSession(s.DB, userID, sessionTTL)
+	token, err := auth.CreateSession(authDB, userID, slug, sessionTTL)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -223,7 +315,11 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 	if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" {
 		// Best effort: the cookie is cleared regardless of the outcome.
-		_ = auth.DeleteSession(s.DB, c.Value)
+		// The session row is deleted from the database holding it (the
+		// system DB for a super-admin session, the tenant DB otherwise).
+		if sqldb, err := s.sessionDB(r); err == nil && sqldb != nil {
+			_ = auth.DeleteSession(sqldb, c.Value)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.SessionCookieName,
@@ -267,17 +363,25 @@ func setCSRFCookie(w http.ResponseWriter, token string) {
 
 // sessionCSRFToken returns the per-session CSRF token stored for the
 // session cookie on r, or "" when there is no cookie or no such session.
+// The token is read from the database holding the session (the system
+// DB for a super-admin session, the tenant DB otherwise).
 func (s *Server) sessionCSRFToken(r *http.Request) (string, error) {
+	sqldb, err := s.sessionDB(r)
+	if err != nil || sqldb == nil {
+		return "", err
+	}
 	c, err := r.Cookie(auth.SessionCookieName)
 	if err != nil || c.Value == "" {
 		return "", nil
 	}
-	return auth.SessionCSRFToken(s.DB, c.Value)
+	return auth.SessionCSRFToken(sqldb, c.Value)
 }
 
-// lockoutKey is the lockout counter key: one counter per login+IP.
-func lockoutKey(login, ip string) string {
-	return login + "\x00" + ip
+// lockoutKey is the lockout counter key: one counter per slug+login+IP,
+// so a lockout in one tenant never locks the same login out of another
+// tenant (or the super-admin out of "system").
+func lockoutKey(slug, login, ip string) string {
+	return slug + "\x00" + login + "\x00" + ip
 }
 
 // isLocked reports whether key has reached maxFailedLogins failures
