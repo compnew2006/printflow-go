@@ -9,7 +9,6 @@ package handler
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -39,14 +38,17 @@ var transitionKeys = [][2]string{
 // handler.UserFromContext, and the two accessors store under different
 // context keys (ledger: dual keys must be decided before the first
 // route is wrapped; a handler wrapped with middleware.RequireAuth that
-// reads via handler.UserFromContext gets nil). The tests wire it this
-// way; the production wiring (Task 26) must do the same.
+// reads via handler.UserFromContext gets nil). Production wiring is
+// WorkOrderStageTransition (Task 26, tracking.go), which does exactly
+// this around the real, branch-scoped store.
 //
 // Checks, in order: POST only (405) → authenticated user (403 when
 // the wrapper was skipped) → per-session CSRF, the same primitive as
 // POST /logout (403) → a transition key (403) → stage field present
 // (400) → order exists (404) → ValidTransition (403) → SetStage (500
-// on error) → 200 with the new stage as the body.
+// on error) → 303 PRG back to the tracking list (Task 26; MT8
+// originally answered 200 with the new stage as the body, before the
+// tracking page existed to return to).
 //
 // SSE: a successful transition publishes nothing here. Stage 6 Task L2
 // adds the publish call to the SSE hub; the hub does not exist yet and
@@ -54,9 +56,8 @@ var transitionKeys = [][2]string{
 //
 // ready_for_delivery: NOT set here. The flag rises when the stage
 // becomes جاهز للتسليم (design doc §و) and lives on the real orders
-// row, so Task 26's OrderStageStore implementation sets it inside
-// SetStage — and clears it when a management backward move leaves
-// جاهز للتسليم.
+// row, so the store's SetStage (Task 26) sets it — and clears it when
+// the order leaves جاهز للتسليم.
 func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -113,8 +114,7 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprint(w, toStage)
+		http.Redirect(w, r, "/work-orders", http.StatusSeeOther)
 	}
 }
 

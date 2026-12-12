@@ -77,7 +77,7 @@ func (s *Server) ExpensesList(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		sc, ok := treasuryScope(w, r, sqldb)
+		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
 		}
@@ -97,7 +97,7 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		sc, ok := treasuryScope(w, r, sqldb)
+		sc, ok := sessionBranchScope(w, r, sqldb)
 		if !ok {
 			return
 		}

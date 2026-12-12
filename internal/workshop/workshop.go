@@ -17,7 +17,8 @@
 //     the pricing fields.
 //
 // The store interface is implemented against the real orders table by
-// Task 26; the tests here (and the handler tests) use a fake store.
+// store.Store (Task 26); the tests here use a fake store, the handler
+// tests use both.
 // TransitionHandler lives in internal/handler and publishes nothing
 // to SSE — the Stage 6 Task L2 publish call lands there later, not here.
 package workshop
@@ -109,16 +110,14 @@ func CanSeePricing(role string) bool {
 	}
 }
 
-// OrderStageStore is the store behind the stage-transition endpoint.
-// Task 26 implements it against the real orders table; the MT8 tests
-// use a fake.
+// OrderStageStore is the store behind the stage-transition endpoint,
+// implemented by store.Store against the real orders table (Task 26);
+// the MT8 tests use a fake.
 //
 // ready_for_delivery: NOT part of this interface. The flag rises when
 // the stage becomes جاهز للتسليم (design doc §و) and lives on the real
-// orders row, so Task 26's SetStage implementation sets it when the
-// new stage is جاهز للتسليم — and clears it when a management
-// backward move leaves جاهز للتسليم. MT8 invents no column for it:
-// no orders table exists yet in Stage 1A.
+// orders row, so the store's SetStage sets it when the new stage is
+// جاهز للتسليم — and clears it when the order leaves that stage.
 type OrderStageStore interface {
 	GetOrderStage(ctx context.Context, publicID string) (stage string, err error)
 	SetStage(ctx context.Context, publicID, stage string, byUser int64) error

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تتبع أوامر الشغل — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; vertical-align: top; }
+  .stage { display: inline-block; padding: .1rem .5rem; border-radius: 999px; color: #fff; }
+  .late { color: #b00020; font-weight: bold; }
+  .filters a { margin-inline-end: 1rem; }
+  form.stage-form { display: flex; gap: .4rem; }
+  form.stage-form select { flex: 1; }
+  form.settings { display: flex; gap: .4rem; align-items: end; margin-bottom: .5rem; flex-wrap: wrap; }
+  form.settings label { display: block; font-size: .85rem; }
+  form.settings input { display: block; margin-top: .2rem; padding: .4rem; }
+  button[type="submit"] { padding: .45rem .9rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+<h1>تتبع أوامر الشغل{{if .LateOnly}} — المتأخرة بس{{end}}</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="filters">
+<a href="/work-orders">كل الأوامر</a>
+<a href="/work-orders?late=1">المتأخرة بس</a>
+</p>
+
+<table>
+<thead>
+<tr>
+<th>أمر الشغل</th><th>العميل</th><th>المرحلة</th><th>تاريخ التسليم</th><th>المسؤول</th>{{if .ShowPricing}}<th>الإجمالي (جنيه)</th>{{end}}<th>نقل لمرحلة</th>
+</tr>
+</thead>
+<tbody>
+{{range .Orders}}<tr>
+<td>{{.PublicID}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
+<td>{{if .CustomerName}}{{.CustomerName}}{{else}}—{{end}}</td>
+<td><span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span></td>
+<td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}{{if .Overdue}}<br><span class="late">متأخر {{.OverdueDays}} يوم</span>{{end}}</td>
+<td>{{if .AssigneeName}}{{.AssigneeName}}{{else}}—{{end}}</td>
+{{if $.ShowPricing}}<td>{{if .HasInvoice}}{{.Total}}{{else}}—{{end}}</td>{{end}}
+<td>
+<form class="stage-form" method="post" action="/work-orders/{{.PublicID}}/stage">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<select name="stage">
+{{$current := .CanonicalStage}}{{range $.StageOptions}}<option value="{{.Canonical}}"{{if eq .Canonical $current}} selected{{end}}>{{.Display}}</option>
+{{end}}</select>
+<button type="submit">انقل</button>
+</form>
+</td>
+</tr>
+{{else}}<tr><td colspan="7">مفيش أوامر شغل{{if .LateOnly}} متأخرة{{end}} لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+{{if .CanManageStages}}
+<h2>إعدادات المراحل</h2>
+{{range .Stages}}
+<form class="settings" method="post" action="/stages/{{.ID}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>اسم المرحلة
+<input type="text" name="name" value="{{.Name}}" required>
+</label>
+<label>اللون
+<input type="color" name="colour" value="{{.Colour}}">
+</label>
+<label>الترتيب
+<input type="number" name="position" value="{{.Position}}" min="1" max="6" required>
+</label>
+<button type="submit">احفظ</button>
+</form>
+{{end}}
+{{end}}
+</main>
+</body>
+</html>

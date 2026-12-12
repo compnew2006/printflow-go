@@ -1,11 +1,8 @@
 // Package store_test verifies the branch model (MT7).
 //
-// The real orders table does not exist until Task 26, so the
-// branch-visibility and counts tests use a minimal in-test orders table
-// with the shape the real table will have (id, public_id, branch_id,
-// title) and the branch rule every branch-scoped table carries
-// (branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(id)).
-// Task 26 re-points these tests at the real orders table.
+// The branch-visibility and counts tests run against the real orders
+// table (Task 26 re-pointed them from the minimal in-test table MT7
+// used before orders existed), keeping the same assertion strength.
 package store_test
 
 import (
@@ -41,28 +38,13 @@ func newStore(t *testing.T, tenantDB *sql.DB) *store.Store {
 	return store.NewStore(tenantDB, limits.Limits{MaxBranches: 3})
 }
 
-// createMinimalOrdersTable creates the minimal in-test orders table
-// (Task 26 replaces it with the real orders table).
-func createMinimalOrdersTable(t *testing.T, tenantDB *sql.DB) {
+// seedOrder inserts one real order row (stage جديد) for branchID.
+func seedOrder(t *testing.T, tenantDB *sql.DB, publicID string, branchID int64) {
 	t.Helper()
 	if _, err := tenantDB.Exec(
-		`CREATE TABLE orders (
-			id         INTEGER PRIMARY KEY AUTOINCREMENT,
-			public_id  TEXT NOT NULL UNIQUE,
-			branch_id  INTEGER NOT NULL DEFAULT 1 REFERENCES branches(id),
-			title      TEXT NOT NULL
-		)`,
-	); err != nil {
-		t.Fatalf("create minimal orders table: %v", err)
-	}
-}
-
-// seedOrder inserts one order row for branchID and returns its id.
-func seedOrder(t *testing.T, tenantDB *sql.DB, publicID string, branchID int64, title string) {
-	t.Helper()
-	if _, err := tenantDB.Exec(
-		"INSERT INTO orders (public_id, branch_id, title) VALUES (?, ?, ?)",
-		publicID, branchID, title,
+		`INSERT INTO orders (public_id, branch_id, stage_id)
+		 SELECT ?, ?, id FROM stages WHERE name = 'جديد'`,
+		publicID, branchID,
 	); err != nil {
 		t.Fatalf("seed order %s: %v", publicID, err)
 	}
@@ -83,26 +65,25 @@ func TestBranchScopeClause(t *testing.T) {
 
 // TestBranchUserCannotSeeOtherBranchOrders is the brief's acceptance
 // test: a branch-1 user sees only the branch-1 order; a cross-branch
-// (management) view sees both. The real orders table arrives in Task 26
-// and this test is re-pointed at it there.
+// (management) view sees both, against the real orders table
+// (re-pointed in Task 26).
 func TestBranchUserCannotSeeOtherBranchOrders(t *testing.T) {
 	ctx := context.Background()
 	tenantDB := openTenantDB(t)
 	s := newStore(t, tenantDB)
-	createMinimalOrdersTable(t, tenantDB)
 
 	// Branch 2 must exist before an order can reference it.
 	if _, err := s.CreateBranch(ctx, "الفرع الثاني"); err != nil {
 		t.Fatalf("create branch 2: %v", err)
 	}
-	seedOrder(t, tenantDB, "111111111111111111111111", 1, "طلب الفرع الأول")
-	seedOrder(t, tenantDB, "222222222222222222222222", 2, "طلب الفرع الثاني")
+	seedOrder(t, tenantDB, "111111111111111111111111", 1)
+	seedOrder(t, tenantDB, "222222222222222222222222", 2)
 
 	scoped, err := s.ListOrdersScoped(ctx, store.BranchScope{BranchID: 1})
 	if err != nil {
 		t.Fatalf("ListOrdersScoped branch 1: %v", err)
 	}
-	if len(scoped) != 1 || scoped[0].BranchID != 1 || scoped[0].Title != "طلب الفرع الأول" {
+	if len(scoped) != 1 || scoped[0].BranchID != 1 || scoped[0].PublicID != "111111111111111111111111" {
 		t.Fatalf("branch-1 scoped list = %+v, want exactly the branch-1 order", scoped)
 	}
 
@@ -334,14 +315,13 @@ func TestBranchOrderCounts(t *testing.T) {
 	ctx := context.Background()
 	tenantDB := openTenantDB(t)
 	s := newStore(t, tenantDB)
-	createMinimalOrdersTable(t, tenantDB)
 
 	if _, err := s.CreateBranch(ctx, "الفرع الثاني"); err != nil {
 		t.Fatalf("create branch 2: %v", err)
 	}
-	seedOrder(t, tenantDB, "111111111111111111111111", 1, "طلب 1-أ")
-	seedOrder(t, tenantDB, "333333333333333333333333", 1, "طلب 1-ب")
-	seedOrder(t, tenantDB, "222222222222222222222222", 2, "طلب 2-أ")
+	seedOrder(t, tenantDB, "111111111111111111111111", 1)
+	seedOrder(t, tenantDB, "333333333333333333333333", 1)
+	seedOrder(t, tenantDB, "222222222222222222222222", 2)
 
 	perBranch, total, err := s.BranchOrderCounts(ctx)
 	if err != nil {

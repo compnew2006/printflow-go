@@ -158,13 +158,13 @@ func TestStageTransitionRequiresWorkshopRole(t *testing.T) {
 		t.Fatalf("bad-CSRF move changed the stage to %q, want it untouched", store.stages[stageOrderID])
 	}
 
-	// Workshop with the role + valid CSRF: 200, and the store recorded
-	// the new stage.
+	// Workshop with the role + valid CSRF: 303 PRG back to the tracking
+	// list (Task 26), and the store recorded the new stage.
 	resp = postStage(t, ts, stageOrderID, "طباعة", workshopCSRF, workshopSession)
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("workshop POST stage status = %d, want 200; body: %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("workshop POST stage status = %d, want 303; body: %s", resp.StatusCode, body)
 	}
 	if store.stages[stageOrderID] != "طباعة" {
 		t.Fatalf("stage after workshop move = %q, want طباعة", store.stages[stageOrderID])
@@ -189,8 +189,8 @@ func TestStageTransitionRoles(t *testing.T) {
 	resp := postStage(t, ts, stageOrderID, "طباعة", designerCSRF, designerSession)
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("designer تصميم→طباعة status = %d, want 200", resp.StatusCode)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("designer تصميم→طباعة status = %d, want 303", resp.StatusCode)
 	}
 	if store.stages[stageOrderID] != "طباعة" {
 		t.Fatalf("stage after designer move = %q, want طباعة", store.stages[stageOrderID])
@@ -228,8 +228,8 @@ func TestStageTransitionRoles(t *testing.T) {
 	resp = postStage(t, ts, stageOrderID, "تصميم", managementCSRF, managementSession)
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("management backward status = %d, want 200", resp.StatusCode)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("management backward status = %d, want 303", resp.StatusCode)
 	}
 	if store.stages[stageOrderID] != "تصميم" {
 		t.Fatalf("stage after management move = %q, want تصميم", store.stages[stageOrderID])
@@ -247,8 +247,8 @@ func TestStageTransitionRoles(t *testing.T) {
 	resp = postStage(t, ts, stageOrderID, "طباعة", adminCSRF, adminSession)
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("admin forward status = %d, want 200", resp.StatusCode)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("admin forward status = %d, want 303", resp.StatusCode)
 	}
 }
 

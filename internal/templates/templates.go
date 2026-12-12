@@ -58,3 +58,6 @@ var LayoutHTML string
 //
 //go:embed dashboard.html
 var DashboardHTML string
+
+//go:embed tracking.html
+var TrackingHTML string
