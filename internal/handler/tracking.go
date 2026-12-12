@@ -3,7 +3,7 @@
 // real orders.
 //
 //   - GET /work-orders (the dashboard tile target): orders with stage,
-//     due date and overdue flag (متأخر N يوم), ?late=1 filter,
+//     due date and overdue flag (متأخر يوم/يومين/N أيام), ?late=1 filter,
 //     branch-scoped unless branches.cross. Role views per MT8:
 //     workshop/designer see NO prices anywhere on the page (the total
 //     is never even put in the page data for them); management sees
@@ -32,10 +32,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"printflow-go/internal/auth"
@@ -65,11 +67,12 @@ type trackingRow struct {
 	CustomerName   string
 	Stage          string
 	CanonicalStage string
-	StageColour    string
+	StageClass     string // badge colour class, see stageBadgeClass
 	DueDate        string
 	AssigneeName   string
 	Overdue        bool
 	OverdueDays    int
+	OverdueLabel   string // متأخر + correct Arabic plural, see overdueLabel
 	HasInvoice     bool
 	Total          string
 }
@@ -199,11 +202,12 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 			CustomerName:   o.CustomerName,
 			Stage:          o.Stage,
 			CanonicalStage: o.CanonicalStage,
-			StageColour:    o.StageColour,
+			StageClass:     stageBadgeClass(o.StageColour),
 			DueDate:        o.DueDate,
 			AssigneeName:   o.AssigneeName,
 			Overdue:        o.Overdue,
 			OverdueDays:    o.OverdueDays,
+			OverdueLabel:   overdueLabel(o.OverdueDays),
 			HasInvoice:     o.HasInvoice,
 		}
 		if showPricing && o.HasInvoice {
@@ -266,13 +270,50 @@ func (s *Server) WorkOrderStageTransition(w http.ResponseWriter, r *http.Request
 	})(w, r)
 }
 
-// statusFragmentTemplate is the live status fragment: the stage
-// badge only, exactly the markup the tracking row's stage cell
-// holds, so live.js can swap it in verbatim. html/template escapes
-// the tenant-renamable stage name (and sanitises the colour in the
-// style attribute); the data carries no prices at all.
+// stageBadgeClass maps a stage colour to its badge class in
+// /static/style.css. CSP default-src 'self' blocks inline style
+// attributes, so the colour can never be inlined (badges rendered
+// grey in a real browser — FIX-BADGE-CSP). The seeded colours
+// (migration 022) each have a class; stage colour is tenant-editable
+// in the DB, so any custom colour falls back to the neutral class
+// rather than weakening the CSP with 'unsafe-inline'.
+func stageBadgeClass(colour string) string {
+	switch strings.ToLower(colour) {
+	case "#6b7280": // جديد
+		return "stage-badge--grey"
+	case "#8b5cf6": // تصميم
+		return "stage-badge--purple"
+	case "#2563eb": // طباعة
+		return "stage-badge--blue"
+	case "#d97706": // تشطيب
+		return "stage-badge--amber"
+	case "#059669": // جاهز للتسليم
+		return "stage-badge--green"
+	case "#374151": // تم التسليم
+		return "stage-badge--dark"
+	default: // tenant-custom colour
+		return "stage-badge--neutral"
+	}
+}
+
+// statusFragment is the live fragment's data: the stage badge only,
+// exactly the markup the tracking row's stage cell holds, so live.js
+// can swap it in verbatim. CanonicalStage travels as data-stage
+// (FIX-SELECT-LIVE) so live.js can also sync the row's «نقل لمرحلة»
+// select, whose option values are canonical; Stage stays the
+// tenant-renamable display name.
+type statusFragment struct {
+	Stage          string
+	CanonicalStage string
+	StageClass     string
+}
+
+// statusFragmentTemplate renders the fragment; html/template escapes
+// the tenant-renamable stage name and the canonical data-stage, the
+// colour travels as a CSS class (see stageBadgeClass) — never an
+// inline style, CSP blocks it — and the data carries no prices.
 var statusFragmentTemplate = template.Must(template.New("status-fragment").Parse(
-	`<span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span>`,
+	`<span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>`,
 ))
 
 // OrderStatusFragment serves GET /orders/{publicID}/status-fragment
@@ -308,7 +349,11 @@ func (s *Server) OrderStatusFragment(w http.ResponseWriter, r *http.Request) {
 		// The fragment IS the current state the client re-reads
 		// after an event; a cached copy would defeat the re-read.
 		w.Header().Set("Cache-Control", "no-store")
-		_ = statusFragmentTemplate.Execute(w, status)
+		_ = statusFragmentTemplate.Execute(w, statusFragment{
+			Stage:          status.Stage,
+			CanonicalStage: status.CanonicalStage,
+			StageClass:     stageBadgeClass(status.StageColour),
+		})
 	})(w, r)
 }
 
@@ -355,4 +400,19 @@ func (s *Server) StageSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, "/work-orders", http.StatusSeeOther)
 	})(w, r)
+}
+
+// overdueLabel renders the overdue flag with the correct Arabic
+// plural: يوم (1 and 11+), يومين (2), أيام (3-10) — never «متأخر 3 يوم».
+func overdueLabel(days int) string {
+	switch {
+	case days <= 1:
+		return "متأخر يوم"
+	case days == 2:
+		return "متأخر يومين"
+	case days <= 10:
+		return fmt.Sprintf("متأخر %d أيام", days)
+	default:
+		return fmt.Sprintf("متأخر %d يوم", days)
+	}
 }

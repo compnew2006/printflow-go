@@ -15,9 +15,14 @@ import (
 // Payroll defaults (migration 023): 09:00-17:00, Friday off, overtime
 // x1.5, 15-minute grace. Employees are branch-scoped (MT7).
 
-// Employee is one employee record. HourlyRate and OrderCount are
-// computed fields filled by AddEmployee / ListEmployees; they are not
-// stored columns.
+// Employee is one employee record. HourlyRate is a computed field
+// filled by AddEmployee / ListEmployees; it is not a stored column.
+// OrderCount is filled by ListEmployees through the explicit
+// employees.user_id link only (Task 32): orders are assigned to
+// login users (orders.assignee_id -> users.id), so a count keyed by
+// employees.id would attribute one person's orders to another
+// (FIX-EMP-COUNT). See AssigneeOrderCounts for the user-labelled
+// count.
 type Employee struct {
 	ID           int64
 	PublicID     string
@@ -134,7 +139,7 @@ func (s *Store) AddEmployee(ctx context.Context, emp Employee) (Employee, error)
 		if err := limits.CheckEmployees(tx, s.lim); err != nil {
 			return Employee{}, err
 		}
-		return Employee{}, fmt.Errorf("وصلت للحد الأقصى لعدد الموظفين (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxEmployees)
+		return Employee{}, limits.NewLimitError("وصلت للحد الأقصى لعدد الموظفين (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxEmployees)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -236,6 +241,54 @@ func (s *Store) EmployeeOrderCounts(ctx context.Context) (map[int64]int, error) 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("employee order counts: %w", err)
+	}
+	return counts, nil
+}
+
+// AssigneeOrderCount is one login USER's assigned-order count.
+// orders.assignee_id references users(id) (migration 022): an order
+// is assigned to a user account. The employees.user_id link (Task 32)
+// lets ListEmployees show the same count on the linked employee, but
+// this type stays named and labelled as a user count everywhere it
+// surfaces — it must never be joined onto employees by numeric id
+// equality (FIX-EMP-COUNT: user wael id=2 showed his count on
+// unrelated employee Sara id=2).
+type AssigneeOrderCount struct {
+	UserID     int64
+	Name       string // the user account's display name
+	OrderCount int
+}
+
+// AssigneeOrderCounts returns every user account with its
+// assigned-order count under branch scope sc (orders counted only in
+// the scoped branch; cross-branch counts all), busiest first, then by
+// name. Users with no assigned orders in scope appear with 0;
+// unassigned orders are not counted.
+func (s *Store) AssigneeOrderCounts(ctx context.Context, sc BranchScope) ([]AssigneeOrderCount, error) {
+	query := `SELECT u.id, u.name, COUNT(o.id)
+	          FROM users u
+	          LEFT JOIN orders o ON o.assignee_id = u.id`
+	var args []any
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND o." + clause
+		args = append(args, cargs...)
+	}
+	query += " GROUP BY u.id, u.name ORDER BY COUNT(o.id) DESC, u.name, u.id"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("assignee order counts: %w", err)
+	}
+	defer rows.Close()
+	var counts []AssigneeOrderCount
+	for rows.Next() {
+		var c AssigneeOrderCount
+		if err := rows.Scan(&c.UserID, &c.Name, &c.OrderCount); err != nil {
+			return nil, fmt.Errorf("scan assignee order count: %w", err)
+		}
+		counts = append(counts, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assignee order counts: %w", err)
 	}
 	return counts, nil
 }

@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"database/sql"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -122,7 +123,10 @@ func TestWorkOrderAnonymousRedirectsToLogin(t *testing.T) {
 	}
 }
 
-func TestWorkOrderPageShowsElevenTabsNineDisabled(t *testing.T) {
+// Task 21 superseded the Stage 3 shell: all 11 tabs are functional, no
+// «قريبًا» disabled tabs remain (full tab coverage lives in
+// workorder_tabs_test.go).
+func TestWorkOrderPageShowsElevenTabsAllFunctional(t *testing.T) {
 	sqldb := openTestDB(t)
 	ts := newWorkOrderServer(t, sqldb)
 	cookie := loginSession(t, ts)
@@ -135,11 +139,8 @@ func TestWorkOrderPageShowsElevenTabsNineDisabled(t *testing.T) {
 			t.Fatalf("page missing functional tab %q", tab)
 		}
 	}
-	if got := strings.Count(body, "قريبًا — تُبنى في المرحلة 4"); got != 9 {
-		t.Fatalf("disabled «قريبًا» tabs = %d, want 9", got)
-	}
-	if got := strings.Count(body, "disabled"); got < 9 {
-		t.Fatalf("disabled attributes = %d, want at least 9", got)
+	if strings.Contains(body, "قريبًا — تُبنى في المرحلة 4") {
+		t.Fatalf("page still has a disabled «قريبًا» tab")
 	}
 	// Finishing basis renders in Arabic, never the raw catalog code.
 	for _, want := range []string{"(للنسخة)", "(للفرخ/وجه)"} {
@@ -502,5 +503,45 @@ func TestWorkOrderRegistryMode(t *testing.T) {
 	}
 	if n := draftLineCount(t, tenantDB); n != 1 {
 		t.Fatalf("tenant draft lines = %d, want 1", n)
+	}
+}
+
+// TestWorkOrderAtInvoiceLimitIs422: legacy limits cap invoices at
+// 500/month, so opening the work-order page (which creates the draft)
+// at the cap is refused with the Arabic limit message at 422 (not the
+// generic 500) and creates no draft — same class as FIX-EMP-LIMIT.
+func TestWorkOrderAtInvoiceLimitIs422(t *testing.T) {
+	sqldb := openTestDB(t)
+	tx, err := sqldb.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 500; i++ {
+		if _, err := tx.Exec(
+			"INSERT INTO invoices (public_id, status, created_by) VALUES (?, 'finalised', 999)",
+			fmt.Sprintf("invlimit%018d", i),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	ts := newWorkOrderServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+
+	status, body := getWorkOrder(t, ts, cookie)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("work-order page at invoice limit status = %d, want 422; body: %s", status, body)
+	}
+	if !strings.Contains(body, "وصلت للحد الأقصى لعدد الفواتير في الشهر (500)") {
+		t.Fatalf("work-order page missing Arabic limit message; body: %s", body)
+	}
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM invoices").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 500 {
+		t.Fatalf("invoices = %d, want 500 (limit-refused draft stored nothing)", n)
 	}
 }

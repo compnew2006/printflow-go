@@ -2,7 +2,9 @@
    No external fonts or assets: system font stack only, so the
    Content-Security-Policy (default-src 'self') is satisfied.
    Page-specific rules are scoped by a body class (auth-page,
-   admin-page, order-page) because the pages migrated off inline
+   admin-page, order-page, reports-page, activity-page,
+   assets-page, costs-page, and the eleven FIX-CSP-STYLES pages
+   at the end of this file) because the pages migrated off inline
    <style> blocks — which CSP blocks — when SecurityHeaders was
    wired around the mux. */
 
@@ -331,3 +333,202 @@ body.costs-page th, body.costs-page td {
 
 body.assets-page .empty, body.costs-page .empty { color: #555; }
 body.costs-page .note { color: #555; font-size: .9rem; }
+
+/* Stage badges (FIX-BADGE-CSP): CSP default-src 'self' blocks inline
+   style attributes, so badge colours are classes here, never inline.
+   Seeded stage colours (migration 022) map one class each; a
+   tenant-custom colour falls back to --neutral. The base .stage
+   shape also lives here (it was in tracking.html's inline <style>,
+   which CSP blocks too). */
+
+.stage { display: inline-block; padding: .1rem .5rem; border-radius: 999px; color: #fff; }
+.stage-badge--grey { background: #6b7280; }
+.stage-badge--purple { background: #8b5cf6; }
+.stage-badge--blue { background: #2563eb; }
+.stage-badge--amber { background: #d97706; }
+.stage-badge--green { background: #059669; }
+.stage-badge--dark { background: #374151; }
+.stage-badge--neutral { background: #6b7280; }
+
+/* Quotations delete-confirm checkbox: inline next to its label,
+   not the block/full-width default input shape. */
+.confirm-check { display: inline; width: auto; }
+
+/* FIX-CSP-STYLES: the pages below carried inline <style> blocks,
+   which CSP (default-src 'self', no unsafe-inline) blocks, so they
+   rendered unstyled in a real browser. Their rules moved here
+   verbatim, scoped by a per-page body class (reports/activity
+   pattern); only the selectors changed. */
+
+/* counters.html (counters-page) */
+
+body.counters-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.counters-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+body.counters-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.counters-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.counters-page label { display: block; margin-bottom: .8rem; }
+body.counters-page input, body.counters-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.counters-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.counters-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.counters-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.counters-page th, body.counters-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* customer_profile.html (customer-profile-page) */
+
+body.customer-profile-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.customer-profile-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.customer-profile-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.customer-profile-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.customer-profile-page label { display: block; margin-bottom: .8rem; }
+body.customer-profile-page input[type="checkbox"] { display: inline; width: auto; }
+body.customer-profile-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.customer-profile-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.customer-profile-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.customer-profile-page th, body.customer-profile-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* customers.html (customers-page) */
+
+body.customers-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.customers-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.customers-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.customers-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.customers-page label { display: block; margin-bottom: .8rem; }
+body.customers-page input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.customers-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.customers-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.customers-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.customers-page th, body.customers-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* employees.html (employees-page) */
+
+body.employees-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.employees-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+body.employees-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.employees-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.employees-page label { display: block; margin-bottom: .8rem; }
+body.employees-page input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.employees-page input[type="checkbox"] { display: inline-block; width: auto; }
+body.employees-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.employees-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.employees-page .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
+body.employees-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.employees-page th, body.employees-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* expenses.html (expenses-page) */
+
+body.expenses-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.expenses-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.expenses-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.expenses-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.expenses-page label { display: block; margin-bottom: .8rem; }
+body.expenses-page input, body.expenses-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.expenses-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.expenses-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.expenses-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.expenses-page th, body.expenses-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* quotations.html (quotations-page) */
+
+body.quotations-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.quotations-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+body.quotations-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.quotations-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.quotations-page label { display: block; margin-bottom: .8rem; }
+body.quotations-page input, body.quotations-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.quotations-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.quotations-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.quotations-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.quotations-page th, body.quotations-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+body.quotations-page .filters a { margin-inline-end: 1rem; }
+body.quotations-page .filters a.active { font-weight: bold; }
+body.quotations-page td form { display: inline-block; margin-inline-end: .5rem; }
+body.quotations-page td button { padding: .3rem .7rem; cursor: pointer; }
+
+/* Scoping raised the input rule above the global .confirm-check
+   (body.quotations-page input beats .confirm-check), so restate
+   it scoped to keep the delete-confirm checkbox inline. */
+body.quotations-page .confirm-check { display: inline; width: auto; }
+
+/* suppliers.html (suppliers-page) */
+
+body.suppliers-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.suppliers-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.suppliers-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.suppliers-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.suppliers-page label { display: block; margin-bottom: .8rem; }
+body.suppliers-page input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.suppliers-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.suppliers-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.suppliers-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.suppliers-page th, body.suppliers-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* tracking.html (tracking-page) */
+
+body.tracking-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.tracking-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+body.tracking-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.tracking-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.tracking-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.tracking-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.tracking-page th, body.tracking-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; vertical-align: top; }
+body.tracking-page .stage { display: inline-block; padding: .1rem .5rem; border-radius: 999px; color: #fff; }
+body.tracking-page .late { color: #b00020; font-weight: bold; }
+body.tracking-page .filters a { margin-inline-end: 1rem; }
+body.tracking-page form.stage-form { display: flex; gap: .4rem; }
+body.tracking-page form.stage-form select { flex: 1; }
+body.tracking-page form.settings { display: flex; gap: .4rem; align-items: end; margin-bottom: .5rem; flex-wrap: wrap; }
+body.tracking-page form.settings label { display: block; font-size: .85rem; }
+body.tracking-page form.settings input { display: block; margin-top: .2rem; padding: .4rem; }
+body.tracking-page button[type="submit"] { padding: .45rem .9rem; cursor: pointer; }
+
+/* treasury.html (treasury-page) */
+
+body.treasury-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.treasury-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.treasury-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.treasury-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.treasury-page label { display: block; margin-bottom: .8rem; }
+body.treasury-page input, body.treasury-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.treasury-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.treasury-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.treasury-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.treasury-page th, body.treasury-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+
+/* users.html (users-page) */
+
+body.users-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.users-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+body.users-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.users-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.users-page h3 { font-size: 1rem; margin-top: 1rem; }
+body.users-page label { display: block; margin-bottom: .8rem; }
+body.users-page input, body.users-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.users-page input[type="checkbox"] { display: inline-block; width: auto; }
+body.users-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.users-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.users-page .note { color: #555; font-size: .9rem; }
+body.users-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.users-page th, body.users-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+body.users-page .switches label { display: inline-block; width: 48%; vertical-align: top; margin-bottom: .4rem; }
+body.users-page .key { color: #555; font-size: .85rem; direction: ltr; unicode-bidi: embed; }
+
+/* workorder.html (workorder-page) */
+
+body.workorder-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.workorder-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.workorder-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.workorder-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.workorder-page .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+body.workorder-page .tabs span, body.workorder-page .tabs button { padding: .4rem .7rem; border: 1px solid #ccc; border-radius: 999px; background: #eef4ff; }
+body.workorder-page .tabs button:disabled { background: #eee; color: #777; cursor: not-allowed; }
+body.workorder-page label { display: block; margin-bottom: .8rem; }
+body.workorder-page input, body.workorder-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.workorder-page input[type="checkbox"] { display: inline; width: auto; }
+body.workorder-page .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0 1rem; }
+body.workorder-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.workorder-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.workorder-page .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
+body.workorder-page .warning { color: #7a4d00; background: #fff4d6; padding: .5rem; border-radius: 4px; }
+body.workorder-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+body.workorder-page th, body.workorder-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+body.workorder-page .totals { margin-top: .8rem; line-height: 1.9; }

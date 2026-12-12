@@ -19,7 +19,8 @@ import (
 // Reports page (Stage 7, Task 30): GET /reports?from=&to= — summary
 // table with an equal-days previous-period comparison column (audit
 // B6), named collections components summing to their total (B8),
-// wallet reconciliation, top customers/services, employee counts.
+// wallet reconciliation, top customers/services, employee counts
+// (through the employees.user_id link) and assignee (user) counts.
 //
 // The report contains profit, so it is gated to CanSeePricing roles
 // (management/admin/super_admin/owner): workshop and designer get
@@ -81,6 +82,13 @@ type reportEmployeeRow struct {
 	OrderCount string
 }
 
+// reportAssigneeRow is one login user's assigned-order count — a
+// user-account figure, not an employee figure (FIX-EMP-COUNT).
+type reportAssigneeRow struct {
+	Name       string
+	OrderCount int
+}
+
 type reportsPage struct {
 	Error       string
 	From        string
@@ -96,6 +104,7 @@ type reportsPage struct {
 	TopCustomers     []reportTopRow
 	TopServices      []reportTopRow
 	Employees        []reportEmployeeRow
+	Assignees        []reportAssigneeRow
 	// Honesty notes, shown only when they bite.
 	CostUnknownLines      int
 	CostUnknownSubtotal   string
@@ -254,6 +263,11 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 		}
 		page.Employees = append(page.Employees, reportEmployeeRow{
 			Name: emp.Name, OrderCount: count,
+		})
+	}
+	for _, a := range cur.Assignees {
+		page.Assignees = append(page.Assignees, reportAssigneeRow{
+			Name: a.Name, OrderCount: a.OrderCount,
 		})
 	}
 	return page

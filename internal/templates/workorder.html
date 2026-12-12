@@ -4,36 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>أمر شغل جديد — PrintFlow</title>
-<style>
-  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-  h1 { margin-top: 0; font-size: 1.4rem; }
-  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
-  .tabs span, .tabs button { padding: .4rem .7rem; border: 1px solid #ccc; border-radius: 999px; background: #eef4ff; }
-  .tabs button:disabled { background: #eee; color: #777; cursor: not-allowed; }
-  label { display: block; margin-bottom: .8rem; }
-  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-  input[type="checkbox"] { display: inline; width: auto; }
-  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0 1rem; }
-  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-  .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
-  .warning { color: #7a4d00; background: #fff4d6; padding: .5rem; border-radius: 4px; }
-  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-  .totals { margin-top: .8rem; line-height: 1.9; }
-</style>
+<link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="workorder-page">
 <main>
 <h1>أمر شغل جديد</h1>
 
 <nav class="tabs" aria-label="أنواع الشغل">
   <span>أوفست</span>
   <span>ديجيتال</span>
-  {{range .DisabledTabs}}<button type="button" disabled>{{.}} — قريبًا — تُبنى في المرحلة 4</button>
-  {{end}}
+  <span>أوت دور / إن دور + DTF</span>
+  <span>سلك سكرين</span>
+  <span>ليزر</span>
+  <span>كرتون</span>
+  <span>شغل خارجي</span>
+  <span>منتجات بيع مباشر</span>
+  <span>مطبوعات ورقية وخدمات</span>
+  <span>دفاتر NCR</span>
+  <span>كتب ونوتات</span>
 </nav>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -133,6 +121,244 @@
 <legend>التشطيب</legend>
 {{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
 {{end}}</fieldset>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>أوت دور / إن دور + DTF</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده بالمساحة × سعر المتر × الكمية، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="outdoor">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (نسخة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>العرض (متر)
+<input type="text" name="width_m" inputmode="decimal" required>
+</label>
+<label>الطول (متر)
+<input type="text" name="height_m" inputmode="decimal" required>
+</label>
+<label>سعر المتر المربع (جنيه)
+<input type="text" name="price_per_sqm" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>سلك سكرين</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده ألوان × كمية × سعر اللون، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="silkscreen">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (قطعة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>عدد الألوان
+<input type="number" name="colours" min="1" value="1" required>
+</label>
+<label>سعر اللون للقطعة (جنيه)
+<input type="text" name="price_per_colour" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>ليزر</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده دقايق الليزر × سعر الدقيقة، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="laser">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (قطعة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>إجمالي دقايق الليزر للشغلانة
+<input type="text" name="minutes" inputmode="decimal" required>
+</label>
+<label>سعر الدقيقة (جنيه)
+<input type="text" name="price_per_minute" inputmode="decimal" required>
+</label>
+<label>الخامة
+<select name="material" required>
+{{range .LaserMaterials}}<option value="{{.}}">{{.}}</option>
+{{end}}</select>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>كرتون</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده كمية × سعر العلبة، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="carton">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (علبة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>سعر العلبة (جنيه)
+<input type="text" name="unit_price" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>شغل خارجي</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده تكلفة الشغل الخارجي + نسبة هامش عليها، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="external">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية
+<input type="number" name="qty" min="1" value="1" required>
+</label>
+<label>إجمالي تكلفة الشغل الخارجي (جنيه)
+<input type="text" name="external_cost" inputmode="decimal" required>
+</label>
+<label>نسبة الهامش %
+<input type="number" name="margin_pct" min="0" value="0" required>
+</label>
+<label>نسبة ربح إضافية % (سيبها صفر لو الهامش كفاية)
+<input type="number" name="profit_pct" min="0" value="0" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>منتجات بيع مباشر</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده كمية × سعر الوحدة من شريحة الكمية، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="direct">
+<label>اسم المنتج
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (وحدة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<fieldset>
+<legend>شرائح سعر الوحدة (من كمية — لكمية — السعر بالجنيه؛ سيب «لحد» فاضية لآخر شريحة مفتوحة)</legend>
+<div class="row">
+<label>من <input type="number" name="tier_min_1" min="0"></label>
+<label>لحد <input type="number" name="tier_max_1" min="0"></label>
+<label>السعر <input type="text" name="tier_price_1" inputmode="decimal"></label>
+<label>من <input type="number" name="tier_min_2" min="0"></label>
+<label>لحد <input type="number" name="tier_max_2" min="0"></label>
+<label>السعر <input type="text" name="tier_price_2" inputmode="decimal"></label>
+<label>من <input type="number" name="tier_min_3" min="0"></label>
+<label>لحد <input type="number" name="tier_max_3" min="0"></label>
+<label>السعر <input type="text" name="tier_price_3" inputmode="decimal"></label>
+</div>
+</fieldset>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>مطبوعات ورقية وخدمات</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: دي خدمة بسعر وحدة بتكتبه بنفسك (كمية × سعر الوحدة)، ولسه ما اتأكدش شكل التبويب ده من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="services">
+<label>اسم الخدمة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية
+<input type="number" name="qty" min="1" required>
+</label>
+<label>سعر الوحدة (جنيه)
+<input type="text" name="unit_price" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>دفاتر NCR</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده نسخ × ألوان × كمية × سعر الوحدة، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="ncr">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (دفتر)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>عدد النسخ (أصل + صور)
+<input type="number" name="copies" min="1" value="2" required>
+</label>
+<label>عدد الألوان
+<input type="number" name="colours" min="1" value="1" required>
+</label>
+<label>سعر الوحدة (جنيه)
+<input type="text" name="unit_price" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>كتب ونوتات</h2>
+<p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده صفحات × كمية × سعر التجليد، ولسه ما اتأكدش من البرنامج الأصلي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="books">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>الكمية (نسخة)
+<input type="number" name="qty" min="1" required>
+</label>
+<label>عدد الصفحات
+<input type="number" name="pages" min="1" required>
+</label>
+<label>سعر التجليد للصفحة (جنيه)
+<input type="text" name="binding_price" inputmode="decimal" required>
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
 <button type="submit">ضيف للمسودة</button>
 </form>
 
