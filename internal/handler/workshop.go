@@ -7,6 +7,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -117,6 +118,18 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 		if err := store.SetStage(r.Context(), publicID, toStage, user.ID); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
+		}
+		// Customer notification (Task F3): entering جاهز للتسليم
+		// messages the customer on WhatsApp, after the move has
+		// committed. The production store implements orderReadyNotifier
+		// (tracking.go); fakes that do not simply skip it. A send
+		// failure is logged inside and never blocks the transition.
+		if toStage == "جاهز للتسليم" && fromStage != toStage {
+			if n, ok := store.(interface {
+				NotifyOrderReady(ctx context.Context, orderPublicID string, byUser int64)
+			}); ok {
+				n.NotifyOrderReady(r.Context(), publicID, user.ID)
+			}
 		}
 		// Publish AFTER the stage committed, through the internal
 		// liveHub() accessor (never the public Hub field — it may

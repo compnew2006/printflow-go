@@ -226,8 +226,19 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 // TransitionHandler), so the MT8 check order is unchanged and another
 // branch's order can neither be seen nor moved.
 type scopedStageStore struct {
-	st *store.Store
-	sc store.BranchScope
+	st  *store.Store
+	sc  store.BranchScope
+	srv *Server
+}
+
+// NotifyOrderReady implements the transition handler's optional
+// order-ready notification (Task F3) against the real store,
+// branch-scoped like the move itself.
+func (s scopedStageStore) NotifyOrderReady(ctx context.Context, orderPublicID string, byUser int64) {
+	if s.srv == nil || !s.visible(ctx, orderPublicID) {
+		return
+	}
+	s.srv.notifyOrderReady(ctx, s.st, orderPublicID, byUser)
 }
 
 func (s scopedStageStore) visible(ctx context.Context, publicID string) bool {
@@ -266,7 +277,7 @@ func (s *Server) WorkOrderStageTransition(w http.ResponseWriter, r *http.Request
 		if !ok {
 			return
 		}
-		s.TransitionHandler(scopedStageStore{st: st, sc: sc})(w, r)
+		s.TransitionHandler(scopedStageStore{st: st, sc: sc, srv: s})(w, r)
 	})(w, r)
 }
 

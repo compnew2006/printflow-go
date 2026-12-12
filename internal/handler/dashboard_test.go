@@ -9,7 +9,7 @@ import (
 
 // TestDashboardRequiresAuth is Task 9's acceptance test: GET / without
 // a session redirects to /login; with a valid session it renders the
-// dashboard shell (لوحة التحكم) with the 4 KPI cards, all 15
+// dashboard shell (لوحة التحكم) with the 4 KPI cards, all 16
 // navigation tiles (label + href), the external stylesheet link, and
 // the logout form carrying the per-session CSRF token.
 func TestDashboardRequiresAuth(t *testing.T) {
@@ -80,7 +80,7 @@ func TestDashboardRequiresAuth(t *testing.T) {
 		t.Errorf("dashboard has %d zero count KPI values, want 2:\n%s", n, html)
 	}
 
-	// All 15 navigation tiles, label + planned module href. The tile
+	// All 16 navigation tiles (15 audit modules + المتابعات, Task F3), label + planned module href. The tile
 	// targets 404 until their stages build them — expected for this
 	// shell, not a regression.
 	tiles := []struct{ label, href string }{
@@ -99,6 +99,7 @@ func TestDashboardRequiresAuth(t *testing.T) {
 		{"سجل النشاط", "/activity"},
 		{"التقارير", "/reports"},
 		{"المستخدمون والصلاحيات", "/users"},
+		{"المتابعات", "/follow-ups"},
 	}
 	if n := strings.Count(html, `class="tile"`); n != len(tiles) {
 		t.Errorf("dashboard has %d tiles, want %d", n, len(tiles))

@@ -98,6 +98,13 @@ export SESSION_SECRET='سر-طويل-عشوائي'
 # بعد ما يبقى في سوبر أدمن، المتغير ده بيُتجاهل — مش إعادة تعيين أبدًا.
 export PRINTFLOW_ADMIN_PASSWORD='كلمة-مرور-أول-تشغيل'
 # اختياري: PORT (الافتراضي 8080)، DATA_DIR (الافتراضي ./data)
+# اختياري (إشعارات واتساب للعميل، Task F3): من غير المتغيرات دي الإشعارات مقفولة
+# والمطبعة تشتغل عادي. بالتفعيل، «جاهز للتسليم» وإصدار الفاتورة يبعتوا رسالة
+# واتساب للعميل عبر بوابة Gowa الحالية، وصفحة /follow-ups تبعت تذكيرات المتابعة.
+# export PRINTFLOW_WHATSAPP_GATEWAY_URL='https://gateway.example'
+# export PRINTFLOW_WHATSAPP_USERNAME='<مستخدم-البوابة>'
+# export PRINTFLOW_WHATSAPP_PASSWORD='<redacted>'
+# export PRINTFLOW_WHATSAPP_DEVICE_ID='<اسم-الجهاز>'  # اختياري
 
 go run ./cmd/server
 # PrintFlow Go listening on [::]:8080

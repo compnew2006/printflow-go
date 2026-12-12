@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المتابعات — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="followups-page">
+<main>
+<h1>المتابعات</h1>
+<p>عروض أسعار هادية من 7 أيام وفواتير مستحقة لسه ما اتبعتلهاش تذكير — مرتبة بالقيمة، الأكبر الأول.</p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if not .Enabled}}<p class="error">إشعارات الواتساب مش مفعّلة — القايمة شغالة، بس التذكير مش هيتبعت لحد ما بوابة الواتساب تتظبط.</p>{{end}}
+
+<table>
+<thead>
+<tr><th>النوع</th><th>الرقم</th><th>العميل</th><th>التليفون</th><th>القيمة (جنيه)</th><th>من كام يوم</th><th>إجراء</th></tr>
+</thead>
+<tbody>
+{{range .Rows}}<tr data-public-id="{{.PublicID}}"><td>{{.KindLabel}}</td><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Phone}}</td><td>{{.Value}}</td><td>{{.AgeDays}}</td>
+<td><form method="post" action="/follow-ups/chase"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="public_id" value="{{.PublicID}}"><button type="submit">ابعت تذكير واتساب</button></form></td></tr>
+{{else}}<tr><td colspan="7">مفيش متابعات مستحقة دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+</body>
+</html>
