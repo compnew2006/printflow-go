@@ -144,3 +144,15 @@ var WorkTicketHTML string
 //
 //go:embed followups.html
 var FollowUpsHTML string
+
+// PurchaseOrdersHTML is the management purchase-order list + create
+// form (Task F5).
+//
+//go:embed purchase_orders.html
+var PurchaseOrdersHTML string
+
+// PurchaseOrderHTML is one PO's detail page with per-line partial
+// receiving forms (Task F5).
+//
+//go:embed purchase_order.html
+var PurchaseOrderHTML string

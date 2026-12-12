@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -104,4 +106,27 @@ func (s *Store) ListSuppliers(ctx context.Context, limit, offset int) ([]Supplie
 		return nil, 0, 0, fmt.Errorf("list suppliers: %w", err)
 	}
 	return suppliers, total, money.Piaster(owed), nil
+}
+
+// ErrSupplierNotFound is returned by SupplierByPublicID for an unknown
+// supplier public id.
+var ErrSupplierNotFound = errors.New("supplier not found")
+
+// SupplierByPublicID resolves a supplier by its public id (the only id
+// a form may name), or ErrSupplierNotFound.
+func (s *Store) SupplierByPublicID(ctx context.Context, publicID string) (Supplier, error) {
+	var sup Supplier
+	var balance int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, name, phone, balance, created_at
+		 FROM suppliers WHERE public_id = ?`, publicID,
+	).Scan(&sup.ID, &sup.PublicID, &sup.Name, &sup.Phone, &balance, &sup.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Supplier{}, ErrSupplierNotFound
+		}
+		return Supplier{}, fmt.Errorf("load supplier: %w", err)
+	}
+	sup.Balance = money.Piaster(balance)
+	return sup, nil
 }

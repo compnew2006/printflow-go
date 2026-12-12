@@ -178,6 +178,13 @@ func main() {
 	// paid from a treasury wallet (Task 25 picker + balance check).
 	mux.HandleFunc("GET /suppliers", srv.SuppliersList)
 	mux.HandleFunc("POST /suppliers", srv.SupplierCreate)
+	// Purchase orders (Stage 10, Task F5): management list/create/
+	// detail/partial-receive, branch-scoped unless branches.cross
+	// (purchase_orders.* + CSRF inside the handlers).
+	mux.HandleFunc("GET /purchase-orders", srv.PurchaseOrdersList)
+	mux.HandleFunc("POST /purchase-orders", srv.PurchaseOrderCreate)
+	mux.HandleFunc("GET /purchase-orders/{publicID}", srv.PurchaseOrderView)
+	mux.HandleFunc("POST /purchase-orders/{publicID}/receive", srv.PurchaseOrderReceive)
 	mux.HandleFunc("GET /expenses", srv.ExpensesList)
 	mux.HandleFunc("POST /expenses", srv.ExpenseCreate)
 	// Treasury (Task 25): wallets with computed balances + movements,
