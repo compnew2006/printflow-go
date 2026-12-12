@@ -4,13 +4,20 @@
 // EGP→piasters via parseMoneyEGP (no sign, no commas, no float); zero
 // is refused by the store.
 //
-// Task 25 adds the optional wallet picker: choosing a wallet makes
+// Task 25 adds the wallet picker: choosing a wallet makes
 // the store check existence + sufficient computed balance and write
 // the 'out' movement in the same transaction as the expense; leaving
-// it empty keeps the no-wallet behaviour (NULL wallet, no movement).
+// it empty keeps the no-wallet behaviour (NULL wallet, no movement)
+// for branches.cross only — a branch user without a wallet is
+// refused 422, since a wallet-less expense is tenant-level and
+// would be invisible in their own list.
 // The picker offers only wallets inside the caller's branch scope
 // (session branch, or every branch with branches.cross), and a posted
-// wallet outside that scope is refused as غير موجودة.
+// wallet outside that scope is refused as غير موجودة. The list itself
+// is scoped the same way (store.ListExpenses): a wallet expense shows
+// only in its wallet's branch, a wallet-less one only cross-branch,
+// and the count/total cover the visible set only — the same rule as
+// the reports expense total.
 package handler
 
 import (
@@ -88,8 +95,8 @@ func (s *Server) ExpensesList(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// ExpenseCreate serves POST /expenses with label + amount (EGP) and an
-// optional wallet (public id; empty = no wallet).
+// ExpenseCreate serves POST /expenses with label + amount (EGP) and a
+// wallet (public id; empty = no wallet, branches.cross only).
 func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -114,6 +121,15 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
 				"اكتب مبلغ المصروف بالجنيه صح — أرقام بس، زي 1500 أو 1500.50", label, amountRaw, walletPublicID)
+			return
+		}
+		// A wallet-less expense is tenant-level (visible only
+		// cross-branch), so only branches.cross may create one;
+		// a branch user must pick a wallet or the record would
+		// vanish from their own list.
+		if walletPublicID == "" && !sc.CrossBranch {
+			s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
+				"اختار محفظة للمصروف — المصروف من غير محفظة بيظهر للإدارة العامة بس", label, amountRaw, walletPublicID)
 			return
 		}
 		var walletID int64
@@ -161,7 +177,7 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
 	}
-	expenses, total, spent, err := st.ListExpenses(r.Context(), expensesPageSize, (page-1)*expensesPageSize)
+	expenses, total, spent, err := st.ListExpenses(r.Context(), sc, expensesPageSize, (page-1)*expensesPageSize)
 	if err != nil {
 		log.Printf("list expenses: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

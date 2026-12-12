@@ -152,27 +152,46 @@ func (s *Store) insertExpense(ctx context.Context, q expenseQuerier, e Expense) 
 	return e, nil
 }
 
-// ListExpenses returns one page of expenses, newest first, the total
-// number of expenses (independent of the page), and the total amount
-// across ALL expenses in piasters. A limit <= 0 falls back to 20 and a
+// ListExpenses returns one page of the expenses visible under sc,
+// newest first, the total number visible (independent of the page),
+// and their total amount in piasters — count and sum cover the
+// visible set only, never the whole tenant. Visibility follows the
+// wallet (MT7): a wallet expense belongs to its wallet's branch, and
+// a wallet-less expense is tenant-level, visible only cross-branch
+// (branches.cross). This is exactly the rule the reports expense
+// total uses (summaryExpenses in reports.go), so the page and the
+// report never diverge; the report additionally surfaces the
+// wallet-less subset separately. A limit <= 0 falls back to 20 and a
 // negative offset is treated as 0.
-func (s *Store) ListExpenses(ctx context.Context, limit, offset int) ([]Expense, int, money.Piaster, error) {
+func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset int) ([]Expense, int, money.Piaster, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	if offset < 0 {
 		offset = 0
 	}
+	// LEFT JOIN + w.branch_id = ? drops wallet-less rows (NULL branch)
+	// in a branch scope and keeps them cross-branch, as in reports.
+	where := ""
+	var scopeArgs []any
+	if !sc.CrossBranch {
+		where = " WHERE w.branch_id = ?"
+		scopeArgs = append(scopeArgs, sc.BranchID)
+	}
 	var total int
 	var sum int64
 	if err := s.db.QueryRowContext(ctx,
-		"SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM expenses",
+		`SELECT COUNT(*), COALESCE(SUM(e.amount), 0)
+		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id`+where,
+		scopeArgs...,
 	).Scan(&total, &sum); err != nil {
 		return nil, 0, 0, fmt.Errorf("count expenses: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, public_id, label, amount, wallet_id, spent_at, created_by, created_at
-		 FROM expenses ORDER BY id DESC LIMIT ? OFFSET ?`, limit, offset,
+		`SELECT e.id, e.public_id, e.label, e.amount, e.wallet_id, e.spent_at, e.created_by, e.created_at
+		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id`+where+`
+		 ORDER BY e.id DESC LIMIT ? OFFSET ?`,
+		append(scopeArgs, limit, offset)...,
 	)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("list expenses: %w", err)
