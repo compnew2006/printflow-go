@@ -96,8 +96,8 @@ func postFinalise(t *testing.T, ts *httptest.Server, publicID, csrf string, cook
 // recomputed from the stored lines.
 func TestInvoiceViewRequiresOwnership(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234511", "owner-a", "staff")
-	seedRoleUser(t, sqldb, "0123456789abcdef01234512", "other-b", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234511", "owner-a", "employee")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234512", "other-b", "employee")
 	ts := newInvoiceServer(t, sqldb)
 	inv := seedInvoiceDraft(t, sqldb, userIDByLogin(t, sqldb, "owner-a"), 1)
 
@@ -131,7 +131,7 @@ func TestInvoiceViewRequiresOwnership(t *testing.T) {
 // on top: branches.cross bypasses the branch rule, not ownership.
 func TestInvoiceViewRespectsBranch(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234513", "branch-owner", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234513", "branch-owner", "employee")
 	if _, err := sqldb.Exec(
 		"INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')",
 	); err != nil {
@@ -178,7 +178,7 @@ func TestInvoiceViewUnknownAndAnonymous(t *testing.T) {
 // with a clear Arabic error, no double number, no duplicate log entry.
 func TestInvoiceFinaliseAssignsNumberLogsAndLocks(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234514", "finaliser", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234514", "finaliser", "employee")
 	ts := newInvoiceServer(t, sqldb)
 	ownerID := userIDByLogin(t, sqldb, "finaliser")
 	inv := seedInvoiceDraft(t, sqldb, ownerID, 1)
@@ -265,8 +265,8 @@ func TestInvoiceFinaliseAssignsNumberLogsAndLocks(t *testing.T) {
 // refused; the invoice stays a draft with no log entry either way.
 func TestInvoiceFinaliseRequiresOwnershipAndCSRF(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234515", "draft-owner", "staff")
-	seedRoleUser(t, sqldb, "0123456789abcdef01234516", "draft-thief", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234515", "draft-owner", "employee")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234516", "draft-thief", "employee")
 	ts := newInvoiceServer(t, sqldb)
 	inv := seedInvoiceDraft(t, sqldb, userIDByLogin(t, sqldb, "draft-owner"), 1)
 
@@ -305,7 +305,7 @@ func TestInvoiceFinaliseRequiresOwnershipAndCSRF(t *testing.T) {
 // 100.00 (cost_piasters 10000); its line total is 120.00.
 func TestInvoicePrintViewHidesCostAndProfit(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234517", "print-owner", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234517", "print-owner", "employee")
 	ts := newInvoiceServer(t, sqldb)
 	inv := seedInvoiceDraft(t, sqldb, userIDByLogin(t, sqldb, "print-owner"), 1)
 	cookie := loginAs(t, ts, "print-owner")
@@ -336,7 +336,7 @@ func TestInvoicePrintViewHidesCostAndProfit(t *testing.T) {
 // Adding a line afterwards finalises normally taking number 1.
 func TestInvoiceFinaliseEmptyDraftRefused(t *testing.T) {
 	sqldb := openTestDB(t)
-	seedRoleUser(t, sqldb, "0123456789abcdef01234518", "empty-owner", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234518", "empty-owner", "employee")
 	ts := newInvoiceServer(t, sqldb)
 	ownerID := userIDByLogin(t, sqldb, "empty-owner")
 	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500})

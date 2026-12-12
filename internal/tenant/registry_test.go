@@ -67,7 +67,7 @@ func TestRegistryOpensRegisteredTenant(t *testing.T) {
 		t.Fatal("SystemDB() is not the system DB")
 	}
 	var login string
-	if err := first.QueryRow("SELECT login FROM users WHERE role = 'admin'").Scan(&login); err != nil {
+	if err := first.QueryRow("SELECT login FROM users WHERE role = 'owner'").Scan(&login); err != nil {
 		t.Fatal(err)
 	}
 	if login != "admin-a" {
@@ -129,7 +129,7 @@ func TestTenantDBFromRequest(t *testing.T) {
 		t.Fatalf("TenantDBFromRequest(live tenant session): %v", err)
 	}
 	var login string
-	if err := got.QueryRow("SELECT login FROM users WHERE role = 'admin'").Scan(&login); err != nil {
+	if err := got.QueryRow("SELECT login FROM users WHERE role = 'owner'").Scan(&login); err != nil {
 		t.Fatal(err)
 	}
 	if login != "admin-a" {
@@ -276,7 +276,7 @@ func TestSessionDBSkipsUnopenableTenantDB(t *testing.T) {
 		t.Fatalf("SessionDB(bb session, aa DB missing) = (%v, %q), want (bb DB, \"bb\")", gotDB, gotSlug)
 	}
 	var login string
-	if err := gotDB.QueryRow("SELECT login FROM users WHERE role = 'admin'").Scan(&login); err != nil {
+	if err := gotDB.QueryRow("SELECT login FROM users WHERE role = 'owner'").Scan(&login); err != nil {
 		t.Fatal(err)
 	}
 	if login != "admin-b" {

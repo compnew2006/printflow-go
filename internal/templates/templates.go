@@ -76,3 +76,6 @@ var ReportsHTML string
 
 //go:embed activity.html
 var ActivityHTML string
+
+//go:embed users.html
+var UsersHTML string

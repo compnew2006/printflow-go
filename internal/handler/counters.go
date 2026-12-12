@@ -65,11 +65,14 @@ func (s *Server) countersStore(w http.ResponseWriter, r *http.Request) (*store.S
 	return st, sqldb, true
 }
 
-// CountersList serves GET /counters.
+// CountersList serves GET /counters (counters.view).
 func (s *Server) CountersList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.countersStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "counters", "view", "مش مسموح لك تشوف عدادات الماكينات") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -91,6 +94,9 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, ok := s.countersStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "counters", "record", "مش مسموح لك تسجل قراءات عداد") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)

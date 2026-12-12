@@ -11,7 +11,6 @@
 package handler
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"html/template"
@@ -104,7 +103,7 @@ func (s *Server) requireSuperAdmin(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userCtxKey{}, user)))
+		next(w, r.WithContext(auth.WithUser(r.Context(), user)))
 	}
 }
 

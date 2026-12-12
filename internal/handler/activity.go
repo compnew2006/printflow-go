@@ -49,6 +49,9 @@ var activityActionLabels = map[string]string{
 	"order.stage":              "نقل مرحلة أمر شغل",
 	"auth.login":               "دخول",
 	"auth.logout":              "خروج",
+	"user.create":              "أضاف مستخدم",
+	"user.permissions":         "عدّل صلاحيات مستخدم",
+	"user.assign":              "عيّن فرع / ربط موظف بمستخدم",
 }
 
 var activityEntityLabels = map[string]string{
@@ -138,15 +141,19 @@ func logActivityAfter(r *http.Request, st *store.Store, userID int64, action, ta
 }
 
 // ActivityPage serves GET /activity?from=&to=&user=&action=&table=&q=&page=.
+// Gate (Task 32): the pricing role rule AND the activity.view switch.
 func (s *Server) ActivityPage(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
+		st, sqldb, ok := s.activityStore(w, r)
+		if !ok {
+			return
+		}
 		if !workshop.CanSeePricing(user.Role) {
 			http.Error(w, "سجل النشاط للإدارة بس", http.StatusForbidden)
 			return
 		}
-		st, sqldb, ok := s.activityStore(w, r)
-		if !ok {
+		if !requirePermission(w, r, sqldb, "activity", "view", "مش مسموح لك تشوف سجل النشاط") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)

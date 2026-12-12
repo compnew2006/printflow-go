@@ -32,11 +32,11 @@
 <tr><th>الاسم</th><th>المرتب الشهري (جنيه)</th><th>أجر الساعة (جنيه)</th><th>مواعيد الشغل</th><th>الجمعة إجازة</th><th>إضافي ×1.5</th><th>السماح (دقيقة)</th><th>أوامر الشغل المسندة</th></tr>
 </thead>
 <tbody>
-{{range .Employees}}<tr><td>{{.Name}}</td><td>{{.Salary}}</td><td>{{.HourlyRate}}</td><td>{{.WorkStart}} – {{.WorkEnd}}</td><td>{{if .FridayOff}}أيوه{{else}}لأ{{end}}</td><td>{{if .OvertimeX15}}أيوه{{else}}لأ{{end}}</td><td>{{.GraceMinutes}}</td><td>—</td></tr>
+{{range .Employees}}<tr><td>{{.Name}}</td><td>{{.Salary}}</td><td>{{.HourlyRate}}</td><td>{{.WorkStart}} – {{.WorkEnd}}</td><td>{{if .FridayOff}}أيوه{{else}}لأ{{end}}</td><td>{{if .OvertimeX15}}أيوه{{else}}لأ{{end}}</td><td>{{.GraceMinutes}}</td><td>{{.OrderCount}}</td></tr>
 {{else}}<tr><td colspan="8">مفيش موظفين لسه</td></tr>
 {{end}}</tbody>
 </table>
-<p>عدد أوامر الشغل المسندة هيظهر هنا لما الموظف يتربط بحساب مستخدم — الأوامر بتتسند لحساب مستخدم، ولسه مفيش ربط بين الموظف وحسابه.</p>
+<p>عدد أوامر الشغل المسندة بيتحسب من حساب المستخدم المربوط بالموظف — الموظف اللي مش مربوط بحساب بيظهر — لحد ما يتربط من صفحة المستخدمين.</p>
 
 <h2>موظف جديد</h2>
 <form method="post" action="/employees">

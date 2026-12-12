@@ -115,8 +115,8 @@ func main() {
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
 	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
 	// Customers (Task 23): list/search/create, IDOR-safe profile by
-	// public ID, guarded delete. No RequirePermission wrap until
-	// Task 32 — the profile checks customers.view inside the handler.
+	// public ID, guarded delete. Permission gates inside the handlers
+	// (Task 32: customers.view/create, delete has its own key).
 	mux.HandleFunc("GET /customers", srv.CustomersList)
 	mux.HandleFunc("POST /customers", srv.CustomerCreate)
 	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
@@ -156,6 +156,14 @@ func main() {
 	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
 	// inside the handler (workshop/designer 403), branch-scoped.
 	mux.HandleFunc("GET /activity", srv.ActivityPage)
+	// Users + permissions (Task 32): GET /users requires users.view
+	// (revoking it blocks the page itself); create/permissions/branch
+	// assignment are admin/owner-only inside the handlers, CSRF via
+	// the router-wide RequireCSRF plus the in-handler check.
+	mux.HandleFunc("GET /users", srv.UsersList)
+	mux.HandleFunc("POST /users", srv.UserCreate)
+	mux.HandleFunc("POST /users/{publicID}/permissions", srv.UserPermissionsUpdate)
+	mux.HandleFunc("POST /users/{publicID}/branch", srv.UserBranchAssign)
 	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
 	// session-authenticated, tenant from the session only, plus the
 	// status fragment the live client re-reads on each event (stage

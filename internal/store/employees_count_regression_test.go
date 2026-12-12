@@ -9,12 +9,14 @@ import (
 )
 
 // FIX-EMP-COUNT regression (Instinct, PR #46): orders.assignee_id is a
-// users.id FK and there is no user<->employee link yet, so an order
-// assigned to user wael (users.id=2) must never surface as a count on
-// the unrelated employee Sara (employees.id=2) — not in the employees
-// list (which carries no order count at all) and not in reports
-// (which label the count as the assignee USER's). RED first: this
-// scenario failed against the old id-equality join (Sara showed 1).
+// users.id FK, so an order assigned to user wael (users.id=2) must
+// never surface as a count on the unrelated employee Sara
+// (employees.id=2). Since Task 32 the only path from a user count to
+// an employee is the explicit employees.user_id link — Sara here is
+// UNLINKED, so she carries no count (shown as —) in the employees
+// list and in reports, while reports still label the count as the
+// assignee USER's. RED first: this scenario failed against the old
+// id-equality join (Sara showed 1).
 func TestEmployeeCountNotFromAssigneeUserID(t *testing.T) {
 	ctx := context.Background()
 	tenantDB := openTenantDB(t)
@@ -45,14 +47,16 @@ func TestEmployeeCountNotFromAssigneeUserID(t *testing.T) {
 		t.Fatalf("seed order assigned to wael: %v", err)
 	}
 
-	// The employees list still returns Sara — with no order count
-	// attached to her identity at all (Employee has no such field).
+	// The employees list still returns Sara — unlinked (UserID 0), so
+	// no order count attaches to her identity (the UI shows —), never
+	// wael's 1 through the coinciding id.
 	employees, err := s.ListEmployees(ctx, store.BranchScope{CrossBranch: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(employees) != 2 || employees[1].Name != "سارة" {
-		t.Fatalf("employees = %+v, want أحمد then سارة", employees)
+	if len(employees) != 2 || employees[1].Name != "سارة" ||
+		employees[1].UserID != 0 || employees[1].OrderCount != 0 {
+		t.Fatalf("employees = %+v, want أحمد then سارة unlinked with no count", employees)
 	}
 
 	// The count exists exactly once, labelled as wael the USER.
@@ -64,12 +68,19 @@ func TestEmployeeCountNotFromAssigneeUserID(t *testing.T) {
 		t.Fatalf("assignee counts = %+v, want only user 2 وائل with 1", counts)
 	}
 
-	// Reports likewise: assignees are users; Sara never appears.
+	// Reports likewise: assignees are users (وائل with 1); Sara appears
+	// only as an unlinked employee (Linked=false, shown as —), never
+	// credited with wael's order.
 	sum, err := s.MonthlySummary(ctx, store.BranchScope{CrossBranch: true}, "2026-12-01", "2026-12-31")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(sum.Assignees) != 1 || sum.Assignees[0].Name != "وائل" || sum.Assignees[0].OrderCount != 1 {
 		t.Fatalf("report assignees = %+v, want only وائل with 1 (never سارة)", sum.Assignees)
+	}
+	for _, emp := range sum.Employees {
+		if emp.Name == "سارة" && (emp.Linked || emp.OrderCount != 0) {
+			t.Fatalf("report employees = %+v, want سارة unlinked with no count", sum.Employees)
+		}
 	}
 }

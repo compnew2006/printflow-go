@@ -70,11 +70,14 @@ func (s *Server) expenseStore(w http.ResponseWriter, r *http.Request) (*store.St
 	return st, sqldb, true
 }
 
-// ExpensesList serves GET /expenses?page=.
+// ExpensesList serves GET /expenses?page= (expenses.view).
 func (s *Server) ExpensesList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.expenseStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "expenses", "view", "مش مسموح لك تشوف المصروفات") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -95,6 +98,9 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, ok := s.expenseStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "expenses", "create", "مش مسموح لك تضيف مصروفات") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
