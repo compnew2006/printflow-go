@@ -298,17 +298,22 @@ func stageBadgeClass(colour string) string {
 
 // statusFragment is the live fragment's data: the stage badge only,
 // exactly the markup the tracking row's stage cell holds, so live.js
-// can swap it in verbatim.
+// can swap it in verbatim. CanonicalStage travels as data-stage
+// (FIX-SELECT-LIVE) so live.js can also sync the row's «نقل لمرحلة»
+// select, whose option values are canonical; Stage stays the
+// tenant-renamable display name.
 type statusFragment struct {
-	Stage      string
-	StageClass string
+	Stage          string
+	CanonicalStage string
+	StageClass     string
 }
 
 // statusFragmentTemplate renders the fragment; html/template escapes
-// the tenant-renamable stage name, the colour travels as a CSS class
-// (see stageBadgeClass), and the data carries no prices at all.
+// the tenant-renamable stage name and the canonical data-stage, the
+// colour travels as a CSS class (see stageBadgeClass) — never an
+// inline style, CSP blocks it — and the data carries no prices.
 var statusFragmentTemplate = template.Must(template.New("status-fragment").Parse(
-	`<span class="stage {{.StageClass}}">{{.Stage}}</span>`,
+	`<span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>`,
 ))
 
 // OrderStatusFragment serves GET /orders/{publicID}/status-fragment
@@ -345,7 +350,9 @@ func (s *Server) OrderStatusFragment(w http.ResponseWriter, r *http.Request) {
 		// after an event; a cached copy would defeat the re-read.
 		w.Header().Set("Cache-Control", "no-store")
 		_ = statusFragmentTemplate.Execute(w, statusFragment{
-			Stage: status.Stage, StageClass: stageBadgeClass(status.StageColour),
+			Stage:          status.Stage,
+			CanonicalStage: status.CanonicalStage,
+			StageClass:     stageBadgeClass(status.StageColour),
 		})
 	})(w, r)
 }
