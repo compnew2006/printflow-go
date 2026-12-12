@@ -1225,7 +1225,7 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 		}
 		pct, validationErr := parseDiscountPct(r)
 		if validationErr != "" {
-			draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, false)
+			draftID, err := s.currentDraft(r.Context(), st, sqldb, user, false)
 			if err != nil {
 				s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 				return
@@ -1233,7 +1233,7 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, validationErr, "", "", "")
 			return
 		}
-		draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, true)
+		draftID, err := s.currentDraft(r.Context(), st, sqldb, user, true)
 		if err != nil {
 			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
