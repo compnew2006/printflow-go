@@ -32,12 +32,15 @@
 // Customer portal mode (Stage 10, Task F10): on /p/<token> the same
 // rows are the customer's own jobs. The token is read from the page
 // path (the URL already is the credential — it is never stored),
-// each row opens its own token-scoped stream,
-// EventSource('/events?order=<id>&portal_token=<token>'), and the
-// fragment re-read is /p/<token>/orders/<id>/status-fragment, with
-// the same 15s polling fallback per row while its stream is down.
-// A 404 fragment means the token died (revoked/expired): that row's
-// stream and polling stop instead of retrying a dead credential.
+// and the fragment re-read is
+// /p/<token>/orders/<id>/status-fragment. Concurrent streams are
+// capped (PORTAL_STREAM_CAP below): the first rows open their own
+// token-scoped stream,
+// EventSource('/events?order=<id>&portal_token=<token>'), with the
+// same 15s polling fallback per row while its stream is down, and
+// every row past the cap is polling-only at 15s. A 404 fragment
+// means the token died (revoked/expired): that row's stream and
+// polling stop instead of retrying a dead credential.
 //
 // No pricing logic here, ever: the fragment carries the stage only,
 // and this script only swaps server-rendered markup.
@@ -177,19 +180,31 @@
     }
   }
 
-  // Portal mode: one token-scoped stream per job row, each with its
-  // own 15s polling fallback while that stream is down (a row whose
-  // stream reconnects stops only its own polling). The event is
-  // just a signal — the fragment re-read is the truth, exactly like
-  // the internal feed.
+  // Portal mode: token-scoped streams for the first
+  // PORTAL_STREAM_CAP job rows, each with its own 15s polling
+  // fallback while that stream is down (a row whose stream
+  // reconnects stops only its own polling); rows past the cap are
+  // polling-only. The cap exists because browsers allow only ~6
+  // concurrent connections per origin over HTTP/1.1 and a stream
+  // holds its connection indefinitely: at >=6 rows, one stream per
+  // row would leave no connection for the status-fragment fetches,
+  // so live refreshes and the polling fallback would queue forever
+  // behind streams that never end. Capping streams at 4 leaves
+  // headroom connections for fragment fetches. The event is just a
+  // signal — the fragment re-read is the truth, exactly like the
+  // internal feed.
+  var PORTAL_STREAM_CAP = 4;
   if (portalToken) {
     for (var i = 0; i < rows.length; i++) {
-      wirePortalRow(rows[i].getAttribute('data-order-id'));
+      wirePortalRow(
+        rows[i].getAttribute('data-order-id'),
+        i < PORTAL_STREAM_CAP
+      );
     }
     return;
   }
 
-  function wirePortalRow(orderID) {
+  function wirePortalRow(orderID, streamAllowed) {
     var rowPollTimer = null;
     var rowSource = null;
     var dead = false;
@@ -221,7 +236,8 @@
       }
     }
 
-    if (typeof EventSource === 'undefined') {
+    if (!streamAllowed || typeof EventSource === 'undefined') {
+      // Past the stream cap (or no EventSource at all): polling-only.
       startRowPolling();
       return;
     }

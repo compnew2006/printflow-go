@@ -978,9 +978,16 @@ func TestPortalLiveStreamClosesOnRevoke(t *testing.T) {
 }
 
 // TestPortalLiveJSClient: the shared vanilla client has a portal
-// mode — token from the /p/<token> path, one token-scoped EventSource
-// per job row, fragment re-read under /p/<token>/orders/…, and the
-// same 15s polling fallback when EventSource is unavailable/errors.
+// mode — token from the /p/<token> path, token-scoped EventSource
+// streams for the first rows, fragment re-read under
+// /p/<token>/orders/…, and the same 15s polling fallback when EventSource is unavailable/errors.
+// Concurrent portal streams are capped at the first 4 rows — over
+// HTTP/1.1 browsers allow ~6 connections per origin and a stream
+// holds one indefinitely, so >=6 per-row streams would starve the
+// status-fragment fetches (live refresh and polling alike); rows
+// past the cap are polling-only, leaving headroom for fragments.
+// The behavioural proof is static/live.test.js (node); this pins
+// the cap wiring in the embedded client.
 func TestPortalLiveJSClient(t *testing.T) {
 	js := static.LiveJS
 	for _, want := range []string{
@@ -990,6 +997,9 @@ func TestPortalLiveJSClient(t *testing.T) {
 		"/status-fragment",
 		"15000",
 		"setInterval",
+		"PORTAL_STREAM_CAP = 4",
+		"i < PORTAL_STREAM_CAP",
+		"!streamAllowed",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("live.js missing portal wiring %q:\n%s", want, js)
