@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -13,16 +14,18 @@ import (
 // positive (the direction is in the row itself, not the sign).
 //
 // There is deliberately NO branch_id (MT7 delta): an expense inherits
-// its branch from its wallet. WalletID is 0 until Task 25 lands the
-// wallets table — expenses.wallet_id has no FK yet and stays NULL, and
-// no wallet-existence or sufficient-balance check is faked here; Task
-// 25 wires both plus the wallet movement in one transaction.
+// its branch from its wallet. WalletID 0 means no wallet (stored
+// NULL, no movement). With a wallet, AddExpense enforces existence +
+// sufficient computed balance and writes the 'out' movement in the
+// same transaction (Task 25); expenses.wallet_id has no FK (SQLite
+// cannot add one without a table rebuild), so the store check is the
+// enforcement.
 type Expense struct {
 	ID        int64
 	PublicID  string
 	Label     string
 	Amount    money.Piaster
-	WalletID  int64 // 0 = none yet (wallets land in Task 25)
+	WalletID  int64 // 0 = no wallet
 	SpentAt   string
 	CreatedBy int64
 	CreatedAt string
@@ -30,7 +33,17 @@ type Expense struct {
 
 // AddExpense inserts one expense, refusing a blank label and an amount
 // <= 0 with Arabic errors. An empty SpentAt defaults to now (the
-// column default). WalletID <= 0 is stored as NULL.
+// column default). WalletID <= 0 is stored as NULL with no movement,
+// exactly the pre-Task-25 behaviour.
+//
+// With WalletID > 0 the wallet must exist (ErrWalletNotFound) and its
+// computed balance must cover the amount
+// (ErrInsufficientWalletBalance); the 'out' movement and the expense
+// commit together or not at all. The movement insert is guarded —
+// INSERT ... SELECT ... WHERE computed balance >= amount — so the
+// check holds atomically under SQLite's write lock even if two
+// expenses race (the CreateBranch guarded-insert pattern): a plain
+// check-then-insert in a deferred transaction would let both pass.
 func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	e.Label = strings.TrimSpace(e.Label)
 	if e.Label == "" {
@@ -39,6 +52,67 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	if e.Amount <= 0 {
 		return Expense{}, fmt.Errorf("مبلغ المصروف لازم يكون أكبر من صفر")
 	}
+	if e.WalletID <= 0 {
+		e.WalletID = 0
+		return s.insertExpense(ctx, s.db, e)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Expense{}, fmt.Errorf("begin add expense: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Guarded 'out' movement: inserted only when the wallet exists AND
+	// its computed balance covers the amount. The movement inherits
+	// the wallet's branch (and so, by MT7, does the expense).
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO movements (wallet_id, kind, amount, label, branch_id, created_by)
+		 SELECT w.id, 'out', ?, ?, w.branch_id, ?
+		 FROM wallets w
+		 WHERE w.id = ? AND (`+walletBalanceExpr+`) >= ?`,
+		int64(e.Amount), "مصروف: "+e.Label, e.CreatedBy, e.WalletID, int64(e.Amount),
+	)
+	if err != nil {
+		return Expense{}, fmt.Errorf("insert expense movement: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return Expense{}, fmt.Errorf("expense movement rows affected: %w", err)
+	}
+	if affected == 0 {
+		// Distinguish the two refusals; either way nothing is stored.
+		var exists int
+		err := tx.QueryRowContext(ctx,
+			"SELECT 1 FROM wallets WHERE id = ?", e.WalletID,
+		).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Expense{}, ErrWalletNotFound
+		}
+		if err != nil {
+			return Expense{}, fmt.Errorf("expense wallet lookup: %w", err)
+		}
+		return Expense{}, ErrInsufficientWalletBalance
+	}
+
+	e, err = s.insertExpense(ctx, tx, e)
+	if err != nil {
+		return Expense{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Expense{}, fmt.Errorf("commit add expense: %w", err)
+	}
+	return e, nil
+}
+
+// expenseQuerier is satisfied by both *sql.DB (no-wallet path) and
+// *sql.Tx (wallet path, same transaction as the movement).
+type expenseQuerier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func (s *Store) insertExpense(ctx context.Context, q expenseQuerier, e Expense) (Expense, error) {
 	publicID, err := newPublicID()
 	if err != nil {
 		return Expense{}, fmt.Errorf("generate expense public id: %w", err)
@@ -49,13 +123,13 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	}
 	var res sql.Result
 	if strings.TrimSpace(e.SpentAt) == "" {
-		res, err = s.db.ExecContext(ctx,
+		res, err = q.ExecContext(ctx,
 			`INSERT INTO expenses (public_id, label, amount, wallet_id, created_by)
 			 VALUES (?, ?, ?, ?, ?)`,
 			publicID, e.Label, int64(e.Amount), walletID, e.CreatedBy,
 		)
 	} else {
-		res, err = s.db.ExecContext(ctx,
+		res, err = q.ExecContext(ctx,
 			`INSERT INTO expenses (public_id, label, amount, wallet_id, spent_at, created_by)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 			publicID, e.Label, int64(e.Amount), walletID, e.SpentAt, e.CreatedBy,
@@ -70,10 +144,7 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 	}
 	e.ID = id
 	e.PublicID = publicID
-	if e.WalletID < 0 {
-		e.WalletID = 0
-	}
-	if err := s.db.QueryRowContext(ctx,
+	if err := q.QueryRowContext(ctx,
 		"SELECT spent_at, created_at FROM expenses WHERE id = ?", id,
 	).Scan(&e.SpentAt, &e.CreatedAt); err != nil {
 		return Expense{}, fmt.Errorf("read expense timestamps: %w", err)

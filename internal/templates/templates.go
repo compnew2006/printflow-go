@@ -38,6 +38,9 @@ var SuppliersHTML string
 //go:embed expenses.html
 var ExpensesHTML string
 
+//go:embed treasury.html
+var TreasuryHTML string
+
 // LayoutHTML is the shared page shell (Task 9): header with the
 // greeting and logout form, plus the external stylesheet link. It
 // defines the "layout" template and renders the "content" template
