@@ -35,6 +35,8 @@ func TestNoInlineStylesInEmbeddedTemplates(t *testing.T) {
 		"reports.html":          ReportsHTML,
 		"activity.html":         ActivityHTML,
 		"users.html":            UsersHTML,
+		"assets.html":           AssetsHTML,
+		"costs.html":            CostsHTML,
 	}
 	for name, html := range all {
 		if strings.Contains(html, "<style") {
@@ -46,7 +48,8 @@ func TestNoInlineStylesInEmbeddedTemplates(t *testing.T) {
 	}
 }
 
-// Each page migrated off its inline <style> block carries its own
+// Each page migrated off its inline <style> block (and the
+// assets/costs pages, born external in Task 33) carries its own
 // body class, links the external stylesheet, and has scoped rules in
 // that stylesheet — otherwise the page renders unstyled.
 func TestMigratedPagesHaveBodyClassAndScopedCSS(t *testing.T) {
@@ -66,6 +69,8 @@ func TestMigratedPagesHaveBodyClassAndScopedCSS(t *testing.T) {
 		{"treasury.html", TreasuryHTML, "treasury-page"},
 		{"users.html", UsersHTML, "users-page"},
 		{"workorder.html", WorkOrderHTML, "workorder-page"},
+		{"assets.html", AssetsHTML, "assets-page"},
+		{"costs.html", CostsHTML, "costs-page"},
 	}
 	for _, p := range pages {
 		if !strings.Contains(p.html, `<body class="`+p.class+`">`) {
