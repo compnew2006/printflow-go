@@ -383,14 +383,19 @@ func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *sto
 }
 
 // renderCustomerProfile renders the profile at status, listing the
-// customer's invoices by customer_id (empty state when none). The
-// header balance is reconciled with the statement below it:
+// customer's invoices by customer_id in the viewer's branch scope
+// (empty state when none in scope). The header balance is
+// reconciled with the statement below it:
 // customers.balance is the opening balance only (invoices/payments
 // never update it) and the statement's running balance starts from
 // 0, so header = opening + final running balance in the viewer's
 // branch scope (opening alone when the statement is empty).
 func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, cust store.Customer, status int, errMsg string) {
-	invoices, err := st.ListCustomerInvoices(r.Context(), cust.ID)
+	sc, ok := sessionBranchScope(w, r, sqldb)
+	if !ok {
+		return
+	}
+	invoices, err := st.ListCustomerInvoices(r.Context(), sc, cust.ID)
 	if err != nil {
 		log.Printf("customer invoices: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -399,10 +404,6 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 	token, err := s.sessionCSRFToken(r)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	sc, ok := sessionBranchScope(w, r, sqldb)
-	if !ok {
 		return
 	}
 	statement, err := st.Statement(r.Context(), cust.ID, sc)
