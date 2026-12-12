@@ -216,11 +216,12 @@ func CheckBranches(db Querier, lim Limits) error {
 
 // CheckWorkOrdersMonth rejects creating another work order when the tenant
 // already has MaxWorkOrdersMonth work orders created in the current
-// calendar month (server local time, from created_at). Counted separately
-// from invoices. Pass the caller's BEGIN IMMEDIATE transaction so the
-// count and the following insert are atomic.
+// calendar month (server local time, from created_at). Work orders are
+// the orders table (Task 26, migration 022) — there is no work_orders
+// table. Counted separately from invoices. Pass the caller's BEGIN
+// IMMEDIATE transaction so the count and the following insert are atomic.
 func CheckWorkOrdersMonth(db Querier, lim Limits) error {
-	count, err := countRowsThisMonth(db, "work_orders")
+	count, err := countRowsThisMonth(db, "orders")
 	if err != nil {
 		return err
 	}
