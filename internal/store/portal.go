@@ -215,6 +215,46 @@ func (s *Store) ListPortalTokens(ctx context.Context, customerID int64, sc Branc
 	return tokens, nil
 }
 
+// HasOtherScopeLivePortalToken reports whether the customer has a
+// live (unrevoked, unexpired) portal token OUTSIDE sc — a scope the
+// caller can neither list nor revoke (another branch's link, or an
+// all-branches link seen by a branch caller). Existence only: no
+// count, expiry, scope, public id or hash leaves this function, so
+// the profile can warn "another live link exists, revoking it needs
+// branches.cross" without leaking anything about that link. A
+// cross-branch caller has no outside scope and always gets false.
+func (s *Store) HasOtherScopeLivePortalToken(ctx context.Context, customerID int64, sc BranchScope) (bool, error) {
+	if sc.CrossBranch {
+		return false, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT expires_at FROM portal_tokens
+		  WHERE customer_id = ? AND revoked_at IS NULL
+		    AND (branch_id IS NULL OR branch_id != ?)`,
+		customerID, sc.BranchID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("check other-scope portal tokens: %w", err)
+	}
+	defer rows.Close()
+	now := time.Now().UTC()
+	for rows.Next() {
+		var expiresAt string
+		if err := rows.Scan(&expiresAt); err != nil {
+			return false, fmt.Errorf("scan other-scope portal token: %w", err)
+		}
+		// Same expiry rule as ListPortalTokens: parsed, never
+		// string-compared; unparseable fails closed (not live).
+		if exp, err := time.Parse(time.RFC3339Nano, expiresAt); err == nil && now.Before(exp) {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("check other-scope portal tokens: %w", err)
+	}
+	return false, nil
+}
+
 // PortalTokenByHash resolves a presented token's hash to its row and
 // customer, whatever state the row is in (live, expired, revoked) —
 // portal.Verify in the handler decides, and every failure renders
@@ -247,15 +287,43 @@ func (s *Store) PortalTokenByHash(ctx context.Context, tokenHash string) (Portal
 	return tok, cust, nil
 }
 
-// TouchPortalToken records a successful portal visit. Best-effort by
-// contract: the handler logs a failure and still renders — a
-// bookkeeping write must never lock the customer out.
+// portalTouchThrottle bounds last_used_at writes to one per token
+// per hour: the portal is unauthenticated, so an unthrottled touch
+// would let anyone holding (or replaying) a live link force a DB
+// write per request. An hour's granularity is all the bookkeeping
+// needs.
+const portalTouchThrottle = time.Hour
+
+// TouchPortalToken records a successful portal visit, at most once
+// per portalTouchThrottle: a stamp younger than that (or in the
+// future, clock skew) is left untouched. Best-effort by contract:
+// the handler logs a failure and still renders — a bookkeeping write
+// must never lock the customer out.
 func (s *Store) TouchPortalToken(ctx context.Context, tokenID int64) error {
-	_, err := s.db.ExecContext(ctx,
-		"UPDATE portal_tokens SET last_used_at = ? WHERE id = ?",
-		time.Now().UTC().Format(time.RFC3339Nano), tokenID,
-	)
+	var lastUsedAt sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		"SELECT last_used_at FROM portal_tokens WHERE id = ?", tokenID,
+	).Scan(&lastUsedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // deleted between verify and touch: nothing to record
+	}
 	if err != nil {
+		return fmt.Errorf("touch portal token: %w", err)
+	}
+	now := time.Now().UTC()
+	if lastUsedAt.Valid {
+		// Parsed, never string-compared (RFC3339Nano does not sort
+		// lexicographically). An unparseable stamp falls through to
+		// the write, replacing it with a well-formed one.
+		if prev, err := time.Parse(time.RFC3339Nano, lastUsedAt.String); err == nil &&
+			now.Sub(prev) < portalTouchThrottle {
+			return nil
+		}
+	}
+	if _, err := s.db.ExecContext(ctx,
+		"UPDATE portal_tokens SET last_used_at = ? WHERE id = ?",
+		now.Format(time.RFC3339Nano), tokenID,
+	); err != nil {
 		return fmt.Errorf("touch portal token: %w", err)
 	}
 	return nil

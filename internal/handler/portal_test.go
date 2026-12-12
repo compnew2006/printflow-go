@@ -126,6 +126,31 @@ func getPortal(t *testing.T, ts *httptest.Server, path string) (int, string, htt
 	return resp.StatusCode, string(body), resp.Header
 }
 
+// tamperedPortalToken deterministically flips the token's last hex
+// char, so the result always differs from the original. (The old
+// token[:63]+"0" form was a no-op whenever the random token already
+// ended in '0' — a 1-in-16 flake.)
+func tamperedPortalToken(token string) string {
+	last := byte('0')
+	if token[len(token)-1] == '0' {
+		last = '1'
+	}
+	return token[:len(token)-1] + string(last)
+}
+
+func TestTamperedPortalTokenAlwaysDiffers(t *testing.T) {
+	for _, token := range []string{
+		strings.Repeat("a", 63) + "0",
+		strings.Repeat("a", 63) + "f",
+		strings.Repeat("0", 64),
+	} {
+		got := tamperedPortalToken(token)
+		if got == token || len(got) != len(token) || got[:63] != token[:63] {
+			t.Fatalf("tamperedPortalToken(%q) = %q, want same length/prefix, different last char", token, got)
+		}
+	}
+}
+
 func portalTokenCount(t *testing.T, sqldb *sql.DB) int {
 	t.Helper()
 	var n int
@@ -203,7 +228,7 @@ func TestPortalRendersOnlyOwnCustomer(t *testing.T) {
 		"/p/" + token + "/invoices/" + draft.PublicID,
 		"/p/" + token + "/invoices/does-not-exist",
 		"/p/not-a-token",
-		"/p/" + token[:63] + "0",
+		"/p/" + tamperedPortalToken(token),
 	} {
 		status, body, header := getPortal(t, ts, path)
 		if status != http.StatusNotFound {
@@ -484,6 +509,24 @@ func TestPortalBranchScope(t *testing.T) {
 		strings.Contains(body, "912.00") { // branch-2 invoice grand 800×1.14
 		t.Fatalf("branch-1 portal must show branch 1 only; body: %s", body)
 	}
+	// Profile notice (fix round F1): with only the branch-1 link live,
+	// its own manager sees no other-scope notice, while the branch-2
+	// manager — who cannot see or revoke that link — is told another
+	// live link exists and that revoking it needs branches.cross.
+	_, profile, _ := getCustomers(t, ts, "/customers/"+a.customer.PublicID, mgr1)
+	if strings.Contains(profile, "رابط بوابة تاني شغال") {
+		t.Fatal("branch-1 manager profile shows other-scope notice for their own link")
+	}
+	mgr2Early := loginAs(t, ts, "mgr-branch2")
+	_, profile, _ = getCustomers(t, ts, "/customers/"+a.customer.PublicID, mgr2Early)
+	if !strings.Contains(profile, "رابط بوابة تاني شغال") ||
+		!strings.Contains(profile, "branches.cross") {
+		t.Fatalf("branch-2 manager profile missing other-scope live-link notice; body: %s", profile)
+	}
+	if strings.Contains(profile, branchToken) || strings.Contains(profile, portal.HashToken(branchToken)) {
+		t.Fatal("other-scope notice leaks the raw token or its hash")
+	}
+
 	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("2", 64))
 	status, body, _ = getPortal(t, ts, "/p/"+branchToken+"/invoices/"+inv2.PublicID)
 	if status != http.StatusNotFound || body != genericBody {
@@ -537,6 +580,28 @@ func TestPortalBranchScope(t *testing.T) {
 			t.Fatalf("token after foreign revoke attempt status = %d, want 200", status)
 		}
 	}
+
+	// With both links live, each branch manager sees the other-scope
+	// notice (existence only: no token public ids, raw tokens or
+	// hashes), while the branches.cross admin — who sees and can
+	// revoke both — sees no notice.
+	for name, cookie := range map[string]*http.Cookie{"mgr1": mgr1, "mgr2": mgr2} {
+		_, profile, _ := getCustomers(t, ts, "/customers/"+a.customer.PublicID, cookie)
+		if !strings.Contains(profile, "رابط بوابة تاني شغال") ||
+			!strings.Contains(profile, "branches.cross") {
+			t.Fatalf("%s profile missing other-scope live-link notice; body: %s", name, profile)
+		}
+		for _, leak := range append(liveIDs, branchToken, crossToken,
+			portal.HashToken(branchToken), portal.HashToken(crossToken)) {
+			if name == "mgr2" && strings.Contains(profile, leak) {
+				t.Fatalf("mgr2 profile leaks other-scope token detail %q", leak)
+			}
+		}
+	}
+	_, profile, _ = getCustomers(t, ts, "/customers/"+a.customer.PublicID, admin)
+	if strings.Contains(profile, "رابط بوابة تاني شغال") {
+		t.Fatal("branches.cross admin profile shows other-scope notice")
+	}
 }
 
 // TestPortalRegistryModeResolvesTenant: in production (registry)
@@ -584,8 +649,126 @@ func TestPortalRegistryModeResolvesTenant(t *testing.T) {
 		t.Fatalf("registry portal status = %d; body: %s", status, body)
 	}
 	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("3", 64))
-	status, body, _ = getPortal(t, ts, "/p/"+raw[:63]+"0")
+	status, body, _ = getPortal(t, ts, "/p/"+tamperedPortalToken(raw))
 	if status != http.StatusNotFound || body != genericBody {
 		t.Fatalf("tampered registry token status = %d, generic = %v", status, body == genericBody)
+	}
+}
+
+// TestPortalOtherScopeNoticeOnlyForLiveLink: the profile notice
+// tracks LIVE other-scope links only — an expired or revoked one
+// must not claim a link is still out there.
+func TestPortalOtherScopeNoticeOnlyForLiveLink(t *testing.T) {
+	sqldb := openTestDB(t)
+	if _, err := sqldb.Exec(
+		"INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'فرع تاني')",
+	); err != nil {
+		t.Fatal(err)
+	}
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234531", "mgr-branch2", "management")
+	if _, err := sqldb.Exec("UPDATE users SET branch_id = 2 WHERE login = 'mgr-branch2'"); err != nil {
+		t.Fatal(err)
+	}
+	ts := newPortalServer(t, sqldb)
+	mgr2 := loginAs(t, ts, "mgr-branch2")
+	notice := func() bool {
+		t.Helper()
+		_, profile, _ := getCustomers(t, ts, "/customers/"+a.customer.PublicID, mgr2)
+		return strings.Contains(profile, "رابط بوابة تاني شغال")
+	}
+	ctx := context.Background()
+	st := portalStore(sqldb)
+
+	// Expired all-branches link: no notice.
+	if _, _, err := st.IssuePortalToken(ctx, a.customer.ID, 0, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec("UPDATE portal_tokens SET expires_at = ?",
+		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if notice() {
+		t.Fatal("notice shown for an expired other-scope link")
+	}
+
+	// Live branch-1 link: notice, without its public id.
+	_, tok, err := st.IssuePortalToken(ctx, a.customer.ID, 1, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, profile, _ := getCustomers(t, ts, "/customers/"+a.customer.PublicID, mgr2)
+	if !strings.Contains(profile, "رابط بوابة تاني شغال") {
+		t.Fatalf("notice missing for live other-scope link; body: %s", profile)
+	}
+	if strings.Contains(profile, tok.PublicID) {
+		t.Fatal("notice leaks the other-scope token public id")
+	}
+
+	// Revoked again: notice gone.
+	if _, err := sqldb.Exec("UPDATE portal_tokens SET revoked_at = ? WHERE id = ?",
+		time.Now().UTC().Format(time.RFC3339Nano), tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if notice() {
+		t.Fatal("notice shown for a revoked other-scope link")
+	}
+}
+
+// TestPortalLastUsedTouchThrottled: a portal visit records
+// last_used_at at most once an hour — repeat visits inside the hour
+// must not rewrite the row (write amplification on an unauthenticated
+// endpoint), and a stale stamp is refreshed.
+func TestPortalLastUsedTouchThrottled(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+	token := issuePortalToken(t, ts, admin, a.customer.PublicID)
+
+	lastUsed := func() string {
+		t.Helper()
+		var v sql.NullString
+		if err := sqldb.QueryRow("SELECT last_used_at FROM portal_tokens").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String
+	}
+	setLastUsed := func(ts time.Time) string {
+		t.Helper()
+		s := ts.UTC().Format(time.RFC3339Nano)
+		if _, err := sqldb.Exec("UPDATE portal_tokens SET last_used_at = ?", s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	if status, _, _ := getPortal(t, ts, "/p/"+token); status != http.StatusOK {
+		t.Fatalf("first visit status = %d, want 200", status)
+	}
+	if lastUsed() == "" {
+		t.Fatal("last_used_at not recorded on first visit")
+	}
+
+	recent := setLastUsed(time.Now().Add(-10 * time.Minute))
+	if status, _, _ := getPortal(t, ts, "/p/"+token); status != http.StatusOK {
+		t.Fatalf("repeat visit status = %d, want 200", status)
+	}
+	if got := lastUsed(); got != recent {
+		t.Fatalf("last_used_at rewritten inside the hour: %q, want untouched %q", got, recent)
+	}
+
+	stale := setLastUsed(time.Now().Add(-2 * time.Hour))
+	before := time.Now().UTC().Add(-time.Minute)
+	if status, _, _ := getPortal(t, ts, "/p/"+token); status != http.StatusOK {
+		t.Fatalf("visit after stale stamp status = %d, want 200", status)
+	}
+	got := lastUsed()
+	if got == stale {
+		t.Fatal("stale last_used_at (>1h) not refreshed")
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, got)
+	if err != nil || parsed.Before(before) {
+		t.Fatalf("refreshed last_used_at = %q (err %v), want ~now", got, err)
 	}
 }

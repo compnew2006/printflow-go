@@ -80,9 +80,13 @@ type customerProfilePage struct {
 	CSRFToken    string
 	// Portal section (Task F1): rendered only for a customers.portal
 	// holder; issue/revoke enforce the switch server-side regardless.
-	CanPortal         bool
-	PortalTokens      []portalTokenRow
-	PortalIssueAction string
+	CanPortal    bool
+	PortalTokens []portalTokenRow
+	// PortalOtherScopeLive: a live portal link exists outside the
+	// viewer's branch scope (existence only, no detail) — the
+	// profile warns that revoking it needs branches.cross.
+	PortalOtherScopeLive bool
+	PortalIssueAction    string
 }
 
 // customerStore builds the tenant store for the session, writing the
@@ -365,18 +369,19 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	canPortal, portalTokens := s.portalProfileSection(r, st, sqldb, cust)
+	canPortal, portalTokens, portalOtherScopeLive := s.portalProfileSection(r, st, sqldb, cust)
 	data := customerProfilePage{
-		CanPortal:         canPortal,
-		PortalTokens:      portalTokens,
-		PortalIssueAction: "/customers/" + cust.PublicID + "/portal-token",
-		Error:             errMsg,
-		Name:              cust.Name,
-		Phone:             cust.Phone,
-		Balance:           cust.Balance.String(),
-		CreatedAt:         formatInvoiceDate(cust.CreatedAt),
-		DeleteAction:      "/customers/" + cust.PublicID + "/delete",
-		CSRFToken:         token,
+		CanPortal:            canPortal,
+		PortalTokens:         portalTokens,
+		PortalOtherScopeLive: portalOtherScopeLive,
+		PortalIssueAction:    "/customers/" + cust.PublicID + "/portal-token",
+		Error:                errMsg,
+		Name:                 cust.Name,
+		Phone:                cust.Phone,
+		Balance:              cust.Balance.String(),
+		CreatedAt:            formatInvoiceDate(cust.CreatedAt),
+		DeleteAction:         "/customers/" + cust.PublicID + "/delete",
+		CSRFToken:            token,
 	}
 	for _, inv := range invoices {
 		row := customerInvoiceRow{

@@ -27,6 +27,23 @@
 //     all-branches token or revokes one.
 //   - The raw token renders exactly once, in the issue response
 //     (no-store, never in a redirect URL, never logged).
+//
+// Residual risk (accepted, fix round F1): the unauthenticated
+// surface has no per-IP rate limit. The login lockout pattern
+// (5 failures/15 min per slug+login+IP) does not transfer: a portal
+// token is 256 bits of randomness, so guessing is infeasible with or
+// without throttling, while a 5-strike IP lockout would lock real
+// customers behind shared NATs out after a few dead-link clicks, and
+// a distinct 429 would break the byte-identical generic 404. What
+// remains is read amplification: a well-formed unknown token costs
+// one indexed hash lookup per active tenant DB in registry mode
+// (malformed tokens are rejected before any DB work), and response
+// timing differs between malformed/unknown/live — useless for
+// guessing a 256-bit token, but a volumetric scan still costs DB
+// reads. last_used_at writes are throttled to one per token per
+// hour (store.TouchPortalToken) so a live link cannot force a write
+// per request. If scan volume ever matters, the fix is a reverse-
+// proxy / edge rate limit on /p/*, not an in-app lockout.
 package handler
 
 import (
@@ -358,26 +375,35 @@ func (s *Server) PortalTokenRevoke(w http.ResponseWriter, r *http.Request) {
 
 // portalProfileSection builds the customer-profile portal section:
 // visible only to a customers.portal holder, listing the live tokens
-// in their branch scope with revoke forms. Display only — issue and
-// revoke enforce permission + scope server-side regardless.
-func (s *Server) portalProfileSection(r *http.Request, st *store.Store, sqldb *sql.DB, cust store.Customer) (bool, []portalTokenRow) {
+// in their branch scope with revoke forms. otherScopeLive reports
+// (existence only — no expiry, scope or id) that a live link exists
+// outside the caller's scope, which they cannot revoke themselves:
+// without the notice a branch manager would believe no link is out
+// there while an all-branches link stays live. Display only — issue
+// and revoke enforce permission + scope server-side regardless.
+func (s *Server) portalProfileSection(r *http.Request, st *store.Store, sqldb *sql.DB, cust store.Customer) (bool, []portalTokenRow, bool) {
 	user := UserFromContext(r)
 	can, err := auth.HasPermission(sqldb, user, "customers", "portal")
 	if err != nil {
 		log.Printf("customers.portal check: %v", err)
-		return false, nil
+		return false, nil, false
 	}
 	if !can {
-		return false, nil
+		return false, nil, false
 	}
 	sc, ok := sessionBranchScopeDiscard(r, sqldb)
 	if !ok {
-		return true, nil
+		return true, nil, false
+	}
+	otherScopeLive, err := st.HasOtherScopeLivePortalToken(r.Context(), cust.ID, sc)
+	if err != nil {
+		log.Printf("other-scope portal token check: %v", err)
+		otherScopeLive = false
 	}
 	tokens, err := st.ListPortalTokens(r.Context(), cust.ID, sc)
 	if err != nil {
 		log.Printf("list portal tokens: %v", err)
-		return true, nil
+		return true, nil, otherScopeLive
 	}
 	var rows []portalTokenRow
 	for _, tok := range tokens {
@@ -391,7 +417,7 @@ func (s *Server) portalProfileSection(r *http.Request, st *store.Store, sqldb *s
 			RevokeAction: "/customers/" + cust.PublicID + "/portal-token/" + tok.PublicID + "/revoke",
 		})
 	}
-	return true, rows
+	return true, rows, otherScopeLive
 }
 
 type portalTokenRow struct {

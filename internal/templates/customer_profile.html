@@ -34,6 +34,7 @@
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <button type="submit">إلغاء الرابط</button>
 </form></div>
+{{end}}{{if .PortalOtherScopeLive}}<p>في رابط بوابة تاني شغال برّه نطاق فرعك — عشان يتلغي لازم حد معاه صلاحية كل الفروع (branches.cross).</p>
 {{end}}<form method="post" action="{{.PortalIssueAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">إصدار رابط بوابة جديد</button>
