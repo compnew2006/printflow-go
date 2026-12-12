@@ -35,9 +35,17 @@
 //     export (image href="photo.jpg") is therefore rejected, with an
 //     Arabic message telling the user to embed the images (Embed) and
 //     re-export. Namespace URIs (xmlns="http://www.w3.org/2000/svg")
-//     and the bare DOCTYPE's DTD identifier are identifiers, not
-//     fetched references, and stay allowed, as does a URL mentioned
-//     in <text>.
+//     are identifiers, not fetched references, and stay allowed, as
+//     does a URL mentioned in <text>. A bare DOCTYPE's external DTD
+//     identifier is allowlisted to W3C SVG DTDs (http(s) on
+//     www.w3.org / w3.org under a /DTD/ path ending .dtd — the
+//     Illustrator/CorelDRAW form); any other SYSTEM/PUBLIC target is
+//     rejected, so a DTD-loading XML tool cannot be beaconed to an
+//     arbitrary host. Accepted residual, deliberately: a standalone
+//     <param> (inert — its only parents, <object> and <applet>, are
+//     banned elements) and processing instructions other than
+//     xml-stylesheet / xml-model (both rejected; no die-cut export
+//     needs a PI that names an external resource).
 //   - Store writes under the caller-supplied per-tenant uploads
 //     directory (data/tenants/<slug>/uploads/, outside the web root)
 //     with a random 16-byte hex name, directory 0700, file 0600,
@@ -62,6 +70,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -286,6 +295,7 @@ var dangerousElements = map[string]bool{
 	"iframe":        true,
 	"object":        true,
 	"embed":         true,
+	"applet":        true,
 	"form":          true,
 	"base":          true,
 	"meta":          true,
@@ -339,11 +349,13 @@ var listURLAttrs = map[string]bool{
 // http:/https:/file:/ftp:/protocol-relative/relative-file references
 // in href-like attributes (including entity-encoded, tab-split or
 // whitespace-padded forms — the XML parser decodes entities before
-// we see the value), CSS @import or url(...) to anything but a
-// #fragment / embedded raster in <style> or a style/presentation
-// attribute, SMIL animation of an href-like attribute to anything
-// but a #fragment / embedded raster, a DOCTYPE with an internal
-// subset, or an xml-stylesheet processing instruction. Malformed XML
+// we see the value), CSS @import, image-set(...), image("...") or
+// url(...) to anything but a #fragment / embedded raster in <style>
+// or a style/presentation attribute, SMIL animation of an href-like
+// or list-URL (srcset/imagesrcset/ping) attribute to an external
+// value or of any attribute to a fetching CSS value, a DOCTYPE with
+// an internal subset or a non-W3C external DTD identifier, or an
+// xml-stylesheet / xml-model processing instruction. Malformed XML
 // and a non-<svg> root are also rejected: fail closed. See the
 // package doc for why external references are rejected even though
 // downloads are attachments.
@@ -430,18 +442,16 @@ func SanitizeSVG(data []byte) ([]byte, error) {
 				styleText.Write(t)
 			}
 		case xml.ProcInst:
-			// xml-stylesheet can pull an external XSLT; the plain
-			// <?xml ...?> declaration is fine.
-			if strings.EqualFold(t.Target, "xml-stylesheet") {
+			// xml-stylesheet can pull an external XSLT and
+			// xml-model an external schema (some XML editors fetch
+			// it); the plain <?xml ...?> declaration is fine.
+			if strings.EqualFold(t.Target, "xml-stylesheet") ||
+				strings.EqualFold(t.Target, "xml-model") {
 				return nil, unsafeSVGError()
 			}
 		case xml.Directive:
-			// A bare DOCTYPE (Illustrator/CorelDRAW exports) is fine;
-			// an internal subset or ENTITY definition is the
-			// entity-expansion / XXE surface and is rejected.
-			d := strings.ToUpper(string(t))
-			if strings.Contains(d, "[") || strings.Contains(d, "ENTITY") {
-				return nil, unsafeSVGError()
+			if err := checkDirective(string(t)); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -485,6 +495,107 @@ func externalSVGError() error {
 		"ملف الـ SVG ده فيه صور أو روابط خارجية مربوطة من برّه الملف أو محتوى مضمّن غير مدعوم — ضمّن الصور جوه الملف نفسه بصيغة PNG أو JPG أو GIF (Embed) وصدّره من جديد وحاول تاني")
 }
 
+// checkDirective inspects an XML directive (the content of <!...>).
+// The only legitimate one in a die-cut SVG is a bare DOCTYPE
+// (Illustrator/CorelDRAW exports): no internal subset ([...], where
+// ENTITY definitions live — the entity-expansion / XXE surface),
+// and an external DTD identifier, if present, allowlisted to a W3C
+// SVG DTD (see isW3CDTD) so a DTD-loading XML tool cannot be
+// beaconed to an arbitrary host. A DOCTYPE with no external
+// identifier (<!DOCTYPE svg>) is fine. Anything else — a subset, an
+// ENTITY, a non-DOCTYPE directive, a malformed identifier list —
+// is rejected: fail closed.
+func checkDirective(d string) error {
+	if strings.Contains(d, "[") {
+		return unsafeSVGError() // internal subset: ENTITY definitions
+	}
+	rest := strings.TrimSpace(d)
+	if len(rest) < len("DOCTYPE") || !strings.EqualFold(rest[:len("DOCTYPE")], "DOCTYPE") {
+		return unsafeSVGError()
+	}
+	rest = rest[len("DOCTYPE"):]
+	// Root element name.
+	rest = strings.TrimLeft(rest, " \t\r\n")
+	if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
+		rest = rest[i:]
+	} else {
+		rest = ""
+	}
+	rest = strings.TrimLeft(rest, " \t\r\n")
+	if rest == "" {
+		return nil // bare <!DOCTYPE svg>
+	}
+	// External identifier keyword.
+	i := strings.IndexAny(rest, " \t\r\n")
+	if i < 0 {
+		return unsafeSVGError()
+	}
+	keyword := strings.ToUpper(rest[:i])
+	rest = rest[i:]
+	var wantQuoted int
+	switch keyword {
+	case "SYSTEM":
+		wantQuoted = 1
+	case "PUBLIC":
+		wantQuoted = 2
+	default:
+		return unsafeSVGError()
+	}
+	// What follows must be exactly the quoted identifier(s):
+	// SYSTEM "systemId" or PUBLIC "publicId" "systemId", single or
+	// double quotes, nothing else.
+	var quoted []string
+	for {
+		rest = strings.TrimLeft(rest, " \t\r\n")
+		if rest == "" {
+			break
+		}
+		q := rest[0]
+		if q != '"' && q != '\'' {
+			return unsafeSVGError()
+		}
+		end := strings.IndexByte(rest[1:], q)
+		if end < 0 {
+			return unsafeSVGError()
+		}
+		quoted = append(quoted, rest[1:1+end])
+		rest = rest[1+end+1:]
+	}
+	if len(quoted) != wantQuoted {
+		return unsafeSVGError()
+	}
+	if !isW3CDTD(quoted[len(quoted)-1]) {
+		return unsafeSVGError()
+	}
+	return nil
+}
+
+// isW3CDTD reports whether systemID is a W3C-hosted DTD: http(s) on
+// www.w3.org or w3.org, no userinfo/port/query/fragment, path under
+// a /DTD/ directory ending .dtd. That covers the identifiers real
+// exports carry (…/Graphics/SVG/1.1/DTD/svg11.dtd, the 1.0
+// REC-SVG-20010904 DTD, the Tiny/Basic variants, http or https)
+// while an arbitrary host — the beacon — never passes. A relative
+// system identifier is rejected too: it would resolve against
+// wherever the downloaded file sits.
+func isW3CDTD(systemID string) bool {
+	u, err := url.Parse(systemID)
+	if err != nil || u.User != nil || u.Port() != "" ||
+		u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "www.w3.org", "w3.org":
+	default:
+		return false
+	}
+	return strings.Contains(u.Path, "/DTD/") &&
+		strings.HasSuffix(strings.ToLower(u.Path), ".dtd")
+}
+
 // checkAttrs inspects one element's attributes for event handlers,
 // external/script references and CSS fetches. Attribute local names
 // are used, so xlink:href is seen as "href" whatever prefix or
@@ -493,10 +604,19 @@ func checkAttrs(element string, attrs []xml.Attr) error {
 	// SMIL: <animate attributeName="href" values="https://...">
 	// rewrites the href at render time, so the target attribute and
 	// the animated values have to be checked together — against the
-	// full external-reference policy, not only script URLs.
+	// full external-reference policy, not only script URLs. The
+	// list-URL targets (srcset/imagesrcset/ping) are held to the
+	// same outright rejection as written directly, and every
+	// animated value runs through checkCSS whatever the target:
+	// style, background-image, cursor, list-style-image and friends
+	// fetch through image-set(...)/image("...") string forms that
+	// carry no url(...) for the attribute trigger below to see.
 	animatesRef := false
+	animatesList := false
+	isSMIL := false
 	switch element {
 	case "animate", "set", "animatetransform", "animatemotion", "animatecolor":
+		isSMIL = true
 		for _, a := range attrs {
 			if strings.EqualFold(a.Name.Local, "attributeName") {
 				target := strings.ToLower(strings.TrimSpace(a.Value))
@@ -505,6 +625,9 @@ func checkAttrs(element string, attrs []xml.Attr) error {
 				}
 				if hrefLikeAttrs[target] {
 					animatesRef = true
+				}
+				if listURLAttrs[target] {
+					animatesList = true
 				}
 			}
 		}
@@ -522,30 +645,44 @@ func checkAttrs(element string, attrs []xml.Attr) error {
 				return err
 			}
 		}
-		if name == "style" {
+		animatedValue := isSMIL &&
+			(name == "values" || name == "to" || name == "from" || name == "by")
+		if name == "style" || animatedValue {
 			if err := checkCSS(a.Value); err != nil {
 				return err
 			}
-		} else if len(cssURLTargets(normalizeCSS(a.Value))) > 0 {
+		} else if !hrefLikeAttrs[name] && cssTrigger(a.Value) {
 			// Presentation attributes and friends: fill="url(...)",
-			// clip-path, mask, filter, marker-*, and SMIL values
-			// animating any of those. A url(...) anywhere in an
-			// attribute value must point inside the file.
+			// clip-path, mask, filter, marker-*. A fetching CSS
+			// form anywhere in an attribute value must point
+			// inside the file. href-like attributes are exempt
+			// from the trigger: checkRef already governs the whole
+			// value as a single reference.
 			if err := checkCSS(a.Value); err != nil {
 				return err
 			}
 		}
-		if animatesRef {
+		if animatesRef || animatesList {
 			switch name {
 			case "values":
 				for _, v := range strings.Split(a.Value, ";") {
-					if err := checkRef(v); err != nil {
-						return err
+					if animatesList && strings.TrimSpace(v) != "" {
+						return externalSVGError()
+					}
+					if animatesRef {
+						if err := checkRef(v); err != nil {
+							return err
+						}
 					}
 				}
 			case "to", "from", "by":
-				if err := checkRef(a.Value); err != nil {
-					return err
+				if animatesList && strings.TrimSpace(a.Value) != "" {
+					return externalSVGError()
+				}
+				if animatesRef {
+					if err := checkRef(a.Value); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -603,14 +740,39 @@ func isAllowedDataImage(lower string) bool {
 	return false
 }
 
+// cssTrigger reports whether an attribute value carries a fetching
+// CSS form — url(...), @import, image-set(...) or image(...) — and
+// so must run through checkCSS even though the attribute is not a
+// style attribute (fill="image-set('https://...')"). It mirrors
+// checkCSS's normalisation, whitespace-free copy included, so an
+// obfuscated spelling triggers the same check that rejects it.
+func cssTrigger(value string) bool {
+	normalized := normalizeCSS(value)
+	if len(cssURLTargets(normalized)) > 0 {
+		return true
+	}
+	compact := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n', '\f':
+			return -1
+		}
+		return r
+	}, normalized)
+	return strings.Contains(compact, "@import") ||
+		strings.Contains(compact, "image-set(") ||
+		strings.Contains(compact, "image(")
+}
+
 // checkCSS applies the reference policy to a chunk of CSS (a <style>
-// element's whole text, a style attribute, or an attribute value
-// carrying url(...)): @import is rejected outright (an embedded
-// data:text/css import could itself import externally, and no
-// die-cut file needs one), image-set(...) is rejected outright (its
-// string form fetches without url(...)), every url(...) target must
-// pass checkRef, and the script vectors javascript:/vbscript:/
-// expression()/behavior: are rejected.
+// element's whole text, a style attribute, a SMIL animated value,
+// or an attribute value carrying a fetching CSS form): @import is
+// rejected outright (an embedded data:text/css import could itself
+// import externally, and no die-cut file needs one), image-set(...)
+// is rejected outright (its string form fetches without url(...)),
+// every url(...) and image(...) target must pass checkRef (so
+// image("#fragment") and image("data:image/png;...") stay allowed,
+// image("https://...") does not), and the script vectors
+// javascript:/vbscript:/expression()/behavior: are rejected.
 //
 // This is normalisation-based checking, not a full CSS parser:
 // comments are stripped, CSS escapes decoded and case folded first,
@@ -647,27 +809,66 @@ func checkCSS(css string) error {
 			return err
 		}
 	}
+	for _, target := range cssImageTargets(normalized) {
+		if err := checkRef(target); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // normalizeCSS strips /*...*/ comments, decodes CSS escapes and
 // folds case, so the checks in checkCSS see the tokens a CSS parser
-// would. Comment removal joins the surrounding text (stricter than
-// CSS, which would split an identifier there — see checkCSS).
+// would. Comment stripping is string-aware, as a CSS parser's is:
+// a /* or */ inside a quoted string is string content, not a
+// comment delimiter, so content:"/*" ... url(https://...) ...
+// content:"*/" cannot hide the fetch between the two strings from
+// the checker while a viewer executes it. Inside a string a
+// backslash escapes the next byte (content:"\"/*" is one string),
+// and an unescaped newline ends the string (a CSS bad-string
+// token), exposing what follows to the checks. Inside a comment,
+// quotes are ignored and the first */ ends it, as in CSS. Comment
+// removal joins the surrounding text (stricter than CSS, which
+// would split an identifier there — see checkCSS). Byte scanning
+// is safe: UTF-8 continuation bytes never equal the ASCII quote,
+// backslash, slash or star bytes being matched.
 func normalizeCSS(css string) string {
 	var b strings.Builder
-	for {
-		start := strings.Index(css, "/*")
-		if start < 0 {
-			b.WriteString(css)
-			break
+	b.Grow(len(css))
+	for i := 0; i < len(css); {
+		c := css[i]
+		switch {
+		case c == '"' || c == '\'':
+			// Copy the string verbatim, quotes included; only a
+			// comment outside a string is stripped.
+			b.WriteByte(c)
+			i++
+			for i < len(css) {
+				if css[i] == '\\' && i+1 < len(css) {
+					b.WriteString(css[i : i+2])
+					i += 2
+					continue
+				}
+				if css[i] == '\n' || css[i] == '\r' {
+					break // bad string: CSS ends it at the newline
+				}
+				b.WriteByte(css[i])
+				i++
+				if css[i-1] == c {
+					break
+				}
+			}
+		case c == '/' && i+1 < len(css) && css[i+1] == '*':
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				i = len(css) // unterminated comment: CSS closes it at EOF
+			} else {
+				i += 2 + end + 2
+			}
+		default:
+			b.WriteByte(c)
+			i++
 		}
-		b.WriteString(css[:start])
-		end := strings.Index(css[start+2:], "*/")
-		if end < 0 {
-			break // unterminated comment: CSS closes it at EOF
-		}
-		css = css[start+2+end+2:]
 	}
 	return strings.ToLower(decodeCSSEscapes(b.String()))
 }
@@ -788,6 +989,78 @@ func cssURLTargets(normalized string) []string {
 		targets = append(targets, rest[:end])
 		rest = rest[end:]
 	}
+}
+
+// cssImageTargets extracts the source of every CSS image(...)
+// function in normalized CSS (see normalizeCSS) — the CSS Images 4
+// string form background:image("https://..."), including nested in
+// cross-fade(image('...'),red). A quoted source is returned as-is
+// for checkRef, so image("#fragment") and an embedded
+// data:image/png|jpeg|gif stay allowed. An image(url(...)) source
+// is not returned: cssURLTargets already governs that target. An
+// unquoted token is returned too and held to checkRef (stricter
+// than CSS, where image(red) is a colour fallback — no die-cut
+// file uses it, and strictness here cannot wave a fetch through).
+// The name must stand alone: myimage(...) is a different function
+// that fetches nothing, and image-set(...) is rejected outright in
+// checkCSS, not parsed here. An unterminated image("... yields its
+// source up to the end of input, failing checkRef closed.
+func cssImageTargets(normalized string) []string {
+	var targets []string
+	for i := 0; i < len(normalized); {
+		j := strings.Index(normalized[i:], "image")
+		if j < 0 {
+			return targets
+		}
+		i += j
+		if i > 0 {
+			prev := normalized[i-1]
+			if prev == '-' || prev == '_' || prev >= 0x80 ||
+				('a' <= prev && prev <= 'z') || ('0' <= prev && prev <= '9') {
+				i += len("image")
+				continue
+			}
+		}
+		rest := strings.TrimLeft(normalized[i+len("image"):], " \t\r\n\f")
+		if !strings.HasPrefix(rest, "(") {
+			i += len("image")
+			continue
+		}
+		rest = strings.TrimLeft(rest[1:], " \t\r\n\f")
+		// Advance past this image( whatever the source form, so a
+		// nested image( inside it is still found on later passes
+		// only if it sits after the source — cross-fade's inner
+		// image( is the one found first, which is the point.
+		i = len(normalized) - len(rest)
+		if rest == "" {
+			targets = append(targets, "")
+			return targets
+		}
+		if q := rest[0]; q == '"' || q == '\'' {
+			rest = rest[1:]
+			end := strings.IndexByte(rest, q)
+			if end < 0 {
+				targets = append(targets, rest)
+				return targets
+			}
+			targets = append(targets, rest[:end])
+			i = len(normalized) - len(rest) + end + 1
+			continue
+		}
+		end := strings.IndexAny(rest, ",) \t\r\n\f")
+		token := rest
+		if end >= 0 {
+			token = rest[:end]
+		}
+		if !strings.HasPrefix(token, "url(") {
+			targets = append(targets, token)
+		}
+		if end < 0 {
+			return targets
+		}
+		i = len(normalized) - len(rest) + end
+	}
+	return targets
 }
 
 func isAllLetters(s string) bool {
