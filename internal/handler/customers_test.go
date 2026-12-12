@@ -396,6 +396,94 @@ func TestCustomerCreateAtLimitIs422(t *testing.T) {
 	}
 }
 
+// TestCustomersListBalanceReconciledBranchScope: list balances are
+// NOT the opening balance alone — each row is opening + finalised
+// invoices (grand, VAT included) − payments in the viewer's branch
+// scope (the profile-header formula — profile reconciled in
+// PR #95), drafts excluded, and the total debt is the sum of
+// POSITIVE reconciled balances in scope (a reconciled-credit
+// customer never offsets another's debt). A branch viewer sees
+// their branch's invoices/payments plus the full tenant opening
+// (it has no branch attribution); a cross-branch viewer sees
+// tenant totals.
+func TestCustomersListBalanceReconciledBranchScope(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234523", "emp-listbal", "employee") // branch 1, no branches.cross
+	if _, err := sqldb.Exec(
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	cust := seedCustomer(t, sqldb, "عميل القايمة", "", 7000)  // opening 70.00
+	credit := seedCustomer(t, sqldb, "عميل دائن", "", -20000) // opening credit 200.00
+	seedCustomer(t, sqldb, "عميل افتتاحي بس", "", 2500)       // opening 25.00, no invoices
+	seedInvoice := func(publicID, number, status string, customerID, branchID, subtotal int64) int64 {
+		t.Helper()
+		res, err := sqldb.Exec(
+			`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
+			 VALUES (?, ?, ?, ?, 1, ?)`, publicID, number, customerID, status, branchID,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		if _, err := sqldb.Exec(
+			`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+			 VALUES (?, 'شغل', 1, ?, ?, ?)`, id, subtotal, subtotal, branchID,
+		); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// Branch 1: subtotal 1000.00 -> grand 1140.00, paid 140.00, so
+	// reconciled = 70.00 + 1140.00 - 140.00 = 1070.00.
+	inv1 := seedInvoice("invlistbalbranch10000001", "201", "finalised", cust.ID, 1, 100000)
+	if _, err := sqldb.Exec(
+		`INSERT INTO payments (public_id, invoice_id, amount, method, branch_id)
+		 VALUES ('paylistbal00000000000001', ?, 14000, 'cash', 1)`, inv1,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// A draft in branch 1 never counts.
+	seedInvoice("invlistbaldraft000000001", "", "draft", cust.ID, 1, 99900)
+	// Branch 2: subtotal 500.00 -> grand 570.00 unpaid; only a
+	// cross-branch viewer counts it: 1070.00 + 570.00 = 1640.00.
+	seedInvoice("invlistbalbranch20000001", "202", "finalised", cust.ID, 2, 50000)
+	// Credit customer: -200.00 + grand 114.00 (subtotal 100.00) =
+	// -86.00 reconciled — excluded from the total, never offsetting.
+	seedInvoice("invlistbalcredit00000001", "203", "finalised", credit.ID, 1, 10000)
+	ts := newCustomerServer(t, sqldb)
+
+	emp := loginAs(t, ts, "emp-listbal")
+	status, body, _ := getCustomers(t, ts, "/customers", emp)
+	if status != http.StatusOK {
+		t.Fatalf("branch-scoped list status = %d, want 200; body: %s", status, body)
+	}
+	// Total debt branch scope: 1070.00 + 25.00 = 1095.00.
+	for _, want := range []string{"1070.00", "1095.00", "-86.00"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("branch-scoped list missing %q (reconciled row/total); body: %s", want, body)
+		}
+	}
+	for _, leak := range []string{"1640.00", "1665.00"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("branch-scoped list leaks cross-branch figure %q; body: %s", leak, body)
+		}
+	}
+
+	admin := loginSession(t, ts) // admin holds branches.cross by default
+	status, body, _ = getCustomers(t, ts, "/customers", admin)
+	if status != http.StatusOK {
+		t.Fatalf("cross-branch list status = %d, want 200; body: %s", status, body)
+	}
+	// Total debt tenant-wide: 1640.00 + 25.00 = 1665.00.
+	for _, want := range []string{"1640.00", "1665.00"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("cross-branch list missing %q (tenant reconciled row/total); body: %s", want, body)
+		}
+	}
+}
+
 // TestCustomerProfileHeaderBalanceReconciled: the profile header is
 // NOT the opening balance alone (customers.balance, never updated by
 // invoices/payments) — it is opening + finalised invoices − payments

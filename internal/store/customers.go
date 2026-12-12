@@ -19,6 +19,13 @@ import (
 // balance is the amount owed BY the customer (their debt, matching the
 // audit's debt presentation — 60,270 EGP total); a negative balance is
 // credit in the customer's favour.
+//
+// Which balance it carries depends on the method: AddCustomer takes
+// and CustomerByPublicID returns the OPENING balance
+// (customers.balance — invoices/payments never update it), while
+// SearchCustomers returns the RECONCILED balance in the viewer's
+// branch scope (opening + finalised invoice grands − payments, the
+// profile-header formula — profile reconciled in PR #95).
 type Customer struct {
 	ID        int64
 	PublicID  string
@@ -106,10 +113,46 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 	return c, nil
 }
 
+// customerReconciledExpr is the reconciled-balance SQL expression
+// for a customers row aliased c under scope sc: the opening balance
+// (c.balance) plus the grand totals (lines + 14% VAT, the
+// InvoiceTotals rule via invoiceGrandExpr) of the customer's
+// finalised invoices in scope, minus payments against the
+// customer's invoices in scope — exactly opening + the statement's
+// final running balance (Statement in payments.go), so the list
+// and the total debt can never disagree (and neither can the
+// profile header, reconciled to this formula in PR #95). The
+// branch filter is on the invoice's branch, as in Statement; the
+// opening term is unfiltered — it has no branch attribution, so a
+// branch-scoped figure carries the full tenant opening (see
+// TotalCustomerDebt: never sum branch totals). The returned args
+// bind the expression's placeholders in order.
+func customerReconciledExpr(sc BranchScope) (string, []any) {
+	branch := ""
+	var branchArgs []any
+	if !sc.CrossBranch {
+		branch = " AND i.branch_id = ?"
+		branchArgs = []any{sc.BranchID}
+	}
+	expr := `c.balance
+		+ COALESCE((SELECT SUM(` + invoiceGrandExpr + `)
+		              FROM invoices i
+		             WHERE i.customer_id = c.id AND i.status = ?` + branch + `), 0)
+		- COALESCE((SELECT SUM(p.amount)
+		              FROM payments p JOIN invoices i ON i.id = p.invoice_id
+		             WHERE i.customer_id = c.id` + branch + `), 0)`
+	args := []any{InvoiceStatusFinalised}
+	args = append(args, branchArgs...)
+	args = append(args, branchArgs...)
+	return expr, args
+}
+
 // SearchCustomers returns one page of customers whose name OR phone
 // contains q, plus the total number matching (independent of the
 // page), in id order. This is the audit B2 fix: the demo's search
-// ignored the query and returned everyone.
+// ignored the query and returned everyone. Each returned Balance is
+// the RECONCILED balance in scope sc (customerReconciledExpr), not
+// the opening column alone — one query with subqueries, no N+1.
 //
 // q is matched with LIKE and parameter binding only; %, _ and \ in q
 // are escaped (ESCAPE '\') so they match literally — searching "%"
@@ -117,7 +160,7 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 // all customers. A limit <= 0 falls back to 20 (a negative LIMIT in
 // SQLite means "no limit", which a paginated API must never pass
 // through) and a negative offset is treated as 0.
-func (s *Store) SearchCustomers(ctx context.Context, q string, limit, offset int) ([]Customer, int, error) {
+func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, limit, offset int) ([]Customer, int, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -135,12 +178,14 @@ func (s *Store) SearchCustomers(ctx context.Context, q string, limit, offset int
 		return nil, 0, fmt.Errorf("count customers: %w", err)
 	}
 
+	reconciled, reconciledArgs := customerReconciledExpr(sc)
+	args := append(reconciledArgs, pattern, pattern, limit, offset)
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, public_id, name, phone, balance, created_at
-		 FROM customers
-		 WHERE name LIKE ? ESCAPE '\' OR phone LIKE ? ESCAPE '\'
-		 ORDER BY id LIMIT ? OFFSET ?`,
-		pattern, pattern, limit, offset,
+		`SELECT c.id, c.public_id, c.name, c.phone, `+reconciled+`, c.created_at
+		 FROM customers c
+		 WHERE c.name LIKE ? ESCAPE '\' OR c.phone LIKE ? ESCAPE '\'
+		 ORDER BY c.id LIMIT ? OFFSET ?`,
+		args...,
 	)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search customers: %w", err)
@@ -188,7 +233,9 @@ var ErrCustomerHasRecords = errors.New("العميل ده له فواتير أو
 // CustomerByPublicID looks a customer up by public ID only — the only
 // id that ever leaves the server (audit IDOR fix: sequential row IDs
 // exposed phones/balances). A numeric row ID simply matches no
-// public_id and is ErrCustomerNotFound, same as any unknown ID.
+// public_id and is ErrCustomerNotFound, same as any unknown ID. The
+// returned Balance is the OPENING balance; the profile header adds
+// the statement's final running balance to it.
 func (s *Store) CustomerByPublicID(ctx context.Context, publicID string) (Customer, error) {
 	var c Customer
 	var balance int64
@@ -206,13 +253,26 @@ func (s *Store) CustomerByPublicID(ctx context.Context, publicID string) (Custom
 	return c, nil
 }
 
-// TotalCustomerDebt is the tenant's total customer debt: the sum of
-// POSITIVE balances only, in piasters. A negative balance is credit in
-// that customer's favour and does not offset what other customers owe.
-func (s *Store) TotalCustomerDebt(ctx context.Context) (money.Piaster, error) {
+// TotalCustomerDebt is the total customer debt in scope sc: the sum
+// of POSITIVE reconciled balances only (customerReconciledExpr), in
+// piasters. A negative reconciled balance is credit in that
+// customer's favour and does not offset what other customers owe. A
+// cross-branch scope is the tenant total (the dashboard receivables
+// figure); a branch scope counts only that branch's invoices and
+// payments, matching the list rows beside it — but the OPENING
+// balance has no branch attribution (customers are tenant-shared),
+// so every branch-scoped total includes the FULL tenant opening.
+// Branch totals must therefore never be summed across branches:
+// that would count the opening once per branch. Only the
+// cross-branch scope is a summable tenant total.
+func (s *Store) TotalCustomerDebt(ctx context.Context, sc BranchScope) (money.Piaster, error) {
+	reconciled, args := customerReconciledExpr(sc)
 	var total int64
 	if err := s.db.QueryRowContext(ctx,
-		"SELECT COALESCE(SUM(balance), 0) FROM customers WHERE balance > 0",
+		`SELECT COALESCE(SUM(reconciled), 0) FROM (
+		   SELECT `+reconciled+` AS reconciled FROM customers c
+		 ) WHERE reconciled > 0`,
+		args...,
 	).Scan(&total); err != nil {
 		return 0, fmt.Errorf("total customer debt: %w", err)
 	}

@@ -17,6 +17,17 @@
 // expenses inherit their wallet's branch (wallet-less expenses are
 // cross-branch only, exactly like the reports/expenses pages).
 //
+// customers.balance is the OPENING balance only (invoices/payments
+// never update it), so it exports under the honest name
+// opening_balance — never a bare "balance" a reader would take for
+// the reconciled debt (opening + finalised grands − payments,
+// reconstructable from the exported invoices/payments). The raw
+// opening value is preserved for record fidelity. That key rename
+// is why format_version is 2: v1 exported the same value as
+// customers.balance. (The backup ZIP is a separate format —
+// manifest + app.db snapshot — and restore never reads this JSON,
+// so the rename cannot affect backup/restore compatibility.)
+//
 // All reads run in one read-only transaction: a deferred BEGIN in
 // WAL mode is a consistent snapshot that never blocks writers
 // (the DSN's _txlock=immediate applies to write transactions only;
@@ -38,6 +49,12 @@ import (
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 )
+
+// formatVersion is the AllJSON document format this build writes.
+// v2 renamed customers.balance to customers.opening_balance (the
+// value is the opening balance only; see the package comment); v1
+// used the bare key. Any future key rename/removal bumps this.
+const formatVersion = 2
 
 // OmittedFields is the exact list of data the business export
 // deliberately does not contain. AllJSON embeds it verbatim.
@@ -62,6 +79,17 @@ type tableSpec struct {
 	name      string
 	columns   []string
 	scopeKind string
+}
+
+// exportedName is the name a stored column exports under. It is the
+// column name itself except where that would mislead:
+// customers.balance is the opening balance only, so it exports as
+// opening_balance (see the package comment).
+func (spec tableSpec) exportedName(column string) string {
+	if spec.name == "customers" && column == "balance" {
+		return "opening_balance"
+	}
+	return column
 }
 
 var tableSpecs = []tableSpec{
@@ -120,7 +148,7 @@ func AllJSON(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, slug stri
 	}
 	doc := map[string]any{
 		"format":         "printflow-business-export",
-		"format_version": 1,
+		"format_version": formatVersion,
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 		"tenant_slug":    slug,
 		"branch_scope": map[string]any{
@@ -146,6 +174,9 @@ func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.Branc
 	cols := make([]string, len(spec.columns))
 	for i, c := range spec.columns {
 		cols[i] = "t." + c
+		if exported := spec.exportedName(c); exported != c {
+			cols[i] += " AS " + exported
+		}
 	}
 	query := "SELECT " + strings.Join(cols, ", ") + " FROM " + spec.name + " t"
 	var args []any
@@ -185,7 +216,7 @@ func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.Branc
 		}
 		row := make(map[string]any, len(spec.columns))
 		for i, c := range spec.columns {
-			row[c] = jsonValue(values[i])
+			row[spec.exportedName(c)] = jsonValue(values[i])
 		}
 		out = append(out, row)
 	}
@@ -207,8 +238,10 @@ func jsonValue(v any) any {
 
 // CustomersCSV writes the tenant's customers (tenant-shared, MT7 —
 // no branch filter exists for them) as CSV with a UTF-8 BOM for
-// Excel, formula-injection-safe text cells, and the balance
-// formatted as EGP decimals.
+// Excel, formula-injection-safe text cells, and the OPENING balance
+// (customers.balance — invoices/payments never update it, so it is
+// labelled الرصيد الافتتاحي, never the reconciled debt) formatted
+// as EGP decimals.
 func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
 	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -227,7 +260,7 @@ func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
 		return err
 	}
 	cw := csv.NewWriter(w)
-	if err := cw.Write([]string{"الرقم التعريفي", "الاسم", "الهاتف", "الرصيد (جنيه)", "تاريخ الإنشاء"}); err != nil {
+	if err := cw.Write([]string{"الرقم التعريفي", "الاسم", "الهاتف", "الرصيد الافتتاحي (جنيه)", "تاريخ الإنشاء"}); err != nil {
 		return err
 	}
 	for rows.Next() {

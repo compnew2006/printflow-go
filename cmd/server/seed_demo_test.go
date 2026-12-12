@@ -92,12 +92,15 @@ func TestSeedDemoCommandSeedsTenantAndExits(t *testing.T) {
 	}
 	defer tdb.Close()
 	var customers int
-	var debt int64
-	if err := tdb.QueryRow("SELECT COUNT(*), COALESCE(SUM(balance),0) FROM customers").Scan(&customers, &debt); err != nil {
+	var opening int64
+	if err := tdb.QueryRow("SELECT COUNT(*), COALESCE(SUM(balance),0) FROM customers").Scan(&customers, &opening); err != nil {
 		t.Fatal(err)
 	}
-	if customers != 15 || debt != 6027000 {
-		t.Errorf("seeded customers = %d / %d piasters, want 15 / 6027000", customers, debt)
+	// Stored balances are OPENING balances: audit reconciled debt
+	// 6,027,000 − seeded finalised invoice grands 8,282,100 (the
+	// reconciled total is pinned in internal/seed's tests).
+	if customers != 15 || opening != -2255100 {
+		t.Errorf("seeded customers = %d / opening %d piasters, want 15 / -2255100", customers, opening)
 	}
 	var activity, unattributed int
 	if err := tdb.QueryRow(
