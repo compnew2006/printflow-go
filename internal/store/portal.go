@@ -377,9 +377,8 @@ func portalBranchClause(alias string, branchID int64) (string, []any) {
 }
 
 // PortalDataFor loads the customer's quotes, finalised invoices and
-// in-production jobs under the token's branch scope. Proofs are NOT
-// loaded: the proofs table arrives with Task F2, and the template
-// renders a placeholder until then — nothing is invented here.
+// in-production jobs under the token's branch scope. Proofs load
+// separately via PortalProofs (Task F2).
 func (s *Store) PortalDataFor(ctx context.Context, customerID, branchID int64) (PortalData, error) {
 	var data PortalData
 

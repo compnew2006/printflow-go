@@ -146,6 +146,17 @@ func main() {
 	mux.HandleFunc("POST /customers/{publicID}/portal-token/{tokenPublicID}/revoke", srv.PortalTokenRevoke)
 	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
 	mux.HandleFunc("GET /p/{token}/invoices/{publicID}", srv.PortalInvoicePage)
+	// Proof approval (Stage 10, Task F2): customer decide/download
+	// through the portal token (own only, generic 404 foreign,
+	// double-submit CSRF), management/designer versions page +
+	// upload + download (designer.view + CSRF + branch scope), and
+	// the work ticket, hard-blocked without an approved proof.
+	mux.HandleFunc("GET /p/{token}/proofs/{publicID}", srv.PortalProofDownload)
+	mux.HandleFunc("POST /p/{token}/proofs/{publicID}/decide", srv.PortalProofDecide)
+	mux.HandleFunc("GET /work-orders/{publicID}/proofs", srv.ProofsPage)
+	mux.HandleFunc("POST /work-orders/{publicID}/proofs", srv.ProofUpload)
+	mux.HandleFunc("GET /proofs/{publicID}", srv.ProofDownload)
+	mux.HandleFunc("GET /work-orders/{publicID}/ticket", srv.WorkTicketPage)
 	// Suppliers + expenses (Task 24): list/create. An expense may be
 	// paid from a treasury wallet (Task 25 picker + balance check).
 	mux.HandleFunc("GET /suppliers", srv.SuppliersList)

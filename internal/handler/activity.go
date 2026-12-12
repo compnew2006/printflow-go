@@ -53,6 +53,9 @@ var activityActionLabels = map[string]string{
 	"user.permissions":         "عدّل صلاحيات مستخدم",
 	"user.assign":              "عيّن فرع / ربط موظف بمستخدم",
 	"asset.create":             "سجّل أصل ثابت",
+	"proof.submit":             "رفع بروفة",
+	"proof.approve":            "العميل اعتمد البروفة",
+	"proof.reject":             "العميل رفض البروفة",
 }
 
 var activityEntityLabels = map[string]string{
@@ -66,6 +69,7 @@ var activityEntityLabels = map[string]string{
 	"order":     "أمر شغل",
 	"user":      "مستخدم",
 	"asset":     "أصل ثابت",
+	"proof":     "بروفة",
 }
 
 func activityLabel(labels map[string]string, code string) string {

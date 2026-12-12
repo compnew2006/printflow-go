@@ -90,11 +90,23 @@ type portalJobRow struct {
 	Ready         bool
 }
 
+type portalProofRow struct {
+	Version       int
+	StatusLabel   string
+	CustomerNote  string
+	InvoiceNumber string
+	Pending       bool
+	DownloadURL   string
+	DecideURL     string
+}
+
 type portalPage struct {
 	CustomerName string
 	Quotes       []portalQuoteRow
+	Proofs       []portalProofRow
 	Invoices     []portalInvoiceRow
 	Jobs         []portalJobRow
+	CSRFToken    string
 }
 
 type portalInvoiceLineRow struct {
@@ -141,18 +153,22 @@ func setPortalHeaders(w http.ResponseWriter) {
 }
 
 // resolvePortalToken verifies the {token} path value and returns the
-// tenant store, the token row and its customer. ok=false means the
-// generic 404 has already been written — for every failure reason,
-// including internal ones (logged, fail closed).
-func (s *Server) resolvePortalToken(w http.ResponseWriter, r *http.Request) (*store.Store, store.PortalToken, store.Customer, bool) {
+// tenant store, the token row, its customer and the tenant uploads
+// directory (proof downloads, Task F2; "" in legacy mode without
+// UploadsDir configured — serveStoredFile then 404s). ok=false
+// means the generic 404 has already been written — for every
+// failure reason, including internal ones (logged, fail closed).
+func (s *Server) resolvePortalToken(w http.ResponseWriter, r *http.Request) (*store.Store, store.PortalToken, store.Customer, string, string, bool) {
 	raw := r.PathValue("token")
 	if !portal.ValidFormat(raw) {
 		portalNotFound(w)
-		return nil, store.PortalToken{}, store.Customer{}, false
+		return nil, store.PortalToken{}, store.Customer{}, "", "", false
 	}
 	hash := portal.HashToken(raw)
 
 	var st *store.Store
+	uploadsDir := s.UploadsDir
+	tenantSlug := ""
 	if s.Reg == nil {
 		st = store.NewStore(s.DB, legacyLimits)
 	} else {
@@ -160,11 +176,11 @@ func (s *Server) resolvePortalToken(w http.ResponseWriter, r *http.Request) (*st
 		if err != nil {
 			log.Printf("portal tenant lookup: %v", err)
 			portalNotFound(w)
-			return nil, store.PortalToken{}, store.Customer{}, false
+			return nil, store.PortalToken{}, store.Customer{}, "", "", false
 		}
 		if tenantDB == nil {
 			portalNotFound(w)
-			return nil, store.PortalToken{}, store.Customer{}, false
+			return nil, store.PortalToken{}, store.Customer{}, "", "", false
 		}
 		var tenantID int64
 		if err := s.Reg.SystemDB().QueryRow(
@@ -172,42 +188,50 @@ func (s *Server) resolvePortalToken(w http.ResponseWriter, r *http.Request) (*st
 		).Scan(&tenantID); err != nil {
 			log.Printf("portal tenant id %q: %v", slug, err)
 			portalNotFound(w)
-			return nil, store.PortalToken{}, store.Customer{}, false
+			return nil, store.PortalToken{}, store.Customer{}, "", "", false
 		}
 		lim, err := limits.For(s.Reg.SystemDB(), tenantID)
 		if err != nil {
 			log.Printf("portal tenant limits %q: %v", slug, err)
 			portalNotFound(w)
-			return nil, store.PortalToken{}, store.Customer{}, false
+			return nil, store.PortalToken{}, store.Customer{}, "", "", false
 		}
 		st = store.NewStore(tenantDB, lim)
+		dir, err := s.Reg.UploadsDir(slug)
+		if err != nil {
+			log.Printf("portal uploads dir %q: %v", slug, err)
+			portalNotFound(w)
+			return nil, store.PortalToken{}, store.Customer{}, "", "", false
+		}
+		uploadsDir = dir
+		tenantSlug = slug
 	}
 
 	tok, cust, err := st.PortalTokenByHash(r.Context(), hash)
 	if errors.Is(err, store.ErrPortalTokenNotFound) {
 		portalNotFound(w)
-		return nil, store.PortalToken{}, store.Customer{}, false
+		return nil, store.PortalToken{}, store.Customer{}, "", "", false
 	}
 	if err != nil {
 		log.Printf("portal token lookup: %v", err)
 		portalNotFound(w)
-		return nil, store.PortalToken{}, store.Customer{}, false
+		return nil, store.PortalToken{}, store.Customer{}, "", "", false
 	}
 	if !portal.Verify(raw, tok.TokenHash, tok.Purpose, tok.ExpiresAt, tok.RevokedAt, time.Now()) {
 		portalNotFound(w)
-		return nil, store.PortalToken{}, store.Customer{}, false
+		return nil, store.PortalToken{}, store.Customer{}, "", "", false
 	}
 	if err := st.TouchPortalToken(r.Context(), tok.ID); err != nil {
 		log.Printf("portal token touch: %v", err)
 	}
-	return st, tok, cust, true
+	return st, tok, cust, uploadsDir, tenantSlug, true
 }
 
 // PortalPage serves GET /p/{token}: that customer's quotes, proofs
-// placeholder (F2 absent), finalised invoices and in-production
+// (approve/reject, Task F2), finalised invoices and in-production
 // jobs — nothing else, no other customer, no admin data.
 func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
-	st, tok, cust, ok := s.resolvePortalToken(w, r)
+	st, tok, cust, _, _, ok := s.resolvePortalToken(w, r)
 	if !ok {
 		return
 	}
@@ -217,8 +241,23 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 		portalNotFound(w)
 		return
 	}
+	proofs, err := st.PortalProofs(r.Context(), cust.ID, tok.BranchID)
+	if err != nil {
+		log.Printf("portal proofs: %v", err)
+		portalNotFound(w)
+		return
+	}
 	today := time.Now().Format("2006-01-02")
-	page := portalPage{CustomerName: cust.Name}
+	page := portalPage{CustomerName: cust.Name, CSRFToken: s.portalCSRFToken(w, r)}
+	for _, proof := range proofs {
+		page.Proofs = append(page.Proofs, portalProofRow{
+			Version: proof.Version, StatusLabel: proofStatusLabel(proof.Status),
+			CustomerNote: proof.CustomerNote, InvoiceNumber: proof.InvoiceNumber,
+			Pending:     proof.Status == store.ProofStatusPending,
+			DownloadURL: "/p/" + r.PathValue("token") + "/proofs/" + proof.PublicID,
+			DecideURL:   "/p/" + r.PathValue("token") + "/proofs/" + proof.PublicID + "/decide",
+		})
+	}
 	for _, q := range data.Quotes {
 		page.Quotes = append(page.Quotes, portalQuoteRow{
 			Number: q.Number, Status: q.DisplayStatus(today),
@@ -247,7 +286,7 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 // of the token customer's finalised invoices. A foreign, draft,
 // out-of-branch or unknown invoice is the generic 404.
 func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
-	st, tok, cust, ok := s.resolvePortalToken(w, r)
+	st, tok, cust, _, _, ok := s.resolvePortalToken(w, r)
 	if !ok {
 		return
 	}
