@@ -113,7 +113,7 @@ func TestStageTransitionRequiresWorkshopRole(t *testing.T) {
 	seedRoleUser(t, sqldb, "0123456789abcdef01234501", "workshop", "workshop")
 	seedRoleUser(t, sqldb, "0123456789abcdef01234502", "designer", "designer")
 	seedRoleUser(t, sqldb, "0123456789abcdef01234503", "management", "management")
-	seedRoleUser(t, sqldb, "0123456789abcdef01234504", "staff", "staff")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234504", "staff", "employee")
 	store := &stageFakeStore{stages: map[string]string{stageOrderID: "تصميم"}}
 	ts := newStageTestServer(t, sqldb, store)
 	defer ts.Close()

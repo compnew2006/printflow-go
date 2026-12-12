@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المستخدمون والصلاحيات — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
+  h1 { margin-top: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  h3 { font-size: 1rem; margin-top: 1rem; }
+  label { display: block; margin-bottom: .8rem; }
+  input, select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+  input[type="checkbox"] { display: inline-block; width: auto; }
+  button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+  .note { color: #555; font-size: .9rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+  .switches label { display: inline-block; width: 48%; vertical-align: top; margin-bottom: .4rem; }
+  .key { color: #555; font-size: .85rem; direction: ltr; unicode-bidi: embed; }
+</style>
+</head>
+<body>
+<main>
+<h1>المستخدمون والصلاحيات</h1>
+<p class="note">المفاتيح دي بتتفحص على السيرفر مع كل طلب — إطفاء مفتاح بيمنع الشاشة أو العملية فعلًا من الطلب اللي بعده على طول.</p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<table>
+<thead>
+<tr><th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الفرع</th><th>الموظف المرتبط</th><th>الحالة</th></tr>
+</thead>
+<tbody>
+{{range .Users}}<tr><td>{{.Name}}</td><td>{{.Login}}</td><td>{{.RoleLabel}} ({{.Role}})</td><td>{{.BranchName}}</td><td>{{if .EmployeeName}}{{.EmployeeName}}{{else}}—{{end}}</td><td>{{if .MustChange}}لازم يغيّر كلمة المرور{{else}}شغال{{end}}</td></tr>
+{{else}}<tr><td colspan="6">مفيش مستخدمين لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+{{if .CanAdminister}}
+<h2>مستخدم جديد</h2>
+<form method="post" action="/users">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الاسم
+<input type="text" name="name" value="{{.FormName}}" required>
+</label>
+<label>اسم الدخول
+<input type="text" name="login" value="{{.FormLogin}}" required>
+</label>
+<label>كلمة مرور مؤقتة (هيغيّرها أول دخول)
+<input type="password" name="password" required>
+</label>
+<label>الدور
+<select name="role">
+{{range .Roles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Value}})</option>
+{{end}}</select>
+</label>
+<label>الفرع
+<select name="branch_id">
+{{range .Branches}}<option value="{{.ID}}">{{.Name}}</option>
+{{end}}</select>
+</label>
+<button type="submit">ضيف المستخدم</button>
+</form>
+{{end}}
+
+{{range .Users}}
+<section>
+<h2>{{.Name}} — {{.Login}} ({{.RoleLabel}})</h2>
+
+{{if $.CanAdminister}}
+<h3>الفرع وربط الموظف</h3>
+<form method="post" action="/users/{{.PublicID}}/branch">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>الفرع
+<select name="branch_id">
+{{$branchID := .BranchID}}{{range $.Branches}}<option value="{{.ID}}"{{if eq .ID $branchID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<label>الموظف المرتبط (أوامر الشغل المسندة بتتحسب من الربط ده بس)
+<select name="employee_public_id">
+<option value="">— مش مربوط —</option>
+{{$empID := .EmployeePublicID}}{{range $.Employees}}<option value="{{.PublicID}}"{{if eq .PublicID $empID}} selected{{end}}>{{.Name}}{{if .LinkedLogin}} (مربوط بـ {{.LinkedLogin}}){{end}}</option>
+{{end}}</select>
+</label>
+<button type="submit">احفظ الفرع والربط</button>
+</form>
+{{end}}
+
+<h3>الصلاحيات</h3>
+{{if .IsOwner}}
+<p class="note">صلاحيات المالك ثابتة: كل المفاتيح شغالة، ومفيش إطفاء يقدر يقفل عليه مطبعته.</p>
+{{else if $.CanAdminister}}
+<form method="post" action="/users/{{.PublicID}}/permissions">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<h4>مفاتيح الشاشات (16)</h4>
+<div class="switches">
+{{range .ScreenSwitches}}<label><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
+{{end}}</div>
+<h4>مفاتيح العمليات (30)</h4>
+<div class="switches">
+{{range .OperationSwitches}}<label><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
+{{end}}</div>
+<button type="submit">احفظ الصلاحيات</button>
+</form>
+{{else}}
+<div class="switches">
+{{range .ScreenSwitches}}<label><input type="checkbox" disabled{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span></label>
+{{end}}{{range .OperationSwitches}}<label><input type="checkbox" disabled{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span></label>
+{{end}}</div>
+{{end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>

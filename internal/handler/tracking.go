@@ -105,19 +105,34 @@ func (s *Server) trackingStore(w http.ResponseWriter, r *http.Request) (*store.S
 	return st, sqldb, true
 }
 
-// canManageStages reports whether user may edit stage settings:
-// management/admin only, via the management.approve key (management
-// holds it, admins hold everything — the existing permission pattern).
+// canManageStages reports whether user may edit stage settings: the
+// stages.settings key (Task 32; management/admin/owner hold it by
+// default, an explicit deny removes it).
 func canManageStages(sqldb *sql.DB, user *auth.User) bool {
-	ok, err := auth.HasPermission(sqldb, user, "management", "approve")
+	ok, err := auth.HasPermission(sqldb, user, "stages", "settings")
 	return err == nil && ok
 }
 
-// TrackingList serves GET /work-orders and GET /work-orders?late=1.
+// TrackingList serves GET /work-orders and GET /work-orders?late=1
+// (tracking.view; a workshop/designer user additionally needs their
+// workshop.view/designer.view key, so revoking it closes their view
+// without touching anyone else's).
 func (s *Server) TrackingList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
 		st, sqldb, ok := s.trackingStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "tracking", "view", "مش مسموح لك تشوف تتبع أوامر الشغل") {
+			return
+		}
+		if user.Role == "workshop" &&
+			!requirePermission(w, r, sqldb, "workshop", "view", "مش مسموح لك تشوف عرض الورشة") {
+			return
+		}
+		if user.Role == "designer" &&
+			!requirePermission(w, r, sqldb, "designer", "view", "مش مسموح لك تشوف عرض التصميم") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -152,7 +167,11 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	showPricing := workshop.CanSeePricing(user.Role)
+	// Pricing needs BOTH the role rule (workshop/designer never) and
+	// the management.pricing.view switch (Task 32: an explicit deny
+	// hides prices even from management).
+	pricingKey, pricingErr := auth.HasPermission(sqldb, user, "management", "pricing.view")
+	showPricing := workshop.CanSeePricing(user.Role) && pricingErr == nil && pricingKey
 	page := trackingPage{
 		Error:           errMsg,
 		LateOnly:        lateOnly,

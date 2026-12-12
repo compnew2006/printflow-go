@@ -78,6 +78,14 @@ func IsLimitError(err error) bool {
 	return errors.Is(err, ErrLimitReached)
 }
 
+// ErrUsersLimit is the sentinel CheckUsers wraps when the tenant is
+// at its users limit (Task 32), so callers map it to 422 with
+// errors.Is instead of matching the Arabic message text. It is a
+// LimitError, so it also classifies as ErrLimitReached /
+// IsLimitError like every other plan-limit refusal (FIX-EMP-LIMIT) —
+// both sentinels match the same error.
+var ErrUsersLimit = &LimitError{message: "وصلت للحد الأقصى لعدد المستخدمين"}
+
 // Querier is the minimal query surface a count check needs. It is
 // satisfied by both *sql.DB and *sql.Tx, so callers pass their
 // BEGIN IMMEDIATE transaction and the count runs inside it.
@@ -159,7 +167,7 @@ func CheckUsers(db Querier, lim Limits) error {
 		return err
 	}
 	if count >= lim.MaxUsers {
-		return NewLimitError("وصلت للحد الأقصى لعدد المستخدمين (%d) — تواصل مع الإدارة لزيادة الحد", lim.MaxUsers)
+		return fmt.Errorf("%w (%d) — تواصل مع الإدارة لزيادة الحد", ErrUsersLimit, lim.MaxUsers)
 	}
 	return nil
 }

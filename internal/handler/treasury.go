@@ -139,11 +139,14 @@ func isTreasuryUserError(err error) bool {
 		strings.Contains(msg, "داخل أو خارج") || strings.Contains(msg, "بالسالب")
 }
 
-// TreasuryList serves GET /treasury?page=.
+// TreasuryList serves GET /treasury?page= (treasury.view).
 func (s *Server) TreasuryList(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.treasuryStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "treasury", "view", "مش مسموح لك تشوف الخزينة") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -165,6 +168,9 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		st, sqldb, ok := s.treasuryStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "treasury", "wallet.create", "مش مسموح لك تضيف محافظ خزينة") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)
@@ -217,6 +223,9 @@ func (s *Server) TreasuryMovementCreate(w http.ResponseWriter, r *http.Request) 
 		}
 		st, sqldb, ok := s.treasuryStore(w, r)
 		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "treasury", "movement.create", "مش مسموح لك تعمل حركات خزينة") {
 			return
 		}
 		sc, ok := sessionBranchScope(w, r, sqldb)

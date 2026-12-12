@@ -37,11 +37,15 @@ func TestProvisionCreatesTenantDBAndAdmin(t *testing.T) {
 	}
 	defer tdb.Close()
 	var mustChange int
-	if err := tdb.QueryRow("SELECT must_change FROM users WHERE login='admin'").Scan(&mustChange); err != nil {
+	var role string
+	if err := tdb.QueryRow("SELECT must_change, role FROM users WHERE login='admin'").Scan(&mustChange, &role); err != nil {
 		t.Fatal(err)
 	}
 	if mustChange != 1 {
 		t.Fatal("tenant admin must_change != 1")
+	}
+	if role != "owner" {
+		t.Fatalf("tenant creator role = %q, want \"owner\" (creator owns the tenant)", role)
 	}
 	var publicID string
 	if err := tdb.QueryRow("SELECT public_id FROM users WHERE login='admin'").Scan(&publicID); err != nil {

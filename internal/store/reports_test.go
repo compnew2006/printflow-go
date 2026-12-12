@@ -121,13 +121,15 @@ func seedReportData(t *testing.T, db *sql.DB) {
 		 VALUES ('exp000000000000000000003', 'نثريات', 3000, NULL, '2026-12-17T12:00:00.000Z')`,
 		`INSERT INTO expenses (public_id, label, amount, wallet_id, spent_at)
 		 VALUES ('exp000000000000000000004', 'مصروف نوفمبر', 50000, 1, '2026-11-13T12:00:00.000Z')`,
-		// Assignee (user) performance: user 41 has 2 assigned orders.
-		// Employee 41/42 exist too — FIX-EMP-COUNT: the count is the
-		// USER's, never joined onto the employee sharing the id.
+		// Employee + assignee performance: user 41 (مستخدم أ) has 2
+		// assigned orders; employee 41 (موظف أ) is LINKED to user 41
+		// (Task 32), employee 42 unlinked. The employee count joins
+		// through the link only, never by numeric id equality
+		// (FIX-EMP-COUNT); the assignee count stays the USER's.
 		`INSERT INTO users (id, public_id, login, password_hash, name, role)
 		 VALUES (41, 'usr000000000000000000041', 'emp41', 'x', 'مستخدم أ', 'workshop')`,
-		`INSERT INTO employees (id, public_id, name, branch_id)
-		 VALUES (41, 'emp000000000000000000041', 'موظف أ', 1)`,
+		`INSERT INTO employees (id, public_id, name, branch_id, user_id)
+		 VALUES (41, 'emp000000000000000000041', 'موظف أ', 1, 41)`,
 		`INSERT INTO employees (id, public_id, name, branch_id)
 		 VALUES (42, 'emp000000000000000000042', 'موظف ب', 1)`,
 		`INSERT INTO orders (public_id, stage_id, assignee_id, branch_id)
@@ -242,6 +244,12 @@ func TestMonthlySummarySeeded(t *testing.T) {
 	if len(sum.TopServices) != 2 || sum.TopServices[0].Label != "طباعة" ||
 		sum.TopServices[0].Amount != 22000 || sum.TopServices[0].LineCount != 2 {
 		t.Fatalf("top services = %+v, want طباعة 22000/2 first", sum.TopServices)
+	}
+	// Employee counts join through the user link (all assigned orders);
+	// the unlinked employee is flagged Linked=false (shown as —).
+	if len(sum.Employees) != 2 || sum.Employees[0].Name != "موظف أ" || sum.Employees[0].OrderCount != 2 ||
+		!sum.Employees[0].Linked || sum.Employees[1].Linked {
+		t.Fatalf("employees = %+v, want موظف أ linked 2 then موظف ب unlinked", sum.Employees)
 	}
 	// Assignee counts are USER-account figures (all assigned orders
 	// in scope), never employee figures (FIX-EMP-COUNT).
