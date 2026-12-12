@@ -545,3 +545,129 @@ func TestWorkOrderAtInvoiceLimitIs422(t *testing.T) {
 		t.Fatalf("invoices = %d, want 500 (limit-refused draft stored nothing)", n)
 	}
 }
+
+// TestWorkOrderDraftCarriesCreatorBranch (D3): a branch-2 user's draft
+// must be created in branch 2 — not the default branch 1 — so the line
+// inherits branch 2, finalise creates the order in branch 2, and the
+// order appears in branch-2 tracking while staying invisible to a
+// branch-1 session. A branches.cross user assigned to branch 2 likewise
+// drafts into their assigned branch (cross opens the view, it does not
+// move creation to branch 1 or to "all branches").
+func TestWorkOrderDraftCarriesCreatorBranch(t *testing.T) {
+	sqldb := openTestDB(t)
+	if _, err := sqldb.Exec(
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	seedRoleUser(t, sqldb, "0123456789abcdef01234531", "emp-b2", "employee")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234532", "emp-b1", "employee")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234533", "mgr-b2-cross", "management")
+	for _, login := range []string{"emp-b2", "mgr-b2-cross"} {
+		if _, err := sqldb.Exec("UPDATE users SET branch_id = 2 WHERE login = ?", login); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPermissionRow(t, sqldb, "mgr-b2-cross", "branches", "cross", 1)
+
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
+	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
+	mux.HandleFunc("GET /work-orders", srv.TrackingList)
+	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
+	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+
+	// Branch-2 employee opens the work-order page (creates the draft)
+	// and adds a services line.
+	cookieB2 := loginAs(t, ts, "emp-b2")
+	status, body := getWorkOrder(t, ts, cookieB2)
+	if status != http.StatusOK {
+		t.Fatalf("branch-2 GET /work-orders/new = %d, want 200; body: %s", status, body)
+	}
+	csrf := extractCSRFToken(t, body)
+	form := url.Values{
+		"csrf_token": {csrf},
+		"tab":        {"services"},
+		"label":      {"شغلانة فرع اتنين"},
+		"qty":        {"10"},
+		"unit_price": {"5.00"},
+		"profit_pct": {"0"},
+	}
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookieB2})
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("branch-2 POST line = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+
+	var invPublicID string
+	var invBranch, lineBranch int64
+	if err := sqldb.QueryRow(
+		`SELECT i.public_id, i.branch_id, l.branch_id
+		   FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id
+		  WHERE i.created_by = (SELECT id FROM users WHERE login = 'emp-b2')`,
+	).Scan(&invPublicID, &invBranch, &lineBranch); err != nil {
+		t.Fatal(err)
+	}
+	if invBranch != 2 || lineBranch != 2 {
+		t.Fatalf("draft/line branch = %d/%d, want 2/2 (creator's branch, not default 1)", invBranch, lineBranch)
+	}
+
+	// Finalise as the creator: the order inherits the invoice branch.
+	resp = postForm(t, ts.URL+"/invoices/"+invPublicID+"/finalise",
+		url.Values{"csrf_token": {csrf}}, []*http.Cookie{cookieB2})
+	respBody, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("branch-2 finalise = %d, want 303; body: %s", resp.StatusCode, respBody)
+	}
+	var orderPublicID string
+	var orderBranch int64
+	if err := sqldb.QueryRow(
+		`SELECT o.public_id, o.branch_id FROM orders o
+		   JOIN invoices i ON i.id = o.invoice_id WHERE i.public_id = ?`,
+		invPublicID,
+	).Scan(&orderPublicID, &orderBranch); err != nil {
+		t.Fatal(err)
+	}
+	if orderBranch != 2 {
+		t.Fatalf("order branch = %d, want 2", orderBranch)
+	}
+
+	// Tracking: visible to branch 2, invisible to branch 1.
+	status, body, _ = getCustomers(t, ts, "/work-orders", cookieB2)
+	if status != http.StatusOK || !strings.Contains(body, orderPublicID) {
+		t.Fatalf("branch-2 tracking = %d, want 200 containing order %s; body: %s", status, orderPublicID, body)
+	}
+	cookieB1 := loginAs(t, ts, "emp-b1")
+	status, body, _ = getCustomers(t, ts, "/work-orders", cookieB1)
+	if status != http.StatusOK {
+		t.Fatalf("branch-1 tracking = %d, want 200; body: %s", status, body)
+	}
+	if strings.Contains(body, orderPublicID) {
+		t.Fatalf("branch-1 tracking shows the branch-2 order %s; body: %s", orderPublicID, body)
+	}
+
+	// Cross-branch management assigned to branch 2 drafts into branch 2.
+	cookieCross := loginAs(t, ts, "mgr-b2-cross")
+	if status, body := getWorkOrder(t, ts, cookieCross); status != http.StatusOK {
+		t.Fatalf("cross GET /work-orders/new = %d, want 200; body: %s", status, body)
+	}
+	var crossDraftBranch int64
+	if err := sqldb.QueryRow(
+		`SELECT branch_id FROM invoices
+		  WHERE created_by = (SELECT id FROM users WHERE login = 'mgr-b2-cross')
+		    AND status = 'draft'`,
+	).Scan(&crossDraftBranch); err != nil {
+		t.Fatal(err)
+	}
+	if crossDraftBranch != 2 {
+		t.Fatalf("cross-branch user's draft branch = %d, want 2 (assigned branch)", crossDraftBranch)
+	}
+}

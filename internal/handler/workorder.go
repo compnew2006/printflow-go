@@ -134,7 +134,7 @@ func (s *Server) WorkOrderNew(w http.ResponseWriter, r *http.Request) {
 		}
 		// First visit creates the draft (brief/ADR-5); later visits
 		// reuse it, so the lines survive reloads.
-		draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, true)
+		draftID, err := s.currentDraft(r.Context(), st, sqldb, user, true)
 		if err != nil {
 			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
@@ -178,7 +178,7 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 		// untouched and creates nothing.
 		priced, validationErr := priceWorkOrderLine(r, sqldb)
 		if validationErr != "" {
-			draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, false)
+			draftID, err := s.currentDraft(r.Context(), st, sqldb, user, false)
 			if err != nil {
 				s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 				return
@@ -186,7 +186,7 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, validationErr, "", "", "")
 			return
 		}
-		draftID, err := s.currentDraft(r.Context(), st, sqldb, user.ID, true)
+		draftID, err := s.currentDraft(r.Context(), st, sqldb, user, true)
 		if err != nil {
 			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
@@ -256,14 +256,28 @@ func (s *Server) workOrderStore(r *http.Request) (*store.Store, *sql.DB, error) 
 	return store.NewStore(tenantDB, lim), tenantDB, nil
 }
 
-// currentDraft returns the user's latest draft invoice id, creating one
-// when create is true and none exists. It returns 0 (and no error) when
-// none exists and create is false.
-func (s *Server) currentDraft(ctx context.Context, st *store.Store, sqldb *sql.DB, userID int64, create bool) (int64, error) {
+// currentDraft returns the user's latest draft invoice id in their own
+// branch, creating one when create is true and none exists. It returns
+// 0 (and no error) when none exists and create is false.
+//
+// Branch choice (D3): the draft carries the creator's branch —
+// sessionBranchID(user), i.e. users.branch_id resolved at session
+// resolution (NULL already resolved to the default branch 1 there).
+// A branches.cross / management user drafts into their assigned branch
+// too: cross widens what they can SEE (sessionBranchScope), it does not
+// move creation to branch 1 or to "all branches" — the same rule the
+// other create paths use (assets, employees, purchase orders). Passing
+// branch 0 here used to default every draft to branch 1, so a branch-2
+// user's order never appeared in branch 2. The reuse lookup is scoped
+// to that branch as well, so a draft left in another branch (created
+// before this fix, or before a reassignment) is not silently reused
+// into the wrong branch; a fresh draft starts in the creator's branch.
+func (s *Server) currentDraft(ctx context.Context, st *store.Store, sqldb *sql.DB, user *auth.User, create bool) (int64, error) {
+	branchID := sessionBranchID(user)
 	var id int64
 	err := sqldb.QueryRowContext(ctx,
-		"SELECT id FROM invoices WHERE created_by = ? AND status = ? ORDER BY id DESC LIMIT 1",
-		userID, store.InvoiceStatusDraft,
+		"SELECT id FROM invoices WHERE created_by = ? AND status = ? AND branch_id = ? ORDER BY id DESC LIMIT 1",
+		user.ID, store.InvoiceStatusDraft, branchID,
 	).Scan(&id)
 	if err == nil {
 		return id, nil
@@ -274,7 +288,7 @@ func (s *Server) currentDraft(ctx context.Context, st *store.Store, sqldb *sql.D
 	if !create {
 		return 0, nil
 	}
-	inv, err := st.CreateDraft(ctx, userID, 0)
+	inv, err := st.CreateDraft(ctx, user.ID, branchID)
 	if err != nil {
 		return 0, err
 	}
