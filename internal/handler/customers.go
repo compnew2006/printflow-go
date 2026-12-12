@@ -134,6 +134,7 @@ func (s *Server) CustomersList(w http.ResponseWriter, r *http.Request) {
 // from the form — an opening-balance field, if posted, is ignored.
 func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
 		if !s.checkCustomerCSRF(w, r) {
 			return
 		}
@@ -143,7 +144,8 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
-		if _, err := st.AddCustomer(r.Context(), store.Customer{Name: name, Phone: phone}); err != nil {
+		created, err := st.AddCustomer(r.Context(), store.Customer{Name: name, Phone: phone})
+		if err != nil {
 			// The user-facing failures — blank name and the customers
 			// limit — already carry Egyptian Arabic messages; anything
 			// else is logged and shown generic, never raw.
@@ -156,6 +158,7 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
 			return
 		}
+		logActivityAfter(r, st, user.ID, "customer.create", "customer", created.PublicID, sessionBranchID(user))
 		// Post/Redirect/Get back to the list, keeping the search the
 		// user was looking at (B2) when there was one.
 		target := "/customers"

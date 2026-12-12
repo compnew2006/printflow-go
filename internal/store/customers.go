@@ -296,16 +296,8 @@ func (s *Store) DeleteCustomer(ctx context.Context, publicID string, userID, bra
 		}
 		return ErrCustomerHasRecords
 	}
-	logPublicID, err := newPublicID()
-	if err != nil {
-		return fmt.Errorf("generate activity log public id: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id)
-		 VALUES (?, ?, 'customer.delete', 'customer', ?, ?)`,
-		logPublicID, userID, publicID, branchID,
-	); err != nil {
-		return fmt.Errorf("write activity log: %w", err)
+	if err := s.LogTx(ctx, tx, userID, "customer.delete", "customer", publicID, branchID); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete customer: %w", err)

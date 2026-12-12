@@ -111,6 +111,7 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var walletID int64
+		walletBranchID := sessionBranchID(user)
 		if walletPublicID != "" {
 			wallet, err := scopedWallet(r, st, sc, walletPublicID)
 			if err != nil {
@@ -124,10 +125,12 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			walletID = wallet.ID
+			walletBranchID = wallet.BranchID
 		}
-		if _, err := st.AddExpense(r.Context(), store.Expense{
+		createdExpense, err := st.AddExpense(r.Context(), store.Expense{
 			Label: label, Amount: amount, WalletID: walletID, CreatedBy: user.ID,
-		}); err != nil {
+		})
+		if err != nil {
 			// The user-facing failures — blank label, amount <= 0,
 			// unknown wallet, insufficient balance — already carry
 			// Egyptian Arabic messages.
@@ -140,6 +143,7 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", label, amountRaw, walletPublicID)
 			return
 		}
+		logActivityAfter(r, st, user.ID, "expense.create", "expense", createdExpense.PublicID, walletBranchID)
 		http.Redirect(w, r, "/expenses", http.StatusSeeOther)
 	})(w, r)
 }

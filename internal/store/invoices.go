@@ -310,16 +310,8 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 		return Invoice{}, fmt.Errorf("finalised invoice %d has non-integer number %q", invoiceID, inv.Number)
 	}
 
-	logPublicID, err := newPublicID()
-	if err != nil {
-		return Invoice{}, fmt.Errorf("generate activity log public id: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id)
-		 VALUES (?, ?, 'invoice.finalise', 'invoice', ?, ?)`,
-		logPublicID, userID, inv.PublicID, inv.BranchID,
-	); err != nil {
-		return Invoice{}, fmt.Errorf("write activity log: %w", err)
+	if err := s.LogTx(ctx, tx, userID, "invoice.finalise", "invoice", inv.PublicID, inv.BranchID); err != nil {
+		return Invoice{}, err
 	}
 	// Task 26: the finalised invoice's work order is created in the
 	// same transaction (stage جديد, branch inherited, idempotent via

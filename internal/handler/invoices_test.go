@@ -204,7 +204,7 @@ func TestInvoiceFinaliseAssignsNumberLogsAndLocks(t *testing.T) {
 	var logUser, logBranch int64
 	var logAction, logEntity, logEntityID string
 	if err := sqldb.QueryRow(
-		"SELECT COUNT(*) FROM activity_log",
+		"SELECT COUNT(*) FROM activity_log WHERE action = 'invoice.finalise'",
 	).Scan(&logCount); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestInvoiceFinaliseAssignsNumberLogsAndLocks(t *testing.T) {
 		t.Fatalf("activity_log rows = %d, want 1", logCount)
 	}
 	if err := sqldb.QueryRow(
-		"SELECT user_id, action, entity, entity_public_id, branch_id FROM activity_log",
+		"SELECT user_id, action, entity, entity_public_id, branch_id FROM activity_log WHERE action = 'invoice.finalise'",
 	).Scan(&logUser, &logAction, &logEntity, &logEntityID, &logBranch); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestInvoiceFinaliseAssignsNumberLogsAndLocks(t *testing.T) {
 	if number != "1" {
 		t.Fatalf("number after double-finalise = %q, want still 1", number)
 	}
-	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log WHERE action = 'invoice.finalise'").Scan(&logCount); err != nil {
 		t.Fatal(err)
 	}
 	if logCount != 1 {
@@ -290,7 +290,7 @@ func TestInvoiceFinaliseRequiresOwnershipAndCSRF(t *testing.T) {
 		t.Fatalf("invoice status = %q, want draft (refused finalises must not lock it)", dbStatus)
 	}
 	var logCount int
-	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log WHERE action = 'invoice.finalise'").Scan(&logCount); err != nil {
 		t.Fatal(err)
 	}
 	if logCount != 0 {
@@ -361,7 +361,7 @@ func TestInvoiceFinaliseEmptyDraftRefused(t *testing.T) {
 		t.Fatalf("invoice status/number = %q/%q, want draft/'' (no number burned)", dbStatus, number)
 	}
 	var logCount int
-	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log").Scan(&logCount); err != nil {
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM activity_log WHERE action = 'invoice.finalise'").Scan(&logCount); err != nil {
 		t.Fatal(err)
 	}
 	if logCount != 0 {

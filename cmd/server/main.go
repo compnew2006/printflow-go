@@ -153,6 +153,9 @@ func main() {
 	// collections components (B8), wallet reconciliation.
 	// CanSeePricing gate inside the handler (workshop/designer 403).
 	mux.HandleFunc("GET /reports", srv.ReportsPage)
+	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
+	// inside the handler (workshop/designer 403), branch-scoped.
+	mux.HandleFunc("GET /activity", srv.ActivityPage)
 	// Live order updates (Tasks L1+L2): SSE stream of stage changes,
 	// session-authenticated, tenant from the session only, plus the
 	// status fragment the live client re-reads on each event (stage

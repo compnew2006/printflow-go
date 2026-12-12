@@ -327,20 +327,5 @@ func (s *Store) DeleteQuotation(ctx context.Context, publicID string, userID int
 }
 
 func logQuotationActivity(ctx context.Context, tx *sql.Tx, action, publicID string, userID int64, sc BranchScope) error {
-	branchID := sc.BranchID
-	if branchID <= 0 {
-		branchID = 1
-	}
-	logPublicID, err := newPublicID()
-	if err != nil {
-		return fmt.Errorf("generate activity log public id: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id)
-		 VALUES (?, ?, ?, 'quotation', ?, ?)`,
-		logPublicID, userID, action, publicID, branchID,
-	); err != nil {
-		return fmt.Errorf("write activity log: %w", err)
-	}
-	return nil
+	return logActivity(ctx, tx, userID, action, "quotation", publicID, sc.BranchID)
 }

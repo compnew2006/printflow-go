@@ -121,8 +121,9 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 			}
 			waste = parsed
 		}
-		if _, err := st.RecordCounter(r.Context(), int64(machineID), int64(value),
-			int64(waste), user.ID, sessionBranchID(user)); err != nil {
+		reading, err := st.RecordCounter(r.Context(), int64(machineID), int64(value),
+			int64(waste), user.ID, sessionBranchID(user))
+		if err != nil {
 			if isCounterUserError(err) {
 				s.renderCounters(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), form)
 				return
@@ -132,6 +133,7 @@ func (s *Server) CounterCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
+		logActivityAfter(r, st, user.ID, "counter.record", "counter", reading.PublicID, reading.BranchID)
 		http.Redirect(w, r, "/counters", http.StatusSeeOther)
 	})(w, r)
 }
