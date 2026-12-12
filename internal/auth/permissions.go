@@ -117,7 +117,7 @@ var OperationSwitches = []Switch{
 	{"users", "permissions", "تعديل صلاحيات المستخدمين", true, ""},
 	{"users", "assign", "تعيين فرع / ربط موظف بمستخدم", true, ""},
 	{"reports", "export", "تصدير التقارير", true, ""}, // Task 36: GET /reports/export.csv
-	{"activity", "export", "تصدير سجل النشاط", false, "التصدير لسه ما اتبناش (مرحلة الطباعة/التصدير) — المفتاح محفوظ وهيتفعّل معاه"},
+	{"activity", "export", "تصدير سجل النشاط", false, "تصدير سجل النشاط لسه ما اتبناش — مفيش نقطة تصدير أصلًا (مش جزء من مرحلة الطباعة/التصدير اللي خلصت) — المفتاح محفوظ وهيتفعّل كامل لما يتبني"},
 }
 
 // AllSwitches returns the full catalogue: 16 screens + 30 operations.
