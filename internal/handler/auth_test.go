@@ -51,6 +51,7 @@ func newTestServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("/change-password", srv.ChangePassword)
 	return httptest.NewServer(mux)
 }
 

@@ -57,11 +57,12 @@ func HashSessionToken(token string) string {
 
 // User is a tenant user resolved from a session.
 type User struct {
-	ID       int64
-	PublicID string
-	Login    string
-	Name     string
-	Role     string
+	ID         int64
+	PublicID   string
+	Login      string
+	Name       string
+	Role       string
+	MustChange bool
 }
 
 // CreateSession creates a session row for userID lasting ttl and returns
@@ -135,18 +136,20 @@ func UserFromRequest(r *http.Request, sqldb *sql.DB) (*User, error) {
 	}
 	var u User
 	var expiresAt string
+	var mustChange int
 	err = sqldb.QueryRow(
-		`SELECT u.id, u.public_id, u.login, u.name, u.role, s.expires_at
+		`SELECT u.id, u.public_id, u.login, u.name, u.role, u.must_change, s.expires_at
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.token_hash = ? AND u.active = 1`,
 		HashSessionToken(c.Value),
-	).Scan(&u.ID, &u.PublicID, &u.Login, &u.Name, &u.Role, &expiresAt)
+	).Scan(&u.ID, &u.PublicID, &u.Login, &u.Name, &u.Role, &mustChange, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.MustChange = mustChange != 0
 	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
 	if err != nil {
 		return nil, err
@@ -170,18 +173,20 @@ func SuperAdminFromRequest(r *http.Request, systemDB *sql.DB) (*User, error) {
 	}
 	var u User
 	var expiresAt string
+	var mustChange int
 	err = systemDB.QueryRow(
-		`SELECT sa.id, sa.public_id, sa.login, s.expires_at
+		`SELECT sa.id, sa.public_id, sa.login, sa.must_change, s.expires_at
 		   FROM sessions s JOIN super_admins sa ON sa.id = s.user_id
 		  WHERE s.token_hash = ?`,
 		HashSessionToken(c.Value),
-	).Scan(&u.ID, &u.PublicID, &u.Login, &expiresAt)
+	).Scan(&u.ID, &u.PublicID, &u.Login, &mustChange, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.MustChange = mustChange != 0
 	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
 	if err != nil {
 		return nil, err

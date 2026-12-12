@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"database/sql"
 
@@ -21,6 +22,10 @@ import (
 
 // loginTemplate is the embedded login page (RTL, Egyptian Arabic).
 var loginTemplate = template.Must(template.New("login").Parse(templates.LoginHTML))
+
+// changePasswordTemplate is the embedded change-password page (RTL,
+// Egyptian Arabic), rendered the same way as the login page.
+var changePasswordTemplate = template.Must(template.New("change-password").Parse(templates.ChangePasswordHTML))
 
 // sessionTTL is how long a login session lasts: 12 hours.
 const sessionTTL = 12 * time.Hour
@@ -121,7 +126,18 @@ func UserFromContext(r *http.Request) *auth.User {
 
 // RequireAuth redirects to /login when the request carries no valid
 // session, and otherwise calls next with the user in the request context.
+// A user whose password must change (MustChange) is redirected to
+// /change-password for every protected page instead — the change page
+// itself and /logout are exempt, so the user can always change the
+// password or log out instead.
 func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(next, false)
+}
+
+// requireAuth is RequireAuth with an allowMustChange switch: handlers
+// that a must-change user must be able to reach (the change-password
+// page itself) pass true; every other protected handler passes false.
+func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, err := s.resolveUser(r)
 		if err != nil {
@@ -130,6 +146,10 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if user == nil {
 			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		if user.MustChange && !allowMustChange && r.URL.Path != "/change-password" && r.URL.Path != "/logout" {
+			http.Redirect(w, r, "/change-password", http.StatusFound)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), userCtxKey{}, user)))
@@ -378,6 +398,134 @@ func renderLoginCSRF403(w http.ResponseWriter) {
 `))
 }
 
+// change-password validation errors, in simple Egyptian Arabic. The
+// wrong-current-password message names the field but hints at nothing
+// else: it never distinguishes an unknown account or a missing row.
+const (
+	errWrongCurrentPassword = "كلمة المرور الحالية غير صحيحة"
+	errEmptyNewPassword     = "اكتب كلمة المرور الجديدة"
+	errNewPasswordTooLong   = "كلمة المرور الجديدة طويلة جدًا"
+	errNewPasswordTooShort  = "كلمة المرور الجديدة لازم تكون 8 حروف على الأقل"
+	errNewPasswordMismatch  = "كلمة المرور الجديدة وتأكيدها مش متطابقين"
+	errNewPasswordSame      = "كلمة المرور الجديدة لازم تكون مختلفة عن كلمة المرور الحالية"
+)
+
+// ChangePassword serves GET /change-password (the form) and POST
+// /change-password (change the password and clear must_change).
+// Any authenticated user may change their password here; a user with
+// MustChange set is sent here from every other protected page by
+// RequireAuth and cannot reach anything else until the change succeeds.
+//
+// CSRF: the form carries the per-session token (same mechanism as the
+// logout form). POST validates it first: 403 on mismatch, before any
+// password check or database write. The current password is then
+// verified with auth.CheckPassword; the new password must be non-empty,
+// at most 72 bytes (bcrypt truncates past 72), at least 8 characters,
+// match its confirmation, and differ from the current password. On
+// success the new bcrypt hash (cost 12) is stored and must_change is
+// cleared in the database holding the session (the tenant DB for a
+// tenant user, the system DB for a super-admin), and the user is
+// redirected to /. On any validation failure the form is re-rendered
+// with an Egyptian Arabic error and the flag stays set. No password is
+// ever logged.
+func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		switch r.Method {
+		case http.MethodGet:
+			csrfToken, err := s.sessionCSRFToken(r)
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			renderChangePassword(w, "", http.StatusOK, csrfToken)
+			return
+		case http.MethodPost:
+			// CSRF first, like /logout: a missing or mismatched token
+			// is 403 before any password check or database write.
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			storedToken, err := s.sessionCSRFToken(r)
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			fail := func(msg string) {
+				renderChangePassword(w, msg, http.StatusOK, storedToken)
+			}
+			current := r.FormValue("current_password")
+			newPw := r.FormValue("new_password")
+			confirm := r.FormValue("confirm_password")
+			sqldb, err := s.sessionDB(r)
+			if err != nil || sqldb == nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			// The password hash lives in the table matching the
+			// session: super_admins in the system DB for a super-admin,
+			// users in the tenant DB otherwise.
+			table := "users"
+			if user.Role == "super_admin" {
+				table = "super_admins"
+			}
+			var hash string
+			if err := sqldb.QueryRow(
+				"SELECT password_hash FROM "+table+" WHERE id = ?", user.ID,
+			).Scan(&hash); err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if !auth.CheckPassword(hash, current) {
+				fail(errWrongCurrentPassword)
+				return
+			}
+			// New-password rules, in order: non-empty, at most 72
+			// bytes, at least 8 characters, matches its confirmation,
+			// differs from the current password.
+			switch {
+			case len(newPw) == 0:
+				fail(errEmptyNewPassword)
+				return
+			case len(newPw) > 72:
+				fail(errNewPasswordTooLong)
+				return
+			case utf8.RuneCountInString(newPw) < 8:
+				fail(errNewPasswordTooShort)
+				return
+			case newPw != confirm:
+				fail(errNewPasswordMismatch)
+				return
+			case newPw == current:
+				fail(errNewPasswordSame)
+				return
+			}
+			newHash, err := auth.HashPassword(newPw)
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if _, err := sqldb.Exec(
+				"UPDATE "+table+" SET password_hash = ?, must_change = 0 WHERE id = ?",
+				newHash, user.ID,
+			); err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+	}, true)(w, r)
+}
+
 // renderLogin renders the login template with msg (empty for a plain
 // form) at the given status. csrfToken is the double-submit token to
 // render into the form's hidden field ("" when there is none, e.g. a
@@ -386,6 +534,19 @@ func renderLogin(w http.ResponseWriter, msg string, status int, csrfToken string
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = loginTemplate.Execute(w, struct {
+		Error     string
+		CSRFToken string
+	}{Error: msg, CSRFToken: csrfToken})
+}
+
+// renderChangePassword renders the change-password template with msg
+// (empty for a plain form) at the given status. csrfToken is the
+// per-session token rendered into the form's hidden field (and into the
+// logout form on the same page, so a blocked user can log out).
+func renderChangePassword(w http.ResponseWriter, msg string, status int, csrfToken string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = changePasswordTemplate.Execute(w, struct {
 		Error     string
 		CSRFToken string
 	}{Error: msg, CSRFToken: csrfToken})
