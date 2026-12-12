@@ -11,6 +11,7 @@ import (
 	"printflow-go/internal/config"
 	"printflow-go/internal/db"
 	"printflow-go/internal/handler"
+	"printflow-go/internal/seed"
 	"printflow-go/internal/tenant"
 )
 
@@ -30,6 +31,30 @@ func main() {
 		os.Exit(1)
 	}
 	defer systemDB.Close()
+
+	// First super-admin bootstrap (FIX-BOOT, HANDOFF §7): on an empty
+	// system DB, PRINTFLOW_ADMIN_PASSWORD creates login "admin" with a
+	// forced password change at first login. Once any super-admin
+	// exists the env password is ignored (never a reset). The password
+	// itself is never logged.
+	adminPassword := os.Getenv("PRINTFLOW_ADMIN_PASSWORD")
+	created, err := seed.BootstrapSuperAdmin(systemDB, adminPassword)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bootstrap super-admin: %v\n", err)
+		os.Exit(1)
+	}
+	if created {
+		fmt.Println("created first super-admin \"admin\" from PRINTFLOW_ADMIN_PASSWORD; password change forced at first login")
+	} else if adminPassword == "" {
+		var superAdmins int
+		if err := systemDB.QueryRow("SELECT COUNT(*) FROM super_admins").Scan(&superAdmins); err != nil {
+			fmt.Fprintf(os.Stderr, "bootstrap super-admin: check existing super-admins: %v\n", err)
+			os.Exit(1)
+		}
+		if superAdmins == 0 {
+			fmt.Fprintln(os.Stderr, "warning: no super-admin exists and PRINTFLOW_ADMIN_PASSWORD is not set; set PRINTFLOW_ADMIN_PASSWORD and restart to create the first super-admin (login \"admin\")")
+		}
+	}
 
 	reg := tenant.NewRegistry(systemDB, cfg.DataDir)
 	srv := handler.NewWithRegistry(reg)

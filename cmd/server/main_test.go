@@ -293,6 +293,112 @@ func TestRealServerAdminTenantsWired(t *testing.T) {
 	}
 }
 
+// TestRealServerBootstrapSuperAdmin proves the first super-admin
+// bootstrap (FIX-BOOT, Instinct Stage 1A blocker 3): on a fresh data
+// dir with PRINTFLOW_ADMIN_PASSWORD set, the real server creates login
+// "admin", and logging in over HTTP (reserved slug "system") reaches
+// the forced password-change page.
+func TestRealServerBootstrapSuperAdmin(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	base, _ := startRealServer(t, dataDir, "PRINTFLOW_ADMIN_PASSWORD=first-boot-pass-1")
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+
+	// Fetch the login form's double-submit CSRF cookie + token.
+	resp, err := http.Get(base + "/login")
+	if err != nil {
+		t.Fatalf("GET /login: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /login body: %v", err)
+	}
+	var csrfCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_csrf" {
+			csrfCookie = c
+		}
+	}
+	if csrfCookie == nil {
+		t.Fatal("GET /login set no pf_csrf cookie")
+	}
+	token := extractFormCSRFToken(t, string(body))
+
+	form := url.Values{
+		"slug": {"system"}, "login": {"admin"},
+		"password": {"first-boot-pass-1"}, "csrf_token": {token},
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(csrfCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("POST /login: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read POST /login body: %v", err)
+	}
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /login as bootstrapped admin: status = %d, want 302; body: %s", resp.StatusCode, body)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_session" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("POST /login as bootstrapped admin set no pf_session cookie")
+	}
+
+	// must_change=1: GET / is blocked with a redirect to
+	// /change-password, and that page renders the change form.
+	req, err = http.NewRequest(http.MethodGet, base+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(sessionCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("GET / as bootstrapped admin: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
+		t.Fatalf("GET / as bootstrapped admin: status = %d Location = %q, want 302 /change-password",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	req, err = http.NewRequest(http.MethodGet, base+"/change-password", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(sessionCookie)
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatalf("GET /change-password: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /change-password body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /change-password: status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+	for _, field := range []string{`name="current_password"`, `name="new_password"`, `name="confirm_password"`} {
+		if !strings.Contains(string(body), field) {
+			t.Fatalf("GET /change-password body lacks %s; body: %s", field, body)
+		}
+	}
+}
+
 // extractFormCSRFToken returns the hidden csrf_token value rendered
 // into a form page.
 func extractFormCSRFToken(t *testing.T, body string) string {
@@ -309,7 +415,7 @@ func extractFormCSRFToken(t *testing.T, body string) string {
 // URL and a channel that receives the process's exit error. The
 // process is killed at test cleanup so a failure path never leaves a
 // stray server behind.
-func startRealServer(t *testing.T, dataDir string) (string, <-chan error) {
+func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 
@@ -322,11 +428,20 @@ func startRealServer(t *testing.T, dataDir string) (string, <-chan error) {
 	}
 
 	cmd := exec.CommandContext(ctx, bin)
-	cmd.Env = append(os.Environ(),
+	// Drop any inherited PRINTFLOW_ADMIN_PASSWORD so only a test that
+	// passes it explicitly (FIX-BOOT) bootstraps a super-admin.
+	env := []string{}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PRINTFLOW_ADMIN_PASSWORD=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env,
 		"PORT=0",
 		"DATA_DIR="+dataDir,
 		"SESSION_SECRET=test-secret",
 	)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
