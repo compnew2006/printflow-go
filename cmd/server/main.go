@@ -15,6 +15,7 @@ import (
 	"printflow-go/internal/db"
 	"printflow-go/internal/handler"
 	"printflow-go/internal/middleware"
+	"printflow-go/internal/notify"
 	"printflow-go/internal/seed"
 	"printflow-go/internal/tenant"
 	"printflow-go/static"
@@ -91,6 +92,21 @@ func main() {
 
 	reg := tenant.NewRegistry(systemDB, cfg.DataDir)
 	srv := handler.NewWithRegistry(reg)
+	// Customer WhatsApp notifications (Task F3) via the owner's
+	// existing Gowa gateway, configured by environment only
+	// (PRINTFLOW_WHATSAPP_GATEWAY_URL + username/password/device).
+	// Unset = disabled no-op; malformed = refuse to start rather
+	// than silently drop customer messages. Credentials are never
+	// logged.
+	notifier, err := notify.FromEnv(os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "whatsapp notifications: %v\n", err)
+		os.Exit(1)
+	}
+	srv.Notifier = notifier
+	if notify.Enabled(notifier) {
+		fmt.Println("whatsapp notifications enabled via PRINTFLOW_WHATSAPP_GATEWAY_URL")
+	}
 
 	mux := http.NewServeMux()
 	// Home matches ONLY "/" (Go 1.22+ exact-match pattern): the plain
@@ -185,6 +201,12 @@ func main() {
 	mux.HandleFunc("POST /quotations", srv.QuotationCreate)
 	mux.HandleFunc("POST /quotations/{publicID}/convert", srv.QuotationConvert)
 	mux.HandleFunc("POST /quotations/{publicID}/delete", srv.QuotationDelete)
+	// Follow-ups (Stage 10, Task F3): management chase list — quiet
+	// quotes + unchased overdue invoices ranked by value — and the
+	// WhatsApp reminder action (followups.view + branch scope +
+	// CSRF inside the handlers).
+	mux.HandleFunc("GET /follow-ups", srv.FollowUpsPage)
+	mux.HandleFunc("POST /follow-ups/chase", srv.FollowUpChase)
 	// Reports (Task 30): equal-days comparison (B6), named
 	// collections components (B8), wallet reconciliation.
 	// CanSeePricing gate inside the handler (workshop/designer 403).

@@ -137,3 +137,10 @@ var ProofsHTML string
 //
 //go:embed work_ticket.html
 var WorkTicketHTML string
+
+// FollowUpsHTML is the management chase list (Task F3): quiet
+// quotes + unchased overdue invoices ranked by value, with the
+// WhatsApp reminder action per row.
+//
+//go:embed followups.html
+var FollowUpsHTML string

@@ -180,7 +180,8 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "invoices", "finalise", "مش مسموح لك تقفل فواتير") {
 			return
 		}
-		if _, err := st.Finalise(r.Context(), inv.ID, user.ID); err != nil {
+		finalised, err := st.Finalise(r.Context(), inv.ID, user.ID)
+		if err != nil {
 			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
@@ -189,6 +190,10 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		// Customer notification (Task F3): the issued invoice is
+		// messaged to the customer after the finalise committed; a
+		// send failure is logged inside and never blocks the issue.
+		s.notifyInvoiceIssued(r.Context(), st, finalised, user.ID)
 		// Post/Redirect/Get: a reload of the result page never re-posts
 		// the finalise.
 		http.Redirect(w, r, "/invoices/"+inv.PublicID, http.StatusSeeOther)

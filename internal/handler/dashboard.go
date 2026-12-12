@@ -37,8 +37,8 @@ type dashboardTile struct {
 	Href  string
 }
 
-// dashboardTiles are the 15 navigation tiles, one per module from
-// the audit sitemap, in sitemap order.
+// dashboardTiles are the navigation tiles: the 15 audit-sitemap
+// modules in sitemap order, plus المتابعات (Task F3).
 var dashboardTiles = []dashboardTile{
 	{"لوحة التحكم", "/"},
 	{"أمر شغل جديد", "/work-orders/new"},
@@ -55,6 +55,7 @@ var dashboardTiles = []dashboardTile{
 	{"سجل النشاط", "/activity"},
 	{"التقارير", "/reports"},
 	{"المستخدمون والصلاحيات", "/users"},
+	{"المتابعات", "/follow-ups"},
 }
 
 // dashboardKPIs returns the 4 KPI cards computed from the tenant DB

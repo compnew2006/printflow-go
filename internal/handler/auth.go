@@ -16,6 +16,7 @@ import (
 	"printflow-go/internal/auth"
 	"printflow-go/internal/live"
 	"printflow-go/internal/middleware"
+	"printflow-go/internal/notify"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 	"printflow-go/internal/tenant"
@@ -82,6 +83,13 @@ type Server struct {
 	// tenant slug, so the directory must be configured explicitly —
 	// empty means uploads answer 500 rather than guessing a path.
 	UploadsDir string
+
+	// Notifier sends customer WhatsApp notifications (Task F3:
+	// order ready, invoice issued, follow-up reminders) through the
+	// owner's existing Gowa gateway. main wires it from the
+	// environment (notify.FromEnv); nil means disabled — sends are
+	// no-ops and the shop runs exactly as before.
+	Notifier notify.Notifier
 
 	mu     sync.Mutex
 	failed map[string][]time.Time
