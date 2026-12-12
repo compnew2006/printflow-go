@@ -321,7 +321,7 @@ func TestUpdateStageRenameReorderColour(t *testing.T) {
 func TestFinaliseCreatesOrderOnce(t *testing.T) {
 	ctx := context.Background()
 	tenantDB := openTenantDB(t)
-	s := store.NewStore(tenantDB, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 10})
+	s := store.NewStore(tenantDB, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 10, MaxWorkOrdersMonth: 10})
 	if _, err := s.CreateBranch(ctx, "الفرع الثاني"); err != nil {
 		t.Fatalf("create branch 2: %v", err)
 	}

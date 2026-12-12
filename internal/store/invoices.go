@@ -242,6 +242,16 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 // failure anywhere leaves the draft untouched with no number burned,
 // no orphan log entry, and no orphan order.
 //
+// The work-orders/month limit (D2) is enforced in this same
+// transaction, after the guarded transition succeeds and before the
+// activity_log entry and the order creation: a refusal rolls the whole
+// transaction back, so the invoice stays a numberless draft with no
+// order and no log entry — never a finalised invoice without its order
+// or an order past the cap. Checking after the guard (not before)
+// keeps the not-found / empty / already-finalised errors ahead of the
+// limit error; the BEGIN IMMEDIATE lock (_txlock=immediate) makes the
+// count and the order insert atomic against concurrent finalises.
+//
 // The transition itself is a guarded UPDATE ... WHERE status='draft',
 // atomic under SQLite's write lock: a concurrent finalise of the same
 // invoice (or a second call after the first committed) affects zero
@@ -308,6 +318,10 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 	inv.CustomerID = customerID.Int64
 	if _, err := strconv.ParseInt(inv.Number, 10, 64); err != nil {
 		return Invoice{}, fmt.Errorf("finalised invoice %d has non-integer number %q", invoiceID, inv.Number)
+	}
+
+	if err := limits.CheckWorkOrdersMonth(tx, s.lim); err != nil {
+		return Invoice{}, err
 	}
 
 	if err := s.LogTx(ctx, tx, userID, "invoice.finalise", "invoice", inv.PublicID, inv.BranchID); err != nil {

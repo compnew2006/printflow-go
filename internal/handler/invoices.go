@@ -32,6 +32,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/barcode"
+	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -210,7 +211,7 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 		}
 		finalised, err := st.Finalise(r.Context(), inv.ID, user.ID)
 		if err != nil {
-			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) {
+			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) || limits.IsLimitError(err) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}
