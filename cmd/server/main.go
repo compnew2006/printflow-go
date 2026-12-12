@@ -113,6 +113,7 @@ func main() {
 	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
+	mux.HandleFunc("GET /invoices/{publicID}/print", srv.InvoicePrintView)
 	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
 	// Customers (Task 23): list/search/create, IDOR-safe profile by
 	// public ID, guarded delete. Permission gates inside the handlers
@@ -153,6 +154,9 @@ func main() {
 	// collections components (B8), wallet reconciliation.
 	// CanSeePricing gate inside the handler (workshop/designer 403).
 	mux.HandleFunc("GET /reports", srv.ReportsPage)
+	// CSV export (Task 36): same summary + gates as the page, plus
+	// the reports.export switch enforced inside the handler.
+	mux.HandleFunc("GET /reports/export.csv", srv.ReportsExportCSV)
 	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
 	// inside the handler (workshop/designer 403), branch-scoped.
 	mux.HandleFunc("GET /activity", srv.ActivityPage)

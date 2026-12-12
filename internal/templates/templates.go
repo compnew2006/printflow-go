@@ -26,6 +26,13 @@ var WorkOrderHTML string
 //go:embed invoice.html
 var InvoiceHTML string
 
+// InvoicePrintHTML is the customer print copy (Task 36): no nav,
+// anchor, form, script or image; the only <link> is the stylesheet
+// carrying the scoped print CSS (body.invoice-print-page).
+//
+//go:embed invoice_print.html
+var InvoicePrintHTML string
+
 //go:embed customers.html
 var CustomersHTML string
 

@@ -29,6 +29,8 @@
 <p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
 <p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
 
+<p><a href="/invoices/{{.PublicID}}/print">نسخة الطباعة</a></p>
+
 {{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">قفل الفاتورة وإصدار الرقم</button>

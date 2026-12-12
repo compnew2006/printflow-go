@@ -21,6 +21,7 @@ func TestNoInlineStylesInEmbeddedTemplates(t *testing.T) {
 		"management.html":       ManagementHTML,
 		"workorder.html":        WorkOrderHTML,
 		"invoice.html":          InvoiceHTML,
+		"invoice_print.html":    InvoicePrintHTML,
 		"customers.html":        CustomersHTML,
 		"customer_profile.html": CustomerProfileHTML,
 		"suppliers.html":        SuppliersHTML,
@@ -71,6 +72,7 @@ func TestMigratedPagesHaveBodyClassAndScopedCSS(t *testing.T) {
 		{"workorder.html", WorkOrderHTML, "workorder-page"},
 		{"assets.html", AssetsHTML, "assets-page"},
 		{"costs.html", CostsHTML, "costs-page"},
+		{"invoice_print.html", InvoicePrintHTML, "invoice-print-page"},
 	}
 	for _, p := range pages {
 		if !strings.Contains(p.html, `<body class="`+p.class+`">`) {
