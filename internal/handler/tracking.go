@@ -16,6 +16,16 @@
 //   - POST /stages/{stageID}: stage rename/reorder/colour,
 //     management/admin only (management.approve — the existing
 //     permission pattern), CSRF-checked like every POST.
+//   - Live updates (Task L2): each tracking row carries
+//     data-order-id and an identifiable stage cell; the external
+//     /static/live.js client subscribes to GET /events and, on a
+//     stage event, re-reads GET /orders/{publicID}/status-fragment
+//     (below) and swaps the cell — never applying the event payload
+//     blindly, because the hub drops events for slow subscribers.
+//     The fragment is the current stage only, escaped, no prices,
+//     so it is safe for workshop/designer/management alike. The
+//     dashboard has no order fragment/KPI feed yet — wiring live
+//     dashboard KPIs is a follow-up, not invented here.
 package handler
 
 import (
@@ -234,6 +244,52 @@ func (s *Server) WorkOrderStageTransition(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.TransitionHandler(scopedStageStore{st: st, sc: sc})(w, r)
+	})(w, r)
+}
+
+// statusFragmentTemplate is the live status fragment: the stage
+// badge only, exactly the markup the tracking row's stage cell
+// holds, so live.js can swap it in verbatim. html/template escapes
+// the tenant-renamable stage name (and sanitises the colour in the
+// style attribute); the data carries no prices at all.
+var statusFragmentTemplate = template.Must(template.New("status-fragment").Parse(
+	`<span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span>`,
+))
+
+// OrderStatusFragment serves GET /orders/{publicID}/status-fragment
+// (Task L2): the order's current stage as a small HTML fragment for
+// the live client to swap into the tracking row. Session auth
+// required; the order must exist in the session tenant and inside
+// the caller's branch scope, else a generic 404 with no data —
+// unknown, cross-tenant, and other-branch orders are
+// indistinguishable, exactly like GET /events?order= and the
+// transition endpoint. Stage only: no customer, no prices, ever, so
+// every role (workshop/designer/management) may read it.
+func (s *Server) OrderStatusFragment(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, sqldb, ok := s.trackingStore(w, r)
+		if !ok {
+			return
+		}
+		sc, ok := sessionBranchScope(w, r, sqldb)
+		if !ok {
+			return
+		}
+		status, err := st.OrderStatus(r.Context(), r.PathValue("publicID"))
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && status.BranchID != sc.BranchID) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("order status fragment: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		// The fragment IS the current state the client re-reads
+		// after an event; a cached copy would defeat the re-read.
+		w.Header().Set("Cache-Control", "no-store")
+		_ = statusFragmentTemplate.Execute(w, status)
 	})(w, r)
 }
 

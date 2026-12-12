@@ -10,3 +10,10 @@ import _ "embed"
 //
 //go:embed style.css
 var StyleCSS string
+
+// LiveJS is the live order-status client (Task L2), served embedded
+// at /static/live.js like the stylesheet: same-origin, so CSP
+// default-src 'self' allows it and no inline script is needed.
+//
+//go:embed live.js
+var LiveJS string

@@ -9,10 +9,13 @@ package handler
 import (
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/live"
 	"printflow-go/internal/workshop"
 )
 
@@ -50,9 +53,12 @@ var transitionKeys = [][2]string{
 // originally answered 200 with the new stage as the body, before the
 // tracking page existed to return to).
 //
-// SSE: a successful transition publishes nothing here. Stage 6 Task L2
-// adds the publish call to the SSE hub; the hub does not exist yet and
-// this handler must not invent a publisher.
+// SSE (Task L2): a successful transition publishes the new stage to
+// the live hub from this same handler, after SetStage — no transition
+// without an event, and a failed transition publishes nothing.
+// Publish is non-blocking by design (a slow subscriber drops the
+// event and re-reads state), so it can never fail or stall the
+// transition that already committed.
 //
 // ready_for_delivery: NOT set here. The flag rises when the stage
 // becomes جاهز للتسليم (design doc §و) and lives on the real orders
@@ -113,6 +119,22 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 		if err := store.SetStage(r.Context(), publicID, toStage, user.ID); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
+		}
+		// Publish AFTER the stage committed, through the internal
+		// liveHub() accessor (never the public Hub field — it may
+		// be nil on a struct-literal Server). The tenant slug comes
+		// from the session only. If the slug cannot be resolved the
+		// transition still stands: log and redirect, never fail a
+		// committed move because of the live feed.
+		if slug, err := s.sessionTenantSlug(r); err != nil {
+			log.Printf("stage transition publish tenant slug: %v", err)
+		} else {
+			s.liveHub().Publish(slug, live.Event{
+				OrderPublicID: publicID,
+				Stage:         toStage,
+				At:            time.Now().UTC().Format(time.RFC3339),
+				ByUser:        user.ID,
+			})
 		}
 		http.Redirect(w, r, "/work-orders", http.StatusSeeOther)
 	}

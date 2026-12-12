@@ -43,10 +43,10 @@
 </tr>
 </thead>
 <tbody>
-{{range .Orders}}<tr>
+{{range .Orders}}<tr data-order-id="{{.PublicID}}">
 <td>{{.PublicID}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
 <td>{{if .CustomerName}}{{.CustomerName}}{{else}}—{{end}}</td>
-<td><span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span></td>
+<td data-stage-cell><span class="stage" style="background:{{.StageColour}}">{{.Stage}}</span></td>
 <td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}{{if .Overdue}}<br><span class="late">متأخر {{.OverdueDays}} يوم</span>{{end}}</td>
 <td>{{if .AssigneeName}}{{.AssigneeName}}{{else}}—{{end}}</td>
 {{if $.ShowPricing}}<td>{{if .HasInvoice}}{{.Total}}{{else}}—{{end}}</td>{{end}}
@@ -83,5 +83,6 @@
 {{end}}
 {{end}}
 </main>
+<script src="/static/live.js" defer></script>
 </body>
 </html>

@@ -114,6 +114,33 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 		t.Fatalf("GET /no-such-path: body contains the login form, want a plain 404")
 	}
 
+	// Task L2 wiring: the live client is served as a same-origin
+	// static file (CSP default-src 'self', no inline script), and the
+	// status-fragment route is registered behind auth (anon -> 302
+	// /login, not 404).
+	resp, err = http.Get(base + "/static/live.js")
+	if err != nil {
+		t.Fatalf("GET /static/live.js: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /static/live.js body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "EventSource") {
+		t.Fatalf("GET /static/live.js: status = %d, want 200 with the live client; body: %s",
+			resp.StatusCode, body)
+	}
+	resp, err = noRedirect.Get(base + "/orders/aaaaaaaaaaaaaaaaaaaaaaaa/status-fragment")
+	if err != nil {
+		t.Fatalf("GET status-fragment: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login" {
+		t.Fatalf("anon GET status-fragment: status = %d -> %q, want 302 /login (route wired, auth required)",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+
 	// The server must still be running: it must not have exited on its own.
 	select {
 	case err := <-exited:

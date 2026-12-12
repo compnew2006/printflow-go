@@ -425,3 +425,28 @@ func (s *Store) OrderBranch(ctx context.Context, publicID string) (int64, error)
 	).Scan(&branchID)
 	return branchID, err
 }
+
+// OrderStatus is one order's current stage for the live status
+// fragment (Task L2): the display stage name + colour and the
+// order's branch (for scoping). It deliberately carries nothing
+// else — no customer, no invoice, no prices — so the fragment built
+// from it is workshop-safe for every role.
+type OrderStatus struct {
+	Stage       string
+	StageColour string
+	BranchID    int64
+}
+
+// OrderStatus returns the order's current display stage, or
+// sql.ErrNoRows for an unknown public id. Stage is the (possibly
+// renamed) display name from the stages table — callers rendering
+// it must escape it, like every tenant-renamable string.
+func (s *Store) OrderStatus(ctx context.Context, publicID string) (OrderStatus, error) {
+	var status OrderStatus
+	err := s.db.QueryRowContext(ctx,
+		`SELECT st.name, st.colour, o.branch_id
+		 FROM orders o JOIN stages st ON st.id = o.stage_id
+		 WHERE o.public_id = ?`, publicID,
+	).Scan(&status.Stage, &status.StageColour, &status.BranchID)
+	return status, err
+}
