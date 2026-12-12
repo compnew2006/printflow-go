@@ -1,0 +1,163 @@
+// Tests for Task F6 business-record export: the JSON export must
+// never carry credentials or session material, must state its
+// omitted fields, and must respect branch scope; the CSV exports
+// carry recomputed invoice totals and formula-injection-safe text.
+package export_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"printflow-go/internal/db"
+	"printflow-go/internal/export"
+	"printflow-go/internal/store"
+)
+
+const (
+	secretHash    = "SENTINEL-PASSWORD-HASH"
+	secretSession = "SENTINEL-SESSION-TOKEN-HASH"
+	secretPortal  = "SENTINEL-PORTAL-TOKEN-HASH"
+	secretCSRF    = "SENTINEL-CSRF-TOKEN"
+)
+
+// seedExportDB builds a tenant DB with one branch-1 and one branch-2
+// invoice, a customer whose name is a spreadsheet formula, and
+// credential/session rows carrying sentinel values that must never
+// appear in any export.
+func seedExportDB(t *testing.T) *sql.DB {
+	t.Helper()
+	sqldb, err := db.Open(t.TempDir() + "/app.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sqldb.Close() })
+	stmts := []string{
+		`INSERT INTO users (id, public_id, login, password_hash, name, role, must_change, branch_id)
+		 VALUES (1, 'userexport00000000000001', 'boss', '` + secretHash + `', 'المدير', 'owner', 0, 1)`,
+		`INSERT INTO sessions (user_id, token_hash, csrf_token, tenant_slug, expires_at)
+		 VALUES (1, '` + secretSession + `', '` + secretCSRF + `', 'aa', '2999-01-01T00:00:00Z')`,
+		`INSERT INTO branches (id, public_id, name) VALUES (2, 'branchexport000000000002', 'فرع تاني')`,
+		`INSERT INTO customers (id, public_id, name, phone, balance)
+		 VALUES (1, 'customerexport0000000001', '=SUM(A1:A9)', '01000000001', 12345)`,
+		`INSERT INTO portal_tokens (public_id, customer_id, token_hash, branch_id, expires_at)
+		 VALUES ('portalexport000000000001', 1, '` + secretPortal + `', 1, '2999-01-01T00:00:00Z')`,
+		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, branch_id)
+		 VALUES (1, 'invoiceexport00000000001', 'INV-1', 1, 'issued', 1, 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (1, 'فلايرز', 2, 5000, 999999, 1)`,
+		`INSERT INTO payments (public_id, invoice_id, branch_id, amount, method)
+		 VALUES ('paymentexport00000000001', 1, 1, 4000, 'cash')`,
+		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, branch_id)
+		 VALUES (2, 'invoiceexport00000000002', 'INV-FOREIGN-BRANCH', 1, 'issued', 1, 2)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (2, 'شغل فرع تاني', 1, 77700, 77700, 2)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+	return sqldb
+}
+
+func TestAllJSONOmitsCredentialsAndStatesOmittedFields(t *testing.T) {
+	sqldb := seedExportDB(t)
+	var buf bytes.Buffer
+	sc := store.BranchScope{BranchID: 1}
+	if err := export.AllJSON(context.Background(), sqldb, sc, "aa", &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	// The omitted-fields list names the withheld columns, so the
+	// banned forms are the JSON keys and the sentinel values —
+	// never a credential key with data behind it.
+	for _, banned := range []string{
+		`"password_hash":`, secretHash, secretSession, secretPortal, secretCSRF,
+		`"token_hash":`, `"csrf_token":`, "INV-FOREIGN-BRANCH", "شغل فرع تاني",
+	} {
+		if strings.Contains(out, banned) {
+			t.Fatalf("export JSON contains banned %q", banned)
+		}
+	}
+	var doc struct {
+		Format        string                      `json:"format"`
+		TenantSlug    string                      `json:"tenant_slug"`
+		OmittedFields []string                    `json:"omitted_fields"`
+		Tables        map[string][]map[string]any `json:"tables"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatalf("export is not valid JSON: %v", err)
+	}
+	if doc.TenantSlug != "aa" {
+		t.Fatalf("tenant_slug = %q, want aa", doc.TenantSlug)
+	}
+	joined := strings.Join(doc.OmittedFields, "\n")
+	for _, want := range []string{"users.password_hash", "sessions", "portal_tokens.token_hash"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("omitted_fields missing %q: %v", want, doc.OmittedFields)
+		}
+	}
+	if got := len(doc.Tables["invoices"]); got != 1 {
+		t.Fatalf("branch-scoped invoices = %d, want 1", got)
+	}
+	if got := len(doc.Tables["customers"]); got != 1 {
+		t.Fatalf("customers = %d, want 1", got)
+	}
+	if _, ok := doc.Tables["sessions"]; ok {
+		t.Fatal("sessions table exported")
+	}
+	// Cross-branch scope sees both invoices.
+	buf.Reset()
+	if err := export.AllJSON(context.Background(), sqldb, store.BranchScope{CrossBranch: true}, "aa", &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "INV-FOREIGN-BRANCH") {
+		t.Fatal("cross-branch export missing branch-2 invoice")
+	}
+}
+
+func TestCustomersCSVFormulaSafeAndMoneyFormatted(t *testing.T) {
+	sqldb := seedExportDB(t)
+	var buf bytes.Buffer
+	if err := export.CustomersCSV(context.Background(), sqldb, &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if strings.Contains(out, secretHash) || strings.Contains(out, "password_hash") {
+		t.Fatal("customers CSV leaks credentials")
+	}
+	// Formula cell neutralised with an apostrophe; balance 12345
+	// piasters formatted as 123.45.
+	if !strings.Contains(out, "'=SUM(A1:A9)") {
+		t.Fatalf("formula name not neutralised: %s", out)
+	}
+	if !strings.Contains(out, "123.45") {
+		t.Fatalf("balance not formatted as EGP: %s", out)
+	}
+}
+
+func TestInvoicesCSVRecomputedTotalsAndBranchScope(t *testing.T) {
+	sqldb := seedExportDB(t)
+	var buf bytes.Buffer
+	if err := export.InvoicesCSV(context.Background(), sqldb, store.BranchScope{BranchID: 1}, &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	// Subtotal recomputed qty*unit_price = 100.00 (stored line_total
+	// 999999 piasters is tampered and must not appear), VAT 14.00,
+	// grand 114.00, paid 40.00, remaining 74.00.
+	for _, want := range []string{"INV-1", "100.00", "14.00", "114.00", "40.00", "74.00"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("invoices CSV missing %q: %s", want, out)
+		}
+	}
+	for _, banned := range []string{"INV-FOREIGN-BRANCH", "9999.99", secretHash} {
+		if strings.Contains(out, banned) {
+			t.Fatalf("invoices CSV contains banned %q: %s", banned, out)
+		}
+	}
+}

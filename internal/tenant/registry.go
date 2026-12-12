@@ -1,12 +1,15 @@
 package tenant
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -264,4 +267,183 @@ func expired(expiresAt string) bool {
 		return true
 	}
 	return !time.Now().UTC().Before(exp)
+}
+
+// TenantDir returns the tenant's directory, dataDir/tenants/<slug>/,
+// holding app.db and uploads/. The slug is re-validated before it
+// becomes a path component, like UploadsDir.
+func (r *Registry) TenantDir(slug string) (string, error) {
+	if slug == "system" || !slugPattern.MatchString(slug) {
+		return "", slugErrorf(ErrInvalidTenantSlug, "invalid tenant slug %q", slug)
+	}
+	return filepath.Join(r.dataDir, "tenants", slug), nil
+}
+
+// SwapTenantDB replaces the tenant's live app.db with the staged
+// database file at stagedPath (Task F6 restore) and returns the new
+// cached handle plus the pre-restore file path, which the caller
+// keeps until the rest of the restore (uploads) has also landed,
+// then discards via DiscardPreRestoreDB — or rolls back via
+// RollbackTenantDBSwap if it has not.
+//
+// The whole swap runs under the registry mutex, so no new handle is
+// handed out mid-swap: DB() callers block, then receive the restored
+// database. The old handle is checkpointed and closed first —
+// database/sql Close waits for in-flight queries, and any handler
+// that obtained the old handle but has not queried yet fails closed
+// with "database is closed" instead of writing into the replaced
+// file. That is the in-process half of the stop-writers rule; the
+// operator half (tell other users to stop, restore in a quiet
+// moment) is stated in the backup manifest and the restore form
+// guidance, because no lock here can recall a handle already handed
+// out.
+//
+// stagedPath must live inside the tenant directory (same filesystem,
+// so the renames are atomic) and must already be validated and
+// migrated by the caller; db.Open on the swapped-in file is then a
+// no-op migration-wise. On any failure the pre-restore file is put
+// back and reopened, so the tenant keeps running on its old data.
+func (r *Registry) SwapTenantDB(slug, stagedPath string) (*sql.DB, string, error) {
+	dir, err := r.TenantDir(slug)
+	if err != nil {
+		return nil, "", err
+	}
+	if filepath.Dir(stagedPath) != dir {
+		return nil, "", fmt.Errorf("staged database %q is not inside tenant directory", stagedPath)
+	}
+	if _, err := os.Stat(stagedPath); err != nil {
+		return nil, "", fmt.Errorf("staged database: %w", err)
+	}
+	livePath := filepath.Join(dir, "app.db")
+	suffix, err := randomSuffix()
+	if err != nil {
+		return nil, "", err
+	}
+	prePath := livePath + ".pre-restore-" + suffix
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if old, ok := r.dbs[slug]; ok {
+		delete(r.dbs, slug)
+		checkpointAndClose(old)
+	}
+	if err := os.Rename(livePath, prePath); err != nil {
+		r.reopenLocked(slug, livePath)
+		return nil, "", fmt.Errorf("move live database aside: %w", err)
+	}
+	removeSidecars(livePath)
+	removeSidecars(stagedPath)
+	if err := os.Rename(stagedPath, livePath); err != nil {
+		_ = os.Rename(prePath, livePath)
+		r.reopenLocked(slug, livePath)
+		return nil, "", fmt.Errorf("move restored database into place: %w", err)
+	}
+	opened, err := db.Open(livePath)
+	if err != nil {
+		// The restored file will not open: put the old one back.
+		failedPath := livePath + ".failed-restore-" + suffix
+		_ = os.Rename(livePath, failedPath)
+		removeSidecars(livePath)
+		_ = os.Rename(prePath, livePath)
+		r.reopenLocked(slug, livePath)
+		_ = os.Remove(failedPath)
+		return nil, "", fmt.Errorf("open restored database: %w", err)
+	}
+	r.dbs[slug] = opened
+	return opened, prePath, nil
+}
+
+// RollbackTenantDBSwap undoes SwapTenantDB: the restored database
+// is closed and removed, the pre-restore file goes back to app.db
+// and is reopened as the cached handle. Used when a later restore
+// step (the uploads swap) fails after the database swap landed.
+func (r *Registry) RollbackTenantDBSwap(slug, prePath string) error {
+	dir, err := r.TenantDir(slug)
+	if err != nil {
+		return err
+	}
+	if filepath.Dir(prePath) != dir || !strings.HasPrefix(filepath.Base(prePath), "app.db.pre-restore-") {
+		return fmt.Errorf("pre-restore path %q is not a tenant pre-restore file", prePath)
+	}
+	livePath := filepath.Join(dir, "app.db")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cur, ok := r.dbs[slug]; ok {
+		delete(r.dbs, slug)
+		checkpointAndClose(cur)
+	}
+	suffix, err := randomSuffix()
+	if err != nil {
+		return err
+	}
+	discardPath := livePath + ".failed-restore-" + suffix
+	if err := os.Rename(livePath, discardPath); err != nil {
+		r.reopenLocked(slug, livePath)
+		return fmt.Errorf("move restored database aside for rollback: %w", err)
+	}
+	removeSidecars(livePath)
+	if err := os.Rename(prePath, livePath); err != nil {
+		_ = os.Rename(discardPath, livePath)
+		r.reopenLocked(slug, livePath)
+		return fmt.Errorf("move pre-restore database back: %w", err)
+	}
+	opened, err := db.Open(livePath)
+	if err != nil {
+		return fmt.Errorf("reopen rolled-back database: %w", err)
+	}
+	r.dbs[slug] = opened
+	_ = os.Remove(discardPath)
+	removeSidecars(discardPath)
+	return nil
+}
+
+// DiscardPreRestoreDB deletes the pre-restore file kept by
+// SwapTenantDB once the whole restore has landed. The path shape
+// is validated so this can never delete an arbitrary file.
+func (r *Registry) DiscardPreRestoreDB(slug, prePath string) error {
+	dir, err := r.TenantDir(slug)
+	if err != nil {
+		return err
+	}
+	if filepath.Dir(prePath) != dir || !strings.HasPrefix(filepath.Base(prePath), "app.db.pre-restore-") {
+		return fmt.Errorf("pre-restore path %q is not a tenant pre-restore file", prePath)
+	}
+	removeSidecars(prePath)
+	return os.Remove(prePath)
+}
+
+// reopenLocked best-effort reopens livePath as the cached handle
+// after a failed swap step, so the tenant keeps serving. Callers
+// hold r.mu.
+func (r *Registry) reopenLocked(slug, livePath string) {
+	if opened, err := db.Open(livePath); err == nil {
+		r.dbs[slug] = opened
+	}
+}
+
+// checkpointAndClose folds the WAL back into the main file, then
+// closes the handle. Errors are deliberately swallowed: the swap
+// proceeds on the file either way, and a checkpoint that could not
+// complete leaves a -wal sidecar the caller removes only after the
+// close — the last connection closing checkpoints again.
+func checkpointAndClose(sqldb *sql.DB) {
+	var busy, logPages, checkpointed int
+	_ = sqldb.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &checkpointed)
+	_ = sqldb.Close()
+}
+
+// removeSidecars deletes the -wal/-shm files beside a database
+// file that is closed and checkpointed, so a renamed-in database
+// never inherits another file's WAL.
+func removeSidecars(dbPath string) {
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+}
+
+func randomSuffix() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("random suffix: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }

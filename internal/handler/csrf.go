@@ -66,7 +66,26 @@ func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-			r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
+			bodyCap := int64(32 << 20)
+			if r.URL.Path == "/admin/restore" {
+				// Task F6 restore: a tenant backup ZIP legitimately
+				// exceeds the 32 MB upload cap (storage quota alone
+				// defaults to 1 GB). The larger cap is granted only
+				// after proving a live tenant owner/admin session —
+				// before any body bytes are read — so an
+				// unauthenticated client cannot force large temp
+				// files, and the cap is bound to that tenant's own
+				// storage limit plus the database allowance the
+				// handler enforces. CSRF validation below is
+				// unchanged.
+				capBytes, ok := s.restoreBodyCap(r)
+				if !ok {
+					rejectCSRF(w, r)
+					return
+				}
+				bodyCap = capBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, bodyCap)
 			if err := r.ParseMultipartForm(1 << 20); err != nil {
 				if r.MultipartForm != nil {
 					_ = r.MultipartForm.RemoveAll()
@@ -125,4 +144,24 @@ func (s *Server) expectedCSRFToken(r *http.Request) (string, error) {
 		return c.Value, nil
 	}
 	return "", nil
+}
+
+// restoreBodyCap returns the multipart body cap for POST
+// /admin/restore when r carries a live tenant owner/admin session:
+// the tenant's storage limit + 512 MB database allowance + 1 MB
+// multipart overhead, matching the handler's own ZIP cap. Any
+// other caller (anonymous, super-admin, management, employee)
+// gets ok=false and the middleware rejects before reading the
+// body — the handler would 403 them anyway, but only after the
+// body had been spilled to disk.
+func (s *Server) restoreBodyCap(r *http.Request) (int64, bool) {
+	user, err := s.resolveUser(r)
+	if err != nil || user == nil || !auth.CanAdministerUsers(user.Role) {
+		return 0, false
+	}
+	bc, err := s.resolveBackupContext(r)
+	if err != nil {
+		return 0, false
+	}
+	return bc.lim.MaxStorageBytes + (512 << 20) + (1 << 20), true
 }
