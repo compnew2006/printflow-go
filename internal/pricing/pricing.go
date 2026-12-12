@@ -1,6 +1,6 @@
 // Package pricing is the shared pricing pipeline: cost → profit →
 // discount → VAT, in that order. Money is int64 piasters throughout —
-// no float anywhere in this package.
+// float appears only for physical dimensions in centimetres, never money.
 package pricing
 
 import (
