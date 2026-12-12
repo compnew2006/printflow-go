@@ -54,7 +54,10 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("PrintFlow Go listening on %s\n", listener.Addr())
-	if err := http.Serve(listener, mux); err != nil {
+	// Router-wide CSRF (Task 8): every POST must carry a valid token.
+	// RequireCSRF acts only on POST, so wrapping the whole mux is
+	// safe — GETs (including /favicon.ico) pass through untouched.
+	if err := http.Serve(listener, srv.RequireCSRF(mux)); err != nil {
 		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
 		os.Exit(1)
 	}
