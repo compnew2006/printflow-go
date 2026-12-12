@@ -5,7 +5,8 @@ Real user flows against the real server binary, driven like a browser
 asserted, not followed). Harness + batch 1 scenarios:
 `cmd/server/scenario_harness_test.go`; batch 2:
 `cmd/server/scenario_batch2_test.go`; batch 3:
-`cmd/server/scenario_batch3_test.go`. Each scenario gets a fresh
+`cmd/server/scenario_batch3_test.go`; batch 4:
+`cmd/server/scenario_batch4_test.go`. Each scenario gets a fresh
 `DATA_DIR` and bootstraps through the real UI only —
 `PRINTFLOW_ADMIN_PASSWORD` creates the first super-admin, the
 super-admin changes the forced password and creates the tenant on
@@ -19,7 +20,13 @@ Batch 3 uses the same documented shortcuts (second branch, audit
 paper, invoice→customer link) plus moving a portal token's
 `expires_at` into the past (the UI only issues 30-day tokens); the
 demo tour runs the product's own `-seed-demo` CLI. See the header
-of `scenario_batch3_test.go`.
+of `scenario_batch3_test.go`. Batch 4 wires the WhatsApp gateway
+env (`PRINTFLOW_WHATSAPP_*`) to a local fake gateway (httptest on
+127.0.0.1, dummy credentials — never a real gateway or number) or
+passes it empty for the disabled scenarios; its seed shortcuts are
+the invoice→customer link (before finalise) and backdating the
+finalise/quotation activity 10 days (eligibility is 7+ days). See
+the header of `scenario_batch4_test.go`.
 
 Run: `go test ./cmd/server/ -run TestScenario -count=1 -v`
 (Serial on purpose — parallel runs flaked under build contention.
@@ -27,7 +34,8 @@ Batch 1: ~2 minutes; batch 3: ~3 minutes; bcrypt cost 12 + a server
 build per scenario.)
 
 Status values: ✅ pass · ❌ fail (defect, evidence below) ·
-⬜ planned (not implemented — never read as pass).
+⏳ fix merged, re-run evidence pending · ⬜ planned (not
+implemented — never read as pass).
 
 ## Batch 1 — auth / customers / money basics (implemented)
 
@@ -37,7 +45,7 @@ Status values: ✅ pass · ❌ fail (defect, evidence below) ·
 | Super-admin creates tenant in UI; owner forced change + login + dashboard | `TestScenario_Auth_SuperAdminCreatesTenantOwnerForcedChange` | ✅ pass | 2026-12-12 run |
 | Unauthenticated redirect to `/login` (no data leaked); logout kills the session, replayed cookie refused | `TestScenario_Auth_UnauthenticatedRedirectAndLogout` | ✅ pass | 2026-12-12 run |
 | Wrong-password lockout after 5 (6th = 429 Arabic, even with the correct password) | `TestScenario_Auth_WrongPasswordLockoutAfterFive` | ✅ pass | 2026-12-12 run |
-| Super-admin forced change blocks `/admin/tenants` | `TestScenario_Auth_SuperAdminMustChangeBlocksAdminTenants` | ❌ **fail — product defect** | See defect D1 below |
+| Super-admin forced change blocks `/admin/tenants` | `TestScenario_Auth_SuperAdminMustChangeBlocksAdminTenants` | ⏳ fix merged, re-run blocked by D6 below | D1 fixed by PR #101; see D6 |
 | Customers create + Arabic substring search filter (كافيه) + phone search + no-match message + profile | `TestScenario_Customers_CreateSearchFilterProfile` | ✅ pass | 2026-12-12 run |
 | Quotations create → convert (open count/total move, double-convert refused) | `TestScenario_Quotations_CreateConvert` | ✅ pass | 2026-12-12 run |
 | Treasury wallet + movements in/out; manual overdraft recorded (documented design) | `TestScenario_Treasury_WalletAndMovements` | ✅ pass | 2026-12-12 run |
@@ -73,13 +81,13 @@ branch/PR (enforce `must_change` in `requireSuperAdmin`, redirect to
 | Scenario | Test | Status | Evidence |
 |---|---|---|---|
 | Small limits set in super-admin UI refuse in Arabic at cap: users (2), customers (2), employees (1), invoices/month (1) | `TestScenario_Limits_SmallLimitsRefuseInArabic` | ✅ pass | 2026-12-12 run |
-| Work-orders/month cap enforced (cap 0) | `TestScenario_Limits_WorkOrdersMonthEnforced` | ❌ **fail — product defect** | See defect D2 below |
+| Work-orders/month cap enforced (cap 0) | `TestScenario_Limits_WorkOrdersMonthEnforced` | ⏳ fix merged, re-run blocked by D6 below | D2 fixed by PR #103; see D6 |
 | Branch isolation: branch A sees no branch-B order/total/wallet, balance scope 0.00 vs 114.00, direct order URL + stage move 404, invoice 403 | `TestScenario_Branches_IsolationOrderWalletBalance` | ✅ pass | 2026-12-12 run (branch 2 + invoice link via documented seed shortcut) |
-| Branch-2 user's draft/order lands in branch 2 | `TestScenario_Branches_DraftLandsInCreatorBranch` | ❌ **fail — product defect** | See defect D3 below |
-| Customer profile invoice list branch-scoped | `TestScenario_Branches_ProfileInvoiceListScoped` | ❌ **fail — product defect** | See defect D4 below |
+| Branch-2 user's draft/order lands in branch 2 | `TestScenario_Branches_DraftLandsInCreatorBranch` | ⏳ fix merged, re-run blocked by D6 below | D3 fixed by PR #104; see D6 |
+| Customer profile invoice list branch-scoped | `TestScenario_Branches_ProfileInvoiceListScoped` | ⏳ fix merged, re-run blocked by D6 below | D4 fixed by PR #102; see D6 |
 | Workshop forward-only + no prices + pricing/reports/customers 403; designer تصميم→طباعة only; management prices + backward-only + no user admin | `TestScenario_Roles_WorkshopDesignerManagement` | ✅ pass | 2026-12-12 run |
 | Audit pricing by management user: offset 1010→1212, +finishing 1450→1740, digital 2750→4250 with lamination; qty 0 / empty name / negative profit refused | `TestScenario_Pricing_AuditNumbers` | ✅ pass | 2026-12-12 run (paper + matte lamination via documented seed shortcut) |
-| Discount variant grand 1243.51 reproducible in UI | `TestScenario_Pricing_DiscountVariant1243` | ❌ **fail — product defect** | See defect D5 below |
+| Discount variant grand 1243.51 reproducible in UI | `TestScenario_Pricing_DiscountVariant1243` | ⏳ fix merged, re-run blocked by D6 below | D5 fixed by PR #105; see D6 |
 | All 11 pricing tabs produce a line; 9 «تسعير مبدئي» labels; Arabic finishing bases; subtotal/VAT/grand exact | `TestScenario_Pricing_AllElevenTabsProduceLines` | ✅ pass | 2026-12-12 run |
 | Invoice draft → finalise (number 1) → print view → CSV totals; double finalise refused | `TestScenario_Invoice_DraftFinalisePrintCSV` | ✅ pass | 2026-12-12 run |
 | Permission switches: screen revoke = page 403, operation revoke = action 403, explicit deny beats management role (reports + pricing) | `TestScenario_Permissions_SwitchRevokeAndExplicitDeny` | ✅ pass | 2026-12-12 run |
@@ -158,9 +166,39 @@ wording). Stock quantities have no dedicated page; the PO scenario
 verifies received stock through the all.json export.
 
 
-## Planned — not yet implemented
+## Batch 4 — notifications / follow-ups chase (implemented)
 
-| Area | Planned scenarios | Status |
-|---|---|---|
-| Notifications | order-ready / invoice-issued / follow-up WhatsApp via gateway (fake gateway), disabled gateway = silent no-op | ⬜ planned |
-| Follow-ups | quiet quotes + overdue invoices ranked, chase action sends reminder | ⬜ planned |
+Run evidence 2026-12-13: all 6 pass against the pre-merge main
+(`36a5f39`, batch-3 head) in 103s. The re-run against merged main
+`ceaf286` (PRs #101–#105) is blocked by defect D6 below — main
+does not compile, so no scenario in any batch can run against it
+yet. Statuses below are the pre-merge-main evidence; the merged
+re-run is still owed once D6 is fixed on main.
+
+| Scenario | Test | Status | Evidence |
+|---|---|---|---|
+| Eligibility + ranking: quiet quote 2000 > part-paid overdue (remaining 200) > overdue unpaid 114; paid/fresh/draft absent; aging 371; disabled banner + chase 422 Arabic, row stays; unknown target 404; employee 403 page+chase, management in | `TestScenarioBatch4_FollowUps_EligibilityRankingDisabledAndGate` | ✅ pass (pre-merge main) | 2026-12-13 run; merged re-run blocked by D6 |
+| Chase via fake gateway: invoice reminder + quote follow-up POSTed to local fake (normalised phone, name/number/total, auth+device headers), rows leave list, re-chase 404 no second send | `TestScenarioBatch4_FollowUps_ChaseViaFakeGatewaySendsAndLeavesList` | ✅ pass (pre-merge main) | 2026-12-13 run; merged re-run blocked by D6 |
+| Chase failure: dropped connection then gateway 500 both 502 Arabic, invoice stays eligible; recovery chase succeeds and row leaves | `TestScenarioBatch4_FollowUps_ChaseFailure502StaysEligible` | ✅ pass (pre-merge main) | 2026-12-13 run; merged re-run blocked by D6 |
+| Auto-notifications via fake gateway: invoice-issued on finalise + order-ready on جاهز للتسليم, right phone/name/number/total | `TestScenarioBatch4_Notifications_InvoiceIssuedAndOrderReadyViaFakeGateway` | ✅ pass (pre-merge main) | 2026-12-13 run; merged re-run blocked by D6 |
+| Slow/hanging gateway does not delay finalise or ready stage move (<2s vs hanging gateway, PR #96 async); both sends delivered after release | `TestScenarioBatch4_Notifications_SlowGatewayDoesNotDelayResponse` | ✅ pass (pre-merge main) | 2026-12-13 run; merged re-run blocked by D6 |
+| Gateway 500 never rolls back finalise/stage; both sends attempted; invoice still chase-eligible when overdue | `TestScenarioBatch4_Notifications_GatewayFailureDoesNotRollback` | ✅ pass (pre-merge main) | 2026-12-13 run; merged re-run blocked by D6 |
+
+No planned rows remain: notifications + follow-ups were the last
+planned areas, now covered by batch 4 above.
+
+### Defect D6 — main `ceaf286` does not compile (D3 × D5 integration)
+
+Found by batch 4's merge, 2026-12-13. PR #104 (D3) changed
+`currentDraft` to take `*auth.User`; PR #105 (D5), branched before
+that, calls it with `user.ID` at `internal/handler/workorder.go:1228`
+and `:1236`. The textual merge was clean, the result does not
+build: `cannot use user.ID (variable of type int64) as *auth.User
+value in argument to s.currentDraft`. Verified on `origin/main`
+itself (`ceaf286`), not an artefact of this branch. This blocks
+the batch 1+2 D1–D5 re-run and the batch 4 merged re-run: `go test
+./cmd/server/ -run 'TestScenario(_|Batch4)'` fails at build in
+~2s. The fix (pass `user`, not `user.ID`, at the two D5 call
+sites) belongs on main in its own PR, not in this test branch;
+once main builds again, re-run batches 1+2+4 and replace the ⏳
+statuses above with the evidence.
