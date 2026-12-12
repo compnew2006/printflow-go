@@ -154,6 +154,11 @@ func TestLaserValidation(t *testing.T) {
 		{"negative price", 10, -1, "خشب"},
 		{"empty material", 10, 500, ""},
 		{"unknown material", 10, 500, "بلاستيك"},
+		// Exact match only: no case-folding or trimming, so data
+		// errors surface instead of being silently canonicalised.
+		{"lowercase material", 10, 500, "mdf"},
+		{"leading-space material", 10, 500, " خشب"},
+		{"trailing-space material", 10, 500, "خشب "},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,6 +173,18 @@ func TestLaserValidation(t *testing.T) {
 	}
 }
 
+func TestLaserBelowResolutionRejected(t *testing.T) {
+	// Minutes are scaled to micro-minutes; a positive duration below
+	// that resolution errors rather than silently costing 0.
+	got, err := pricing.LaserCost(1e-9, 500, "خشب")
+	if err == nil {
+		t.Fatalf("got %d, want below-resolution error", got)
+	}
+	if got != 0 {
+		t.Fatalf("got %d on error, want 0", got)
+	}
+}
+
 func TestLaserOverflowRejected(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -176,6 +193,12 @@ func TestLaserOverflowRejected(t *testing.T) {
 	}{
 		{"huge price", 2, money.Piaster(math.MaxInt64)},
 		{"huge minutes", 1e300, 1},
+		// Boundary: float64(math.MaxInt64) rounds up to 2^63, so
+		// minutes exactly at MaxInt64/1e6 slips past a ">" guard
+		// and int64(minutes x 1e6) wraps to math.MinInt64. Must
+		// error, never return a negative cost.
+		{"overflow guard boundary", float64(math.MaxInt64) / 1_000_000, 1},
+		{"just above overflow guard boundary", math.Nextafter(float64(math.MaxInt64)/1_000_000, math.Inf(1)), 1},
 		// 1e9 minutes x 1e10 piasters/minute = 1e19 > MaxInt64.
 		{"composition", 1e9, 10_000_000_000},
 	}

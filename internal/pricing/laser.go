@@ -71,6 +71,13 @@ func LaserCost(minutes float64, pricePerMinute money.Piaster, material string) (
 		return 0, errLaserOverflow(minutes, pricePerMinute)
 	}
 	scaled := int64(math.Round(minutes * laserUnitsPerMinute))
+	// float64(math.MaxInt64) rounds up to 2^63, so minutes exactly
+	// at the guard bound above passes it and the conversion wraps
+	// to math.MinInt64. A negative scaled value is that wrap —
+	// reject it as overflow, never let it become a negative cost.
+	if scaled < 0 {
+		return 0, errLaserOverflow(minutes, pricePerMinute)
+	}
 	if scaled == 0 {
 		return 0, fmt.Errorf("pricing: laser minutes %g are below the micro-minute resolution", minutes)
 	}
