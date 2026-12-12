@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>أمر شغل {{.PublicID}} — الورشة</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+  main { background: #fff; padding: 1.5rem; border-radius: 8px; max-width: 40rem; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin-top: 0; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; }
+  dt { font-weight: bold; }
+  dd { margin: 0; }
+  .stages { list-style: none; padding: 0; display: flex; gap: .5rem; flex-wrap: wrap; }
+  .stages li { padding: .4rem .7rem; border: 1px solid #ccc; border-radius: 4px; }
+  .stages li.current { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+</style>
+</head>
+<body>
+<main>
+<h1>أمر شغل {{.PublicID}}</h1>
+<dl>
+<dt>العميل</dt><dd>{{.CustomerName}}</dd>
+<dt>الماكينة</dt><dd>{{.Machine}}</dd>
+<dt>الموظف</dt><dd>{{.Assignee}}</dd>
+<dt>تاريخ التسليم</dt><dd>{{.DeliveryDate}}</dd>
+<dt>الدفع</dt><dd>{{if .Paid}}مدفوع{{else}}غير مدفوع{{end}}</dd>
+</dl>
+<h2>مراحل الشغل</h2>
+<ol class="stages">
+{{range $stage := .Stages}}<li{{if eq $.Stage $stage}} class="current"{{end}}>{{$stage}}</li>
+{{end}}
+</ol>
+</main>
+</body>
+</html>

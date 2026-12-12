@@ -13,3 +13,9 @@ var AdminTenantsHTML string
 
 //go:embed change_password.html
 var ChangePasswordHTML string
+
+//go:embed workshop.html
+var WorkshopHTML string
+
+//go:embed management.html
+var ManagementHTML string
