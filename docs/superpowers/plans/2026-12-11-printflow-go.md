@@ -28,12 +28,13 @@
 ## GitHub workflow — one branch + one PR per task (owner order 2026-12-11 23:12 EET)
 
 - Repo: https://github.com/compnew2006/printflow-go (public). Base branch: `main`.
-- ONE branch + ONE PR per task/feature: a fresh branch off `main` (e.g. `feat/mt1-system-db`, `feat/mt4-limits`), TDD on that branch, commit, push, open a PR against `main`. The PR stays OPEN — never merge without the owner's explicit approval; the human is the final gate.
-- `feat/printflow-go-build` is FROZEN (no new tasks on it). Its work so far (Stage 0 Tasks 2–3 + MT1, plus the design/plan docs) went out as ONE foundation PR (see the ledger for its number); from Task 5 onward every task gets its own branch.
-- Stacking: until the foundation PR merges, new task branches are based on `feat/printflow-go-build` and their PR descriptions record the dependency ("Depends on foundation PR #N — review that first"). Once the owner merges the foundation PR, new branches base off `main` and stacked branches are rebased onto `main` by the coordinator. Never stack dependent work on an unmerged PR without recording the dependency in the PR description.
+- ONE branch + ONE PR per task/feature: a fresh branch off `main` (e.g. `feat/mt1-system-db`, `feat/mt4-limits`), TDD on that branch, commit, push, open a PR against `main`.
+- MERGE AUTHORITY (owner order 2026-12-11 23:37 EET — replaces "never merge without the owner's explicit approval" for this project only): the coordinator merges a PR once (a) its review is Approved and tests are green, and (b) Instinct has reviewed/tested it, or 30 minutes passed with no blocking finding from him on it. Record the merge basis in the PR ("merged after Instinct review" or "merged, no blocking Instinct finding in 30m"). Never merge with a failing test or an unaddressed Critical review finding. The owner is not to be bothered with decisions — the project runs between Muse and Instinct on WhatsApp; Instinct findings arriving via the parent or the 30-minute cron are specced and queued as their own PRs (one PR per fix, TDD, same workflow).
+- `feat/printflow-go-build` is FROZEN (no new tasks on it). Its work went out as foundation PR #1, which is MERGED, so new branches base off `main`.
+- Stacking: while a base PR is still open (currently only PR #5, Task 6 login/logout, pending Instinct review), new task branches stack on it and their PR descriptions record the dependency ("Depends on PR #N — review that first"). Once the base PR merges, its stacked PRs' diffs narrow automatically; rebase only on conflict.
 - PR description must contain: what, why, tests run + results, the stage checkpoint, and exactly what the parent must verify in the browser for it.
 - Hourly publish: every open branch is pushed at least once an hour (a separate hourly cron also pushes and reports — keep the working tree clean and pushed so the cron never has to guess).
-- SDD flow change: the implementer works on the task branch, commits and pushes; the controller reviews the diff; the controller opens the PR only after the review is Approved. The implementer never opens or merges a PR.
+- SDD flow change: the implementer works on the task branch, commits and pushes; the controller reviews the diff; the controller opens the PR only after the review is Approved, and merges it once the merge-authority conditions above are met. The implementer never opens or merges a PR.
 
 ## Review Focus
 
