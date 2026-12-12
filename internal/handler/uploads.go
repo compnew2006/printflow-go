@@ -180,7 +180,7 @@ func (s *Server) parseUploadMultipart(w http.ResponseWriter, r *http.Request) bo
 	if r.MultipartForm == nil {
 		r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
 		if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return false
 		}
 	}

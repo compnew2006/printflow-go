@@ -15,6 +15,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/live"
+	"printflow-go/internal/middleware"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 	"printflow-go/internal/tenant"
@@ -433,7 +434,7 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderForbidden403(w)
 		return
 	}
 	storedToken, err := s.sessionCSRFToken(r)
@@ -442,7 +443,7 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderForbidden403(w)
 		return
 	}
 	if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" {
@@ -488,13 +489,25 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
+// renderForbidden403 renders the shared Arabic 403 page for every
+// bare refusal in this package — CSRF failures (logout,
+// change-password, admin, customers, invoices, work orders, uploads,
+// workshop), permission refusals, and wrong-tenant/branch refusals.
+// The page is fully static and identical for every reason, so it
+// leaks nothing about which check fired or whether anything exists;
+// handlers with a specific Arabic 403 message keep theirs. The login
+// POST keeps its dedicated expiry page below (FIX-2b).
+func renderForbidden403(w http.ResponseWriter) {
+	middleware.WriteForbiddenPage(w)
+}
+
 // renderLoginCSRF403 renders the login CSRF-failure page (FIX-2b): a
 // proper Arabic RTL HTML page with status 403 and a link back to the
 // login form, so a stale form never strands the user on a bare white
 // page saying "forbidden". The page is fully static — no user input,
 // login, password, or token value is ever rendered here. Login POST
-// CSRF failure ONLY: the logout 403s and every other error path are
-// untouched.
+// CSRF failure ONLY; every other bare refusal uses
+// renderForbidden403.
 func renderLoginCSRF403(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
@@ -554,7 +567,7 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 			// CSRF first, like /logout: a missing or mismatched token
 			// is 403 before any password check or database write.
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "forbidden", http.StatusForbidden)
+				renderForbidden403(w)
 				return
 			}
 			storedToken, err := s.sessionCSRFToken(r)
@@ -563,7 +576,7 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
-				http.Error(w, "forbidden", http.StatusForbidden)
+				renderForbidden403(w)
 				return
 			}
 			fail := func(msg string) {

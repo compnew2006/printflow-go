@@ -72,7 +72,7 @@ type adminTenantsPageData struct {
 func (s *Server) requireSuperAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.Reg == nil {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		c, err := r.Cookie(auth.SessionCookieName)
@@ -91,7 +91,7 @@ func (s *Server) requireSuperAdmin(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if slug != "system" {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			renderForbidden403(w)
 			return
 		}
 		user, err := auth.SuperAdminFromRequest(r, s.Reg.SystemDB())
@@ -226,7 +226,7 @@ func (s *Server) validateAdminCSRF(w http.ResponseWriter, r *http.Request) bool 
 		return false
 	}
 	if !auth.ValidateCSRF(stored, r.FormValue(auth.CSRFFormField)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		renderForbidden403(w)
 		return false
 	}
 	return true

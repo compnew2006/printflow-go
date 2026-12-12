@@ -213,7 +213,7 @@ func (s *Server) AttendanceImportStub(w http.ResponseWriter, r *http.Request) {
 				// Unparseable or oversized body: the CSRF token cannot
 				// be trusted to be readable — fail closed like
 				// RequireCSRF.
-				http.Error(w, "forbidden", http.StatusForbidden)
+				renderForbidden403(w)
 				return
 			}
 		}
