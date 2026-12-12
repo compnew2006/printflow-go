@@ -78,6 +78,11 @@ type customerProfilePage struct {
 	Invoices     []customerInvoiceRow
 	DeleteAction string
 	CSRFToken    string
+	// Portal section (Task F1): rendered only for a customers.portal
+	// holder; issue/revoke enforce the switch server-side regardless.
+	CanPortal         bool
+	PortalTokens      []portalTokenRow
+	PortalIssueAction string
 }
 
 // customerStore builds the tenant store for the session, writing the
@@ -187,7 +192,7 @@ func (s *Server) CustomerProfile(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		s.renderCustomerProfile(w, r, st, cust, http.StatusOK, "")
+		s.renderCustomerProfile(w, r, st, sqldb, cust, http.StatusOK, "")
 	})(w, r)
 }
 
@@ -224,7 +229,7 @@ func (s *Server) CustomerDelete(w http.ResponseWriter, r *http.Request) {
 		// switch.
 		failDelete := func(status int, msg string) {
 			if canView, err := auth.HasPermission(sqldb, user, "customers", "view"); err == nil && canView {
-				s.renderCustomerProfile(w, r, st, cust, status, msg)
+				s.renderCustomerProfile(w, r, st, sqldb, cust, status, msg)
 				return
 			}
 			http.Error(w, msg, status)
@@ -348,7 +353,7 @@ func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *sto
 
 // renderCustomerProfile renders the profile at status, listing the
 // customer's invoices by customer_id (empty state when none).
-func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, st *store.Store, cust store.Customer, status int, errMsg string) {
+func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, cust store.Customer, status int, errMsg string) {
 	invoices, err := st.ListCustomerInvoices(r.Context(), cust.ID)
 	if err != nil {
 		log.Printf("customer invoices: %v", err)
@@ -360,14 +365,18 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	canPortal, portalTokens := s.portalProfileSection(r, st, sqldb, cust)
 	data := customerProfilePage{
-		Error:        errMsg,
-		Name:         cust.Name,
-		Phone:        cust.Phone,
-		Balance:      cust.Balance.String(),
-		CreatedAt:    formatInvoiceDate(cust.CreatedAt),
-		DeleteAction: "/customers/" + cust.PublicID + "/delete",
-		CSRFToken:    token,
+		CanPortal:         canPortal,
+		PortalTokens:      portalTokens,
+		PortalIssueAction: "/customers/" + cust.PublicID + "/portal-token",
+		Error:             errMsg,
+		Name:              cust.Name,
+		Phone:             cust.Phone,
+		Balance:           cust.Balance.String(),
+		CreatedAt:         formatInvoiceDate(cust.CreatedAt),
+		DeleteAction:      "/customers/" + cust.PublicID + "/delete",
+		CSRFToken:         token,
 	}
 	for _, inv := range invoices {
 		row := customerInvoiceRow{

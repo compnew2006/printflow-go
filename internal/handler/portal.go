@@ -1,0 +1,414 @@
+// Customer portal (Stage 10, Task F1): GET /p/{token} and
+// GET /p/{token}/invoices/{publicID} are the no-login customer
+// surface; POST /customers/{publicID}/portal-token[/{id}/revoke] is
+// the management issue/revoke surface.
+//
+// Security shape:
+//   - The token is 32 random bytes hex; only its SHA-256 hash is
+//     stored (migration 030), purpose pinned to 'portal', 30-day
+//     expiry, reusable until expiry/revoke/supersede. Verification
+//     is portal.Verify (constant-time hash compare).
+//   - EVERY dead-token case — malformed, unknown, tampered, expired,
+//     revoked, superseded, foreign customer, foreign branch, draft
+//     invoice — renders the one generic Arabic 404 page
+//     (middleware.WriteErrorPage), byte-identical, so the portal is
+//     not an existence oracle. Internal failures on the portal
+//     surface also fail closed to that same 404 (logged server-side):
+//     a 500 here would distinguish "token exists, DB broke" from
+//     "no such token".
+//   - Registry mode resolves the tenant from the token hash alone
+//     (Registry.PortalTokenDB, the SessionDB scan pattern); the
+//     customer and branch scope come from the token row, never from
+//     the request. No session is read or set on the portal surface.
+//   - Issue/revoke require auth + CSRF + the customers.portal
+//     permission (checked before the customer lookup, so existence
+//     is not probed), and are branch-scoped: a non-cross issuer's
+//     token shows only their branch; only branches.cross issues an
+//     all-branches token or revokes one.
+//   - The raw token renders exactly once, in the issue response
+//     (no-store, never in a redirect URL, never logged).
+package handler
+
+import (
+	"database/sql"
+	"errors"
+	"html/template"
+	"log"
+	"net/http"
+	"time"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/limits"
+	"printflow-go/internal/middleware"
+	"printflow-go/internal/portal"
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+)
+
+var (
+	portalTemplate        = template.Must(template.New("portal").Parse(templates.PortalHTML))
+	portalInvoiceTemplate = template.Must(template.New("portal_invoice").Parse(templates.PortalInvoiceHTML))
+	portalLinkTemplate    = template.Must(template.New("portal_link").Parse(templates.PortalLinkHTML))
+)
+
+type portalQuoteRow struct {
+	Number     string
+	Status     string
+	Total      string
+	ValidUntil string
+}
+
+type portalInvoiceRow struct {
+	Number    string
+	Status    string
+	Grand     string
+	CreatedAt string
+	URL       string
+}
+
+type portalJobRow struct {
+	InvoiceNumber string
+	Stage         string
+	DueDate       string
+	Ready         bool
+}
+
+type portalPage struct {
+	CustomerName string
+	Quotes       []portalQuoteRow
+	Invoices     []portalInvoiceRow
+	Jobs         []portalJobRow
+}
+
+type portalInvoiceLineRow struct {
+	Label     string
+	Qty       int
+	UnitPrice string
+	Total     string
+}
+
+type portalInvoicePage struct {
+	Number    string
+	Status    string
+	CreatedAt string
+	Lines     []portalInvoiceLineRow
+	Subtotal  string
+	VAT       string
+	Grand     string
+	BackURL   string
+}
+
+type portalLinkPage struct {
+	CustomerName string
+	PortalURL    string
+	ExpiresAt    string
+	ScopeNote    string
+	ProfileURL   string
+}
+
+// portalNotFound writes the one generic 404 every dead/foreign
+// portal case gets, with the portal's no-store/noindex headers so
+// even the headers are identical across cases.
+func portalNotFound(w http.ResponseWriter) {
+	setPortalHeaders(w)
+	middleware.WriteErrorPage(w, http.StatusNotFound)
+}
+
+// setPortalHeaders keeps portal responses out of caches and indexes:
+// the URL itself is a credential.
+func setPortalHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Robots-Tag", "noindex, nofollow")
+}
+
+// resolvePortalToken verifies the {token} path value and returns the
+// tenant store, the token row and its customer. ok=false means the
+// generic 404 has already been written — for every failure reason,
+// including internal ones (logged, fail closed).
+func (s *Server) resolvePortalToken(w http.ResponseWriter, r *http.Request) (*store.Store, store.PortalToken, store.Customer, bool) {
+	raw := r.PathValue("token")
+	if !portal.ValidFormat(raw) {
+		portalNotFound(w)
+		return nil, store.PortalToken{}, store.Customer{}, false
+	}
+	hash := portal.HashToken(raw)
+
+	var st *store.Store
+	if s.Reg == nil {
+		st = store.NewStore(s.DB, legacyLimits)
+	} else {
+		tenantDB, slug, err := s.Reg.PortalTokenDB(hash)
+		if err != nil {
+			log.Printf("portal tenant lookup: %v", err)
+			portalNotFound(w)
+			return nil, store.PortalToken{}, store.Customer{}, false
+		}
+		if tenantDB == nil {
+			portalNotFound(w)
+			return nil, store.PortalToken{}, store.Customer{}, false
+		}
+		var tenantID int64
+		if err := s.Reg.SystemDB().QueryRow(
+			"SELECT id FROM tenants WHERE slug = ?", slug,
+		).Scan(&tenantID); err != nil {
+			log.Printf("portal tenant id %q: %v", slug, err)
+			portalNotFound(w)
+			return nil, store.PortalToken{}, store.Customer{}, false
+		}
+		lim, err := limits.For(s.Reg.SystemDB(), tenantID)
+		if err != nil {
+			log.Printf("portal tenant limits %q: %v", slug, err)
+			portalNotFound(w)
+			return nil, store.PortalToken{}, store.Customer{}, false
+		}
+		st = store.NewStore(tenantDB, lim)
+	}
+
+	tok, cust, err := st.PortalTokenByHash(r.Context(), hash)
+	if errors.Is(err, store.ErrPortalTokenNotFound) {
+		portalNotFound(w)
+		return nil, store.PortalToken{}, store.Customer{}, false
+	}
+	if err != nil {
+		log.Printf("portal token lookup: %v", err)
+		portalNotFound(w)
+		return nil, store.PortalToken{}, store.Customer{}, false
+	}
+	if !portal.Verify(raw, tok.TokenHash, tok.Purpose, tok.ExpiresAt, tok.RevokedAt, time.Now()) {
+		portalNotFound(w)
+		return nil, store.PortalToken{}, store.Customer{}, false
+	}
+	if err := st.TouchPortalToken(r.Context(), tok.ID); err != nil {
+		log.Printf("portal token touch: %v", err)
+	}
+	return st, tok, cust, true
+}
+
+// PortalPage serves GET /p/{token}: that customer's quotes, proofs
+// placeholder (F2 absent), finalised invoices and in-production
+// jobs — nothing else, no other customer, no admin data.
+func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
+	st, tok, cust, ok := s.resolvePortalToken(w, r)
+	if !ok {
+		return
+	}
+	data, err := st.PortalDataFor(r.Context(), cust.ID, tok.BranchID)
+	if err != nil {
+		log.Printf("portal data: %v", err)
+		portalNotFound(w)
+		return
+	}
+	today := time.Now().Format("2006-01-02")
+	page := portalPage{CustomerName: cust.Name}
+	for _, q := range data.Quotes {
+		page.Quotes = append(page.Quotes, portalQuoteRow{
+			Number: q.Number, Status: q.DisplayStatus(today),
+			Total: q.Total.String(), ValidUntil: q.ValidUntil,
+		})
+	}
+	for _, inv := range data.Invoices {
+		page.Invoices = append(page.Invoices, portalInvoiceRow{
+			Number: inv.Number, Status: "مقفولة",
+			Grand: inv.Grand.String(), CreatedAt: formatInvoiceDate(inv.CreatedAt),
+			URL: "/p/" + r.PathValue("token") + "/invoices/" + inv.PublicID,
+		})
+	}
+	for _, job := range data.Jobs {
+		page.Jobs = append(page.Jobs, portalJobRow{
+			InvoiceNumber: job.InvoiceNumber, Stage: job.Stage,
+			DueDate: job.DueDate, Ready: job.Ready,
+		})
+	}
+	setPortalHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = portalTemplate.Execute(w, page)
+}
+
+// PortalInvoicePage serves GET /p/{token}/invoices/{publicID}: one
+// of the token customer's finalised invoices. A foreign, draft,
+// out-of-branch or unknown invoice is the generic 404.
+func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
+	st, tok, cust, ok := s.resolvePortalToken(w, r)
+	if !ok {
+		return
+	}
+	inv, lines, err := st.PortalInvoiceDetail(r.Context(), cust.ID, tok.BranchID, r.PathValue("publicID"))
+	if errors.Is(err, store.ErrInvoiceNotFound) {
+		portalNotFound(w)
+		return
+	}
+	if err != nil {
+		log.Printf("portal invoice detail: %v", err)
+		portalNotFound(w)
+		return
+	}
+	page := portalInvoicePage{
+		Number: inv.Number, Status: "مقفولة",
+		CreatedAt: formatInvoiceDate(inv.CreatedAt),
+		Subtotal:  inv.Subtotal.String(), VAT: inv.VAT.String(),
+		Grand:   inv.Grand.String(),
+		BackURL: "/p/" + r.PathValue("token"),
+	}
+	for _, line := range lines {
+		page.Lines = append(page.Lines, portalInvoiceLineRow{
+			Label: line.Label, Qty: line.Qty,
+			UnitPrice: line.UnitPrice.String(), Total: line.Total.String(),
+		})
+	}
+	setPortalHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = portalInvoiceTemplate.Execute(w, page)
+}
+
+// portalManagementStore is the shared gate for issue/revoke: auth
+// (RequireAuth at the call site), CSRF, tenant store, then the
+// customers.portal permission — before any customer lookup, so a
+// user without the switch cannot probe which customers exist.
+func (s *Server) portalManagementStore(w http.ResponseWriter, r *http.Request) (*store.Store, store.BranchScope, bool) {
+	if !s.checkCustomerCSRF(w, r) {
+		return nil, store.BranchScope{}, false
+	}
+	st, sqldb, ok := s.customerStore(w, r)
+	if !ok {
+		return nil, store.BranchScope{}, false
+	}
+	if !requirePermission(w, r, sqldb, "customers", "portal", "مش مسموح لك تصدر روابط بوابة للعملاء") {
+		return nil, store.BranchScope{}, false
+	}
+	sc, ok := sessionBranchScope(w, r, sqldb)
+	if !ok {
+		return nil, store.BranchScope{}, false
+	}
+	return st, sc, true
+}
+
+// PortalTokenIssue serves POST /customers/{publicID}/portal-token.
+// The response page shows the raw link exactly once (no-store, no
+// redirect carrying it). Scope: the issuer's branch, or every branch
+// for a branches.cross holder.
+func (s *Server) PortalTokenIssue(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		st, sc, ok := s.portalManagementStore(w, r)
+		if !ok {
+			return
+		}
+		cust, err := st.CustomerByPublicID(r.Context(), r.PathValue("publicID"))
+		if errors.Is(err, store.ErrCustomerNotFound) {
+			http.Error(w, "العميل غير موجود", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("portal issue customer lookup: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		branchID := sc.BranchID
+		scopeNote := " وبيظهر شغل فرعك بس"
+		if sc.CrossBranch {
+			branchID = 0
+			scopeNote = " وبيظهر شغل كل الفروع"
+		}
+		raw, tok, err := st.IssuePortalToken(r.Context(), cust.ID, branchID, user.ID, sessionBranchID(user))
+		if err != nil {
+			log.Printf("issue portal token: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		setPortalHeaders(w)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = portalLinkTemplate.Execute(w, portalLinkPage{
+			CustomerName: cust.Name,
+			PortalURL:    "/p/" + raw,
+			ExpiresAt:    formatInvoiceDate(tok.ExpiresAt),
+			ScopeNote:    scopeNote,
+			ProfileURL:   "/customers/" + cust.PublicID,
+		})
+	})(w, r)
+}
+
+// PortalTokenRevoke serves
+// POST /customers/{publicID}/portal-token/{tokenPublicID}/revoke.
+// A token outside the caller's branch scope (or another customer's,
+// or already revoked) is the generic 404 — the same bytes as a dead
+// portal link.
+func (s *Server) PortalTokenRevoke(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		st, sc, ok := s.portalManagementStore(w, r)
+		if !ok {
+			return
+		}
+		err := st.RevokePortalToken(r.Context(),
+			r.PathValue("publicID"), r.PathValue("tokenPublicID"), sc, user.ID)
+		if errors.Is(err, store.ErrPortalTokenNotFound) {
+			portalNotFound(w)
+			return
+		}
+		if err != nil {
+			log.Printf("revoke portal token: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/customers/"+r.PathValue("publicID"), http.StatusSeeOther)
+	})(w, r)
+}
+
+// portalProfileSection builds the customer-profile portal section:
+// visible only to a customers.portal holder, listing the live tokens
+// in their branch scope with revoke forms. Display only — issue and
+// revoke enforce permission + scope server-side regardless.
+func (s *Server) portalProfileSection(r *http.Request, st *store.Store, sqldb *sql.DB, cust store.Customer) (bool, []portalTokenRow) {
+	user := UserFromContext(r)
+	can, err := auth.HasPermission(sqldb, user, "customers", "portal")
+	if err != nil {
+		log.Printf("customers.portal check: %v", err)
+		return false, nil
+	}
+	if !can {
+		return false, nil
+	}
+	sc, ok := sessionBranchScopeDiscard(r, sqldb)
+	if !ok {
+		return true, nil
+	}
+	tokens, err := st.ListPortalTokens(r.Context(), cust.ID, sc)
+	if err != nil {
+		log.Printf("list portal tokens: %v", err)
+		return true, nil
+	}
+	var rows []portalTokenRow
+	for _, tok := range tokens {
+		scopeNote := " — كل الفروع"
+		if tok.BranchID > 0 {
+			scopeNote = " — فرع واحد"
+		}
+		rows = append(rows, portalTokenRow{
+			ExpiresAt:    formatInvoiceDate(tok.ExpiresAt),
+			ScopeNote:    scopeNote,
+			RevokeAction: "/customers/" + cust.PublicID + "/portal-token/" + tok.PublicID + "/revoke",
+		})
+	}
+	return true, rows
+}
+
+type portalTokenRow struct {
+	ExpiresAt    string
+	ScopeNote    string
+	RevokeAction string
+}
+
+// sessionBranchScopeDiscard is sessionBranchScope without writing an
+// error response, for display-only callers (the profile section)
+// where a failed scope check simply hides the token list.
+func sessionBranchScopeDiscard(r *http.Request, sqldb *sql.DB) (store.BranchScope, bool) {
+	user := UserFromContext(r)
+	cross, err := auth.HasPermission(sqldb, user, "branches", "cross")
+	if err != nil {
+		log.Printf("branches.cross check: %v", err)
+		return store.BranchScope{}, false
+	}
+	return store.BranchScope{BranchID: sessionBranchID(user), CrossBranch: cross}, true
+}

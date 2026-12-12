@@ -219,6 +219,42 @@ func TenantDBFromRequest(r *http.Request, reg *Registry) (*sql.DB, error) {
 	return sqldb, nil
 }
 
+// PortalTokenDB returns the tenant database holding the portal token
+// with the given SHA-256 hash (Task F1), and its slug, or (nil, "",
+// nil) when no tenant holds it. A portal link carries no slug — the
+// token is 32 random bytes and nothing else — so, exactly like
+// SessionDB, resolution scans each active tenant DB in slug order
+// with one indexed lookup. The row's state (live/expired/revoked) is
+// NOT judged here: the handler verifies it and renders one generic
+// 404 for every dead token, so this scan must return the holding
+// tenant even for a dead token rather than leaking state through a
+// different code path. A tenant whose database cannot be opened or
+// queried is skipped — it cannot hold a usable token, and one broken
+// tenant must not take every other tenant's portal down with it.
+func (r *Registry) PortalTokenDB(tokenHash string) (*sql.DB, string, error) {
+	slugs, err := r.tenantSlugs()
+	if err != nil {
+		return nil, "", err
+	}
+	for _, s := range slugs {
+		tdb, err := r.DB(s)
+		if err != nil {
+			continue
+		}
+		var n int
+		err = tdb.QueryRow(
+			"SELECT COUNT(*) FROM portal_tokens WHERE token_hash = ?", tokenHash,
+		).Scan(&n)
+		if err != nil {
+			continue
+		}
+		if n > 0 {
+			return tdb, s, nil
+		}
+	}
+	return nil, "", nil
+}
+
 // expired reports whether the RFC3339Nano timestamp is in the past or
 // unparseable. Unparseable timestamps fail closed: they never count as
 // a live session.

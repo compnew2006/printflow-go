@@ -1,0 +1,591 @@
+package handler_test
+
+import (
+	"context"
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"printflow-go/internal/db"
+	"printflow-go/internal/handler"
+	"printflow-go/internal/limits"
+	"printflow-go/internal/money"
+	"printflow-go/internal/portal"
+	"printflow-go/internal/store"
+	"printflow-go/internal/tenant"
+)
+
+// newPortalServer wires the portal + customer routes the way
+// cmd/server/main.go does, behind the router-wide RequireCSRF.
+func newPortalServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
+	t.Helper()
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
+	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
+	mux.HandleFunc("GET /p/{token}/invoices/{publicID}", srv.PortalInvoicePage)
+	mux.HandleFunc("POST /customers/{publicID}/portal-token", srv.PortalTokenIssue)
+	mux.HandleFunc("POST /customers/{publicID}/portal-token/{tokenPublicID}/revoke", srv.PortalTokenRevoke)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func portalStore(sqldb *sql.DB) *store.Store {
+	return store.NewStore(sqldb, limits.Limits{
+		MaxUsers: 5, MaxCustomers: 500, MaxWorkOrdersMonth: 500,
+		MaxInvoicesMonth: 500, MaxBranches: 3, MaxEmployees: 10,
+	})
+}
+
+type portalSeed struct {
+	customer store.Customer
+	quote    store.Quotation
+	invoice  store.Invoice // finalised, linked, order created by finalise
+}
+
+// seedPortalCustomer creates one customer with one quote and one
+// finalised invoice (one line: qty 2 × unitPrice) in branchID. The
+// invoice→customer link is set directly: no production path sets
+// invoices.customer_id yet (only the demo seed does), and the portal
+// reads it exactly like the customer profile does.
+func seedPortalCustomer(t *testing.T, sqldb *sql.DB, name, lineLabel string, branchID, quoteTotal, unitPrice int64) portalSeed {
+	t.Helper()
+	ctx := context.Background()
+	st := portalStore(sqldb)
+	cust, err := st.AddCustomer(ctx, store.Customer{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote, err := st.AddQuotation(ctx, store.Quotation{
+		CustomerID: cust.ID, Total: money.Piaster(quoteTotal),
+		ValidUntil: "2099-01-01", BranchID: branchID, CreatedBy: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := st.CreateDraft(ctx, 1, branchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddLine(ctx, inv.ID, store.LineInput{
+		Label: lineLabel, Qty: 2, UnitPrice: money.Piaster(unitPrice),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec("UPDATE invoices SET customer_id = ? WHERE id = ?", cust.ID, inv.ID); err != nil {
+		t.Fatal(err)
+	}
+	inv, err = st.Finalise(ctx, inv.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return portalSeed{customer: cust, quote: quote, invoice: inv}
+}
+
+var portalLinkRe = regexp.MustCompile(`/p/([0-9a-f]{64})`)
+
+// issuePortalToken drives the real management endpoint: profile page
+// (CSRF) → POST issue → raw token parsed from the one-time link page.
+func issuePortalToken(t *testing.T, ts *httptest.Server, cookie *http.Cookie, customerPublicID string) string {
+	t.Helper()
+	status, body, _ := getCustomers(t, ts, "/customers/"+customerPublicID, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET profile status = %d; body: %s", status, body)
+	}
+	csrf := extractCSRFToken(t, body)
+	status, body, _ = postCustomerForm(t, ts, "/customers/"+customerPublicID+"/portal-token",
+		url.Values{"csrf_token": {csrf}}, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("POST portal-token status = %d; body: %s", status, body)
+	}
+	m := portalLinkRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("issue page carries no /p/<token> link; body: %s", body)
+	}
+	return m[1]
+}
+
+func getPortal(t *testing.T, ts *httptest.Server, path string) (int, string, http.Header) {
+	t.Helper()
+	resp, err := noRedirectClient().Get(ts.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), resp.Header
+}
+
+func portalTokenCount(t *testing.T, sqldb *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM portal_tokens").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestPortalRendersOnlyOwnCustomer is the F1 acceptance test: A's
+// no-login link renders A's quotes/invoices/jobs only; A's token
+// asking for B's invoice is the generic 404, byte-identical to a
+// tampered token's 404.
+func TestPortalRendersOnlyOwnCustomer(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا السري", 1, 111100, 50000)
+	b := seedPortalCustomer(t, sqldb, "عميل بيتا", "بند بيتا السري", 1, 222200, 70000)
+	// A draft invoice for A must never reach the portal.
+	st := portalStore(sqldb)
+	draft, err := st.CreateDraft(context.Background(), 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddLine(context.Background(), draft.ID, store.LineInput{
+		Label: "مسودة ألفا الداخلية", Qty: 1, UnitPrice: 99900,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec("UPDATE invoices SET customer_id = ? WHERE id = ?", a.customer.ID, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+	token := issuePortalToken(t, ts, admin, a.customer.PublicID)
+
+	status, body, header := getPortal(t, ts, "/p/"+token)
+	if status != http.StatusOK {
+		t.Fatalf("GET /p/<A token> status = %d; body: %s", status, body)
+	}
+	if !strings.Contains(header.Get("Cache-Control"), "no-store") {
+		t.Fatalf("portal Cache-Control = %q, want no-store", header.Get("Cache-Control"))
+	}
+	for _, want := range []string{
+		`dir="rtl"`, "عميل ألفا", "1111.00", // A's quote total
+		"1140.00",  // A invoice grand: 2×500.00 + 14% VAT
+		"جديد",     // A's job stage (order from finalise)
+		"البروفات", // proofs placeholder (F2 absent — nothing invented)
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("portal page missing %q; body: %s", want, body)
+		}
+	}
+	for _, leak := range []string{
+		"عميل بيتا", "2222.00", "1596.00", "بند بيتا السري",
+		"مسودة ألفا الداخلية", "999.00",
+		"csrf_token", "/customers", "/users", b.customer.PublicID,
+	} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("portal page leaks %q; body: %s", leak, body)
+		}
+	}
+
+	// Own invoice detail renders its lines.
+	status, body, _ = getPortal(t, ts, "/p/"+token+"/invoices/"+a.invoice.PublicID)
+	if status != http.StatusOK || !strings.Contains(body, "بند ألفا السري") || !strings.Contains(body, "1140.00") {
+		t.Fatalf("own invoice detail status = %d; body: %s", status, body)
+	}
+
+	// Foreign invoice, own draft, tampered and malformed tokens: one
+	// generic 404, byte-identical, no data.
+	_, genericBody, genericHeader := getPortal(t, ts, "/p/"+strings.Repeat("0", 64))
+	for _, path := range []string{
+		"/p/" + token + "/invoices/" + b.invoice.PublicID,
+		"/p/" + token + "/invoices/" + draft.PublicID,
+		"/p/" + token + "/invoices/does-not-exist",
+		"/p/not-a-token",
+		"/p/" + token[:63] + "0",
+	} {
+		status, body, header := getPortal(t, ts, path)
+		if status != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404; body: %s", path, status, body)
+		}
+		if body != genericBody {
+			t.Fatalf("GET %s 404 body differs from generic 404:\n%q\nvs\n%q", path, body, genericBody)
+		}
+		if header.Get("Content-Type") != genericHeader.Get("Content-Type") {
+			t.Fatalf("GET %s Content-Type differs from generic 404", path)
+		}
+		for _, leak := range []string{"عميل", "بند", "1111.00", "2222.00"} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("GET %s 404 leaks %q", path, leak)
+			}
+		}
+	}
+
+	// The link is reusable until expiry/revoke (single-purpose, not
+	// single-use): a second visit still renders, and use is recorded.
+	status, _, _ = getPortal(t, ts, "/p/"+token)
+	if status != http.StatusOK {
+		t.Fatalf("second portal visit status = %d, want 200", status)
+	}
+	var lastUsed sql.NullString
+	if err := sqldb.QueryRow("SELECT last_used_at FROM portal_tokens").Scan(&lastUsed); err != nil {
+		t.Fatal(err)
+	}
+	if !lastUsed.Valid || lastUsed.String == "" {
+		t.Fatal("last_used_at not recorded after portal visits")
+	}
+}
+
+// TestPortalDeadTokensGeneric404: expired, revoked and superseded
+// (re-issued) tokens all get the same generic 404 bytes.
+func TestPortalDeadTokensGeneric404(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+
+	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("1", 64))
+	assertDead := func(name, token string) {
+		t.Helper()
+		status, body, _ := getPortal(t, ts, "/p/"+token)
+		if status != http.StatusNotFound || body != genericBody {
+			t.Fatalf("%s token: status = %d, body identical = %v; body: %s",
+				name, status, body == genericBody, body)
+		}
+	}
+
+	// Superseded: issuing again (same scope) kills the first link.
+	first := issuePortalToken(t, ts, admin, a.customer.PublicID)
+	second := issuePortalToken(t, ts, admin, a.customer.PublicID)
+	if first == second {
+		t.Fatal("re-issue returned the same token")
+	}
+	assertDead("superseded", first)
+	if status, _, _ := getPortal(t, ts, "/p/"+second); status != http.StatusOK {
+		t.Fatalf("re-issued token status = %d, want 200", status)
+	}
+
+	// Expired.
+	if _, err := sqldb.Exec(
+		"UPDATE portal_tokens SET expires_at = ? WHERE token_hash = ?",
+		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano), portal.HashToken(second),
+	); err != nil {
+		t.Fatal(err)
+	}
+	assertDead("expired", second)
+
+	// Revoked through the management endpoint.
+	third := issuePortalToken(t, ts, admin, a.customer.PublicID)
+	var tokenPublicID string
+	if err := sqldb.QueryRow(
+		"SELECT public_id FROM portal_tokens WHERE token_hash = ?", portal.HashToken(third),
+	).Scan(&tokenPublicID); err != nil {
+		t.Fatal(err)
+	}
+	_, profile, _ := getCustomers(t, ts, "/customers/"+a.customer.PublicID, admin)
+	csrf := extractCSRFToken(t, profile)
+	status, body, location := postCustomerForm(t, ts,
+		"/customers/"+a.customer.PublicID+"/portal-token/"+tokenPublicID+"/revoke",
+		url.Values{"csrf_token": {csrf}}, admin)
+	if status != http.StatusSeeOther || location != "/customers/"+a.customer.PublicID {
+		t.Fatalf("revoke status/location = %d/%q, want 303 to profile; body: %s", status, location, body)
+	}
+	assertDead("revoked", third)
+
+	// Deleting a customer who has a live link but no invoices kills
+	// the link (FK cascade) instead of failing the delete.
+	plain := seedCustomer(t, sqldb, "عميل بلا فواتير", "", 0)
+	plainToken := issuePortalToken(t, ts, admin, plain.PublicID)
+	if err := portalStore(sqldb).DeleteCustomer(context.Background(), plain.PublicID, 1, 1); err != nil {
+		t.Fatalf("DeleteCustomer with live portal token: %v", err)
+	}
+	assertDead("customer deleted", plainToken)
+}
+
+// TestPortalTokenHashedAtRest: only the SHA-256 hash is stored, with
+// purpose 'portal' and a ~30-day expiry; the raw token appears in no
+// stored column and no activity-log row.
+func TestPortalTokenHashedAtRest(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+	before := time.Now().UTC()
+	token := issuePortalToken(t, ts, admin, a.customer.PublicID)
+
+	var hash, purpose, expiresAt, allText string
+	if err := sqldb.QueryRow(
+		`SELECT token_hash, purpose, expires_at,
+		        public_id || token_hash || purpose || expires_at ||
+		        COALESCE(revoked_at,'') || COALESCE(last_used_at,'') || created_at
+		   FROM portal_tokens`,
+	).Scan(&hash, &purpose, &expiresAt, &allText); err != nil {
+		t.Fatal(err)
+	}
+	if hash == token || hash != portal.HashToken(token) {
+		t.Fatalf("stored token_hash = %q, want SHA-256 of the raw token, never the token", hash)
+	}
+	if strings.Contains(allText, token) {
+		t.Fatal("raw token found in a stored portal_tokens column")
+	}
+	if purpose != "portal" {
+		t.Fatalf("purpose = %q, want portal", purpose)
+	}
+	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exp.Before(before.Add(29*24*time.Hour)) || exp.After(before.Add(31*24*time.Hour)) {
+		t.Fatalf("expires_at = %v, want ~30 days after issue (%v)", exp, before)
+	}
+	var leaked int
+	if err := sqldb.QueryRow(
+		"SELECT COUNT(*) FROM activity_log WHERE action LIKE 'portal.%' AND (entity_public_id LIKE ? OR action LIKE ?)",
+		"%"+token+"%", "%"+hash+"%",
+	).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked != 0 {
+		t.Fatal("activity log carries the raw token or its hash")
+	}
+	var logged int
+	if err := sqldb.QueryRow(
+		"SELECT COUNT(*) FROM activity_log WHERE action = 'portal.issue'",
+	).Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	if logged != 1 {
+		t.Fatalf("portal.issue activity rows = %d, want 1", logged)
+	}
+}
+
+// TestPortalIssueRequiresPermissionAndCSRF: customers.portal is the
+// gate (management holds it by default, employee/workshop do not),
+// CSRF is enforced, and a refused issue stores nothing.
+func TestPortalIssueRequiresPermissionAndCSRF(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234511", "employee1", "employee")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234512", "manager1", "management")
+	ts := newPortalServer(t, sqldb)
+	issuePath := "/customers/" + a.customer.PublicID + "/portal-token"
+
+	// Employee: valid session + valid CSRF, no customers.portal → 403.
+	emp := loginAs(t, ts, "employee1")
+	empCSRF := getLogoutCSRF(t, ts, emp)
+	status, body, _ := postCustomerForm(t, ts, issuePath,
+		url.Values{"csrf_token": {empCSRF}}, emp)
+	if status != http.StatusForbidden {
+		t.Fatalf("employee issue status = %d, want 403; body: %s", status, body)
+	}
+	if n := portalTokenCount(t, sqldb); n != 0 {
+		t.Fatalf("employee issue stored %d tokens, want 0", n)
+	}
+	// The profile page offers no portal form to the employee.
+	_, profile, _ := getCustomers(t, ts, "/customers/"+a.customer.PublicID, emp)
+	if strings.Contains(profile, "portal-token") {
+		t.Fatal("employee profile renders the portal issue form")
+	}
+
+	// Admin without / with wrong CSRF → 403, nothing stored.
+	admin := loginSession(t, ts)
+	for _, form := range []url.Values{{}, {"csrf_token": {"wrong"}}} {
+		status, body, _ = postCustomerForm(t, ts, issuePath, form, admin)
+		if status != http.StatusForbidden {
+			t.Fatalf("admin issue CSRF %v status = %d, want 403; body: %s", form, status, body)
+		}
+	}
+	if n := portalTokenCount(t, sqldb); n != 0 {
+		t.Fatalf("CSRF-refused issue stored %d tokens, want 0", n)
+	}
+
+	// No session at all → refused, nothing stored.
+	status, _, _ = postCustomerForm(t, ts, issuePath,
+		url.Values{"csrf_token": {"x"}}, nil)
+	if status != http.StatusForbidden && status != http.StatusFound {
+		t.Fatalf("anonymous issue status = %d, want 403/302", status)
+	}
+	if n := portalTokenCount(t, sqldb); n != 0 {
+		t.Fatalf("anonymous issue stored %d tokens, want 0", n)
+	}
+
+	// Management holds customers.portal by default → issue works, and
+	// the employee still cannot revoke the live token.
+	mgr := loginAs(t, ts, "manager1")
+	token := issuePortalToken(t, ts, mgr, a.customer.PublicID)
+	var tokenPublicID string
+	if err := sqldb.QueryRow("SELECT public_id FROM portal_tokens").Scan(&tokenPublicID); err != nil {
+		t.Fatal(err)
+	}
+	status, body, _ = postCustomerForm(t, ts,
+		issuePath+"/"+tokenPublicID+"/revoke",
+		url.Values{"csrf_token": {empCSRF}}, emp)
+	if status != http.StatusForbidden {
+		t.Fatalf("employee revoke status = %d, want 403; body: %s", status, body)
+	}
+	if status, _, _ := getPortal(t, ts, "/p/"+token); status != http.StatusOK {
+		t.Fatalf("token after employee revoke attempt status = %d, want 200", status)
+	}
+}
+
+// TestPortalBranchScope: a branch-scoped issuer's token shows only
+// that branch's quotes/invoices/jobs; a branches.cross issuer's token
+// shows every branch; a foreign-branch manager cannot revoke either.
+func TestPortalBranchScope(t *testing.T) {
+	sqldb := openTestDB(t)
+	if _, err := sqldb.Exec(
+		"INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'فرع تاني')",
+	); err != nil {
+		t.Fatal(err)
+	}
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند فرع واحد", 1, 111100, 50000)
+	// Same customer, branch-2 quote + finalised invoice.
+	ctx := context.Background()
+	st := portalStore(sqldb)
+	if _, err := st.AddQuotation(ctx, store.Quotation{
+		CustomerID: a.customer.ID, Total: 333300, ValidUntil: "2099-01-01",
+		BranchID: 2, CreatedBy: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inv2, err := st.CreateDraft(ctx, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddLine(ctx, inv2.ID, store.LineInput{
+		Label: "بند فرع اتنين", Qty: 1, UnitPrice: 80000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec("UPDATE invoices SET customer_id = ? WHERE id = ?", a.customer.ID, inv2.ID); err != nil {
+		t.Fatal(err)
+	}
+	inv2, err = st.Finalise(ctx, inv2.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seedRoleUser(t, sqldb, "0123456789abcdef01234521", "mgr-branch1", "management")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234522", "mgr-branch2", "management")
+	if _, err := sqldb.Exec("UPDATE users SET branch_id = 2 WHERE login = 'mgr-branch2'"); err != nil {
+		t.Fatal(err)
+	}
+	ts := newPortalServer(t, sqldb)
+
+	// Branch-1 manager (no branches.cross): token scoped to branch 1.
+	mgr1 := loginAs(t, ts, "mgr-branch1")
+	branchToken := issuePortalToken(t, ts, mgr1, a.customer.PublicID)
+	status, body, _ := getPortal(t, ts, "/p/"+branchToken)
+	if status != http.StatusOK {
+		t.Fatalf("branch token status = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, "1111.00") || strings.Contains(body, "3333.00") ||
+		strings.Contains(body, "912.00") { // branch-2 invoice grand 800×1.14
+		t.Fatalf("branch-1 portal must show branch 1 only; body: %s", body)
+	}
+	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("2", 64))
+	status, body, _ = getPortal(t, ts, "/p/"+branchToken+"/invoices/"+inv2.PublicID)
+	if status != http.StatusNotFound || body != genericBody {
+		t.Fatalf("branch-2 invoice via branch-1 token: status = %d, generic = %v", status, body == genericBody)
+	}
+
+	// Admin holds branches.cross: token spans branches, and issuing it
+	// does not kill the differently-scoped branch-1 token.
+	admin := loginSession(t, ts)
+	crossToken := issuePortalToken(t, ts, admin, a.customer.PublicID)
+	status, body, _ = getPortal(t, ts, "/p/"+crossToken)
+	if status != http.StatusOK || !strings.Contains(body, "1111.00") ||
+		!strings.Contains(body, "3333.00") || !strings.Contains(body, "912.00") {
+		t.Fatalf("cross-branch portal must show both branches; status = %d; body: %s", status, body)
+	}
+	if status, _, _ := getPortal(t, ts, "/p/"+branchToken); status != http.StatusOK {
+		t.Fatalf("branch token after cross issue status = %d, want 200", status)
+	}
+
+	// Branch-2 manager can revoke neither the branch-1 token nor the
+	// cross-branch token: generic 404, both stay live.
+	mgr2 := loginAs(t, ts, "mgr-branch2")
+	mgr2CSRF := getLogoutCSRF(t, ts, mgr2)
+	rows, err := sqldb.Query("SELECT public_id FROM portal_tokens WHERE revoked_at IS NULL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var liveIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		liveIDs = append(liveIDs, id)
+	}
+	rows.Close()
+	if len(liveIDs) != 2 {
+		t.Fatalf("live tokens = %d, want 2", len(liveIDs))
+	}
+	for _, id := range liveIDs {
+		status, body, _ := postCustomerForm(t, ts,
+			"/customers/"+a.customer.PublicID+"/portal-token/"+id+"/revoke",
+			url.Values{"csrf_token": {mgr2CSRF}}, mgr2)
+		if status != http.StatusNotFound || body != genericBody {
+			t.Fatalf("foreign-branch revoke status = %d, generic = %v; body: %s",
+				status, body == genericBody, body)
+		}
+	}
+	for _, token := range []string{branchToken, crossToken} {
+		if status, _, _ := getPortal(t, ts, "/p/"+token); status != http.StatusOK {
+			t.Fatalf("token after foreign revoke attempt status = %d, want 200", status)
+		}
+	}
+}
+
+// TestPortalRegistryModeResolvesTenant: in production (registry)
+// mode the no-login token alone resolves its tenant DB — the same
+// scan SessionDB does — and renders only that tenant's customer.
+func TestPortalRegistryModeResolvesTenant(t *testing.T) {
+	sysdb, err := db.OpenSystem(t.TempDir() + "/system.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sysdb.Close() })
+	dir := t.TempDir()
+	if _, err := tenant.Provision(sysdb, dir, "Tenant A", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tenant.Provision(sysdb, dir, "Tenant B", "bb", "default", "admin-b", "pass-b"); err != nil {
+		t.Fatal(err)
+	}
+	reg := tenant.NewRegistry(sysdb, dir)
+	dbA, err := reg.DB("aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbB, err := reg.DB("bb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := seedPortalCustomer(t, dbA, "عميل مطبعة ألفا", "بند مطبعة ألفا", 1, 111100, 50000)
+	seedPortalCustomer(t, dbB, "عميل مطبعة بيتا", "بند مطبعة بيتا", 1, 222200, 70000)
+	raw, _, err := portalStore(dbA).IssuePortalToken(context.Background(), a.customer.ID, 0, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := handler.NewWithRegistry(reg)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
+	mux.HandleFunc("GET /p/{token}/invoices/{publicID}", srv.PortalInvoicePage)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+
+	status, body, _ := getPortal(t, ts, "/p/"+raw)
+	if status != http.StatusOK || !strings.Contains(body, "عميل مطبعة ألفا") ||
+		strings.Contains(body, "بيتا") || strings.Contains(body, "2222.00") {
+		t.Fatalf("registry portal status = %d; body: %s", status, body)
+	}
+	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("3", 64))
+	status, body, _ = getPortal(t, ts, "/p/"+raw[:63]+"0")
+	if status != http.StatusNotFound || body != genericBody {
+		t.Fatalf("tampered registry token status = %d, generic = %v", status, body == genericBody)
+	}
+}
