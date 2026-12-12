@@ -24,7 +24,9 @@ import (
 // and skips nothing by name or type — a directory entry contributes
 // nothing, because a directory's Size() is filesystem metadata, not
 // stored bytes. A missing directory is 0 bytes, not an error: a tenant
-// that has never uploaded anything has nothing stored yet.
+// that has never uploaded anything has nothing stored yet. Symlinked
+// files contribute 0: WalkDir does not follow symlinks, and a symlink
+// entry is not a regular file, so its target's bytes are never counted.
 func DirSize(dir string) (int64, error) {
 	var total int64
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -58,16 +60,16 @@ func CheckQuota(dir string, newBytes, maxBytes int64) error {
 		return fmt.Errorf("storage: measure storage in %s: %w", dir, err)
 	}
 	if used+newBytes > maxBytes {
-		return fmt.Errorf("وصلت للحد الأقصى لمساحة التخزين (%s) — تواصل مع الإدارة لزيادة الحد", formatBytes(maxBytes))
+		return fmt.Errorf("وصلت للحد الأقصى لمساحة التخزين (%s) — تواصل مع الإدارة لزيادة الحد", FormatBytes(maxBytes))
 	}
 	return nil
 }
 
-// formatBytes renders a byte limit the way the Arabic error messages name
+// FormatBytes renders a byte limit the way the Arabic error messages name
 // it: "1 GB", "20 MB", "500 KB", or a plain byte count when it is not a
-// round multiple. Mirrors limits.formatBytes (MT4); kept here so this
-// package stands alone and MT4 code is not touched by this task.
-func formatBytes(n int64) string {
+// round multiple. This is the single copy: limits.CheckFileSize uses it
+// as well, so the two packages can never disagree on how a limit is named.
+func FormatBytes(n int64) string {
 	switch {
 	case n%(1<<30) == 0:
 		return fmt.Sprintf("%d GB", n>>30)

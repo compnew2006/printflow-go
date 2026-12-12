@@ -199,6 +199,18 @@ func TestEmployee11Rejected(t *testing.T) {
 		"للحد الأقصى لعدد الموظفين (10)")
 }
 
+// TestCheckStorageMissingDirCountsAsZero pins the MT5D semantics:
+// a missing upload directory counts as 0 used, not an error — a tenant
+// that has never uploaded anything has nothing stored yet. (MT4's
+// dirSize errored on a missing dir; the delegation to storage aligns
+// CheckStorage with storage.DirSize.)
+func TestCheckStorageMissingDirCountsAsZero(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-dir")
+	if err := limits.CheckStorage(missing, 1, defaultLimits()); err != nil {
+		t.Fatalf("CheckStorage on a missing dir: want nil, got %v", err)
+	}
+}
+
 func TestOverQuotaUploadRejected(t *testing.T) {
 	dir := t.TempDir()
 	// A sparse 1 GB file: real bytes on disk as reported by size, without

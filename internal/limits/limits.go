@@ -28,8 +28,8 @@ package limits
 import (
 	"database/sql"
 	"fmt"
-	"io/fs"
-	"path/filepath"
+
+	"printflow-go/internal/storage"
 )
 
 // Limits is the effective set of limits for one tenant: the plan defaults
@@ -208,24 +208,19 @@ func CheckInvoicesMonth(db Querier, lim Limits) error {
 // CheckFileSize rejects a single upload larger than MaxFileBytes.
 func CheckFileSize(size int64, lim Limits) error {
 	if size > lim.MaxFileBytes {
-		return fmt.Errorf("حجم الملف أكبر من الحد الأقصى المسموح (%s) — تواصل مع الإدارة لزيادة الحد", formatBytes(lim.MaxFileBytes))
+		return fmt.Errorf("حجم الملف أكبر من الحد الأقصى المسموح (%s) — تواصل مع الإدارة لزيادة الحد", storage.FormatBytes(lim.MaxFileBytes))
 	}
 	return nil
 }
 
 // CheckStorage rejects an upload that would push the tenant's real bytes
-// on disk in dir past MaxStorageBytes. It walks the directory and sums
-// the actual file sizes, so it never drifts from reality the way a stored
-// counter can.
+// on disk in dir past MaxStorageBytes. It delegates to
+// storage.CheckQuota, which walks the directory and sums the actual file
+// sizes, so it never drifts from reality the way a stored counter can.
+// A missing directory counts as 0 used (storage.DirSize's semantics).
+// The signature and the Egyptian Arabic error message are unchanged.
 func CheckStorage(dir string, newBytes int64, lim Limits) error {
-	used, err := dirSize(dir)
-	if err != nil {
-		return fmt.Errorf("limits: measure storage in %s: %w", dir, err)
-	}
-	if used+newBytes > lim.MaxStorageBytes {
-		return fmt.Errorf("وصلت للحد الأقصى لمساحة التخزين (%s) — تواصل مع الإدارة لزيادة الحد", formatBytes(lim.MaxStorageBytes))
-	}
-	return nil
+	return storage.CheckQuota(dir, newBytes, lim.MaxStorageBytes)
 }
 
 // countRows returns the number of rows in table. The table name is always
@@ -254,42 +249,4 @@ func countRowsThisMonth(db Querier, table string) (int, error) {
 		return 0, fmt.Errorf("limits: count %s this month: %w", table, err)
 	}
 	return count, nil
-}
-
-// dirSize sums the sizes of all regular files under dir.
-func dirSize(dir string) (int64, error) {
-	var total int64
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type().IsRegular() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			total += info.Size()
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return total, nil
-}
-
-// formatBytes renders a byte limit the way the Arabic error messages name
-// it: "1 GB", "20 MB", "500 KB", or a plain byte count when it is not a
-// round multiple.
-func formatBytes(n int64) string {
-	switch {
-	case n%(1<<30) == 0:
-		return fmt.Sprintf("%d GB", n>>30)
-	case n%(1<<20) == 0:
-		return fmt.Sprintf("%d MB", n>>20)
-	case n%(1<<10) == 0:
-		return fmt.Sprintf("%d KB", n>>10)
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
 }
