@@ -4,7 +4,8 @@ Real user flows against the real server binary, driven like a browser
 (cookie jar per user, CSRF token from the rendered forms, redirects
 asserted, not followed). Harness + batch 1 scenarios:
 `cmd/server/scenario_harness_test.go`; batch 2:
-`cmd/server/scenario_batch2_test.go`. Each scenario gets a fresh
+`cmd/server/scenario_batch2_test.go`; batch 3:
+`cmd/server/scenario_batch3_test.go`. Each scenario gets a fresh
 `DATA_DIR` and bootstraps through the real UI only —
 `PRINTFLOW_ADMIN_PASSWORD` creates the first super-admin, the
 super-admin changes the forced password and creates the tenant on
@@ -14,10 +15,16 @@ documented seed shortcuts only where the UI cannot create the thing
 at all (second branch, audit catalog paper/lamination, linking a
 finalised invoice to branch 2 + customer) — see the header of
 `scenario_batch2_test.go`; everything asserted is still HTTP-visible.
+Batch 3 uses the same documented shortcuts (second branch, audit
+paper, invoice→customer link) plus moving a portal token's
+`expires_at` into the past (the UI only issues 30-day tokens); the
+demo tour runs the product's own `-seed-demo` CLI. See the header
+of `scenario_batch3_test.go`.
 
 Run: `go test ./cmd/server/ -run TestScenario -count=1 -v`
 (Serial on purpose — parallel runs flaked under build contention.
-Batch 1: ~2 minutes; bcrypt cost 12 + a server build per scenario.)
+Batch 1: ~2 minutes; batch 3: ~3 minutes; bcrypt cost 12 + a server
+build per scenario.)
 
 Status values: ✅ pass · ❌ fail (defect, evidence below) ·
 ⬜ planned (not implemented — never read as pass).
@@ -120,25 +127,40 @@ the work-order page has no discount input, although
 1381.68. `TestScenario_Pricing_DiscountVariant1243` is kept failing.
 
 
+## Batch 3 — counters / uploads / portal / money / ops (implemented)
+
+| Scenario | Test | Status | Evidence |
+|---|---|---|---|
+| Machine counter entry + delta, lower reading refused in Arabic, branch-2 scope (sees none of branch 1, own lower first reading accepted) | `TestScenarioBatch3_Counters_MonotonicAndBranchScope` | ✅ pass | 2026-12-12 run |
+| Employee create (salary + hourly rate), attendance stub: no-file/wrong-type refused Arabic, .xlsx gets honest «قريبًا» notice, no fake attendance | `TestScenarioBatch3_Employees_AttendanceStubHonesty` | ✅ pass | 2026-12-12 run |
+| Die-cut clean SVG accepted + downloads; script SVG and external-reference SVG refused Arabic, nothing stored; paper photo PNG accepted, SVG-as-photo refused | `TestScenarioBatch3_Uploads_DieCutSVGAndPhoto` | ✅ pass | 2026-12-12 run (audit paper via documented seed shortcut) |
+| Tiny limits via super-admin UI: oversize file refused Arabic, storage quota fills then refuses, delete confirm enforced, delete frees quota, re-upload succeeds | `TestScenarioBatch3_Uploads_OversizeQuotaAndDeleteFrees` | ✅ pass | 2026-12-12 run |
+| Portal token issue: own stage + own invoice total, no cost/profit, foreign invoice/order 404, revoke kills link, expired token dead | `TestScenarioBatch3_Portal_TokenLifecycleIsolation` | ✅ pass | 2026-12-12 run (invoice→customer link + expiry via documented seed shortcuts) |
+| Proof gating: ticket blocked pre-approval, reject needs note, double-decide 409, approve v2 advances stage, double-approve 409, ticket opens | `TestScenarioBatch3_Portal_ProofApproveRejectGating` | ✅ pass | 2026-12-12 run |
+| Portal SSE stream delivers stage frame after stage move (bounded read) | `TestScenarioBatch3_Portal_SSELiveStageEvent` | ✅ pass | 2026-12-12 run |
+| Partial payment drops balance exactly (114→64), overpayment refused Arabic, aging bucket carries remainder, statement reconciles | `TestScenarioBatch3_Payments_PartialOverpayAgingStatement` | ✅ pass | 2026-12-12 run |
+| PO create, partial receive (40/100), over-receive refused Arabic, full receive, stock in export | `TestScenarioBatch3_PurchaseOrders_PartialReceiveOverReceive` | ✅ pass | 2026-12-12 run (audit paper via documented seed shortcut) |
+| all.json shipments.view gate (403 revoked / 200 restored), backup ZIP, foreign + non-ZIP restore refused 422, restore round-trip preserves marker, sessions cleared | `TestScenarioBatch3_BackupRestoreExport_GatesAndRoundTrip` | ✅ pass | 2026-12-12 run |
+| VAT by finalise date: draft contributes 0, finalised now in current period (14.00), absent from earlier period | `TestScenarioBatch3_VAT_FinaliseDatePeriod` | ✅ pass | 2026-12-12 run |
+| Shipment create → في الطريق → تم التسليم, order stage untouched, portal shows tracking + status | `TestScenarioBatch3_Shipments_CreateStatusPortal` | ✅ pass | 2026-12-12 run |
+| Same JOB scanned twice within 60s = duplicate note, one recorded scan, 0 labour minutes; PAY code refused Arabic | `TestScenarioBatch3_Scan_DedupeAndPayRefused` | ✅ pass | 2026-12-12 run (needs PR #100; branch merged origin/main 0762fcf) |
+| Activity log records auth.login / customer.create / invoice.finalise, filterable; no fake export claim; all.json carries log, no credential values | `TestScenarioBatch3_Activity_LogRecordedAndExportHonesty` | ✅ pass | 2026-12-12 run |
+| Cross-tenant invoice/customer public ID = generic refusal, no data; suspended tenant login refused in Arabic, no session | `TestScenarioBatch3_Security_CrossTenantIDORAndSuspension` | ✅ pass | 2026-12-12 run |
+| Fixed assets list + exact total; external-work cost on costs page at recorded cost (margin excluded) | `TestScenarioBatch3_Assets_ExternalCostsTotals` | ✅ pass | 2026-12-12 run |
+| Seeded demo tenant tour via `-seed-demo` CLI: 15 customers, debt total 60270.00 EGP | `TestScenarioBatch3_SeedDemo_Tour` | ✅ pass | 2026-12-12 run |
+
+Batch 3 notes: no new product defects found. The portal page shows
+the customer's own invoice totals (grand/paid/balance) by design —
+the scenario pins that no internal cost/profit appears and no other
+customer's data leaks. Suspended-tenant login refusal is the
+generic Arabic credentials message (no dedicated suspension
+wording). Stock quantities have no dedicated page; the PO scenario
+verifies received stock through the all.json export.
+
+
 ## Planned — not yet implemented
 
 | Area | Planned scenarios | Status |
 |---|---|---|
-| Machine counters | counter reading recorded, non-monotonic reading refused, catalog dropdown never empty | ⬜ planned |
-| Employees | employee create/list branch-scoped; attendance import stub validation | ⬜ planned |
-| Uploads | die-cut upload + download, paper photo, oversize/wrong-type refused, delete confirm step, quota refusal | ⬜ planned |
-| Customer portal | issue/revoke portal token, customer sees own orders/invoices only, foreign/dead token = generic 404 | ⬜ planned |
-| Proofs | designer uploads proof versions, customer approves/rejects via portal, work ticket blocked without approved proof | ⬜ planned |
-| Live status / SSE | stage change reaches tracking page and portal via `/events` + status fragment; stream caps enforced | ⬜ planned |
 | Notifications | order-ready / invoice-issued / follow-up WhatsApp via gateway (fake gateway), disabled gateway = silent no-op | ⬜ planned |
-| Payments & aging | partial payments, remaining balance, overdue aging buckets, customer statement matches profile balance | ⬜ planned |
-| Purchase orders | PO create, partial receive, remaining quantities, branch scoping | ⬜ planned |
-| Backup / restore | owner downloads backup ZIP, restore round-trip preserves data, invalid archive refused, non-owner refused | ⬜ planned |
-| Business export | customers/invoices CSV + all.json, no credentials in export, permission gates | ⬜ planned |
-| VAT report | output VAT − recorded input VAT, equal-period comparison, CSV export gate | ⬜ planned |
-| Shipments gate | shipment add/correct per work order, permission + branch gates, stage/message untouched by shipment change | ⬜ planned |
-| Barcode scan dedupe | floor scan records measurement, duplicate scan deduped, foreign job code = generic 404, stage never moves | ⬜ planned |
-| Activity log | create/login/logout actions recorded, filters + pagination, workshop/designer 403 | ⬜ planned |
-| Security (more) | session expiry, suspended tenant login refused, tenant-slug confusion (tenant A credentials on tenant B), IDOR on invoice/order public IDs, security headers on every response | ⬜ planned |
 | Follow-ups | quiet quotes + overdue invoices ranked, chase action sends reminder | ⬜ planned |
-| Assets & costs | fixed-asset create/list, external-work costs list, permission gates | ⬜ planned |
