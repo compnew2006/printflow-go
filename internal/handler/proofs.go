@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/barcode"
 	"printflow-go/internal/live"
 	"printflow-go/internal/storage"
 	"printflow-go/internal/store"
@@ -229,6 +230,10 @@ func (s *Server) ProofDownload(w http.ResponseWriter, r *http.Request) {
 
 type workTicketPage struct {
 	OrderPublicID string
+	// JobCode is the floor-scan code printed on the ticket (Task
+	// F9): JOB-<public_id>, the Code 128 payload as text until a
+	// barcode encoder is vendored (see internal/barcode).
+	JobCode       string
 	InvoiceNumber string
 	CustomerName  string
 	Stage         string
@@ -267,6 +272,7 @@ func (s *Server) WorkTicketPage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = workTicketTemplate.Execute(w, workTicketPage{
 			OrderPublicID: ticket.OrderPublicID,
+			JobCode:       barcode.JobCode(ticket.OrderPublicID),
 			InvoiceNumber: ticket.InvoiceNumber,
 			CustomerName:  ticket.CustomerName,
 			Stage:         ticket.Stage,

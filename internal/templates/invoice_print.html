@@ -27,6 +27,7 @@
 <p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
 <p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
 <p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+{{if .PayCode}}<p>كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 </main>
 </body>
 </html>

@@ -179,6 +179,13 @@ func main() {
 	mux.HandleFunc("GET /work-orders/{publicID}/shipments", srv.ShipmentsPage)
 	mux.HandleFunc("POST /work-orders/{publicID}/shipments", srv.ShipmentCreate)
 	mux.HandleFunc("POST /work-orders/{publicID}/shipments/{shipmentPublicID}/correct", srv.ShipmentCorrect)
+	// Barcode/QR job tracking (Stage 10, Task F9): the workshop
+	// floor scan (workshop.scan + CSRF + branch scope inside the
+	// handlers; foreign job code = generic 404). A scan records a
+	// server-timestamped measurement only — it never moves the
+	// stage, sends a message, or changes a price.
+	mux.HandleFunc("GET /scan", srv.ScanPage)
+	mux.HandleFunc("POST /scan", srv.ScanCreate)
 	mux.HandleFunc("POST /work-orders/{publicID}/proofs", srv.ProofUpload)
 	mux.HandleFunc("GET /proofs/{publicID}", srv.ProofDownload)
 	mux.HandleFunc("GET /work-orders/{publicID}/ticket", srv.WorkTicketPage)

@@ -1,10 +1,10 @@
 // Permission catalogue and the server-side permission check (Task 32).
 //
-// The catalogue is the original system's 16 screen switches + 38
+// The catalogue is the original system's 16 screen switches + 39
 // operation switches (30 from Task 32 + customers.portal, Task F1,
 // + followups.view, Task F3, + invoices.payment, Task F4,
 // + purchase_orders.view/create/receive, Task F5,
-// + shipments.view/manage, Task F8).
+// + shipments.view/manage, Task F8, + workshop.scan, Task F9).
 // The audit reports never enumerated the exact
 // switches, so the catalogue is defined here from the design doc's
 // 15 pages + the counters page (= 16 screens) and from the permission
@@ -87,7 +87,7 @@ var ScreenSwitches = []Switch{
 	{"users", "view", "المستخدمون والصلاحيات", true, ""},
 }
 
-// OperationSwitches are the 38 operation switches. Each enforced one
+// OperationSwitches are the 39 operation switches. Each enforced one
 // names a real, complete endpoint/check in this codebase; the rest
 // are labelled with what is missing (endpoint, or — attendance —
 // the import itself behind its stub).
@@ -113,6 +113,7 @@ var OperationSwitches = []Switch{
 	{"invoices", "payment", "تسجيل دفعة على فاتورة", true, ""}, // Task F4
 	{"workshop", "view", "عرض الورشة", true, ""},
 	{"workshop", "transition", "تحريك مرحلة (ورشة)", true, ""},
+	{"workshop", "scan", "مسح باركود الورشة (قياس زمن الشغل)", true, ""}, // Task F9: GET+POST /scan
 	{"designer", "view", "عرض التصميم", true, ""},
 	{"designer", "transition", "تحريك مرحلة (تصميم)", true, ""},
 	{"management", "approve", "اعتماد الإدارة (رجوع مرحلة / حذف عرض)", true, ""},
@@ -132,7 +133,7 @@ var OperationSwitches = []Switch{
 	{"shipments", "manage", "الشحن والتسليم (إضافة وتصحيح)", true, ""},        // Task F8: POST shipments + correct
 }
 
-// AllSwitches returns the full catalogue: 16 screens + 38 operations.
+// AllSwitches returns the full catalogue: 16 screens + 39 operations.
 func AllSwitches() []Switch {
 	all := make([]Switch, 0, len(ScreenSwitches)+len(OperationSwitches))
 	all = append(all, ScreenSwitches...)
@@ -141,7 +142,7 @@ func AllSwitches() []Switch {
 }
 
 var catalogueKeys = func() map[string]bool {
-	m := make(map[string]bool, 54)
+	m := make(map[string]bool, 55)
 	for _, sw := range AllSwitches() {
 		m[sw.Key()] = true
 	}
@@ -207,7 +208,7 @@ var roleDefaults = map[string][]string{
 	},
 	"workshop": {
 		"dashboard.view", "tracking.view", "counters.view",
-		"workshop.view", "workshop.transition", "counters.record",
+		"workshop.view", "workshop.transition", "workshop.scan", "counters.record",
 	},
 	"designer": {
 		"dashboard.view", "tracking.view",
@@ -299,7 +300,7 @@ func HasPermission(db *sql.DB, user *User, screen, op string) (bool, error) {
 // its switches from this — display only; enforcement is always
 // HasPermission on the server at request time.
 func EffectivePermissions(db *sql.DB, user *User) (map[string]bool, error) {
-	effective := make(map[string]bool, 54)
+	effective := make(map[string]bool, 55)
 	if user == nil {
 		return effective, nil
 	}
