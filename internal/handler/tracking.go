@@ -3,7 +3,7 @@
 // real orders.
 //
 //   - GET /work-orders (the dashboard tile target): orders with stage,
-//     due date and overdue flag (متأخر N يوم), ?late=1 filter,
+//     due date and overdue flag (متأخر يوم/يومين/N أيام), ?late=1 filter,
 //     branch-scoped unless branches.cross. Role views per MT8:
 //     workshop/designer see NO prices anywhere on the page (the total
 //     is never even put in the page data for them); management sees
@@ -32,6 +32,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -70,6 +71,7 @@ type trackingRow struct {
 	AssigneeName   string
 	Overdue        bool
 	OverdueDays    int
+	OverdueLabel   string // متأخر + correct Arabic plural, see overdueLabel
 	HasInvoice     bool
 	Total          string
 }
@@ -185,6 +187,7 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 			AssigneeName:   o.AssigneeName,
 			Overdue:        o.Overdue,
 			OverdueDays:    o.OverdueDays,
+			OverdueLabel:   overdueLabel(o.OverdueDays),
 			HasInvoice:     o.HasInvoice,
 		}
 		if showPricing && o.HasInvoice {
@@ -336,4 +339,19 @@ func (s *Server) StageSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, "/work-orders", http.StatusSeeOther)
 	})(w, r)
+}
+
+// overdueLabel renders the overdue flag with the correct Arabic
+// plural: يوم (1 and 11+), يومين (2), أيام (3-10) — never «متأخر 3 يوم».
+func overdueLabel(days int) string {
+	switch {
+	case days <= 1:
+		return "متأخر يوم"
+	case days == 2:
+		return "متأخر يومين"
+	case days <= 10:
+		return fmt.Sprintf("متأخر %d أيام", days)
+	default:
+		return fmt.Sprintf("متأخر %d يوم", days)
+	}
 }

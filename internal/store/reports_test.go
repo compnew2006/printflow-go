@@ -121,10 +121,11 @@ func seedReportData(t *testing.T, db *sql.DB) {
 		 VALUES ('exp000000000000000000003', 'نثريات', 3000, NULL, '2026-12-17T12:00:00.000Z')`,
 		`INSERT INTO expenses (public_id, label, amount, wallet_id, spent_at)
 		 VALUES ('exp000000000000000000004', 'مصروف نوفمبر', 50000, 1, '2026-11-13T12:00:00.000Z')`,
-		// Employee performance (Task 27 id-equality): user/employee 41
-		// has 2 assigned orders, employee 42 has none.
+		// Assignee (user) performance: user 41 has 2 assigned orders.
+		// Employee 41/42 exist too — FIX-EMP-COUNT: the count is the
+		// USER's, never joined onto the employee sharing the id.
 		`INSERT INTO users (id, public_id, login, password_hash, name, role)
-		 VALUES (41, 'usr000000000000000000041', 'emp41', 'x', 'موظف أ', 'workshop')`,
+		 VALUES (41, 'usr000000000000000000041', 'emp41', 'x', 'مستخدم أ', 'workshop')`,
 		`INSERT INTO employees (id, public_id, name, branch_id)
 		 VALUES (41, 'emp000000000000000000041', 'موظف أ', 1)`,
 		`INSERT INTO employees (id, public_id, name, branch_id)
@@ -242,10 +243,11 @@ func TestMonthlySummarySeeded(t *testing.T) {
 		sum.TopServices[0].Amount != 22000 || sum.TopServices[0].LineCount != 2 {
 		t.Fatalf("top services = %+v, want طباعة 22000/2 first", sum.TopServices)
 	}
-	// Employee counts reuse Task 27 (all assigned orders).
-	if len(sum.Employees) != 2 || sum.Employees[0].Name != "موظف أ" || sum.Employees[0].OrderCount != 2 ||
-		sum.Employees[1].OrderCount != 0 {
-		t.Fatalf("employees = %+v, want موظف أ 2 then موظف ب 0", sum.Employees)
+	// Assignee counts are USER-account figures (all assigned orders
+	// in scope), never employee figures (FIX-EMP-COUNT).
+	if len(sum.Assignees) != 1 || sum.Assignees[0].UserID != 41 ||
+		sum.Assignees[0].Name != "مستخدم أ" || sum.Assignees[0].OrderCount != 2 {
+		t.Fatalf("assignees = %+v, want only user 41 مستخدم أ with 2", sum.Assignees)
 	}
 
 	// Cross-branch: branch-2 invoice/wallet/movement join, wallet-less

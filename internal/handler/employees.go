@@ -1,5 +1,6 @@
 // Employees page (Stage 6, Task 27): GET /employees (list with
-// computed hourly rate + assigned-order count), POST /employees
+// computed hourly rate; the assigned-order column shows — until an
+// employee is linked to a user account, FIX-EMP-COUNT), POST /employees
 // (create), POST /employees/attendance (import stub). Same patterns
 // as treasury (Task 25): session store, CSRF, strict EGP parser, 422
 // Arabic, PRG. The list is branch-scoped unless branches.cross; a
@@ -38,7 +39,6 @@ type employeeRow struct {
 	FridayOff    bool
 	OvertimeX15  bool
 	GraceMinutes int
-	OrderCount   int
 }
 
 type employeesPage struct {
@@ -266,7 +266,6 @@ func (s *Server) renderEmployees(w http.ResponseWriter, r *http.Request, st *sto
 			FridayOff:    emp.FridayOff,
 			OvertimeX15:  emp.OvertimeX15,
 			GraceMinutes: emp.GraceMinutes,
-			OrderCount:   emp.OrderCount,
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
