@@ -160,3 +160,38 @@ func TestLogNotifierErrorInjection(t *testing.T) {
 		t.Fatalf("err = %v, want injected failure", err)
 	}
 }
+
+// NormalizePhone only passes through a genuine WhatsApp user JID
+// (digits@s.whatsapp.net); any other @ form is an error, never a
+// guess forwarded to the gateway.
+func TestNormalizePhoneRestrictsJID(t *testing.T) {
+	valid := map[string]string{
+		"201001234567@s.whatsapp.net":   "201001234567@s.whatsapp.net",
+		" 201001234567@s.whatsapp.net ": "201001234567@s.whatsapp.net",
+		"01001234567":                   "201001234567",
+		"+20 100-123-4567":              "201001234567",
+	}
+	for in, want := range valid {
+		got, err := notify.NormalizePhone(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizePhone(%q) = %q, %v; want %q, nil", in, got, err, want)
+		}
+	}
+	invalid := []string{
+		"evil@example.com",
+		"201001234567@g.us",
+		"201001234567@lid",
+		"abc@s.whatsapp.net",
+		"@s.whatsapp.net",
+		"123@s.whatsapp.net",
+		"+201001234567@s.whatsapp.net",
+		"20100 1234567@s.whatsapp.net",
+		"201001234567@s.whatsapp.net.evil.com",
+		"201001234567@@s.whatsapp.net",
+	}
+	for _, in := range invalid {
+		if got, err := notify.NormalizePhone(in); err == nil {
+			t.Errorf("NormalizePhone(%q) = %q, nil; want error", in, got)
+		}
+	}
+}

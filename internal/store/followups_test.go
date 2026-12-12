@@ -183,3 +183,58 @@ func TestFollowUpsQuoteChaseResetsQuiet(t *testing.T) {
 		}
 	}
 }
+
+// Regression: overdue age is measured from the invoice.finalise
+// activity timestamp (when the invoice was issued), not from
+// invoices.created_at (when the draft was started). An old draft
+// finalised yesterday is not overdue; an invoice finalised 9 days
+// ago is, with Since/AgeDays counted from the finalise time. When
+// several finalise rows exist the latest (MAX) wins.
+func TestFollowUpsOverdueUsesFinaliseTime(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500})
+	cust := seedFollowUpCustomer(t, db, "custfollowup000000000003", "عميل", "201001234567")
+
+	seedFinalise := func(publicID, invoicePublicID, at string) {
+		t.Helper()
+		if _, err := db.Exec(
+			`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+			 VALUES (?, 1, 'invoice.finalise', 'invoice', ?, 1, ?)`,
+			publicID, invoicePublicID, at,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Old draft (created 2026-11-01) finalised recently
+	// (2026-12-11, 1 day before followUpNow): not overdue, even
+	// though created_at is 41 days old. An earlier finalise row
+	// must not win over the latest one.
+	seedFollowUpInvoice(t, db, "involdrecentfin000000001", "20", cust, "finalised", 1, "2026-11-01T12:00:00.000Z", 999999)
+	seedFinalise("actfinrecent000000000001", "involdrecentfin000000001", "2026-11-05T12:00:00.000Z")
+	seedFinalise("actfinrecent000000000002", "involdrecentfin000000001", "2026-12-11T12:00:00.000Z")
+
+	// Old draft finalised 9 days ago (2026-12-03): overdue, and
+	// Since/AgeDays come from the finalise time, not created_at.
+	seedFollowUpInvoice(t, db, "involdfin000000000000001", "21", cust, "finalised", 1, "2026-11-01T12:00:00.000Z", 100000)
+	seedFinalise("actfinold000000000000001", "involdfin000000000000001", "2026-12-03T12:00:00.000Z")
+
+	rows, err := s.FollowUps(ctx, store.BranchScope{BranchID: 1}, followUpNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("follow-ups = %+v, want exactly the old-finalise invoice", rows)
+	}
+	row := rows[0]
+	if row.PublicID != "involdfin000000000000001" || row.Kind != store.FollowUpInvoice {
+		t.Fatalf("row = %+v, want involdfin000000000000001 invoice", row)
+	}
+	if row.Since != "2026-12-03T12:00:00.000Z" {
+		t.Fatalf("Since = %q, want finalise time 2026-12-03T12:00:00.000Z", row.Since)
+	}
+	if row.AgeDays != 9 {
+		t.Fatalf("AgeDays = %d, want 9 (from finalise, not 41 from draft creation)", row.AgeDays)
+	}
+}

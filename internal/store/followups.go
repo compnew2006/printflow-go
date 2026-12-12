@@ -12,7 +12,12 @@
 //     no invoice due-date or payment model yet (that is Task F4),
 //     so "overdue" is honestly defined as finalised 7+ days ago and
 //     still unchased; F4's payments/aging will refine it. A failed
-//     reminder does not count as chased.
+//     reminder does not count as chased. The finalise time is the
+//     latest invoice.finalise activity_log row, NOT
+//     invoices.created_at (that is when the draft was started — an
+//     old draft finalised yesterday is not overdue); created_at is
+//     only the fallback for a finalised invoice with no finalise
+//     activity row.
 //
 // Value is piasters: a quote's stored total, an invoice's grand
 // total recomputed from its lines + VAT exactly as InvoiceTotals
@@ -160,15 +165,25 @@ func (s *Store) quietQuotes(ctx context.Context, sc BranchScope, now time.Time) 
 
 func (s *Store) unchasedInvoices(ctx context.Context, sc BranchScope, now time.Time) ([]FollowUp, error) {
 	cutoff := isoCutoff(now.AddDate(0, 0, -OverdueInvoiceDays))
+	// issued_at: when the invoice was finalised (latest
+	// invoice.finalise activity row), falling back to the draft's
+	// created_at only when no finalise row exists. The same
+	// expression drives the overdue filter and the Since/AgeDays
+	// the caller sees, so they can never disagree.
+	const issuedAt = `COALESCE((SELECT MAX(a.created_at) FROM activity_log a
+		                     WHERE a.action = 'invoice.finalise'
+		                       AND a.entity = 'invoice'
+		                       AND a.entity_public_id = i.public_id),
+		                    i.created_at)`
 	query := `
 		SELECT i.public_id, COALESCE(i.number, ''),
 		       COALESCE(c.name, ''), COALESCE(c.phone, ''),
 		       COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                 WHERE invoice_id = i.id), 0),
-		       i.branch_id, i.created_at
+		       i.branch_id, ` + issuedAt + ` AS issued_at
 		FROM invoices i
 		LEFT JOIN customers c ON c.id = i.customer_id
-		WHERE i.status = ? AND i.created_at <= ?
+		WHERE i.status = ? AND ` + issuedAt + ` <= ?
 		  AND NOT EXISTS (SELECT 1 FROM notifications n
 		                  WHERE n.entity = 'invoice'
 		                    AND n.entity_public_id = i.public_id

@@ -171,19 +171,23 @@ func Render(template string, params map[string]string) (string, error) {
 // international form the gateway expects: spaces/dashes/parentheses
 // and a leading + are stripped, and an Egyptian local mobile
 // (01xxxxxxxxx, the form customers are usually recorded in) gains
-// the 20 country code. A full JID (…@s.whatsapp.net) passes through.
-// Anything else is an error rather than a guess.
+// the 20 country code. A full WhatsApp user JID passes through
+// only in the exact digits@s.whatsapp.net form; any other @ form
+// (another domain, a group JID, a non-digit user part) is an error
+// rather than a guess forwarded to the gateway.
 func NormalizePhone(phone string) (string, error) {
 	p := strings.TrimSpace(phone)
 	if strings.Contains(p, "@") {
+		digits, ok := strings.CutSuffix(p, "@s.whatsapp.net")
+		if !ok || len(digits) < 7 || len(digits) > 15 || !isDigits(digits) {
+			return "", fmt.Errorf("notify: invalid phone %q", phone)
+		}
 		return p, nil
 	}
 	p = strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(p)
 	p = strings.TrimPrefix(p, "+")
-	for _, c := range p {
-		if c < '0' || c > '9' {
-			return "", fmt.Errorf("notify: invalid phone %q", phone)
-		}
+	if !isDigits(p) {
+		return "", fmt.Errorf("notify: invalid phone %q", phone)
 	}
 	if len(p) == 11 && strings.HasPrefix(p, "01") {
 		p = "20" + p[1:]
@@ -192,6 +196,18 @@ func NormalizePhone(phone string) (string, error) {
 		return "", fmt.Errorf("notify: invalid phone %q", phone)
 	}
 	return p, nil
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // WhatsAppNotifier sends through the owner's existing Gowa gateway:
