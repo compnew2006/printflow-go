@@ -29,6 +29,16 @@
 //     in (it would paint the login page into every stage cell) and
 //     live updates stop — the page needs a reload and re-login.
 //
+// Customer portal mode (Stage 10, Task F10): on /p/<token> the same
+// rows are the customer's own jobs. The token is read from the page
+// path (the URL already is the credential — it is never stored),
+// each row opens its own token-scoped stream,
+// EventSource('/events?order=<id>&portal_token=<token>'), and the
+// fragment re-read is /p/<token>/orders/<id>/status-fragment, with
+// the same 15s polling fallback per row while its stream is down.
+// A 404 fragment means the token died (revoked/expired): that row's
+// stream and polling stop instead of retrying a dead credential.
+//
 // No pricing logic here, ever: the fragment carries the stage only,
 // and this script only swaps server-rendered markup.
 (function () {
@@ -37,6 +47,20 @@
   var rows = document.querySelectorAll('[data-order-id]');
   if (rows.length === 0) {
     return;
+  }
+
+  // Portal mode is keyed off the path shape alone: /p/<64-hex>.
+  // Every other page (tracking) has no token and uses the session
+  // feed below.
+  var portalMatch = window.location.pathname.match(/^\/p\/([0-9a-f]{64})$/);
+  var portalToken = portalMatch ? portalMatch[1] : null;
+
+  function fragmentURL(orderID) {
+    if (portalToken) {
+      return '/p/' + portalToken + '/orders/' +
+        encodeURIComponent(orderID) + '/status-fragment';
+    }
+    return '/orders/' + encodeURIComponent(orderID) + '/status-fragment';
   }
 
   function rowFor(orderID) {
@@ -89,8 +113,10 @@
   // as-is; the next event, reconnect refresh or poll retries. A
   // redirected read means the session expired and fetch followed
   // the 302 to /login: resp.ok is true but the body is the login
-  // page, so it is never swapped in and live updates stop.
-  function refreshRow(orderID) {
+  // page, so it is never swapped in and live updates stop. In
+  // portal mode onDead is the row's stop: a 404 fragment (token
+  // revoked/expired, order gone) ends that row's live updates.
+  function refreshRow(orderID, onDead) {
     if (stopped) {
       return;
     }
@@ -98,11 +124,19 @@
     if (!row) {
       return;
     }
-    fetch('/orders/' + encodeURIComponent(orderID) + '/status-fragment', {
+    fetch(fragmentURL(orderID), {
       credentials: 'same-origin'
     }).then(function (resp) {
       if (resp.redirected) {
-        stopLive();
+        if (onDead) {
+          onDead();
+        } else {
+          stopLive();
+        }
+        return null;
+      }
+      if (resp.status === 404 && onDead) {
+        onDead();
         return null;
       }
       if (!resp.ok) {
@@ -141,6 +175,74 @@
       clearInterval(pollTimer);
       pollTimer = null;
     }
+  }
+
+  // Portal mode: one token-scoped stream per job row, each with its
+  // own 15s polling fallback while that stream is down (a row whose
+  // stream reconnects stops only its own polling). The event is
+  // just a signal — the fragment re-read is the truth, exactly like
+  // the internal feed.
+  if (portalToken) {
+    for (var i = 0; i < rows.length; i++) {
+      wirePortalRow(rows[i].getAttribute('data-order-id'));
+    }
+    return;
+  }
+
+  function wirePortalRow(orderID) {
+    var rowPollTimer = null;
+    var rowSource = null;
+    var dead = false;
+
+    function stopRow() {
+      dead = true;
+      if (rowPollTimer !== null) {
+        clearInterval(rowPollTimer);
+        rowPollTimer = null;
+      }
+      if (rowSource) {
+        rowSource.close();
+      }
+    }
+    function refresh() {
+      if (!dead) {
+        refreshRow(orderID, stopRow);
+      }
+    }
+    function startRowPolling() {
+      if (!dead && rowPollTimer === null) {
+        rowPollTimer = setInterval(refresh, 15000);
+      }
+    }
+    function stopRowPolling() {
+      if (rowPollTimer !== null) {
+        clearInterval(rowPollTimer);
+        rowPollTimer = null;
+      }
+    }
+
+    if (typeof EventSource === 'undefined') {
+      startRowPolling();
+      return;
+    }
+    rowSource = new EventSource(
+      '/events?order=' + encodeURIComponent(orderID) +
+      '&portal_token=' + portalToken
+    );
+    rowSource.addEventListener('stage', function () {
+      refresh();
+    });
+    rowSource.onopen = function () {
+      // Connected (or reconnected): no replay, re-read this row.
+      stopRowPolling();
+      refresh();
+    };
+    rowSource.onerror = function () {
+      // Stream down (auto-reconnect pending, or the token died and
+      // the retry 404s): poll the fragment every 15s meanwhile; a
+      // 404 fragment stops the row for good (see refreshRow).
+      startRowPolling();
+    };
   }
 
   if (typeof EventSource === 'undefined') {

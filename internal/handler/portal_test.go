@@ -19,6 +19,7 @@ import (
 	"printflow-go/internal/portal"
 	"printflow-go/internal/store"
 	"printflow-go/internal/tenant"
+	"printflow-go/static"
 )
 
 // newPortalServer wires the portal + customer routes the way
@@ -33,6 +34,12 @@ func newPortalServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
 	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
 	mux.HandleFunc("GET /p/{token}/invoices/{publicID}", srv.PortalInvoicePage)
+	// Live portal status (Task F10): token-scoped SSE on the shared
+	// /events endpoint, the token-scoped status fragment the client
+	// re-reads, and the real stage-transition endpoint that publishes.
+	mux.HandleFunc("GET /events", srv.Events)
+	mux.HandleFunc("GET /p/{token}/orders/{publicID}/status-fragment", srv.PortalOrderStatusFragment)
+	mux.HandleFunc("POST /work-orders/{publicID}/stage", srv.WorkOrderStageTransition)
 	mux.HandleFunc("POST /customers/{publicID}/portal-token", srv.PortalTokenIssue)
 	mux.HandleFunc("POST /customers/{publicID}/portal-token/{tokenPublicID}/revoke", srv.PortalTokenRevoke)
 	ts := httptest.NewServer(srv.RequireCSRF(mux))
@@ -770,5 +777,229 @@ func TestPortalLastUsedTouchThrottled(t *testing.T) {
 	parsed, err := time.Parse(time.RFC3339Nano, got)
 	if err != nil || parsed.Before(before) {
 		t.Fatalf("refreshed last_used_at = %q (err %v), want ~now", got, err)
+	}
+}
+
+// portalOrderPublicID returns the work order created by finalising
+// the seed invoice.
+func portalOrderPublicID(t *testing.T, sqldb *sql.DB, invoiceID int64) string {
+	t.Helper()
+	var publicID string
+	if err := sqldb.QueryRow(
+		"SELECT public_id FROM orders WHERE invoice_id = ?", invoiceID,
+	).Scan(&publicID); err != nil {
+		t.Fatal(err)
+	}
+	return publicID
+}
+
+// TestPortalLiveReceivesOwnOrderOnly is the F10 acceptance test: the
+// portal page carries live job rows, customer A's token subscribes to
+// A's order on GET /events with no session, B's real stage transition
+// delivers nothing to A, A's transition delivers exactly A's frame
+// (stage only — no internal by_user), and the token-scoped fragment
+// re-reads the new stage.
+func TestPortalLiveReceivesOwnOrderOnly(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	b := seedPortalCustomer(t, sqldb, "عميل بيتا", "بند بيتا", 1, 222200, 70000)
+	orderA := portalOrderPublicID(t, sqldb, a.invoice.ID)
+	orderB := portalOrderPublicID(t, sqldb, b.invoice.ID)
+
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+	token := issuePortalToken(t, ts, admin, a.customer.PublicID)
+
+	// The portal page's job row is live-wired: data-order-id +
+	// identifiable stage cell + the external vanilla client, and it
+	// never carries B's order id.
+	status, body, _ := getPortal(t, ts, "/p/"+token)
+	if status != http.StatusOK {
+		t.Fatalf("GET /p/<A token> status = %d; body: %s", status, body)
+	}
+	for _, want := range []string{
+		`data-order-id="` + orderA + `"`, "data-stage-cell",
+		`<script src="/static/live.js" defer></script>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("portal page missing live wiring %q; body: %s", want, body)
+		}
+	}
+	if strings.Contains(body, orderB) {
+		t.Fatalf("portal page leaks B's order id %s; body: %s", orderB, body)
+	}
+	if n := strings.Count(body, "<script"); n != 1 {
+		t.Fatalf("portal page has %d script tags, want exactly 1 (external live.js)", n)
+	}
+
+	// Subscribe with A's token only — no session cookie at all.
+	c := openEvents(t, ts, "/events?order="+orderA+"&portal_token="+token, nil)
+	if c.resp.StatusCode != http.StatusOK {
+		t.Fatalf("portal GET /events = %d, want 200", c.resp.StatusCode)
+	}
+	if ct := c.resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("portal events Content-Type = %q, want text/event-stream", ct)
+	}
+	if cc := c.resp.Header.Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("portal events Cache-Control = %q, want no-store (token in URL)", cc)
+	}
+	if first := c.frame(t); !strings.HasPrefix(first, ":") {
+		t.Fatalf("first frame = %q, want the initial comment", first)
+	}
+
+	// B transitions first, then A: hub delivery is synchronous into
+	// the buffered channel, so the first stage frame A sees is
+	// deterministically A's own — B's event never reached this
+	// subscription.
+	csrf := getLogoutCSRF(t, ts, admin)
+	if status := postLiveStage(t, ts, admin, csrf, orderB, "تصميم"); status != http.StatusSeeOther {
+		t.Fatalf("transition B جديد→تصميم = %d, want 303", status)
+	}
+	if status := postLiveStage(t, ts, admin, csrf, orderA, "تصميم"); status != http.StatusSeeOther {
+		t.Fatalf("transition A جديد→تصميم = %d, want 303", status)
+	}
+	payload := c.stageFrame(t)
+	if payload["order_public_id"] != orderA || payload["stage"] != "تصميم" {
+		t.Fatalf("portal stage payload = %v, want only A's order %s stage تصميم", payload, orderA)
+	}
+	for key := range payload {
+		switch key {
+		case "order_public_id", "stage", "at":
+		default:
+			t.Fatalf("portal stage payload carries unexpected key %q (no by_user/prices to customers): %v", key, payload)
+		}
+	}
+
+	// The fragment the client re-reads on the event shows the new
+	// stage, scoped to the same token.
+	status, body, header := getPortal(t, ts, "/p/"+token+"/orders/"+orderA+"/status-fragment")
+	if status != http.StatusOK || !strings.Contains(body, "تصميم") {
+		t.Fatalf("portal fragment = %d %q, want 200 containing تصميم", status, body)
+	}
+	if !strings.Contains(header.Get("Cache-Control"), "no-store") {
+		t.Fatalf("portal fragment Cache-Control = %q, want no-store", header.Get("Cache-Control"))
+	}
+	for _, leak := range []string{"1140.00", "جنيه", "عميل بيتا", orderB} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("portal fragment leaks %q; body: %s", leak, body)
+		}
+	}
+}
+
+// TestPortalLiveForeignTamperedGeneric404: a foreign order under a
+// live token, a tampered/malformed token, an unknown order and a
+// missing order param all get the one generic portal 404 —
+// byte-identical, no stream, no events — on both /events and the
+// status fragment.
+func TestPortalLiveForeignTamperedGeneric404(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	b := seedPortalCustomer(t, sqldb, "عميل بيتا", "بند بيتا", 1, 222200, 70000)
+	orderA := portalOrderPublicID(t, sqldb, a.invoice.ID)
+	orderB := portalOrderPublicID(t, sqldb, b.invoice.ID)
+
+	ts := newPortalServer(t, sqldb)
+	admin := loginSession(t, ts)
+	token := issuePortalToken(t, ts, admin, a.customer.PublicID)
+
+	_, genericBody, _ := getPortal(t, ts, "/p/"+strings.Repeat("0", 64))
+	for _, path := range []string{
+		"/events?order=" + orderB + "&portal_token=" + token, // foreign order, live token
+		"/events?order=" + orderA + "&portal_token=" + tamperedPortalToken(token),
+		"/events?order=" + orderA + "&portal_token=not-a-token",
+		"/events?order=does-not-exist&portal_token=" + token,
+		"/events?portal_token=" + token, // no order: no tenant feed for customers
+		"/events?order=" + orderA + "&portal_token=",
+		"/p/" + token + "/orders/" + orderB + "/status-fragment",
+		"/p/" + tamperedPortalToken(token) + "/orders/" + orderA + "/status-fragment",
+		"/p/" + token + "/orders/does-not-exist/status-fragment",
+	} {
+		status, body, header := getPortal(t, ts, path)
+		if status != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want generic 404; body: %s", path, status, body)
+		}
+		if body != genericBody {
+			t.Fatalf("GET %s 404 body differs from generic portal 404:\n%q\nvs\n%q", path, body, genericBody)
+		}
+		if strings.Contains(header.Get("Content-Type"), "text/event-stream") {
+			t.Fatalf("GET %s opened an event stream on a dead/foreign token", path)
+		}
+	}
+}
+
+// TestPortalLiveStreamClosesOnRevoke: an open portal stream must not
+// outlive its token — revoking the token closes the stream at the
+// next heartbeat instead of streaming stage events forever.
+func TestPortalLiveStreamClosesOnRevoke(t *testing.T) {
+	sqldb := openTestDB(t)
+	a := seedPortalCustomer(t, sqldb, "عميل ألفا", "بند ألفا", 1, 111100, 50000)
+	orderA := portalOrderPublicID(t, sqldb, a.invoice.ID)
+
+	srv := handler.New(sqldb)
+	srv.EventsHeartbeat = 10 * time.Millisecond
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
+	mux.HandleFunc("POST /customers/{publicID}/portal-token", srv.PortalTokenIssue)
+	mux.HandleFunc("GET /events", srv.Events)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+
+	admin := loginSession(t, ts)
+	token := issuePortalToken(t, ts, admin, a.customer.PublicID)
+
+	c := openEvents(t, ts, "/events?order="+orderA+"&portal_token="+token, nil)
+	if c.resp.StatusCode != http.StatusOK {
+		t.Fatalf("portal GET /events = %d, want 200", c.resp.StatusCode)
+	}
+	if first := c.frame(t); !strings.HasPrefix(first, ":") {
+		t.Fatalf("first frame = %q, want the initial comment", first)
+	}
+	if _, err := sqldb.Exec(
+		"UPDATE portal_tokens SET revoked_at = ?",
+		time.Now().UTC().Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Heartbeat comments may still arrive; the stream must then close.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case _, ok := <-c.lines:
+			if !ok {
+				return // stream closed after revoke
+			}
+		case <-deadline:
+			t.Fatal("portal stream still open 5s after token revoke")
+		}
+	}
+}
+
+// TestPortalLiveJSClient: the shared vanilla client has a portal
+// mode — token from the /p/<token> path, one token-scoped EventSource
+// per job row, fragment re-read under /p/<token>/orders/…, and the
+// same 15s polling fallback when EventSource is unavailable/errors.
+func TestPortalLiveJSClient(t *testing.T) {
+	js := static.LiveJS
+	for _, want := range []string{
+		"portal_token=",
+		"/events?order=",
+		"/orders/",
+		"/status-fragment",
+		"15000",
+		"setInterval",
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("live.js missing portal wiring %q:\n%s", want, js)
+		}
+	}
+	// The portal token travels only in the events/fragment URLs the
+	// page already is; the client never stores it.
+	for _, banned := range []string{"localStorage", "sessionStorage", "document.cookie"} {
+		if strings.Contains(js, banned) {
+			t.Fatalf("live.js touches %q:\n%s", banned, js)
+		}
 	}
 }
