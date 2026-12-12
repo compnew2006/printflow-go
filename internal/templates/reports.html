@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>التقارير — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="reports-page">
+<main>
+<h1>التقارير</h1>
+
+<form method="get" action="/reports">
+<label>من تاريخ
+<input type="date" name="from" value="{{.From}}">
+</label>
+<label>لحد تاريخ
+<input type="date" name="to" value="{{.To}}">
+</label>
+<button type="submit">اعرض التقرير</button>
+</form>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+{{if .HasSummary}}
+<p>الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
+
+<h2>الملخص والمقارنة</h2>
+<table>
+<thead>
+<tr><th>البند</th><th>الفترة دي</th><th>فترة المقارنة</th><th>التغير</th><th>رسم</th></tr>
+</thead>
+<tbody>
+{{range .Rows}}<tr>
+<td>{{.Label}}</td>
+<td>{{.Current}}</td>
+<td>{{.Previous}}</td>
+<td>{{.Change}}</td>
+<td><svg class="bar bar-current" width="200" height="10" viewBox="0 0 200 10" role="img" aria-label="الفترة دي"><rect width="{{.CurrentBar}}" height="10"></rect></svg><br><svg class="bar bar-previous" width="200" height="10" viewBox="0 0 200 10" role="img" aria-label="فترة المقارنة"><rect width="{{.PreviousBar}}" height="10"></rect></svg></td>
+</tr>
+{{end}}</tbody>
+</table>
+<p class="note">المبيعات والضريبة والإجمالي محسوبين من بنود الفواتير المقفولة نفسها. الربح محسوب على البنود اللي تكلفتها معروفة من التسعير بس.</p>
+{{if .CostUnknownLines}}<p class="note">فيه {{.CostUnknownLines}} بند تكلفته مش معروفة (مبيعاته {{.CostUnknownSubtotal}} جنيه) — مستبعد من الربح ومش متخمن.</p>{{end}}
+{{if .ShowNoWalletNote}}<p class="note">فيه {{.ExpensesNoWalletCount}} مصروف من غير محفظة بإجمالي {{.ExpensesNoWalletTotal}} جنيه — مش داخل في مصروفات الفرع ده لأنه مش مربوط بفرع.</p>{{end}}
+
+<h2>التحصيلات بمكوناتها</h2>
+<table>
+<thead>
+<tr><th>المكون</th><th>عدد الحركات</th><th>المبلغ</th></tr>
+</thead>
+<tbody>
+{{range .Collections}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>
+{{end}}<tr><td><strong>الصافي</strong></td><td></td><td><strong>{{.CollectionsTotal}}</strong></td></tr>
+</tbody>
+</table>
+<p class="note">كل حركة محفظة في الفترة داخلة في مكون واحد من دول، ومجموعهم هو الصافي بالظبط.</p>
+
+<h2>تسوية المحافظ</h2>
+<table>
+<thead>
+<tr><th>المحفظة</th><th>الرصيد الافتتاحي</th><th>رصيد أول الفترة</th><th>وارد الفترة</th><th>صادر الفترة</th><th>رصيد آخر الفترة</th><th>الرصيد الحالي</th></tr>
+</thead>
+<tbody>
+{{range .Wallets}}<tr><td>{{.Name}}</td><td>{{.Opening}}</td><td>{{.StartBalance}}</td><td>{{.PeriodIn}}</td><td>{{.PeriodOut}}</td><td>{{.EndBalance}}</td><td>{{.CurrentBalance}}</td></tr>
+{{else}}<tr><td colspan="7">مفيش محافظ في النطاق ده</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>أعلى العملاء</h2>
+<table>
+<thead>
+<tr><th>العميل</th><th>عدد الفواتير</th><th>الإجمالي</th></tr>
+</thead>
+<tbody>
+{{range .TopCustomers}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش فواتير مقفولة مربوطة بعملاء في الفترة دي</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>أعلى الخدمات</h2>
+<table>
+<thead>
+<tr><th>الخدمة</th><th>عدد البنود</th><th>المبيعات قبل الضريبة</th></tr>
+</thead>
+<tbody>
+{{range .TopServices}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>
+{{else}}<tr><td colspan="3">مفيش بنود فواتير مقفولة في الفترة دي</td></tr>
+{{end}}</tbody>
+</table>
+
+<h2>أداء الموظفين</h2>
+<table>
+<thead>
+<tr><th>الموظف</th><th>أوامر الشغل المسندة</th></tr>
+</thead>
+<tbody>
+{{range .Employees}}<tr><td>{{.Name}}</td><td>{{.OrderCount}}</td></tr>
+{{else}}<tr><td colspan="2">مفيش موظفين في النطاق ده</td></tr>
+{{end}}</tbody>
+</table>
+<p class="note">عدد الأوامر المسندة لكل موظف على الإطلاق، مش فترة التقرير بس.</p>
+{{end}}
+</main>
+</body>
+</html>

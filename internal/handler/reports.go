@@ -1,0 +1,288 @@
+package handler
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+	"printflow-go/internal/workshop"
+)
+
+// Reports page (Stage 7, Task 30): GET /reports?from=&to= — summary
+// table with an equal-days previous-period comparison column (audit
+// B6), named collections components summing to their total (B8),
+// wallet reconciliation, top customers/services, employee counts.
+//
+// The report contains profit, so it is gated to CanSeePricing roles
+// (management/admin/super_admin/owner): workshop and designer get
+// 403 and no numbers. Anonymous is RequireAuth's 302 to /login.
+// Branch-scoped unless branches.cross. GET only, so CSRF is n/a.
+//
+// Dates: from/to are inclusive YYYY-MM-DD; a missing one defaults to
+// the current month's first/last day. Bad dates or from after to are
+// a 422 with an Arabic message and the form echoed (documented
+// choice — never a silent default that would show the wrong period).
+//
+// Bars are server-rendered SVG rects whose width attribute carries
+// the scale, and all styling lives in /static/style.css
+// (body.reports-page): no inline style or script anywhere, so CSP
+// default-src 'self' is satisfied.
+
+var reportsTemplate = template.Must(template.New("reports").Parse(templates.ReportsHTML))
+
+// reportRow is one comparison line: current period, equal-days
+// previous period, % change ("—" when the previous value is not
+// positive — a percentage against zero or a negative base would
+// mislead), and the two SVG bar widths (0-200px, scaled per row;
+// negative values draw no bar).
+type reportRow struct {
+	Label       string
+	Current     string
+	Previous    string
+	Change      string
+	CurrentBar  int
+	PreviousBar int
+}
+
+type reportCollectionRow struct {
+	Name   string
+	Count  int
+	Amount string
+}
+
+type reportWalletRow struct {
+	Name           string
+	Opening        string
+	StartBalance   string
+	PeriodIn       string
+	PeriodOut      string
+	EndBalance     string
+	CurrentBalance string
+}
+
+type reportTopRow struct {
+	Name   string
+	Count  int
+	Amount string
+}
+
+type reportEmployeeRow struct {
+	Name       string
+	OrderCount int
+}
+
+type reportsPage struct {
+	Error       string
+	From        string
+	To          string
+	PrevFrom    string
+	PrevTo      string
+	HasSummary  bool
+	Rows        []reportRow
+	Collections []reportCollectionRow
+	// CollectionsTotal is the signed net the components sum to.
+	CollectionsTotal string
+	Wallets          []reportWalletRow
+	TopCustomers     []reportTopRow
+	TopServices      []reportTopRow
+	Employees        []reportEmployeeRow
+	// Honesty notes, shown only when they bite.
+	CostUnknownLines      int
+	CostUnknownSubtotal   string
+	ExpensesNoWalletCount int
+	ExpensesNoWalletTotal string
+	ShowNoWalletNote      bool
+}
+
+func (s *Server) reportsStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
+	st, sqldb, err := s.workOrderStore(r)
+	if errors.Is(err, errSystemSession) {
+		http.Error(w, "التقارير للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+		return nil, nil, false
+	}
+	if err != nil {
+		log.Printf("reports store: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	return st, sqldb, true
+}
+
+// ReportsPage serves GET /reports?from=&to=.
+func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !workshop.CanSeePricing(user.Role) {
+			http.Error(w, "التقارير للإدارة بس — فيها أسعار وأرباح", http.StatusForbidden)
+			return
+		}
+		st, sqldb, ok := s.reportsStore(w, r)
+		if !ok {
+			return
+		}
+		sc, ok := sessionBranchScope(w, r, sqldb)
+		if !ok {
+			return
+		}
+		from, to := reportPeriodParams(r, time.Now())
+		prevFrom, prevTo, err := store.ComparisonPeriod(from, to)
+		if err != nil {
+			s.renderReports(w, http.StatusUnprocessableEntity, reportsPage{
+				Error: err.Error(), From: from, To: to,
+			})
+			return
+		}
+		current, err := st.MonthlySummary(r.Context(), sc, from, to)
+		if err != nil {
+			log.Printf("report summary: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		previous, err := st.MonthlySummary(r.Context(), sc, prevFrom, prevTo)
+		if err != nil {
+			log.Printf("report comparison summary: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		s.renderReports(w, http.StatusOK, buildReportsPage(current, previous, prevFrom, prevTo, sc))
+	})(w, r)
+}
+
+// reportPeriodParams reads from/to, defaulting a missing one to the
+// current month's first/last day (server-local, like the store's
+// calendar-day convention).
+func reportPeriodParams(r *http.Request, now time.Time) (from, to string) {
+	from = strings.TrimSpace(r.URL.Query().Get("from"))
+	to = strings.TrimSpace(r.URL.Query().Get("to"))
+	if from == "" {
+		from = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+	}
+	if to == "" {
+		to = time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+	}
+	return from, to
+}
+
+func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, sc store.BranchScope) reportsPage {
+	page := reportsPage{
+		From: cur.From, To: cur.To, PrevFrom: prevFrom, PrevTo: prevTo,
+		HasSummary:            true,
+		CollectionsTotal:      cur.CollectionsTotal.String(),
+		CostUnknownLines:      cur.CostUnknownLines,
+		CostUnknownSubtotal:   cur.CostUnknownSubtotal.String(),
+		ExpensesNoWalletCount: cur.ExpensesNoWalletCount,
+		ExpensesNoWalletTotal: cur.ExpensesNoWalletTotal.String(),
+		// The wallet-less note matters only when those expenses are
+		// excluded from the total (branch scope); cross-branch they
+		// are already inside it.
+		ShowNoWalletNote: !sc.CrossBranch && cur.ExpensesNoWalletCount > 0,
+	}
+	moneyRow := func(label string, c, p money.Piaster) reportRow {
+		return reportRow{
+			Label: label, Current: c.String(), Previous: p.String(),
+			Change:      percentChange(int64(c), int64(p)),
+			CurrentBar:  barWidth(int64(c), int64(p), true),
+			PreviousBar: barWidth(int64(c), int64(p), false),
+		}
+	}
+	page.Rows = []reportRow{
+		{
+			Label:   "عدد الفواتير المقفولة",
+			Current: fmt.Sprint(cur.InvoiceCount), Previous: fmt.Sprint(prev.InvoiceCount),
+			Change:      percentChange(int64(cur.InvoiceCount), int64(prev.InvoiceCount)),
+			CurrentBar:  barWidth(int64(cur.InvoiceCount), int64(prev.InvoiceCount), true),
+			PreviousBar: barWidth(int64(cur.InvoiceCount), int64(prev.InvoiceCount), false),
+		},
+		moneyRow("المبيعات قبل الضريبة", cur.SalesSubtotal, prev.SalesSubtotal),
+		moneyRow("ضريبة القيمة المضافة", cur.VAT, prev.VAT),
+		moneyRow("إجمالي المبيعات", cur.SalesGrand, prev.SalesGrand),
+		moneyRow("متوسط الفاتورة", cur.AvgOrder, prev.AvgOrder),
+		moneyRow("التكلفة المعروفة", cur.CostKnown, prev.CostKnown),
+		moneyRow("مجمل الربح (بنود معروفة التكلفة)", cur.GrossProfit, prev.GrossProfit),
+		moneyRow("المصروفات", cur.ExpensesTotal, prev.ExpensesTotal),
+		moneyRow("الصافي بعد المصروفات", cur.NetAfterExpenses, prev.NetAfterExpenses),
+		moneyRow("صافي التحصيلات (حركات المحافظ)", cur.CollectionsTotal, prev.CollectionsTotal),
+	}
+	for _, c := range cur.Collections {
+		page.Collections = append(page.Collections, reportCollectionRow{
+			Name: c.Name, Count: c.Count, Amount: c.Amount.String(),
+		})
+	}
+	for _, wal := range cur.Wallets {
+		page.Wallets = append(page.Wallets, reportWalletRow{
+			Name: wal.Name, Opening: wal.Opening.String(),
+			StartBalance: wal.StartBalance.String(), PeriodIn: wal.PeriodIn.String(),
+			PeriodOut: wal.PeriodOut.String(), EndBalance: wal.EndBalance.String(),
+			CurrentBalance: wal.CurrentBalance.String(),
+		})
+	}
+	for _, top := range cur.TopCustomers {
+		page.TopCustomers = append(page.TopCustomers, reportTopRow{
+			Name: top.Name, Count: top.InvoiceCount, Amount: top.Grand.String(),
+		})
+	}
+	for _, top := range cur.TopServices {
+		page.TopServices = append(page.TopServices, reportTopRow{
+			Name: top.Label, Count: top.LineCount, Amount: top.Amount.String(),
+		})
+	}
+	for _, emp := range cur.Employees {
+		page.Employees = append(page.Employees, reportEmployeeRow{
+			Name: emp.Name, OrderCount: emp.OrderCount,
+		})
+	}
+	return page
+}
+
+// percentChange formats (cur-prev)/prev as a signed one-decimal
+// percentage. A non-positive previous value has no honest percentage,
+// so it shows — (never a divide-by-zero, never a flipped sign).
+func percentChange(cur, prev int64) string {
+	if prev <= 0 {
+		return "—"
+	}
+	tenths := money.RoundHalfUp((cur-prev)*1000, prev)
+	if tenths == 0 {
+		return "0.0%"
+	}
+	sign := "+"
+	if tenths < 0 {
+		sign = "-"
+		tenths = -tenths
+	}
+	return fmt.Sprintf("%s%d.%d%%", sign, tenths/10, tenths%10)
+}
+
+// barWidth scales one side of a row to 0-200px against the row's
+// larger positive value. Negative values draw no bar.
+func barWidth(cur, prev int64, current bool) int {
+	max := cur
+	if prev > max {
+		max = prev
+	}
+	if max <= 0 {
+		return 0
+	}
+	value := prev
+	if current {
+		value = cur
+	}
+	if value <= 0 {
+		return 0
+	}
+	return int(value * 200 / max)
+}
+
+func (s *Server) renderReports(w http.ResponseWriter, status int, page reportsPage) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = reportsTemplate.Execute(w, page)
+}

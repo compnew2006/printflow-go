@@ -1,0 +1,524 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"time"
+
+	"printflow-go/internal/money"
+)
+
+// Reports (Stage 7, Task 30): equal-period comparison + monthly
+// summary, fixing audit B6 (December's 31 days were compared against
+// November 1-10) and B8 (collections total had a 5,861.34 gap against
+// its components).
+//
+// Everything is recomputed from source rows — invoice lines
+// (qty x unit_price, never the stored line_total), pricing_json cost,
+// expense rows, movement rows. No stored total is read and no cost is
+// invented: a line whose pricing_json carries no usable cost_piasters
+// is counted as cost-unknown and excluded from profit, with its count
+// and subtotal reported so the exclusion is visible, not silent.
+//
+// Periods are inclusive calendar dates (YYYY-MM-DD). A row belongs to
+// the period when its server-local calendar day —
+// date(created_at, 'localtime'), the same convention the
+// invoices/month limit uses — falls between from and to inclusive.
+// Expenses use spent_at the same way. Branch-scoped unless the scope
+// is cross-branch (branches.cross): invoices, movements, wallets and
+// employees filter on their branch_id; an expense inherits its branch
+// from its wallet (MT7), so a wallet-less expense belongs to no branch
+// — it joins the total only in cross-branch scope and is always
+// reported separately (ExpensesNoWallet*) so it is never silently
+// dropped in a branch view or double-counted across branches.
+
+// reportDateLayout is the one date format reports accept and return.
+const reportDateLayout = "2006-01-02"
+
+// parseReportPeriod validates an inclusive from..to pair of real
+// YYYY-MM-DD dates with from <= to.
+func parseReportPeriod(from, to string) (time.Time, time.Time, error) {
+	f, err := time.Parse(reportDateLayout, from)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("تاريخ البداية مش صح — اكتبه بصيغة سنة-شهر-يوم")
+	}
+	t, err := time.Parse(reportDateLayout, to)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("تاريخ النهاية مش صح — اكتبه بصيغة سنة-شهر-يوم")
+	}
+	if t.Before(f) {
+		return time.Time{}, time.Time{}, fmt.Errorf("تاريخ البداية لازم يكون قبل تاريخ النهاية أو زيّه")
+	}
+	return f, t, nil
+}
+
+// ComparisonPeriod returns the previous period with EXACTLY the same
+// number of days as from..to (audit B6): it ends the day before from
+// and starts (length-1) days before that. Inclusive both ends, so
+// Dec 1-31 (31 days) compares against Oct 31-Nov 30 — not Nov 1-30
+// (30 days) and never Nov 1-10.
+func ComparisonPeriod(from, to string) (prevFrom, prevTo string, err error) {
+	f, t, err := parseReportPeriod(from, to)
+	if err != nil {
+		return "", "", err
+	}
+	days := int(t.Sub(f).Hours()/24) + 1
+	prevToT := f.AddDate(0, 0, -1)
+	prevFromT := prevToT.AddDate(0, 0, -(days - 1))
+	return prevFromT.Format(reportDateLayout), prevToT.Format(reportDateLayout), nil
+}
+
+// CollectionComponent is one named slice of the period's wallet
+// movements. Amount is signed (in positive, out negative) so the
+// components sum exactly to CollectionsTotal — a gap like B8's is
+// impossible by construction: every movement in the period falls in
+// exactly one component.
+type CollectionComponent struct {
+	Name   string
+	Count  int
+	Amount money.Piaster // signed
+}
+
+// WalletReconciliation is one wallet's period reconciliation:
+// StartBalance (opening + every movement before the period) +
+// PeriodIn - PeriodOut = EndBalance. CurrentBalance is the treasury
+// definition (opening + all in - all out, walletBalanceExpr), which
+// differs from EndBalance when movements exist after the period.
+type WalletReconciliation struct {
+	WalletID       int64
+	Name           string
+	Kind           string
+	BranchID       int64
+	Opening        money.Piaster
+	StartBalance   money.Piaster
+	PeriodIn       money.Piaster
+	PeriodOut      money.Piaster
+	EndBalance     money.Piaster
+	CurrentBalance money.Piaster
+}
+
+// TopCustomer is one customer's finalised-invoice total in the
+// period. Invoices with no customer link (customer_id NULL) are
+// excluded — the list is honestly empty when none are linked.
+type TopCustomer struct {
+	Name         string
+	InvoiceCount int
+	Grand        money.Piaster // subtotal + per-invoice VAT, recomputed
+}
+
+// TopService is one invoice-line label's period total (subtotal,
+// before VAT), recomputed from qty x unit_price.
+type TopService struct {
+	Label     string
+	LineCount int
+	Amount    money.Piaster
+}
+
+// EmployeePerformance is one employee's assigned-order count, reusing
+// Task 27's EmployeeOrderCounts (all assigned orders, not just the
+// report period — orders carry no completion date to period-filter
+// honestly; the page labels it as such). See EmployeeOrderCounts for
+// the id-equality caveat.
+type EmployeePerformance struct {
+	EmployeeID int64
+	Name       string
+	OrderCount int
+}
+
+// MonthlySummary is the whole report for one inclusive period. All
+// money is int64 piasters.
+type MonthlySummary struct {
+	From string
+	To   string
+
+	// Sales: finalised invoices in the period, recomputed per
+	// invoice from its lines exactly like InvoiceTotals (VAT 14% of
+	// each invoice's subtotal, half-up), then summed.
+	InvoiceCount  int
+	SalesSubtotal money.Piaster
+	VAT           money.Piaster
+	SalesGrand    money.Piaster
+	AvgOrder      money.Piaster // SalesGrand / InvoiceCount, 0 when none
+
+	// Cost/profit from pricing_json cost_piasters (the line's total
+	// cost as the calculators record it — not per unit). Lines
+	// without a usable cost are unknown: counted, subtotalled, and
+	// excluded from GrossProfit, which is therefore the profit on
+	// cost-known lines only: (their subtotal) - CostKnown. VAT is
+	// not revenue and never enters profit.
+	CostKnown             money.Piaster
+	CostKnownLines        int
+	CostUnknownLines      int
+	CostUnknownSubtotal   money.Piaster
+	GrossProfit           money.Piaster
+	NetAfterExpenses      money.Piaster // GrossProfit - ExpensesTotal
+	ExpensesTotal         money.Piaster
+	ExpensesCount         int
+	ExpensesNoWalletTotal money.Piaster // subset spent with no wallet
+	ExpensesNoWalletCount int
+
+	// Collections: every wallet movement in the period, in named
+	// signed components summing to CollectionsTotal (net).
+	// CollectionsIn/Out are the unsigned direction totals.
+	Collections      []CollectionComponent
+	CollectionsTotal money.Piaster
+	CollectionsIn    money.Piaster
+	CollectionsOut   money.Piaster
+
+	Wallets      []WalletReconciliation
+	TopCustomers []TopCustomer
+	TopServices  []TopService
+	Employees    []EmployeePerformance
+}
+
+// MonthlySummary computes the report for the inclusive period
+// from..to under the branch scope sc, from source rows only.
+func (s *Store) MonthlySummary(ctx context.Context, sc BranchScope, from, to string) (MonthlySummary, error) {
+	if _, _, err := parseReportPeriod(from, to); err != nil {
+		return MonthlySummary{}, err
+	}
+	sum := MonthlySummary{From: from, To: to}
+	if err := s.summarySales(ctx, sc, from, to, &sum); err != nil {
+		return MonthlySummary{}, err
+	}
+	if sum.InvoiceCount > 0 {
+		sum.AvgOrder = money.Piaster(money.RoundHalfUp(int64(sum.SalesGrand), int64(sum.InvoiceCount)))
+	}
+	if err := s.summaryExpenses(ctx, sc, from, to, &sum); err != nil {
+		return MonthlySummary{}, err
+	}
+	sum.NetAfterExpenses = sum.GrossProfit - sum.ExpensesTotal
+	if err := s.summaryCollections(ctx, sc, from, to, &sum); err != nil {
+		return MonthlySummary{}, err
+	}
+	if err := s.summaryWallets(ctx, sc, from, to, &sum); err != nil {
+		return MonthlySummary{}, err
+	}
+	if err := s.summaryEmployees(ctx, sc, &sum); err != nil {
+		return MonthlySummary{}, err
+	}
+	return sum, nil
+}
+
+// summarySales fills the sales, cost/profit, top-customer and
+// top-service fields from finalised invoices and their lines.
+func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to string, sum *MonthlySummary) error {
+	scopeClause := ""
+	var scopeArgs []any
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		scopeClause = " AND i." + clause
+		scopeArgs = cargs
+	}
+
+	// Finalised invoices in the period (count + customer link). A
+	// finalised invoice always has lines (Finalise guard), but the
+	// count comes from the invoice rows themselves, not the lines.
+	type invoiceRef struct {
+		customerID   int64
+		customerName string
+		subtotal     int64
+	}
+	invoices := map[int64]*invoiceRef{}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT i.id, i.customer_id, COALESCE(c.name, '')
+		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
+		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
+		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
+	if err != nil {
+		return fmt.Errorf("report invoices: %w", err)
+	}
+	for rows.Next() {
+		var id int64
+		var customerID sql.NullInt64
+		ref := &invoiceRef{}
+		if err := rows.Scan(&id, &customerID, &ref.customerName); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan report invoice: %w", err)
+		}
+		ref.customerID = customerID.Int64
+		invoices[id] = ref
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("report invoices: %w", err)
+	}
+	rows.Close()
+	sum.InvoiceCount = len(invoices)
+
+	// Lines of those invoices: subtotals, cost, top services — all
+	// recomputed from qty x unit_price and pricing_json.
+	services := map[string]*TopService{}
+	var knownSubtotal int64
+	lineRows, err := s.db.QueryContext(ctx,
+		`SELECT l.invoice_id, l.label, l.qty, l.unit_price, l.pricing_json
+		 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
+		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
+	if err != nil {
+		return fmt.Errorf("report invoice lines: %w", err)
+	}
+	defer lineRows.Close()
+	for lineRows.Next() {
+		var invoiceID int64
+		var label, pricingJSON string
+		var qty int
+		var unitPrice int64
+		if err := lineRows.Scan(&invoiceID, &label, &qty, &unitPrice, &pricingJSON); err != nil {
+			return fmt.Errorf("scan report line: %w", err)
+		}
+		lineSubtotal := int64(qty) * unitPrice
+		if ref := invoices[invoiceID]; ref != nil {
+			ref.subtotal += lineSubtotal
+		}
+		svc := services[label]
+		if svc == nil {
+			svc = &TopService{Label: label}
+			services[label] = svc
+		}
+		svc.LineCount++
+		svc.Amount += money.Piaster(lineSubtotal)
+		if cost, ok := pricingJSONCost(pricingJSON); ok {
+			sum.CostKnown += money.Piaster(cost)
+			sum.CostKnownLines++
+			knownSubtotal += lineSubtotal
+		} else {
+			sum.CostUnknownLines++
+			sum.CostUnknownSubtotal += money.Piaster(lineSubtotal)
+		}
+	}
+	if err := lineRows.Err(); err != nil {
+		return fmt.Errorf("report invoice lines: %w", err)
+	}
+	sum.GrossProfit = money.Piaster(knownSubtotal) - sum.CostKnown
+
+	// Per-invoice VAT (InvoiceTotals semantics), then aggregate;
+	// top customers from the same per-invoice grand totals.
+	customers := map[int64]*TopCustomer{}
+	for _, ref := range invoices {
+		vat := money.RoundHalfUp(ref.subtotal*InvoiceVATPercent, 100)
+		sum.SalesSubtotal += money.Piaster(ref.subtotal)
+		sum.VAT += money.Piaster(vat)
+		sum.SalesGrand += money.Piaster(ref.subtotal + vat)
+		if ref.customerID > 0 {
+			top := customers[ref.customerID]
+			if top == nil {
+				top = &TopCustomer{Name: ref.customerName}
+				customers[ref.customerID] = top
+			}
+			top.InvoiceCount++
+			top.Grand += money.Piaster(ref.subtotal + vat)
+		}
+	}
+	for _, top := range customers {
+		sum.TopCustomers = append(sum.TopCustomers, *top)
+	}
+	sort.Slice(sum.TopCustomers, func(i, j int) bool {
+		if sum.TopCustomers[i].Grand != sum.TopCustomers[j].Grand {
+			return sum.TopCustomers[i].Grand > sum.TopCustomers[j].Grand
+		}
+		return sum.TopCustomers[i].Name < sum.TopCustomers[j].Name
+	})
+	if len(sum.TopCustomers) > 5 {
+		sum.TopCustomers = sum.TopCustomers[:5]
+	}
+	for _, svc := range services {
+		sum.TopServices = append(sum.TopServices, *svc)
+	}
+	sort.Slice(sum.TopServices, func(i, j int) bool {
+		if sum.TopServices[i].Amount != sum.TopServices[j].Amount {
+			return sum.TopServices[i].Amount > sum.TopServices[j].Amount
+		}
+		return sum.TopServices[i].Label < sum.TopServices[j].Label
+	})
+	if len(sum.TopServices) > 5 {
+		sum.TopServices = sum.TopServices[:5]
+	}
+	return nil
+}
+
+// pricingJSONCost extracts the line's total cost from pricing_json.
+// Present only when cost_piasters is a non-negative integer (the
+// calculators' record); '{}', a missing field, a malformed document
+// or a negative/fractional value is honestly unknown.
+func pricingJSONCost(pricingJSON string) (int64, bool) {
+	var record struct {
+		CostPiasters *int64 `json:"cost_piasters"`
+	}
+	if err := json.Unmarshal([]byte(pricingJSON), &record); err != nil {
+		return 0, false
+	}
+	if record.CostPiasters == nil || *record.CostPiasters < 0 {
+		return 0, false
+	}
+	return *record.CostPiasters, true
+}
+
+// summaryExpenses fills the expense fields. Branch scope joins
+// through the wallet (an expense inherits its wallet's branch);
+// wallet-less expenses join the total only cross-branch and are
+// always reported as their own subset.
+func (s *Store) summaryExpenses(ctx context.Context, sc BranchScope, from, to string, sum *MonthlySummary) error {
+	query := `SELECT COUNT(*), COALESCE(SUM(e.amount), 0)
+		FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id
+		WHERE date(e.spent_at, 'localtime') BETWEEN ? AND ?`
+	args := []any{from, to}
+	if !sc.CrossBranch {
+		query += " AND w.branch_id = ?"
+		args = append(args, sc.BranchID)
+	}
+	var total int64
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&sum.ExpensesCount, &total); err != nil {
+		return fmt.Errorf("report expenses: %w", err)
+	}
+	sum.ExpensesTotal = money.Piaster(total)
+
+	var noWallet int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM expenses
+		 WHERE wallet_id IS NULL AND date(spent_at, 'localtime') BETWEEN ? AND ?`,
+		from, to).Scan(&sum.ExpensesNoWalletCount, &noWallet); err != nil {
+		return fmt.Errorf("report wallet-less expenses: %w", err)
+	}
+	sum.ExpensesNoWalletTotal = money.Piaster(noWallet)
+	return nil
+}
+
+// summaryCollections fills the B8 components: every movement in the
+// period classified by kind and label source. The expense source is
+// the 'مصروف: ' label prefix AddExpense writes — movements carry no
+// source column or expense FK, so the prefix is the only marker the
+// schema has (a manual movement typed with that prefix would land in
+// the expense component; documented, not hidden). All three
+// components are always listed, zero included, and their signed sum
+// is CollectionsTotal by construction.
+func (s *Store) summaryCollections(ctx context.Context, sc BranchScope, from, to string, sum *MonthlySummary) error {
+	query := `SELECT kind,
+			CASE WHEN kind = 'out' AND label LIKE 'مصروف: %' THEN 'expense' ELSE 'manual' END,
+			COUNT(*), COALESCE(SUM(amount), 0)
+		FROM movements
+		WHERE date(created_at, 'localtime') BETWEEN ? AND ?`
+	args := []any{from, to}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	query += " GROUP BY kind, 2"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("report collections: %w", err)
+	}
+	defer rows.Close()
+
+	components := []CollectionComponent{
+		{Name: "وارد يدوي"},
+		{Name: "صادر مصروفات"},
+		{Name: "صادر يدوي"},
+	}
+	for rows.Next() {
+		var kind, source string
+		var count int
+		var amount int64
+		if err := rows.Scan(&kind, &source, &count, &amount); err != nil {
+			return fmt.Errorf("scan report collection: %w", err)
+		}
+		switch {
+		case kind == MovementIn:
+			components[0].Count += count
+			components[0].Amount += money.Piaster(amount)
+			sum.CollectionsIn += money.Piaster(amount)
+		case source == "expense":
+			components[1].Count += count
+			components[1].Amount -= money.Piaster(amount)
+			sum.CollectionsOut += money.Piaster(amount)
+		default:
+			components[2].Count += count
+			components[2].Amount -= money.Piaster(amount)
+			sum.CollectionsOut += money.Piaster(amount)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("report collections: %w", err)
+	}
+	sum.Collections = components
+	for _, c := range components {
+		sum.CollectionsTotal += c.Amount
+	}
+	return nil
+}
+
+// summaryWallets fills the per-wallet reconciliation, reusing the
+// treasury balance definition for CurrentBalance.
+func (s *Store) summaryWallets(ctx context.Context, sc BranchScope, from, to string, sum *MonthlySummary) error {
+	query := `SELECT w.id, w.name, w.kind, w.opening_balance, w.branch_id,
+			` + walletBalanceExpr + `,
+			COALESCE((SELECT SUM(CASE m.kind WHEN 'in' THEN m.amount ELSE -m.amount END)
+				FROM movements m WHERE m.wallet_id = w.id
+				AND date(m.created_at, 'localtime') < ?), 0),
+			COALESCE((SELECT SUM(m.amount) FROM movements m WHERE m.wallet_id = w.id
+				AND m.kind = 'in'
+				AND date(m.created_at, 'localtime') BETWEEN ? AND ?), 0),
+			COALESCE((SELECT SUM(m.amount) FROM movements m WHERE m.wallet_id = w.id
+				AND m.kind = 'out'
+				AND date(m.created_at, 'localtime') BETWEEN ? AND ?), 0)
+		FROM wallets w`
+	args := []any{from, from, to, from, to}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " WHERE w." + clause
+		args = append(args, cargs...)
+	}
+	query += " ORDER BY w.id"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("report wallets: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var w WalletReconciliation
+		var opening, current, pre, periodIn, periodOut int64
+		if err := rows.Scan(&w.WalletID, &w.Name, &w.Kind, &opening, &w.BranchID,
+			&current, &pre, &periodIn, &periodOut); err != nil {
+			return fmt.Errorf("scan report wallet: %w", err)
+		}
+		w.Opening = money.Piaster(opening)
+		w.StartBalance = money.Piaster(opening + pre)
+		w.PeriodIn = money.Piaster(periodIn)
+		w.PeriodOut = money.Piaster(periodOut)
+		w.EndBalance = w.StartBalance + w.PeriodIn - w.PeriodOut
+		w.CurrentBalance = money.Piaster(current)
+		sum.Wallets = append(sum.Wallets, w)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("report wallets: %w", err)
+	}
+	return nil
+}
+
+// summaryEmployees fills employee performance from Task 27's counts
+// over the branch-scoped employee list.
+func (s *Store) summaryEmployees(ctx context.Context, sc BranchScope, sum *MonthlySummary) error {
+	employees, err := s.ListEmployees(ctx, sc)
+	if err != nil {
+		return err
+	}
+	counts, err := s.EmployeeOrderCounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, emp := range employees {
+		sum.Employees = append(sum.Employees, EmployeePerformance{
+			EmployeeID: emp.ID,
+			Name:       emp.Name,
+			OrderCount: counts[emp.ID],
+		})
+	}
+	sort.Slice(sum.Employees, func(i, j int) bool {
+		if sum.Employees[i].OrderCount != sum.Employees[j].OrderCount {
+			return sum.Employees[i].OrderCount > sum.Employees[j].OrderCount
+		}
+		return sum.Employees[i].Name < sum.Employees[j].Name
+	})
+	return nil
+}

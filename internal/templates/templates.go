@@ -70,3 +70,6 @@ var CountersHTML string
 
 //go:embed quotations.html
 var QuotationsHTML string
+
+//go:embed reports.html
+var ReportsHTML string

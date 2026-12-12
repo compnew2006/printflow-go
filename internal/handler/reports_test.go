@@ -1,0 +1,146 @@
+package handler_test
+
+import (
+	"database/sql"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"printflow-go/internal/handler"
+)
+
+func newReportsServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
+	t.Helper()
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /reports", srv.ReportsPage)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// seedReportPageData: current period Dec 2026 grand 228.00 (subtotal
+// 200.00, cost 120.00), comparison period Oct 31-Nov 30 grand 114.00
+// — exactly +100.0%. Plus a wallet, movements and an expense.
+func seedReportPageData(t *testing.T, sqldb *sql.DB) {
+	t.Helper()
+	stmts := []string{
+		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, created_at, branch_id)
+		 VALUES (1, 'inv000000000000000000001', '1', NULL, 'finalised', 1, '2026-12-10T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (1, 'طباعة', 1, 20000, 20000, '{"cost_piasters":12000}', 1)`,
+		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, created_at, branch_id)
+		 VALUES (2, 'inv000000000000000000002', '2', NULL, 'finalised', 1, '2026-11-10T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (2, 'طباعة', 1, 10000, 10000, '{"cost_piasters":6000}', 1)`,
+		`INSERT INTO wallets (id, public_id, name, kind, opening_balance, branch_id)
+		 VALUES (1, 'wal000000000000000000001', 'خزينة', 'cash', 100000, 1)`,
+		`INSERT INTO movements (wallet_id, kind, amount, label, branch_id, created_at)
+		 VALUES (1, 'in', 22800, 'تحصيل عميل', 1, '2026-12-10T12:00:00.000Z')`,
+		`INSERT INTO movements (wallet_id, kind, amount, label, branch_id, created_at)
+		 VALUES (1, 'out', 3000, 'مصروف: ورق', 1, '2026-12-11T12:00:00.000Z')`,
+		`INSERT INTO expenses (public_id, label, amount, wallet_id, spent_at)
+		 VALUES ('exp000000000000000000001', 'ورق', 3000, 1, '2026-12-11T12:00:00.000Z')`,
+	}
+	for _, stmt := range stmts {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+}
+
+func TestReportsAnonymousRedirects(t *testing.T) {
+	ts := newReportsServer(t, openTestDB(t))
+	status, _, location := getCustomers(t, ts, "/reports", nil)
+	if status != http.StatusFound || location != "/login" {
+		t.Fatalf("anon = %d -> %q, want 302 /login", status, location)
+	}
+}
+
+// Reports contain profit: CanSeePricing gate — workshop and designer
+// get 403, management gets the numbers.
+func TestReportsPricingGate(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedReportPageData(t, sqldb)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234541", "ws-rep", "workshop")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234542", "des-rep", "designer")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234543", "mgr-rep", "management")
+	ts := newReportsServer(t, sqldb)
+
+	for _, login := range []string{"ws-rep", "des-rep"} {
+		cookie := loginAs(t, ts, login)
+		status, body, _ := getCustomers(t, ts, "/reports?from=2026-12-01&to=2026-12-31", cookie)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s = %d, want 403; body: %s", login, status, body)
+		}
+		if strings.Contains(body, "228.00") {
+			t.Fatalf("%s 403 body leaks numbers: %s", login, body)
+		}
+	}
+
+	mgr := loginAs(t, ts, "mgr-rep")
+	status, body, _ := getCustomers(t, ts, "/reports?from=2026-12-01&to=2026-12-31", mgr)
+	if status != http.StatusOK {
+		t.Fatalf("management = %d; body: %s", status, body)
+	}
+	for _, want := range []string{
+		"228.00",                                 // current grand
+		"114.00",                                 // comparison grand
+		"&#43;100.0%",                            // equal-period change (+ escaped by html/template)
+		"2026-10-31",                             // comparison period start (31 days, B6)
+		"2026-11-30",                             // comparison period end
+		"وارد يدوي", "صادر مصروفات", "صادر يدوي", // B8 components
+		"خزينة", // wallet reconciliation
+		"<svg",  // server-rendered bars
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("reports page missing %q; body: %s", want, body)
+		}
+	}
+	// CSP default-src 'self': no inline style or script, ever.
+	for _, banned := range []string{"<style", "style=", "<script"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("reports page contains %q (CSP would block it); body: %s", banned, body)
+		}
+	}
+}
+
+// Bad dates are a 422 with an Arabic message (documented choice);
+// no dates defaults to the current month.
+func TestReportsBadDatesAndDefaultMonth(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234543", "mgr-rep", "management")
+	ts := newReportsServer(t, sqldb)
+	mgr := loginAs(t, ts, "mgr-rep")
+
+	for _, path := range []string{
+		"/reports?from=banana&to=2026-12-31",
+		"/reports?from=2026-12-31&to=2026-12-01",
+		"/reports?from=2026-02-30&to=2026-03-01",
+	} {
+		status, body, _ := getCustomers(t, ts, path, mgr)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("%s = %d, want 422; body: %s", path, status, body)
+		}
+	}
+
+	status, body, _ := getCustomers(t, ts, "/reports", mgr)
+	if status != http.StatusOK {
+		t.Fatalf("default = %d; body: %s", status, body)
+	}
+	now := time.Now()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+	monthEnd := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+	if !strings.Contains(body, monthStart) || !strings.Contains(body, monthEnd) {
+		t.Fatalf("default month %s..%s not shown; body: %s", monthStart, monthEnd, body)
+	}
+	// Empty comparison period: % change is —, never a divide-by-zero.
+	if !strings.Contains(body, "—") {
+		t.Fatalf("empty comparison must show — for %% change; body: %s", body)
+	}
+}
