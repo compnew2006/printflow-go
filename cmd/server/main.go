@@ -144,8 +144,10 @@ func main() {
 	mux.HandleFunc("POST /stages/{stageID}", srv.StageSettingsUpdate)
 	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
+	mux.HandleFunc("POST /work-orders/new/discount", srv.WorkOrderSetDiscount)
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
 	mux.HandleFunc("GET /invoices/{publicID}/print", srv.InvoicePrintView)
+	mux.HandleFunc("POST /invoices/{publicID}/discount", srv.InvoiceSetDiscount)
 	mux.HandleFunc("POST /invoices/{publicID}/finalise", srv.InvoiceFinalise)
 	mux.HandleFunc("POST /invoices/{publicID}/payments", srv.InvoicePaymentCreate)
 	// Customers (Task 23): list/search/create, IDOR-safe profile by

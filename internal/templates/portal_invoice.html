@@ -21,7 +21,9 @@
 {{end}}</tbody>
 </table>
 
-<p>المجموع: {{.Subtotal}} جنيه</p>
+{{if .DiscountPct}}<p>المجموع قبل الخصم: {{.Gross}} جنيه</p>
+<p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
+{{end}}<p>المجموع: {{.Subtotal}} جنيه</p>
 <p>ضريبة القيمة المضافة: {{.VAT}} جنيه</p>
 <p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
 <p>حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>

@@ -45,8 +45,8 @@ type Stage struct {
 // TrackingOrder is one row of the tracking list. Stage is the display
 // name from the stages table; CanonicalStage is the workshop.Stages
 // name the transition form posts. TotalPiasters is the linked
-// invoice's grand total (subtotal + VAT, int64 piasters) and is only
-// meaningful when HasInvoice — callers must gate it behind
+// invoice's grand total (net after discount + VAT, int64 piasters),
+// meaningful only when HasInvoice — callers must gate it behind
 // workshop.CanSeePricing before rendering.
 type TrackingOrder struct {
 	ID               int64
@@ -243,7 +243,8 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		       COALESCE(u.name, ''), COALESCE(o.due_date, ''), o.branch_id,
 		       o.ready_for_delivery, o.created_at,
 		       COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
-		                 WHERE invoice_id = o.invoice_id), 0)
+		                 WHERE invoice_id = o.invoice_id), 0),
+		       COALESCE(i.discount_pct, 0)
 		FROM orders o
 		JOIN stages st ON st.id = o.stage_id
 		LEFT JOIN invoices i ON i.id = o.invoice_id
@@ -275,10 +276,11 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		var invoiceID sql.NullInt64
 		var ready int
 		var subtotal int64
+		var discountPct int
 		if err := rows.Scan(&o.ID, &o.PublicID, &invoiceID, &o.InvoicePublicID,
 			&o.InvoiceNumber, &o.CustomerName, &o.StageID, &o.Stage,
 			&o.StageColour, &o.AssigneeName, &o.DueDate, &o.BranchID,
-			&ready, &o.CreatedAt, &subtotal); err != nil {
+			&ready, &o.CreatedAt, &subtotal, &discountPct); err != nil {
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
 		o.HasInvoice = invoiceID.Valid
@@ -288,8 +290,9 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		}
 		if o.HasInvoice {
 			// Grand total exactly as InvoiceTotals computes it:
-			// subtotal from stored lines + 14% VAT rounded half up.
-			o.TotalPiasters = subtotal + money.RoundHalfUp(subtotal*InvoiceVATPercent, 100)
+			// gross from stored lines, discount subtracted, 14%
+			// VAT on the net rounded half up.
+			o.TotalPiasters = int64(TotalsFor(money.Piaster(subtotal), discountPct).Grand)
 		}
 		if o.DueDate != "" && o.StageID != deliveredStageID() {
 			if due, err := time.Parse("2006-01-02", o.DueDate); err == nil && due.Before(todayDate) {

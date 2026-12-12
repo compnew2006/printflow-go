@@ -109,7 +109,7 @@ var tableSpecs = []tableSpec{
 	{"machine_counters", []string{"id", "public_id", "machine_id", "recorded_at", "counter_value", "waste_sheets", "recorded_by", "branch_id"}, "branch"},
 	{"quotations", []string{"id", "public_id", "number", "customer_id", "customer_name", "total", "valid_until", "status", "branch_id", "created_by", "created_at"}, "branch"},
 	{"fixed_assets", []string{"id", "public_id", "name", "value", "acquired_at", "branch_id", "created_at"}, "branch"},
-	{"invoices", []string{"id", "public_id", "number", "customer_id", "status", "created_by", "created_at", "branch_id"}, "branch"},
+	{"invoices", []string{"id", "public_id", "number", "customer_id", "status", "created_by", "created_at", "branch_id", "discount_pct"}, "branch"},
 	{"invoice_lines", []string{"id", "invoice_id", "label", "qty", "unit_price", "line_total", "pricing_json", "branch_id"}, "branch"},
 	{"payments", []string{"id", "public_id", "invoice_id", "branch_id", "amount", "method", "wallet_id", "paid_at", "created_by", "created_at"}, "branch"},
 	{"purchase_orders", []string{"id", "public_id", "supplier_id", "branch_id", "status", "confirmation_ref", "created_by", "created_at"}, "branch"},
@@ -286,9 +286,10 @@ func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
 
 // InvoicesCSV writes invoices in the caller's branch scope with
 // totals recomputed from the lines (qty × unit_price — a tampered
-// stored line_total cannot move them, audit B13), VAT at
-// store.InvoiceVATPercent rounded half-up exactly like
-// store.InvoiceTotals, and paid/remaining from payments.
+// stored line_total cannot move them, audit B13) and the stored
+// discount percent: gross, discount %/amount, net before VAT, VAT
+// on the net exactly like store.InvoiceTotals (store.TotalsFor),
+// and paid/remaining from payments.
 func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.Writer) error {
 	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -297,7 +298,7 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	defer tx.Rollback()
 	query := `SELECT i.public_id, COALESCE(i.number, ''), i.status,
 	                 COALESCE(c.name, ''), COALESCE(b.name, ''),
-	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0),
+	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct,
 	                 COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id = i.id), 0),
 	                 i.created_at
 	            FROM invoices i
@@ -320,24 +321,26 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	}
 	cw := csv.NewWriter(w)
 	header := []string{"الرقم التعريفي", "رقم الفاتورة", "الحالة", "العميل", "الفرع",
-		"قبل الضريبة (جنيه)", "الضريبة (جنيه)", "الإجمالي (جنيه)", "المدفوع (جنيه)", "المتبقي (جنيه)", "تاريخ الإنشاء"}
+		"قبل الخصم (جنيه)", "نسبة الخصم %", "الخصم (جنيه)", "قبل الضريبة (جنيه)",
+		"الضريبة (جنيه)", "الإجمالي (جنيه)", "المدفوع (جنيه)", "المتبقي (جنيه)", "تاريخ الإنشاء"}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
 	for rows.Next() {
 		var publicID, number, status, customer, branch, createdAt string
 		var subtotal, paid int64
-		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &paid, &createdAt); err != nil {
+		var discountPct int
+		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &paid, &createdAt); err != nil {
 			return fmt.Errorf("export invoices scan: %w", err)
 		}
-		vat := money.RoundHalfUp(subtotal*store.InvoiceVATPercent, 100)
-		grand := subtotal + vat
+		totals := store.TotalsFor(money.Piaster(subtotal), discountPct)
 		rec := []string{
 			csvTextCell(publicID), csvTextCell(number), csvTextCell(status),
 			csvTextCell(customer), csvTextCell(branch),
-			money.Piaster(subtotal).String(), money.Piaster(vat).String(),
-			money.Piaster(grand).String(), money.Piaster(paid).String(),
-			money.Piaster(grand - paid).String(), csvTextCell(createdAt),
+			totals.Gross.String(), fmt.Sprint(totals.DiscountPct), totals.Discount.String(),
+			totals.Net.String(), totals.VAT.String(),
+			totals.Grand.String(), money.Piaster(paid).String(),
+			money.Piaster(int64(totals.Grand) - paid).String(), csvTextCell(createdAt),
 		}
 		if err := cw.Write(rec); err != nil {
 			return err

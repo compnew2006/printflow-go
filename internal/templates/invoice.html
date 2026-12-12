@@ -25,7 +25,9 @@
 {{end}}</tbody>
 </table>
 
-<p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
+{{if .DiscountPct}}<p>المجموع قبل الخصم: {{.Gross}} جنيه</p>
+<p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
+{{end}}<p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
 <p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
 <p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
 {{if .PayCode}}<p>كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
@@ -59,7 +61,12 @@
 {{end}}{{end}}
 <p><a href="/invoices/{{.PublicID}}/print">نسخة الطباعة</a></p>
 
-{{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">
+{{if .DiscountAction}}<form method="post" action="{{.DiscountAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>نسبة الخصم % <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}" required></label>
+<button type="submit">سجل الخصم</button>
+</form>
+{{end}}{{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">قفل الفاتورة وإصدار الرقم</button>
 </form>

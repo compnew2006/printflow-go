@@ -23,8 +23,9 @@
 //     activity row.
 //
 // Value is piasters: a quote's stored total, an invoice's remaining
-// balance (grand total recomputed from its lines + VAT exactly as
-// InvoiceTotals computes it, minus its payments — Task F4). Both lists are branch-scoped like every other
+// balance (grand total recomputed from its lines, discount and VAT
+// exactly as InvoiceTotals computes it, minus its payments — Task
+// F4). Both lists are branch-scoped like every other
 // surface (BranchScope; branches.cross sees all).
 package store
 
