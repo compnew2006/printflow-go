@@ -43,7 +43,8 @@ func mustBOM(t *testing.T, s *store.Store, product, paper store.POSProduct, pape
 // BOM: per_m2 0.5 sheet/m2 +10% waste over 6m2 -> ceil(3.3)=4 sheets;
 // fixed 2 sheets. Material = 6 sheets x 600 = 3600.
 // Other line 10000 with cost_piasters 7000 of which paper 2000 ->
-// other cost 5000 (paper part not double-counted).
+// other cost 5000 (consumed material 3600 >= paper 2000, so the
+// paper part was actually replaced and is not double-counted).
 // Gross 40000, discount 10% -> revenue (net, ex-VAT) 36000.
 // Profit = 36000 - 3600 - 5000 = 27400.
 // Finalise deducts branch-1 stock 1000 -> 994 (branch 2 untouched);
@@ -142,6 +143,94 @@ func TestBOMFinaliseDeductsAndProfitabilityExact(t *testing.T) {
 	jobs2, _, err := s.JobProfitability(ctx, store.BranchScope{BranchID: 2}, today, today)
 	if err != nil || len(jobs2) != 0 {
 		t.Fatalf("branch2 jobs = %+v, %v; want none", jobs2, err)
+	}
+}
+
+// Offset-only job: the offset calculator line carries paper_cost in
+// its cost record but consumes no BOM stock (no product link), so
+// nothing replaced its paper — the full cost incl. paper stays in
+// OtherCost. Revenue 20000, material 0, other 7000, profit 13000.
+// (Unconditional paper subtraction overstated profit by 2000.)
+func TestJobProfitabilityOffsetOnlyRetainsPaperCost(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLine(ctx, draft.ID, store.LineInput{
+		Label: "أوفست", Qty: 1, UnitPrice: 20000,
+		PricingJSON: `{"tab":"offset","cost_piasters":7000,"paper_cost_piasters":2000,"print_cost_piasters":5000}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Finalise(ctx, draft.ID, 1); err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	today := time.Now().Format("2006-01-02")
+	jobs, totals, err := s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, today, today)
+	if err != nil {
+		t.Fatalf("JobProfitability: %v", err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, want 1", jobs)
+	}
+	j := jobs[0]
+	if j.Revenue != 20000 || j.MaterialCost != 0 || j.OtherCost != 7000 || j.Profit != 13000 || j.ConsumedSheets != 0 {
+		t.Fatalf("job = %+v, want revenue 20000 material 0 other 7000 (paper retained) profit 13000 sheets 0", j)
+	}
+	if totals.OtherCost != 7000 || totals.Profit != 13000 || totals.Jobs != 1 {
+		t.Fatalf("totals = %+v", totals)
+	}
+}
+
+// Partial replacement: BOM material actually consumed (1 sheet x 600)
+// is less than the recorded paper_cost (2000), so only 600 of paper
+// is removed from OtherCost; the remaining 1400 paper stays.
+// Revenue 20000, material 600, other 7000-600=6400, profit 13000.
+func TestJobProfitabilityPaperSubtractionCappedByMaterial(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	paper := seedBOMPaper(t, db, s, 100)
+	product, err := s.CreatePOSProduct(ctx, store.POSProduct{Name: "كارت", Kind: store.POSProductUnit, Price: 10000, BranchID: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustBOM(t, s, product, store.POSProduct{}, paper.PublicID, store.BOMBasisFixed, 1, 0)
+
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSizedLine(ctx, draft.ID, store.SizedLineInput{
+		Qty: 1, Mode: store.SizedModeUnit,
+		ProductSource: store.POSSourceProduct, ProductPublicID: product.PublicID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLine(ctx, draft.ID, store.LineInput{
+		Label: "أوفست", Qty: 1, UnitPrice: 10000,
+		PricingJSON: `{"tab":"offset","cost_piasters":7000,"paper_cost_piasters":2000,"print_cost_piasters":5000}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Finalise(ctx, draft.ID, 1); err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	today := time.Now().Format("2006-01-02")
+	jobs, _, err := s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, today, today)
+	if err != nil {
+		t.Fatalf("JobProfitability: %v", err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, want 1", jobs)
+	}
+	j := jobs[0]
+	if j.Revenue != 20000 || j.MaterialCost != 600 || j.OtherCost != 6400 || j.Profit != 13000 || j.ConsumedSheets != 1 {
+		t.Fatalf("job = %+v, want revenue 20000 material 600 other 6400 (paper capped at material) profit 13000 sheets 1", j)
 	}
 }
 

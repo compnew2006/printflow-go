@@ -520,9 +520,13 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 // JobProfit is one finalised job's profitability: Revenue (net after
 // discount + stored POS fee, ex-VAT — the reports definition) minus
 // MaterialCost (stock_consumptions snapshot) minus OtherCost
-// (pricing_json cost_piasters less its paper_cost_piasters part, so
-// paper is never counted twice; lines with no usable cost are
-// counted in OtherUnknownLines and contribute 0, never invented).
+// (pricing_json cost_piasters less only the paper_cost_piasters part
+// that stock_consumptions actually replaced: same line first, then
+// the invoice's remaining consumed material as the cap. An offset
+// job consumes no BOM stock, so its paper cost stays in full —
+// paper is neither counted twice nor made to vanish; lines with no
+// usable cost are counted in OtherUnknownLines and contribute 0,
+// never invented).
 type JobProfit struct {
 	InvoiceID         int64
 	InvoicePublicID   string
@@ -601,19 +605,33 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	}
 
 	// Other job costs from pricing_json, same lines/period/scope.
+	// paper_cost_piasters is removed only where stock_consumptions
+	// actually replaced that paper: material consumed on the SAME
+	// line first, then any remaining consumed material on the
+	// invoice caps further removal. No consumption (offset-only
+	// job) removes nothing — its paper is a real cost, and removing
+	// it unconditionally overstated profit by the paper amount.
+	type otherCostAcc struct {
+		cost           int64 // sum of cost_piasters
+		replaced       int64 // paper replaced by same-line consumption
+		remainingPaper int64 // paper not yet replaced, awaiting the invoice cap
+	}
+	accByInvoice := map[int64]*otherCostAcc{}
 	lineRows, err := s.db.QueryContext(ctx,
-		`SELECT l.invoice_id, l.pricing_json
+		`SELECT l.invoice_id, l.pricing_json,
+		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_line_id = l.id), 0)
 		 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
-		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
+		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause+`
+		 ORDER BY l.invoice_id, l.id`,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
 	if err != nil {
 		return nil, JobProfitTotals{}, fmt.Errorf("job profitability lines: %w", err)
 	}
 	defer lineRows.Close()
 	for lineRows.Next() {
-		var invoiceID int64
+		var invoiceID, lineMaterial int64
 		var pricingJSON string
-		if err := lineRows.Scan(&invoiceID, &pricingJSON); err != nil {
+		if err := lineRows.Scan(&invoiceID, &pricingJSON, &lineMaterial); err != nil {
 			return nil, JobProfitTotals{}, fmt.Errorf("scan job profit line: %w", err)
 		}
 		j := byID[invoiceID]
@@ -625,21 +643,53 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 			j.OtherUnknownLines++
 			continue
 		}
-		other := cost
+		acc := accByInvoice[invoiceID]
+		if acc == nil {
+			acc = &otherCostAcc{}
+			accByInvoice[invoiceID] = acc
+		}
+		acc.cost += cost
 		var record struct {
 			PaperCostPiasters *int64 `json:"paper_cost_piasters"`
 		}
 		if err := json.Unmarshal([]byte(pricingJSON), &record); err == nil &&
 			record.PaperCostPiasters != nil && *record.PaperCostPiasters > 0 {
-			other -= *record.PaperCostPiasters
-			if other < 0 {
-				other = 0
+			paper := *record.PaperCostPiasters
+			if paper > cost {
+				paper = cost // paper is part of cost; never remove more
 			}
+			replaced := paper
+			if lineMaterial < replaced {
+				replaced = lineMaterial
+			}
+			if replaced < 0 {
+				replaced = 0
+			}
+			acc.replaced += replaced
+			acc.remainingPaper += paper - replaced
 		}
-		j.OtherCost += money.Piaster(other)
 	}
 	if err := lineRows.Err(); err != nil {
 		return nil, JobProfitTotals{}, fmt.Errorf("job profitability lines: %w", err)
+	}
+	for i := range jobs {
+		acc := accByInvoice[jobs[i].InvoiceID]
+		if acc == nil {
+			continue
+		}
+		// Invoice cap: material consumed on lines with no paper
+		// record (e.g. the BOM product line itself) can replace
+		// paper recorded on another line of the same job, but
+		// total removal never exceeds material actually consumed.
+		pool := int64(jobs[i].MaterialCost) - acc.replaced
+		if pool < 0 {
+			pool = 0
+		}
+		extra := acc.remainingPaper
+		if pool < extra {
+			extra = pool
+		}
+		jobs[i].OtherCost = money.Piaster(acc.cost - acc.replaced - extra)
 	}
 
 	var totals JobProfitTotals
