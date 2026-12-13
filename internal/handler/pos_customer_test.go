@@ -167,6 +167,16 @@ func TestPOSVisitorLevelSurvivesAddLine(t *testing.T) {
 	if !strings.Contains(body, `<input type="hidden" name="price_level" value="trade">`) {
 		t.Fatalf("custom-line form does not carry the visitor level; body: %s", body)
 	}
+	// The card must not offer its own level select: changing it
+	// there left the displayed price at the old level until add +
+	// reload (Instinct #143 follow-up). The page-level preview
+	// selector is the one place to change it, and the card says so.
+	if strings.Contains(body, `<select name="price_level">`) {
+		t.Fatalf("product card still has its own price_level select (stale displayed price); body: %s", body)
+	}
+	if !strings.Contains(body, "مستوى السعر: تجاري — غيّره من «معاينة الأسعار» فوق") {
+		t.Fatalf("card does not state the level and where to change it; body: %s", body)
+	}
 	status, loc = posPost(t, ts, linesPath, urlValues(
 		"csrf_token", csrf, "source", "product", "product", prod.PublicID,
 		"qty", "1", "price_level", "trade"), emp)
