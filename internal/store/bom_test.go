@@ -421,3 +421,101 @@ func TestBOMMissingDimensionsBlocks(t *testing.T) {
 		t.Fatalf("stock = %d, want 100 unchanged", got)
 	}
 }
+
+// Fixed basis is per invoice LINE, not per job: the same product on
+// two lines charges the fixed qty twice; line qty does not multiply it.
+func TestBOMFixedBasisPerInvoiceLine(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	paper := seedBOMPaper(t, db, s, 100)
+	product, err := s.CreatePOSProduct(ctx, store.POSProduct{Name: "كارت", Kind: store.POSProductUnit, Price: 1000, BranchID: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustBOM(t, s, product, store.POSProduct{}, paper.PublicID, store.BOMBasisFixed, 2, 0)
+	if got := store.BOMBasisLabel(store.BOMBasisFixed); got != "ثابت لكل بند فاتورة" {
+		t.Fatalf("fixed label = %q, want per-line label", got)
+	}
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, qty := range []int{5, 1} {
+		if err := s.AddSizedLine(ctx, draft.ID, store.SizedLineInput{
+			Qty: qty, Mode: store.SizedModeUnit,
+			ProductSource: store.POSSourceProduct, ProductPublicID: product.PublicID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Finalise(ctx, draft.ID, 1); err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	if got := stockQty(t, db, paper.ID, 1); got != 96 {
+		t.Fatalf("stock = %d, want 96 (fixed 2 x 2 lines, qty ignored)", got)
+	}
+}
+
+// POS refunds deduct from job profitability at their ex-VAT share:
+// gross 20000, VAT 14% -> paid 22800, revenue ex-VAT 20000. A half
+// refund (11400 paid back) deducts 10000; profit = 20000-10000 = 10000
+// (no material/other cost recorded). Refunding the rest deducts the
+// full revenue exactly, never more.
+func TestJobProfitabilityDeductsPOSRefunds(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLine(ctx, draft.ID, store.LineInput{Label: "شغلانة", Qty: 1, UnitPrice: 20000}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := s.Finalise(ctx, draft.ID, 1)
+	if err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	var terminalID int64
+	if err := db.QueryRow(`SELECT id FROM pos_terminals WHERE branch_id = 1 LIMIT 1`).Scan(&terminalID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO pos_shifts (public_id, terminal_id, branch_id) VALUES ('shift-refund-test', ?, 1)`, terminalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shiftID, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+		VALUES ('sale-refund-test', ?, ?, 'cash', 'sale', 22800, 1)`, shiftID, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saleID, _ := res.LastInsertId()
+	if _, err := db.Exec(`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, refund_of_id, branch_id)
+		VALUES ('refund-half-test', ?, ?, 'cash', 'refund', 11400, ?, 1)`, shiftID, inv.ID, saleID); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().Format("2006-01-02")
+	jobs, totals, err := s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, today, today)
+	if err != nil {
+		t.Fatalf("JobProfitability: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].Revenue != 20000 || jobs[0].Refunds != 10000 || jobs[0].Profit != 10000 {
+		t.Fatalf("jobs = %+v, want revenue 20000 refunds 10000 profit 10000", jobs)
+	}
+	if totals.Refunds != 10000 || totals.Profit != 10000 {
+		t.Fatalf("totals = %+v, want refunds/profit 10000", totals)
+	}
+	if _, err := db.Exec(`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, refund_of_id, branch_id)
+		VALUES ('refund-rest-test', ?, ?, 'cash', 'refund', 11400, ?, 1)`, shiftID, inv.ID, saleID); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _, err = s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, today, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs[0].Refunds != 20000 || jobs[0].Profit != 0 {
+		t.Fatalf("full refund job = %+v, want refunds 20000 profit 0", jobs[0])
+	}
+}
