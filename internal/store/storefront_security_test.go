@@ -384,6 +384,19 @@ func TestStorefrontLinkedMutationGuards(t *testing.T) {
 	if _, err := tenantDB.Exec("UPDATE invoices SET customer_id = ? WHERE id = ?", cust.ID, priced.InvoiceID); err != nil {
 		t.Fatal(err)
 	}
+	// A POS fee (migration 042) tampered onto the draft would raise
+	// the finalised grand above the approved quotation total, which
+	// the line-sum re-verification alone cannot see: convert must
+	// require fee_amount = 0.
+	if _, err := tenantDB.Exec("UPDATE invoices SET fee_amount = 500 WHERE id = ?", priced.InvoiceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConvertStorefrontRequest(ctx, req.PublicID, sc, 1); !errors.Is(err, store.ErrStorefrontState) {
+		t.Fatalf("tampered-fee convert err = %v, want ErrStorefrontState", err)
+	}
+	if _, err := tenantDB.Exec("UPDATE invoices SET fee_amount = 0 WHERE id = ?", priced.InvoiceID); err != nil {
+		t.Fatal(err)
+	}
 	converted, err := s.ConvertStorefrontRequest(ctx, req.PublicID, sc, 1)
 	if err != nil {
 		t.Fatal(err)

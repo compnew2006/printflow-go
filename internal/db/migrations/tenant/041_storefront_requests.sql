@@ -1,6 +1,7 @@
--- Storefront custom requests (EgyPrint item 2). Numbered 041, not
--- 040: the pdf-readiness branch already carries a 040 migration, so
--- 041 avoids a collision when both land (POS took 039).
+-- Storefront custom requests (EgyPrint item 2). Numbered 041:
+-- 039 is POS, 040 is proof print-readiness (#122), 042 was taken
+-- by the POS invoice fee_amount migration (#127) and 043 carries
+-- this feature's request-scoped tokens.
 --
 -- One row per public custom-print request submitted at
 -- /shop/{tenant-slug} with no account: work type, description,
@@ -13,24 +14,27 @@
 -- Lifecycle: new (staff inbox) -> priced (staff priced it: a
 -- quotation + a draft invoice + its work order in stage تصميم are
 -- created and linked here, so the customer can approve the price
--- and the existing versioned proof in the portal before anything
--- is finalised) -> converted (price approved AND latest proof
--- approved: the invoice finalises — number + order, the existing
--- Finalise transition — and the quotation flips to converted), or
--- new -> rejected (staff refusal before pricing). price_approved_at
--- stamps the customer's portal approval of the quotation total.
--- No payment is taken online: the portal shows a pay-at-shop /
+-- and the existing versioned proof on the request-scoped page
+-- /r/{token} — migration 043 — before anything is finalised) ->
+-- converted (price approved AND latest proof approved: the invoice
+-- finalises — number + order, the existing Finalise transition —
+-- and the quotation flips to converted), or new -> rejected (staff
+-- refusal before pricing). price_approved_at stamps the customer's
+-- approval of the quotation total on that scoped page. No payment
+-- is taken online: the scoped page shows a pay-at-shop /
 -- bank-transfer note and staff record payment on the invoice with
 -- the existing payments flow.
 --
 -- The customer is a normal tenant customer (found by normalised
--- WhatsApp mobile or created at submit), so portal tokens, quotes,
--- invoices and proofs all reuse the existing customer surfaces.
+-- WhatsApp mobile or created at submit), so quotes, invoices and
+-- proofs all reuse the existing customer surfaces — but the only
+-- credential a submit yields is the request-scoped token (043),
+-- never a portal token: typing someone's phone proves nothing.
 -- MT7 branch rule: branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES
 -- branches(id); the inbox is branch-scoped unless branches.cross,
--- and pricing may reassign the branch (the portal token issued at
--- submit is all-branches for this customer, so reassignment never
--- hides the quote/proof from them).
+-- and pricing may reassign the branch — the scoped token's branch
+-- moves with the request in the same transaction (043), so
+-- reassignment never hides the quote/proof from the customer.
 CREATE TABLE IF NOT EXISTS storefront_requests (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     public_id        TEXT NOT NULL UNIQUE,

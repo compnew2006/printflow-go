@@ -965,7 +965,9 @@ func (s *Store) approveStorefrontPrice(ctx context.Context, where string, args [
 // a newer pending version after an approval blocks, exactly like
 // the work ticket). Before finalising it RE-VERIFIES the linked
 // rows still match what the customer approved — invoice still a
-// draft for the request's customer with no discount, its recomputed
+// draft for the request's customer with no discount and no POS fee
+// (fee_amount, migration 042: it raises the finalised grand above
+// the quotation total without touching the line sum), its recomputed
 // grand still the quotation total, quotation still saved for the
 // same customer — so a mutation that slipped past the generic-path
 // guards (or direct DB tampering) is a clean ErrStorefrontState,
@@ -992,15 +994,15 @@ func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, s
 	var invStatus, quoteStatus string
 	var invCustomer, quoteCustomer sql.NullInt64
 	var discountPct int
-	var lineSum, quoteTotal int64
+	var feeAmount, lineSum, quoteTotal int64
 	err = tx.QueryRowContext(ctx,
-		`SELECT i.status, i.customer_id, i.discount_pct,
+		`SELECT i.status, i.customer_id, i.discount_pct, i.fee_amount,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                   WHERE invoice_id = i.id), 0),
 		        q.status, q.customer_id, q.total
 		   FROM invoices i, quotations q
 		  WHERE i.id = ? AND q.id = ?`, req.InvoiceID, req.QuotationID,
-	).Scan(&invStatus, &invCustomer, &discountPct, &lineSum,
+	).Scan(&invStatus, &invCustomer, &discountPct, &feeAmount, &lineSum,
 		&quoteStatus, &quoteCustomer, &quoteTotal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StorefrontRequest{}, ErrStorefrontState
@@ -1008,7 +1010,7 @@ func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, s
 	if err != nil {
 		return StorefrontRequest{}, fmt.Errorf("re-verify storefront conversion: %w", err)
 	}
-	if invStatus != InvoiceStatusDraft || discountPct != 0 ||
+	if invStatus != InvoiceStatusDraft || discountPct != 0 || feeAmount != 0 ||
 		!invCustomer.Valid || invCustomer.Int64 != req.CustomerID ||
 		quoteStatus != QuotationStatusSaved ||
 		!quoteCustomer.Valid || quoteCustomer.Int64 != req.CustomerID ||

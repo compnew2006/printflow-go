@@ -267,7 +267,11 @@ func (s *Server) storefrontHit(budgets []storefrontBudget) bool {
 		}
 		kept[i] = hits
 		if len(hits) >= limit {
-			for j, bb := range budgets {
+			// Write back only the budgets computed so far (j <= i):
+			// kept[j] for j > i is still nil, and storing it would
+			// delete that budget's key — a per-IP refusal resetting
+			// the tenant-global cap.
+			for j, bb := range budgets[:i+1] {
 				if len(kept[j]) == 0 {
 					delete(s.storefrontHits, bb.key)
 				} else {
@@ -819,9 +823,13 @@ type scopedProofRow struct {
 	Version      int
 	StatusLabel  string
 	CustomerNote string
-	Pending      bool
-	DownloadURL  string
-	DecideURL    string
+	// Readiness is the warning-only «جاهزية طباعة» summary, shown
+	// exactly like the portal proof list: the customer approving
+	// the proof on /r/ sees the same warning.
+	Readiness   string
+	Pending     bool
+	DownloadURL string
+	DecideURL   string
 }
 
 type scopedRequestPage struct {
@@ -890,6 +898,7 @@ func (s *Server) StorefrontRequestPage(w http.ResponseWriter, r *http.Request) {
 			Version:      proof.Version,
 			StatusLabel:  proofStatusLabel(proof.Status),
 			CustomerNote: proof.CustomerNote,
+			Readiness:    proof.Readiness,
 			Pending:      proof.Status == store.ProofStatusPending,
 			DownloadURL:  "/r/" + r.PathValue("token") + "/proofs/" + proof.PublicID,
 			DecideURL:    "/r/" + r.PathValue("token") + "/proofs/" + proof.PublicID + "/decide",

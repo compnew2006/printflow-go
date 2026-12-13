@@ -36,13 +36,14 @@
 <h2>البروفة</h2>
 <table>
 <thead>
-<tr><th>النسخة</th><th>الحالة</th><th>ملحوظتك</th><th>قرارك</th></tr>
+<tr><th>النسخة</th><th>الحالة</th><th>ملحوظتك</th><th>جاهزية الطباعة</th><th>قرارك</th></tr>
 </thead>
 <tbody>
 {{range .Proofs}}<tr>
 <td>{{.Version}}</td>
 <td>{{.StatusLabel}}</td>
 <td>{{.CustomerNote}}</td>
+<td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
 <td><a href="{{.DownloadURL}}">نزّل البروفة</a>
 {{if .Pending}}
 <form method="post" action="{{.DecideURL}}">

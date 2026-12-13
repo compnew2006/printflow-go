@@ -275,3 +275,43 @@ func TestStorefrontInboxPaginationHTTP(t *testing.T) {
 	}
 	_ = io.Discard
 }
+
+// TestStorefrontScopedProofReadinessHTTP (P2): the request-scoped
+// /r/ page shows the proof's warning-only print-readiness summary,
+// exactly like the portal proof list — the customer approving the
+// proof there must see the same «جاهزية الطباعة» warning.
+func TestStorefrontScopedProofReadinessHTTP(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts, _ := newStorefrontServer(t, sqldb)
+	st := portalStore(sqldb)
+	ctx := context.Background()
+
+	req, _, raw, err := st.CreateStorefrontRequest(ctx, store.StorefrontInput{
+		Name: "سارة العميلة", Phone: "01012345678", BranchID: 1,
+		WorkType: store.StorefrontWorkTypes[0], Description: "فلاير",
+		Qty: 100, NeededBy: "2099-01-10",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	priced, err := st.PriceStorefrontRequest(ctx, req.PublicID,
+		store.BranchScope{BranchID: 1}, 1, 1, money.Piaster(100000), "2099-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const readiness = "جاهزية طباعة: تحذير تجريبي — ألوان RGB"
+	if _, err := st.SubmitProof(ctx, store.ProofInput{
+		OrderID: priced.OrderID, FilePath: "p.pdf", OriginalName: "p.pdf",
+		Ext: ".pdf", SizeBytes: 10, Readiness: readiness, BranchID: 1, CreatedBy: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body, _ := getWithCookies(t, ts, "/r/"+raw)
+	if status != http.StatusOK {
+		t.Fatalf("scoped page = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, "جاهزية الطباعة") || !strings.Contains(body, readiness) {
+		t.Fatalf("scoped page hides proof readiness warning; body: %s", body)
+	}
+}
