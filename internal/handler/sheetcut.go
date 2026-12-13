@@ -58,6 +58,8 @@ type sheetCutPage struct {
 
 	HasResult    bool
 	Result       pricing.SheetCutResult
+	ColsLabel    string // e.g. "4 أعمدة" — Arabic count form
+	RowsLabel    string // e.g. "12 صف" — Arabic count form
 	WastePct     string // e.g. "3.3"
 	TotalCost    string // EGP, e.g. "300.00"
 	CostPerPiece string // EGP, e.g. "15.00"
@@ -153,12 +155,29 @@ func (s *Server) SheetCutCalculator(w http.ResponseWriter, r *http.Request) {
 		}
 		page.HasResult = true
 		page.Result = res
+		page.ColsLabel = arabicCountLabel(res.Cols, "عمود", "عمودان", "أعمدة")
+		page.RowsLabel = arabicCountLabel(res.Rows, "صف", "صفان", "صفوف")
 		page.WastePct = fmt.Sprintf("%d.%d", res.WastePctTenths/10, res.WastePctTenths%10)
 		page.TotalCost = res.TotalCost.String()
 		page.CostPerPiece = res.CostPerPiece.String()
 		page.LayoutSVG = sheetCutLayoutSVG(sheetW, sheetH, kerfMM/10, res)
 		s.renderSheetCut(w, r, http.StatusOK, page)
 	})(w, r)
+}
+
+// arabicCountLabel renders "N <noun>" with the Arabic count form:
+// singular for 1 (1 عمود), dual for 2 (2 عمودان), plural for 3-10
+// (4 أعمدة), singular again for 11+ (12 صف). one is both the 1 and
+// the 11+ form for the nouns used here (عمود/صف).
+func arabicCountLabel(n int, one, two, few string) string {
+	switch {
+	case n == 2:
+		return fmt.Sprintf("%d %s", n, two)
+	case n >= 3 && n <= 10:
+		return fmt.Sprintf("%d %s", n, few)
+	default: // 1 and 11+
+		return fmt.Sprintf("%d %s", n, one)
+	}
 }
 
 func (s *Server) renderSheetCut(w http.ResponseWriter, r *http.Request, status int, page sheetCutPage) {

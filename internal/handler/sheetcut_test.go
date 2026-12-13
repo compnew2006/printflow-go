@@ -185,3 +185,38 @@ func TestSheetCutCalculatorValidationAndCSRF(t *testing.T) {
 		}
 	}
 }
+
+// Instinct #146 linguistic note: the columns/rows label must use
+// correct Arabic count forms — singular for 1, dual for 2, plural
+// for 3-10, singular again for 11+ — not «1 أعمدة» / «2 صف».
+func TestSheetCutCalculatorArabicCountForms(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newSheetCutServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+	_, body, _ := getCustomers(t, ts, "/sheet-cut-calculator", cookie)
+	csrf := extractCSRFToken(t, body)
+
+	// 10x10 pieces, no kerf, no rotation: sheet dims pick cols/rows.
+	for _, tc := range []struct{ sheetW, sheetH, want string }{
+		{"10", "10", "1 عمود × 1 صف"},
+		{"20", "20", "2 عمودان × 2 صفان"},
+		{"30", "50", "3 أعمدة × 5 صفوف"},
+		{"100", "100", "10 أعمدة × 10 صفوف"},
+		{"110", "120", "11 عمود × 12 صف"},
+	} {
+		form := sheetCutExactForm(csrf)
+		form.Set("sheet_w", tc.sheetW)
+		form.Set("sheet_h", tc.sheetH)
+		form.Set("piece_w", "10")
+		form.Set("piece_h", "10")
+		form.Set("kerf_mm", "0")
+		form.Del("allow_rotation")
+		status, body, _ := postCustomerForm(t, ts, "/sheet-cut-calculator", form, cookie)
+		if status != http.StatusOK {
+			t.Fatalf("sheet %sx%s: POST = %d; body: %s", tc.sheetW, tc.sheetH, status, body)
+		}
+		if !strings.Contains(body, tc.want) {
+			t.Fatalf("sheet %sx%s: result missing %q; body: %s", tc.sheetW, tc.sheetH, tc.want, body)
+		}
+	}
+}
