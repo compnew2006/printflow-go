@@ -3,8 +3,25 @@ package pricing
 import (
 	"fmt"
 	"math"
+	"math/bits"
 
 	"printflow-go/internal/money"
+)
+
+// Sheet-cut bounds. The dimension range keeps fit() ratios sane: a
+// piece below 1 mm is not a print piece, and without a minimum a
+// tiny piece (e.g. 1e-9 cm) makes cols*rows overflow int and wrap
+// negative, slipping past the does-not-fit guard. The cols/rows and
+// pieces caps are checked before multiplying, so no layout count
+// can wrap even if the dimension bounds ever change.
+const (
+	MinSheetCutDimCM  = 0.1    // 1 mm
+	MaxSheetCutDimCM  = 1000.0 // 10 m, beyond any real sheet
+	MaxSheetCutKerfMM = 50.0
+	MaxSheetCutQty    = 10_000_000
+	MaxSheetCutCols   = 10_000
+	MaxSheetCutRows   = 10_000
+	MaxSheetCutPieces = 10_000_000
 )
 
 // Sheet-cut calculator (EgyPrint item 5): how many pieces cut from one
@@ -65,17 +82,21 @@ type SheetCutResult struct {
 // need n*piece + (n-1)*kerf <= sheet, i.e. the existing fit() applied
 // to (sheet+kerf)/(piece+kerf).
 func SheetCut(in SheetCutInput) (SheetCutResult, error) {
-	if !(in.SheetW > 0) || !(in.SheetH > 0) || math.IsInf(in.SheetW, 0) || math.IsInf(in.SheetH, 0) {
-		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut sheet dimensions must be > 0, got %gx%g cm", in.SheetW, in.SheetH)
+	if !(in.SheetW >= MinSheetCutDimCM) || !(in.SheetH >= MinSheetCutDimCM) ||
+		in.SheetW > MaxSheetCutDimCM || in.SheetH > MaxSheetCutDimCM {
+		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut sheet dimensions must be %g-%g cm, got %gx%g cm",
+			MinSheetCutDimCM, MaxSheetCutDimCM, in.SheetW, in.SheetH)
 	}
-	if !(in.PieceW > 0) || !(in.PieceH > 0) || math.IsInf(in.PieceW, 0) || math.IsInf(in.PieceH, 0) {
-		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut piece dimensions must be > 0, got %gx%g cm", in.PieceW, in.PieceH)
+	if !(in.PieceW >= MinSheetCutDimCM) || !(in.PieceH >= MinSheetCutDimCM) ||
+		in.PieceW > MaxSheetCutDimCM || in.PieceH > MaxSheetCutDimCM {
+		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut piece dimensions must be %g-%g cm, got %gx%g cm",
+			MinSheetCutDimCM, MaxSheetCutDimCM, in.PieceW, in.PieceH)
 	}
-	if !(in.KerfMM >= 0) || math.IsInf(in.KerfMM, 0) {
-		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut kerf must be >= 0 mm, got %g", in.KerfMM)
+	if !(in.KerfMM >= 0) || in.KerfMM > MaxSheetCutKerfMM {
+		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut kerf must be 0-%g mm, got %g", MaxSheetCutKerfMM, in.KerfMM)
 	}
-	if in.Qty <= 0 {
-		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut qty must be > 0, got %d", in.Qty)
+	if in.Qty <= 0 || in.Qty > MaxSheetCutQty {
+		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut qty must be 1-%d, got %d", MaxSheetCutQty, in.Qty)
 	}
 	if in.SheetPrice < 0 {
 		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut sheet price must be >= 0, got %d", in.SheetPrice)
@@ -88,14 +109,27 @@ func SheetCut(in SheetCutInput) (SheetCutResult, error) {
 	if in.AllowRotation {
 		rCols := fit(in.SheetW+kerf, in.PieceH+kerf)
 		rRows := fit(in.SheetH+kerf, in.PieceW+kerf)
-		if rCols*rRows > cols*rows {
+		// Compare layouts without multiplying into overflow:
+		// bits.Mul64 gives the full 128-bit product.
+		if layoutGreater(rCols, rRows, cols, rows) {
 			res.Cols, res.Rows = rCols, rRows
 			res.PieceW, res.PieceH = in.PieceH, in.PieceW
 			res.Rotated = true
 		}
 	}
+	if res.Cols <= 0 || res.Rows <= 0 {
+		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut piece %gx%g cm does not fit sheet %gx%g cm",
+			in.PieceW, in.PieceH, in.SheetW, in.SheetH)
+	}
+	// Cap before multiplying (division check), so PiecesPerSheet
+	// can never wrap: a denser layout is an error, not a count.
+	if res.Cols > MaxSheetCutCols || res.Rows > MaxSheetCutRows ||
+		res.Rows > MaxSheetCutPieces/res.Cols {
+		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut layout %dx%d exceeds caps (%d cols, %d rows, %d pieces per sheet)",
+			res.Cols, res.Rows, MaxSheetCutCols, MaxSheetCutRows, MaxSheetCutPieces)
+	}
 	res.PiecesPerSheet = res.Cols * res.Rows
-	if res.PiecesPerSheet == 0 {
+	if res.PiecesPerSheet <= 0 {
 		return SheetCutResult{}, fmt.Errorf("pricing: sheet-cut piece %gx%g cm does not fit sheet %gx%g cm",
 			in.PieceW, in.PieceH, in.SheetW, in.SheetH)
 	}
@@ -116,4 +150,19 @@ func SheetCut(in SheetCutInput) (SheetCutResult, error) {
 	}
 	res.WastePctTenths = int(math.Floor(waste*1000 + 0.5))
 	return res, nil
+}
+
+// layoutGreater reports whether aCols*aRows > bCols*bRows, comparing
+// the full 128-bit products so the comparison itself cannot overflow
+// (non-positive sides count as 0 pieces).
+func layoutGreater(aCols, aRows, bCols, bRows int) bool {
+	prod := func(cols, rows int) (uint64, uint64) {
+		if cols <= 0 || rows <= 0 {
+			return 0, 0
+		}
+		return bits.Mul64(uint64(cols), uint64(rows))
+	}
+	aHi, aLo := prod(aCols, aRows)
+	bHi, bLo := prod(bCols, bRows)
+	return aHi > bHi || (aHi == bHi && aLo > bLo)
 }

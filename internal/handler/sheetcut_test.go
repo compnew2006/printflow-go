@@ -160,6 +160,16 @@ func TestSheetCutCalculatorValidationAndCSRF(t *testing.T) {
 		"zero qty":      func(f url.Values) { f.Set("qty", "0") },
 		"text price":    func(f url.Values) { f.Set("sheet_price", "x") },
 		"piece too big": func(f url.Values) { f.Set("piece_w", "300"); f.Set("piece_h", "300") },
+		// Regression: tiny piece overflowed cols*rows negative.
+		"tiny piece": func(f url.Values) { f.Set("piece_w", "0.000000001"); f.Set("piece_h", "0.000000001") },
+		"piece <1mm": func(f url.Values) { f.Set("piece_w", "0.01") },
+		"too dense": func(f url.Values) {
+			f.Set("sheet_w", "1000")
+			f.Set("sheet_h", "1000")
+			f.Set("piece_w", "0.1")
+			f.Set("piece_h", "0.1")
+			f.Set("kerf_mm", "0")
+		},
 	} {
 		form := sheetCutExactForm(csrf)
 		mutate(form)

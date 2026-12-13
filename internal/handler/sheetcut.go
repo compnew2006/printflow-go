@@ -26,14 +26,17 @@ import (
 
 var sheetCutTemplate = template.Must(template.New("sheetcut").Parse(templates.SheetCutHTML))
 
-// Input bounds: sheet/piece dimensions are centimetres and capped at
-// 1,000 cm (10 m — beyond any real sheet, and it keeps the layout
-// arithmetic and SVG coordinates sane); kerf at most 50 mm; qty at
-// most 10,000,000 pieces. The messages name the caps.
+// Input bounds mirror pricing.SheetCut's (the authoritative check):
+// sheet/piece dimensions are centimetres, 0.1 cm (1 mm — below that
+// a piece is not a print piece and cols*rows could overflow) to
+// 1,000 cm; kerf at most 50 mm; qty at most 10,000,000 pieces; and
+// the layout itself is capped in pricing (cols/rows/pieces). The
+// messages name the caps.
 const (
-	maxSheetCutDimCM = 1000
-	maxSheetCutKerf  = 50
-	maxSheetCutQty   = 10_000_000
+	minSheetCutDimCM = pricing.MinSheetCutDimCM
+	maxSheetCutDimCM = pricing.MaxSheetCutDimCM
+	maxSheetCutKerf  = pricing.MaxSheetCutKerfMM
+	maxSheetCutQty   = pricing.MaxSheetCutQty
 	// maxSheetCutRects caps individually drawn SVG piece rects.
 	// Denser layouts draw the same grid as an SVG pattern instead of
 	// thousands of rect elements.
@@ -109,13 +112,13 @@ func (s *Server) SheetCutCalculator(w http.ResponseWriter, r *http.Request) {
 		sheetW, okW := parseSheetCutDim(page.FormSheetW)
 		sheetH, okH := parseSheetCutDim(page.FormSheetH)
 		if !okW || !okH {
-			fail("مقاس الفرخ لازم يكون أرقام أكبر من صفر ولحد 1000 سم")
+			fail("مقاس الفرخ لازم يكون أرقام من 0.1 لحد 1000 سم")
 			return
 		}
 		pieceW, okW := parseSheetCutDim(page.FormPieceW)
 		pieceH, okH := parseSheetCutDim(page.FormPieceH)
 		if !okW || !okH {
-			fail("مقاس القطعة لازم يكون أرقام أكبر من صفر ولحد 1000 سم")
+			fail("مقاس القطعة لازم يكون أرقام من 0.1 لحد 1000 سم")
 			return
 		}
 		kerfMM := 0.0
@@ -145,7 +148,7 @@ func (s *Server) SheetCutCalculator(w http.ResponseWriter, r *http.Request) {
 			AllowRotation: page.FormAllowRotation,
 		})
 		if err != nil {
-			fail("القطعة بالمقاس ده مش هتركب على الفرخ — راجع المقاسات")
+			fail("القطعة بالمقاس ده مش هتركب على الفرخ، أو صغيرة زيادة وعددها في الفرخ فوق الحد — راجع المقاسات")
 			return
 		}
 		page.HasResult = true
@@ -171,10 +174,12 @@ func (s *Server) renderSheetCut(w http.ResponseWriter, r *http.Request, status i
 }
 
 // parseSheetCutDim parses a centimetre dimension for the calculator:
-// the shared positive-decimal grammar plus the calculator's cap.
+// the shared positive-decimal grammar plus the calculator's bounds
+// (0.1-1,000 cm; the minimum rejects tiny pieces whose layout count
+// would overflow).
 func parseSheetCutDim(raw string) (float64, bool) {
 	dim, ok := parseDim(strings.TrimSpace(raw))
-	if !ok || dim > maxSheetCutDimCM {
+	if !ok || dim < minSheetCutDimCM || dim > maxSheetCutDimCM {
 		return 0, false
 	}
 	return dim, true

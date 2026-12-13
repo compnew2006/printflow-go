@@ -123,6 +123,43 @@ func TestSheetCutSheetsAndCostRounding(t *testing.T) {
 	}
 }
 
+// Regression: a tiny piece must be rejected, never overflow
+// cols*rows into a negative PiecesPerSheet that slips past the
+// does-not-fit guard (piece 1e-9 cm on a 100x100 sheet fits ~1e11
+// across; the product overflows int). Minimum dimension is 0.1 cm
+// (1 mm), cols/rows are capped, and pieces/sheet is capped — a
+// layout denser than the caps is an error, not a wrapped count.
+func TestSheetCutRejectsTinyPieceOverflow(t *testing.T) {
+	for name, in := range map[string]pricing.SheetCutInput{
+		"tiny piece": {
+			SheetW: 100, SheetH: 100, PieceW: 1e-9, PieceH: 1e-9,
+			Qty: 1, SheetPrice: 10000, AllowRotation: true,
+		},
+		"piece below 1mm": {
+			SheetW: 100, SheetH: 100, PieceW: 0.01, PieceH: 10,
+			Qty: 1, SheetPrice: 10000, AllowRotation: true,
+		},
+		"sheet below 1mm": {
+			SheetW: 0.01, SheetH: 100, PieceW: 0.01, PieceH: 10,
+			Qty: 1, SheetPrice: 10000,
+		},
+		// At the 1 mm minimum on the largest sheet the grid is
+		// 10,000x10,000 = 100M pieces — over the pieces cap.
+		"too dense": {
+			SheetW: 1000, SheetH: 1000, PieceW: 0.1, PieceH: 0.1,
+			Qty: 1, SheetPrice: 10000, AllowRotation: true,
+		},
+	} {
+		got, err := pricing.SheetCut(in)
+		if err == nil {
+			t.Errorf("%s: expected error, got %+v", name, got)
+		}
+		if got.PiecesPerSheet < 0 {
+			t.Errorf("%s: PiecesPerSheet overflowed to %d", name, got.PiecesPerSheet)
+		}
+	}
+}
+
 func TestSheetCutRejectsBadInputs(t *testing.T) {
 	valid := pricing.SheetCutInput{
 		SheetW: 122, SheetH: 244, PieceW: 30, PieceH: 20,
