@@ -642,12 +642,85 @@ func TestScenario_Pricing_AuditNumbers(t *testing.T) {
 }
 
 // D5 regression (batch 2; fixed in PR #105): the audit's discount
-// variant (1212 − 10% discount + 14% VAT = grand 1243.51) needs a
-// discount input in the UI; the work-order page now offers one.
+// variant, driven end to end through the real UI — a services line
+// at cost 1010.00 with 20% profit (gross 1212.00, grand 1381.68
+// before discount), then 10% in the work-order discount form:
+// discount 121.20, net 1090.80, VAT 14% = 152.71, grand 1243.51.
+// The same totals must survive a reload, finalise, and show on the
+// invoice page, its print copy, and the invoices CSV. (This test
+// previously asserted only that a discount field exists; Instinct's
+// PR #107 evaluation flagged that as not covering the 1243.51
+// total, so the assertion now pins every number.)
 func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	shop := newScenarioShop(t)
-	shop.owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page").
-		requireContains(t, `name="discount`, "work-order form offers a discount field")
+	owner := shop.owner
+
+	owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page").
+		requireContains(t, `name="discount_pct"`, "work-order form offers a discount field")
+
+	// Audit line via the services tab: qty 1 × 1010.00, profit 20%.
+	line := scenarioServicesLine("شغلانة التدقيق", "1", "1010.00")
+	line.Set("profit_pct", "20")
+	scenarioMustAddLine(t, owner, line).
+		requireContains(t, "1010.00", "line cost").
+		requireContains(t, "1212.00", "line after 20% profit").
+		requireContains(t, "الإجمالي قبل الضريبة: 1212.00 جنيه", "gross before discount").
+		requireContains(t, "ضريبة القيمة المضافة 14%: 169.68 جنيه", "VAT before discount").
+		requireContains(t, "الإجمالي: 1381.68 جنيه", "grand before discount")
+
+	// 10% discount through the work-order totals form.
+	owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page before discount")
+	discounted := owner.post("/work-orders/new/discount", url.Values{"discount_pct": {"10"}}).
+		requireStatus(t, http.StatusOK, "POST work-order discount 10%")
+	discounted.requireContains(t, "اتسجل الخصم على المسودة", "discount saved notice").
+		requireContains(t, "الإجمالي قبل الخصم: 1212.00 جنيه", "gross 1212.00").
+		requireContains(t, "خصم 10%: -121.20 جنيه", "discount amount 121.20").
+		requireContains(t, "الإجمالي قبل الضريبة: 1090.80 جنيه", "net 1090.80").
+		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "VAT 152.71").
+		requireContains(t, "الإجمالي: 1243.51 جنيه", "grand 1243.51").
+		requireContains(t, `name="discount_pct" min="0" max="100" step="1" value="10"`,
+			"discount field carries the stored 10%").
+		requireNotContains(t, "1381.68", "pre-discount grand is gone")
+
+	// Persisted: a fresh GET of the work-order page shows the same
+	// discounted totals.
+	owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page after discount").
+		requireContains(t, "خصم 10%: -121.20 جنيه", "reloaded discount 121.20").
+		requireContains(t, "الإجمالي قبل الضريبة: 1090.80 جنيه", "reloaded net 1090.80").
+		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "reloaded VAT 152.71").
+		requireContains(t, "الإجمالي: 1243.51 جنيه", "reloaded grand 1243.51")
+
+	// Finalise: the invoice page shows the identical totals.
+	invoiceID := scenarioDraftInvoiceID(t, owner)
+	scenarioFinalise(t, owner, invoiceID)
+	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "finalised invoice view").
+		requireContains(t, "رقم الفاتورة: 1", "invoice number issued").
+		requireContains(t, "الحالة: مقفولة", "finalised status").
+		requireContains(t, "المجموع قبل الخصم: 1212.00 جنيه", "invoice gross 1212.00").
+		requireContains(t, "خصم 10%: -121.20 جنيه", "invoice discount 121.20").
+		requireContains(t, "المجموع قبل الضريبة: 1090.80 جنيه", "invoice net 1090.80").
+		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "invoice VAT 152.71").
+		requireContains(t, "الإجمالي: 1243.51 جنيه", "invoice grand 1243.51")
+
+	// Print copy: same grand (and every total), no forms.
+	owner.get("/invoices/"+invoiceID+"/print").
+		requireStatus(t, http.StatusOK, "invoice print view").
+		requireContains(t, "رقم الفاتورة: 1", "print number").
+		requireContains(t, "المجموع قبل الخصم: 1212.00 جنيه", "print gross 1212.00").
+		requireContains(t, "خصم 10%: -121.20 جنيه", "print discount 121.20").
+		requireContains(t, "المجموع قبل الضريبة: 1090.80 جنيه", "print net 1090.80").
+		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "print VAT 152.71").
+		requireContains(t, "الإجمالي: 1243.51 جنيه", "print grand 1243.51").
+		requireNotContains(t, "<form", "print view has no forms")
+
+	// CSV export: the finalised row carries gross, discount % and
+	// amount, net, VAT, grand, paid and remaining in column order.
+	csv := owner.get("/export/invoices.csv").
+		requireStatus(t, http.StatusOK, "GET /export/invoices.csv")
+	csv.requireContains(t, invoiceID, "CSV invoice id").
+		requireContains(t, "finalised", "CSV status").
+		requireContains(t, ",1212.00,10,121.20,1090.80,152.71,1243.51,0.00,1243.51,",
+			"CSV totals gross/discount/net/VAT/grand/paid/remaining")
 }
 
 // All 11 pricing tabs each produce a draft line; the nine basis

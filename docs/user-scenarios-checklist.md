@@ -51,7 +51,11 @@ finalise and its order appear), and it now passes standalone
 (2026-12-13, 8.24s). So all 47 scenarios have passing evidence —
 46 from the full-suite run plus this one re-run on its own; the
 full suite has not been re-run as a single 47/47 run. No app code
-was changed in this branch.
+was changed in this branch. Instinct later reported a single
+47/47 run (162.973s) on `7d256a7` (the PR #107 merge); the D5
+scenario's assertion was strengthened after that run (see the D5
+row below) and re-run standalone, so that 47/47 does not cover
+the strengthened assertion.
 
 Status values: ✅ pass · ❌ fail (defect, evidence below) ·
 ⏳ fix merged, re-run evidence pending · ⬜ planned (not
@@ -106,7 +110,7 @@ failing as the regression test. **Resolved:** fixed by PR #101
 | Customer profile invoice list branch-scoped | `TestScenario_Branches_ProfileInvoiceListScoped` | ✅ pass | D4 fixed by PR #102; 2026-12-13 full re-run (15.29s) |
 | Workshop forward-only + no prices + pricing/reports/customers 403; designer تصميم→طباعة only; management prices + backward-only + no user admin | `TestScenario_Roles_WorkshopDesignerManagement` | ✅ pass | 2026-12-13 full re-run |
 | Audit pricing by management user: offset 1010→1212, +finishing 1450→1740, digital 2750→4250 with lamination; qty 0 / empty name / negative profit refused | `TestScenario_Pricing_AuditNumbers` | ✅ pass | 2026-12-13 full re-run (paper + matte lamination via documented seed shortcut) |
-| Discount variant grand 1243.51 reproducible in UI | `TestScenario_Pricing_DiscountVariant1243` | ✅ pass | D5 fixed by PR #105; 2026-12-13 full re-run (7.56s) |
+| Discount variant end to end in UI: services line cost 1010.00 + 20% profit = 1212.00 (grand 1381.68 before discount), 10% via the work-order discount form → discount 121.20, net 1090.80, VAT 152.71, grand 1243.51 — asserted on the work-order page (persisted on reload), the finalised invoice page, the print copy, and the invoices CSV row | `TestScenario_Pricing_DiscountVariant1243` | ✅ pass | D5 fixed by PR #105; assertion strengthened 2026-12-13 after Instinct's PR #107 evaluation flagged the old field-exists-only check — standalone re-run pass (8.92s); Instinct reported 47/47 in one run (162.973s) on `7d256a7` (PR #107 merge, before this strengthening) |
 | All 11 pricing tabs produce a line; 9 «تسعير مبدئي» labels; Arabic finishing bases; subtotal/VAT/grand exact | `TestScenario_Pricing_AllElevenTabsProduceLines` | ✅ pass | 2026-12-13 full re-run |
 | Invoice draft → finalise (number 1) → print view → CSV totals; double finalise refused | `TestScenario_Invoice_DraftFinalisePrintCSV` | ✅ pass | 2026-12-13 full re-run |
 | Permission switches: screen revoke = page 403, operation revoke = action 403, explicit deny beats management role (reports + pricing) | `TestScenario_Permissions_SwitchRevokeAndExplicitDeny` | ✅ pass | 2026-12-13 full re-run |
@@ -175,7 +179,17 @@ the work-order page has no discount input, although
 `pricing.Total` supports a discount. Without it the same job totals
 1381.68. `TestScenario_Pricing_DiscountVariant1243` was kept
 failing. **Resolved:** fixed by PR #105 (merged to main);
-2026-12-13 full re-run passes (7.56s).
+2026-12-13 full re-run passes (7.56s) — but that version of the
+scenario asserted only that a discount field exists, not the
+1243.51 total. After Instinct's PR #107 evaluation flagged that
+coverage gap, the scenario was strengthened to drive the full
+variant through the UI (services line cost 1010.00 + 20% profit =
+1212.00, 10% via the work-order discount form → discount 121.20,
+net 1090.80, VAT 152.71, grand 1243.51 on the work-order page,
+persisted on reload, then the same totals on the finalised
+invoice page, its print copy, and the invoices CSV row) and
+passes standalone (8.92s, 2026-12-13). Instinct reported 47/47
+in one run (162.973s) on `7d256a7`, before this strengthening.
 
 
 ## Batch 3 — counters / uploads / portal / money / ops (implemented, 17/17 pass 2026-12-13)
