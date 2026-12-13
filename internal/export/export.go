@@ -115,7 +115,7 @@ var tableSpecs = []tableSpec{
 	{"purchase_orders", []string{"id", "public_id", "supplier_id", "branch_id", "status", "confirmation_ref", "created_by", "created_at"}, "branch"},
 	{"purchase_order_lines", []string{"id", "public_id", "po_id", "paper_id", "qty_ordered", "qty_received", "unit_price"}, "po_line"},
 	{"uploads", []string{"id", "public_id", "kind", "original_name", "ext", "size_bytes", "order_id", "invoice_id", "paper_id", "branch_id", "created_by", "created_at"}, "branch"},
-	{"proofs", []string{"id", "public_id", "order_id", "version", "original_name", "ext", "size_bytes", "status", "customer_note", "branch_id", "created_by", "decided_at", "created_at"}, "branch"},
+	{"proofs", []string{"id", "public_id", "order_id", "version", "original_name", "ext", "size_bytes", "status", "customer_note", "branch_id", "created_by", "decided_at", "created_at", "readiness"}, "branch"},
 	{"portal_tokens", []string{"id", "public_id", "customer_id", "purpose", "branch_id", "expires_at", "revoked_at", "last_used_at", "created_by", "created_at"}, "branch"},
 	{"notifications", []string{"id", "public_id", "template", "entity", "entity_public_id", "status", "branch_id", "created_by", "created_at"}, "branch"},
 	{"shipments", []string{"id", "public_id", "order_id", "branch_id", "method", "tracking_no", "status", "handed_to", "created_by", "created_at"}, "branch"},

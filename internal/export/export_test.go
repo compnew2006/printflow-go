@@ -205,3 +205,46 @@ func TestExportCustomerBalanceLabelledOpening(t *testing.T) {
 		t.Fatalf("customers[0] still carries a bare balance key (opening-only, mislabelled): %v", customers[0])
 	}
 }
+
+// TestExportProofReadinessBranchScope: proofs.readiness is exported
+// with the proof row, and branch scope applies to it like every
+// other branch-owned table — a branch-1 export must not carry a
+// branch-2 proof's readiness text, a cross-branch export carries
+// both.
+func TestExportProofReadinessBranchScope(t *testing.T) {
+	sqldb := seedExportDB(t)
+	stmts := []string{
+		`INSERT INTO orders (id, public_id, stage_id, branch_id)
+		 SELECT 1, 'orderexport0000000000001', id, 1 FROM stages ORDER BY id LIMIT 1`,
+		`INSERT INTO orders (id, public_id, stage_id, branch_id)
+		 SELECT 2, 'orderexport0000000000002', id, 2 FROM stages ORDER BY id LIMIT 1`,
+		`INSERT INTO proofs (public_id, order_id, version, file_path, ext, readiness, branch_id)
+		 VALUES ('proofexport0000000000001', 1, 1, 'a.pdf', '.pdf', 'READINESS-BRANCH-1', 1)`,
+		`INSERT INTO proofs (public_id, order_id, version, file_path, ext, readiness, branch_id)
+		 VALUES ('proofexport0000000000002', 2, 1, 'b.pdf', '.pdf', 'READINESS-BRANCH-2', 2)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := export.AllJSON(context.Background(), sqldb, store.BranchScope{BranchID: 1}, "aa", &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "READINESS-BRANCH-1") {
+		t.Fatalf("branch-1 export missing its proof readiness: %s", out)
+	}
+	if strings.Contains(out, "READINESS-BRANCH-2") {
+		t.Fatalf("branch-1 export leaked branch-2 proof readiness: %s", out)
+	}
+	buf.Reset()
+	if err := export.AllJSON(context.Background(), sqldb, store.BranchScope{CrossBranch: true}, "aa", &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "READINESS-BRANCH-1") ||
+		!strings.Contains(buf.String(), "READINESS-BRANCH-2") {
+		t.Fatalf("cross-branch export missing a proof readiness: %s", buf.String())
+	}
+}

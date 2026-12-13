@@ -57,6 +57,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
+	"printflow-go/internal/pdfready"
 	"printflow-go/internal/storage"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -194,6 +195,15 @@ type receivedFile struct {
 	OriginalName string
 	Ext          string
 	SizeBytes    int64
+	// Data is the file bytes as stored (post SVG sanitising),
+	// already fully in memory under the 10 MiB endpoint cap.
+	// Never persisted as-is.
+	Data []byte
+	// Readiness is the warning-only pdfready summary for .pdf/.ai
+	// proof uploads ("" otherwise), computed in receiveFile from
+	// Data BEFORE uploadMu is taken — the scan must never run
+	// inside the lock that serialises quota/store/persist.
+	Readiness string
 }
 
 // receiveUpload runs the upload pipeline for one multipart "file"
@@ -202,7 +212,7 @@ type receivedFile struct {
 // stored name, original name, ext and size.
 func (s *Server) receiveUpload(r *http.Request, uc uploadContext, link store.Upload) (store.Upload, *uploadRefusal) {
 	var created store.Upload
-	_, refusal := s.receiveFile(r, uc, link.Kind == store.UploadKindPhoto, func(f receivedFile) error {
+	_, refusal := s.receiveFile(r, uc, link.Kind == store.UploadKindPhoto, false, func(f receivedFile) error {
 		link.StoredName = f.StoredName
 		link.OriginalName = f.OriginalName
 		link.Ext = f.Ext
@@ -222,7 +232,15 @@ func (s *Server) receiveUpload(r *http.Request, uc uploadContext, link store.Upl
 // concurrent uploads cannot both pass against the same free space.
 // Any failure after Store removes the stored file (no orphans);
 // failures before Store write nothing.
-func (s *Server) receiveFile(r *http.Request, uc uploadContext, imagesOnly bool, persist func(receivedFile) error) (receivedFile, *uploadRefusal) {
+//
+// checkReadiness (proof uploads) runs the warning-only pdfready
+// scan over the bytes already in memory BEFORE uploadMu is taken:
+// the scan is pure CPU over attacker-controlled bytes and must not
+// serialise unrelated uploads behind the quota lock. pdfready.Check
+// never fails (it recovers its own panics into a «تعذّر فحص»
+// warning), and because it runs before Store, even a hypothetical
+// failure could not orphan a stored file.
+func (s *Server) receiveFile(r *http.Request, uc uploadContext, imagesOnly, checkReadiness bool, persist func(receivedFile) error) (receivedFile, *uploadRefusal) {
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		return receivedFile{}, refusal422("اختار ملف الأول وبعدين ارفعه")
@@ -275,6 +293,15 @@ func (s *Server) receiveFile(r *http.Request, uc uploadContext, imagesOnly bool,
 		data = clean
 	}
 
+	// Warning-only print-readiness («جاهزية طباعة») for PDF-based
+	// proofs, computed here — data already in memory, lock not yet
+	// taken. An unreadable file stores «تعذّر فحص جاهزية الطباعة»
+	// and the upload proceeds; approval is never blocked by it.
+	readiness := ""
+	if checkReadiness && (ext == ".pdf" || ext == ".ai") {
+		readiness = pdfready.Check(data).Summary
+	}
+
 	// Quota check + store + row insert under one lock: usage is real
 	// disk bytes, and two concurrent uploads must not both pass
 	// against the same free space.
@@ -300,6 +327,8 @@ func (s *Server) receiveFile(r *http.Request, uc uploadContext, imagesOnly bool,
 		OriginalName: sanitiseOriginalName(header.Filename),
 		Ext:          ext,
 		SizeBytes:    int64(len(data)),
+		Data:         data,
+		Readiness:    readiness,
 	}
 	if err := persist(f); err != nil {
 		// No orphans: the row failed, so the file goes too.

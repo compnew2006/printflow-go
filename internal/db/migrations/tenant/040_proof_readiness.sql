@@ -1,0 +1,12 @@
+-- Warning-only PDF print-readiness («جاهزية طباعة») on proofs.
+--
+-- readiness holds the Arabic summary internal/pdfready computed at
+-- upload time from the file bytes already in memory (version, page
+-- count, MediaBox/TrimBox/BleedBox in mm, font-embedding evidence,
+-- colour spaces, image dimensions — plus «تنبيه» lines). It is
+-- display data only: DecideProof never reads it, approval is never
+-- blocked by it, and a file the tolerant scanner cannot read stores
+-- «تعذّر فحص جاهزية الطباعة» instead of failing the upload.
+-- Non-PDF proofs (SVG/JPG/PNG) and proofs uploaded before this
+-- migration keep the empty default and render no readiness block.
+ALTER TABLE proofs ADD COLUMN readiness TEXT NOT NULL DEFAULT '';

@@ -109,9 +109,12 @@ type portalJobRow struct {
 }
 
 type portalProofRow struct {
-	Version       int
-	StatusLabel   string
-	CustomerNote  string
+	Version      int
+	StatusLabel  string
+	CustomerNote string
+	// Readiness is the warning-only «جاهزية طباعة» summary, shown
+	// before the approve/reject buttons; it never blocks either.
+	Readiness     string
 	InvoiceNumber string
 	Pending       bool
 	DownloadURL   string
@@ -302,10 +305,11 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 	for _, proof := range proofs {
 		page.Proofs = append(page.Proofs, portalProofRow{
 			Version: proof.Version, StatusLabel: proofStatusLabel(proof.Status),
-			CustomerNote: proof.CustomerNote, InvoiceNumber: proof.InvoiceNumber,
-			Pending:     proof.Status == store.ProofStatusPending,
-			DownloadURL: "/p/" + r.PathValue("token") + "/proofs/" + proof.PublicID,
-			DecideURL:   "/p/" + r.PathValue("token") + "/proofs/" + proof.PublicID + "/decide",
+			CustomerNote: proof.CustomerNote, Readiness: proof.Readiness,
+			InvoiceNumber: proof.InvoiceNumber,
+			Pending:       proof.Status == store.ProofStatusPending,
+			DownloadURL:   "/p/" + r.PathValue("token") + "/proofs/" + proof.PublicID,
+			DecideURL:     "/p/" + r.PathValue("token") + "/proofs/" + proof.PublicID + "/decide",
 		})
 	}
 	for _, q := range data.Quotes {

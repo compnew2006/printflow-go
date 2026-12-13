@@ -30,7 +30,7 @@
 <h2>الإصدارات</h2>
 <table>
 <thead>
-<tr><th>الإصدار</th><th>الحالة</th><th>الملف</th><th>الحجم</th><th>اترفعت</th><th>ملاحظة العميل</th><th>تنزيل</th></tr>
+<tr><th>الإصدار</th><th>الحالة</th><th>الملف</th><th>الحجم</th><th>اترفعت</th><th>جاهزية الطباعة</th><th>ملاحظة العميل</th><th>تنزيل</th></tr>
 </thead>
 <tbody>
 {{range .Proofs}}<tr>
@@ -39,10 +39,11 @@
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
 <td>{{.CreatedAt}}</td>
+<td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
 <td>{{if .CustomerNote}}{{.CustomerNote}}{{else}}—{{end}}</td>
 <td><a href="/proofs/{{.PublicID}}">نزّل</a></td>
 </tr>
-{{else}}<tr><td colspan="7">مفيش بروفات مرفوعة لأمر الشغل ده لسه</td></tr>
+{{else}}<tr><td colspan="8">مفيش بروفات مرفوعة لأمر الشغل ده لسه</td></tr>
 {{end}}</tbody>
 </table>
 </main>

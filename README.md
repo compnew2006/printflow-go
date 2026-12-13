@@ -66,7 +66,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | Feature | What it does |
 |---|---|
 | Customer portal | Private link per customer (random token stored hashed, 30-day expiry, revocable and re-issuable): only their own quotes, invoices and orders |
-| Proof approval | Customer approves or rejects with a note, versioned; approval moves the job from design to printing and recomputes the delivery date |
+| Proof approval | Customer approves or rejects with a note, versioned; approval moves the job from design to printing and recomputes the delivery date. PDF/AI proofs also get a warning-only print-readiness summary («جاهزية طباعة») at upload — page size in mm, TrimBox/BleedBox presence, font-embedding evidence, RGB-vs-CMYK and image dimensions — shown to staff and to the customer before the approve button; it never blocks upload or approval, and an unreadable file just says the check could not run. It is a partial scan (no effective ppi, ink coverage, ICC/output-intent, overprint or transparency checks; dictionaries hidden in compressed object streams are invisible to it), not a preflight pass |
 | WhatsApp notifications | Through the owner's own GOWA gateway (no new provider, no secrets in code): automatically on "ready for delivery" and on invoice issue; follow-ups for quiet quotes and unpaid invoices are **manual** — staff send each one from the follow-ups chase list, nothing is chased automatically |
 | Partial payments & aging | Payments against invoices, debt aging, statements reconciled with balances |
 | Purchase orders | Supplier orders with partial receiving |
@@ -195,6 +195,7 @@ internal/
   money/               piaster money + half-up rounding
   notify/              WhatsApp notifications and follow-ups
   portal/              customer portal, token links, proofs
+  pdfready/            warning-only PDF print-readiness scan (stdlib, tolerant)
   pricing/             pricing pipeline and the eleven tab calculators
   seed/                first super-admin + demo seed
   storage/             storage accounting from real bytes on disk
