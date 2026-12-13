@@ -45,8 +45,9 @@ type Stage struct {
 // TrackingOrder is one row of the tracking list. Stage is the display
 // name from the stages table; CanonicalStage is the workshop.Stages
 // name the transition form posts. TotalPiasters is the linked
-// invoice's grand total (net after discount + VAT, int64 piasters),
-// meaningful only when HasInvoice — callers must gate it behind
+// invoice's grand total (net after discount + VAT + stored POS fee,
+// int64 piasters) and FeePiasters that fee part of it, meaningful
+// only when HasInvoice — callers must gate both behind
 // workshop.CanSeePricing before rendering.
 type TrackingOrder struct {
 	ID               int64
@@ -64,6 +65,7 @@ type TrackingOrder struct {
 	BranchID         int64
 	ReadyForDelivery bool
 	TotalPiasters    int64
+	FeePiasters      int64
 	Overdue          bool
 	OverdueDays      int
 	CreatedAt        string
@@ -294,7 +296,9 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 			// gross from stored lines, discount subtracted, 14%
 			// VAT on the net rounded half up, plus any stored
 			// POS fee.
-			o.TotalPiasters = int64(TotalsWithFee(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount)).Grand)
+			totals := TotalsWithFee(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount))
+			o.TotalPiasters = int64(totals.Grand)
+			o.FeePiasters = int64(totals.Fee)
 		}
 		if o.DueDate != "" && o.StageID != deliveredStageID() {
 			if due, err := time.Parse("2006-01-02", o.DueDate); err == nil && due.Before(todayDate) {
