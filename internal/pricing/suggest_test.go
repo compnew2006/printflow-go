@@ -59,7 +59,7 @@ func TestOffsetWarningsFiresAtOnePiecePerSheet(t *testing.T) {
 	if len(w) != 1 {
 		t.Fatalf("got %d warnings %v, want 1", len(w), w)
 	}
-	if !strings.Contains(w[0], "9") {
+	if !strings.Contains(w[0], "9 قطع في الفرخ") {
 		t.Fatalf("warning %q does not name the suggested fit 9", w[0])
 	}
 }

@@ -624,7 +624,7 @@ func TestScenario_Pricing_AuditNumbers(t *testing.T) {
 	}
 	scenarioMustAddLine(t, manager, digital).
 		requireContains(t, "2750.00", "digital before finishing").
-		requireContains(t, "التركيب: 2 نسخة في الفرخ، والشغلانة محتاجة 250 فرخ", "digital imposition")
+		requireContains(t, "التركيب: 2 نسختان في الفرخ، والشغلانة محتاجة 250 فرخ", "digital imposition")
 	finaliseDraft()
 
 	// Digital with matte lamination 6.00/sheet: 4250.00.

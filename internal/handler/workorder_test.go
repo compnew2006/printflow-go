@@ -316,7 +316,7 @@ func TestWorkOrderDigitalLine(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST digital status = %d, want 200; body: %s", resp.StatusCode, respBody)
 	}
-	for _, want := range []string{"100.00", "120.00", "كروت شخصية"} {
+	for _, want := range []string{"100.00", "120.00", "كروت شخصية", "التركيب: 30 نسخة في الفرخ"} {
 		if !strings.Contains(string(respBody), want) {
 			t.Fatalf("digital response missing %q; body: %s", want, respBody)
 		}
@@ -380,8 +380,8 @@ func TestWorkOrderSuggestsPiecesAndWarns(t *testing.T) {
 		t.Fatalf("POST status = %d, want 200; body: %s", resp.StatusCode, respBody)
 	}
 	for _, want := range []string{
-		"المقترح لمقاس الشغلانة على الفرخ ده: 9 نسخة في الفرخ",
-		"تحذير: كاتب نسخة واحدة في الفرخ، والمقاس يركب 9 نسخة في الفرخ",
+		"المقترح لمقاس الشغلانة على الفرخ ده: 9 نسخ في الفرخ",
+		"تحذير: كاتب نسخة واحدة في الفرخ، والمقاس يركب 9 نسخ في الفرخ",
 	} {
 		if !strings.Contains(string(respBody), want) {
 			t.Fatalf("response must pin exact suggestion/warning %q; body: %s", want, respBody)

@@ -74,8 +74,8 @@ func SuggestPieces(itemW, itemH, paperW, paperH float64) int {
 func (b OffsetBreakdown) Warnings() []string {
 	if b.PiecesPerSheet == 1 && b.SuggestedPiecesPerSheet >= 4 {
 		return []string{fmt.Sprintf(
-			"تنبيه: عدد القطع في الفرخ 1، لكن مقاس الشغل يسمح بـ %d قطعة في الفرخ — راجع عدد القطع قبل ما تكمل عشان عدد الأفرخ ما يزيدش على الفاضي",
-			b.SuggestedPiecesPerSheet)}
+			"تنبيه: عدد القطع في الفرخ 1، لكن مقاس الشغل يسمح بـ %s في الفرخ — راجع عدد القطع قبل ما تكمل عشان عدد الأفرخ ما يزيدش على الفاضي",
+			ArabicCountLabel(b.SuggestedPiecesPerSheet, "قطعة", "قطعتان", "قطع"))}
 	}
 	return nil
 }
