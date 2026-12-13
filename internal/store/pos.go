@@ -975,6 +975,17 @@ func (s *Store) POSCart(ctx context.Context, shiftPublicID string, sc BranchScop
 	if sh.DraftInvoiceID == 0 {
 		return nil, Totals{}, nil
 	}
+	// A cart invoice finalised outside POS is no longer the cart:
+	// show an empty cart, not its lines, until an action unlinks it.
+	var status string
+	err = s.db.QueryRowContext(ctx,
+		`SELECT status FROM invoices WHERE id = ?`, sh.DraftInvoiceID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != InvoiceStatusDraft) {
+		return nil, Totals{}, nil
+	}
+	if err != nil {
+		return nil, Totals{}, fmt.Errorf("read pos cart invoice: %w", err)
+	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT label, qty, unit_price FROM invoice_lines WHERE invoice_id = ? ORDER BY id`,
 		sh.DraftInvoiceID)
@@ -1009,7 +1020,11 @@ type POSCartCustomer struct {
 	PriceLevel string
 }
 
-// POSCartCustomer reads the cart's linked customer under sc.
+// POSCartCustomer reads the cart's linked customer under sc. Only
+// a draft cart counts: an invoice finalised outside POS keeps its
+// customer on the invoice, but the shift reads as walk-in/retail
+// instead of showing the old customer and level until an action
+// unlinks it.
 func (s *Store) POSCartCustomer(ctx context.Context, shiftPublicID string, sc BranchScope) (POSCartCustomer, error) {
 	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
 	if err != nil {
@@ -1021,7 +1036,8 @@ func (s *Store) POSCartCustomer(ctx context.Context, shiftPublicID string, sc Br
 	var cust POSCartCustomer
 	err = s.db.QueryRowContext(ctx,
 		`SELECT c.id, c.name, c.price_level FROM invoices i
-		 JOIN customers c ON c.id = i.customer_id WHERE i.id = ?`,
+		 JOIN customers c ON c.id = i.customer_id
+		 WHERE i.id = ? AND i.status = 'draft'`,
 		sh.DraftInvoiceID).Scan(&cust.ID, &cust.Name, &cust.PriceLevel)
 	if errors.Is(err, sql.ErrNoRows) {
 		return POSCartCustomer{PriceLevel: PriceLevelRetail}, nil
@@ -1063,9 +1079,11 @@ func (s *Store) POSSetCartCustomer(ctx context.Context, shiftPublicID string, sc
 			return ErrInvoiceCustomerNotFound
 		}
 	}
-	// Two attempts, like POSAddLine: a concurrent add/clear can move
-	// the cart between the read and the guarded write.
-	for attempt := 0; attempt < 2; attempt++ {
+	// Attempts like POSAddLine: a concurrent add/clear can move the
+	// cart between the read and the guarded write, and unlinking an
+	// externally-finalised cart spends one attempt before the pick
+	// applies to the fresh cart.
+	for attempt := 0; attempt < 3; attempt++ {
 		fresh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
 		if err != nil {
 			return err
@@ -1094,8 +1112,11 @@ func (s *Store) POSSetCartCustomer(ctx context.Context, shiftPublicID string, sc
 			}
 			return s.SetInvoiceCustomer(ctx, draft.ID, customerID, actorID)
 		}
-		// Existing cart: refuse (and unlink) a cart finalised
-		// outside POS, exactly like clear/checkout.
+		// Existing cart finalised outside POS: unlink it (invoice
+		// and lines untouched) and retry, so the pick applies to a
+		// fresh cart in this same request — unlike clear/checkout,
+		// a customer pick has nothing priced against the old cart,
+		// so refusing 422 after unlinking only forced a re-pick.
 		var status string
 		err = s.db.QueryRowContext(ctx,
 			`SELECT status FROM invoices WHERE id = ?`, fresh.DraftInvoiceID).Scan(&status)
@@ -1117,7 +1138,7 @@ func (s *Store) POSSetCartCustomer(ctx context.Context, shiftPublicID string, sc
 			if err := tx.Commit(); err != nil {
 				return fmt.Errorf("commit pos cart unlink: %w", err)
 			}
-			return posCartFinalisedError()
+			continue
 		}
 		return s.SetInvoiceCustomer(ctx, fresh.DraftInvoiceID, customerID, actorID)
 	}
