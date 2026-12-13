@@ -213,3 +213,17 @@ var StorefrontRequestHTML string
 //
 //go:embed sheetcut.html
 var SheetCutHTML string
+
+// ObligationsHTML is the recurring-obligations page (EgyPrint
+// item 6): create, reminder state, pay (records a normal expense),
+// delete.
+//
+//go:embed obligations.html
+var ObligationsHTML string
+
+// InstallationCalendarHTML is the installation calendar (EgyPrint
+// item 6): a month of scheduled installations on existing orders,
+// plus open orders still missing a date.
+//
+//go:embed installation_calendar.html
+var InstallationCalendarHTML string

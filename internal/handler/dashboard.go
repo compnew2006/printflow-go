@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"time"
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
@@ -65,6 +66,31 @@ var dashboardTiles = []dashboardTile{
 	{"نقطة البيع", "/pos"},
 	{"طلبات المتجر", "/storefront-requests"},
 	{"حاسبة تقطيع الفرخ", "/sheet-cut-calculator"},
+	{"تقويم التركيب", "/installation-calendar"},
+	{"الالتزامات المتكررة", "/obligations"},
+}
+
+// advancedTiles are hidden in simple mode (EgyPrint item 6): the
+// accounting/admin screens a small shop does not need day to day.
+// Hiding is display only — every route keeps its permission gate.
+var advancedTiles = map[string]bool{
+	"/treasury": true, "/suppliers": true, "/expenses": true,
+	"/costs": true, "/assets": true, "/employees": true,
+	"/activity": true, "/reports": true, "/users": true,
+	"/purchase-orders": true,
+}
+
+func visibleTiles(simple bool) []dashboardTile {
+	if !simple {
+		return dashboardTiles
+	}
+	var out []dashboardTile
+	for _, t := range dashboardTiles {
+		if !advancedTiles[t.Href] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // dashboardKPIs returns the 4 KPI cards computed from the tenant DB
@@ -89,7 +115,7 @@ var dashboardTiles = []dashboardTile{
 // that may not see pricing (workshop/designer). A query failure —
 // e.g. a super-admin session whose system DB has no tenant tables —
 // renders "—" for that card, never a faked 0 and never a 500.
-func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCard {
+func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmounts bool) []kpiCard {
 	branch := func(col string) (string, []any) {
 		if sc.CrossBranch {
 			return "", nil
@@ -97,6 +123,9 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCa
 		return " AND " + col + " = ?", []any{sc.BranchID}
 	}
 	moneyCard := func(label, query string, args ...any) kpiCard {
+		if hideAmounts {
+			return kpiCard{Label: label, Value: "•••"}
+		}
 		if !workshop.CanSeePricing(user.Role) {
 			return kpiCard{Label: label, Value: "—"}
 		}
@@ -111,6 +140,9 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCa
 	// (the receivables total shares TotalCustomerDebt's definition
 	// instead of duplicating its SQL here).
 	moneyValueCard := func(label string, value func() (money.Piaster, error)) kpiCard {
+		if hideAmounts {
+			return kpiCard{Label: label, Value: "•••"}
+		}
 		if !workshop.CanSeePricing(user.Role) {
 			return kpiCard{Label: label, Value: "—"}
 		}
@@ -164,20 +196,61 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope) []kpiCa
 }
 
 // renderDashboard renders the dashboard shell for userName with the
-// per-session CSRF token in the layout's logout form.
+// per-session CSRF token in the layout's logout form. EgyPrint
+// item 6 adds: the user's simple-mode/hide-amounts prefs (tiles +
+// KPI masking), the derived setup checklist, and the recurring-
+// obligations reminder count. A prefs/checklist/obligations query
+// failure degrades to defaults/empty, never a 500 — the dashboard
+// must always open.
 func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrfToken string, sc store.BranchScope) {
+	ctx := context.Background()
+	st := store.NewStore(sqldb, limits.Limits{})
+	prefs, err := st.GetUserPrefs(ctx, user.ID)
+	if err != nil {
+		log.Printf("dashboard prefs: %v", err)
+	}
+	checklist, err := st.SetupChecklist(ctx)
+	if err != nil {
+		log.Printf("dashboard checklist: %v", err)
+	}
+	checklistDone := 0
+	for _, item := range checklist {
+		if item.Done {
+			checklistDone++
+		}
+	}
+	dueObligations := 0
+	if obligations, err := st.ListObligations(ctx, sc, time.Now()); err != nil {
+		log.Printf("dashboard obligations: %v", err)
+	} else {
+		for _, o := range obligations {
+			if o.DueSoon || o.Overdue {
+				dueObligations++
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = dashboardTemplate.ExecuteTemplate(w, "layout", struct {
-		Title     string
-		Name      string
-		CSRFToken string
-		KPIs      []kpiCard
-		Tiles     []dashboardTile
+		Title          string
+		Name           string
+		CSRFToken      string
+		KPIs           []kpiCard
+		Tiles          []dashboardTile
+		SimpleMode     bool
+		HideAmounts    bool
+		Checklist      []store.ChecklistItem
+		ChecklistDone  int
+		DueObligations int
 	}{
-		Title:     "لوحة التحكم",
-		Name:      user.Name,
-		CSRFToken: csrfToken,
-		KPIs:      dashboardKPIs(sqldb, user, sc),
-		Tiles:     dashboardTiles,
+		Title:          "لوحة التحكم",
+		Name:           user.Name,
+		CSRFToken:      csrfToken,
+		KPIs:           dashboardKPIs(sqldb, user, sc, prefs.HideAmounts),
+		Tiles:          visibleTiles(prefs.SimpleMode),
+		SimpleMode:     prefs.SimpleMode,
+		HideAmounts:    prefs.HideAmounts,
+		Checklist:      checklist,
+		ChecklistDone:  checklistDone,
+		DueObligations: dueObligations,
 	})
 }
