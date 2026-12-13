@@ -84,19 +84,27 @@ type Invoice struct {
 	// the lines at read time (TotalsFor), so adding a line to a
 	// discounted draft rescales it instead of drifting.
 	DiscountPct int
+	// FeeAmount is the stored POS payment-method surcharge in
+	// piasters (migration 042): exact, set once at POS checkout,
+	// part of the grand total but never of the VAT base. 0 for
+	// every non-POS invoice.
+	FeeAmount money.Piaster
 }
 
 // Totals is one invoice's full money breakdown, all int64 piasters:
 // Gross (SUM(qty x unit_price), the after-profit line sum) minus the
 // Discount amount = Net, the taxable base; VAT is InvoiceVATPercent
-// of Net; Grand = Net + VAT. This is the pricing pipeline's order
-// (profit -> discount -> VAT) at invoice level.
+// of Net; Fee is the stored POS payment-method surcharge (0 unless
+// the sale carried one); Grand = Net + VAT + Fee. This is the
+// pricing pipeline's order (profit -> discount -> VAT) at invoice
+// level, with the fee added last, untaxed.
 type Totals struct {
 	Gross       money.Piaster
 	DiscountPct int
 	Discount    money.Piaster
 	Net         money.Piaster
 	VAT         money.Piaster
+	Fee         money.Piaster
 	Grand       money.Piaster
 }
 
@@ -125,6 +133,21 @@ func TotalsFor(gross money.Piaster, discountPct int) Totals {
 		Gross: gross, DiscountPct: discountPct, Discount: discount,
 		Net: net, VAT: vat, Grand: grand,
 	}
+}
+
+// TotalsWithFee is TotalsFor plus the invoice's stored POS fee
+// (migration 042): the fee joins the grand total exactly as stored,
+// outside the discount and the VAT base. Every reader that loads an
+// invoice row's fee_amount derives its totals through here so the
+// grand can never disagree between pages, exports and balances.
+func TotalsWithFee(gross money.Piaster, discountPct int, fee money.Piaster) Totals {
+	totals := TotalsFor(gross, discountPct)
+	if fee < 0 {
+		fee = 0
+	}
+	totals.Fee = fee
+	totals.Grand += fee
+	return totals
 }
 
 // LineInput is one invoice line as supplied by the caller. There is
@@ -294,10 +317,10 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 	var number sql.NullString
 	var customerID sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount
 		 FROM invoices WHERE public_id = ?`, publicID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct)
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount)
 	if err == sql.ErrNoRows {
 		return Invoice{}, ErrInvoiceNotFound
 	}
@@ -404,10 +427,10 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 	var number sql.NullString
 	var customerID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount
 		 FROM invoices WHERE id = ?`, invoiceID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct); err != nil {
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount); err != nil {
 		return Invoice{}, fmt.Errorf("read finalised invoice %d: %w", invoiceID, err)
 	}
 	inv.Number = number.String
@@ -628,9 +651,10 @@ func (s *Store) SetInvoiceCustomer(ctx context.Context, invoiceID, customerID, a
 // (TotalsFor / pricing.Total order).
 func (s *Store) InvoiceTotalsDetailed(ctx context.Context, invoiceID int64) (Totals, error) {
 	var discountPct int
+	var feeAmount int64
 	err := s.db.QueryRowContext(ctx,
-		"SELECT discount_pct FROM invoices WHERE id = ?", invoiceID,
-	).Scan(&discountPct)
+		"SELECT discount_pct, fee_amount FROM invoices WHERE id = ?", invoiceID,
+	).Scan(&discountPct, &feeAmount)
 	if err == sql.ErrNoRows {
 		return Totals{}, ErrInvoiceNotFound
 	}
@@ -644,13 +668,14 @@ func (s *Store) InvoiceTotalsDetailed(ctx context.Context, invoiceID int64) (Tot
 	).Scan(&sum); err != nil {
 		return Totals{}, fmt.Errorf("sum invoice lines: %w", err)
 	}
-	return TotalsFor(money.Piaster(sum), discountPct), nil
+	return TotalsWithFee(money.Piaster(sum), discountPct, money.Piaster(feeAmount)), nil
 }
 
 // InvoiceTotals is the legacy triple over InvoiceTotalsDetailed:
-// subtotal is the NET after discount (the taxable base), so
-// subtotal + VAT == grand holds for every caller exactly as before
-// D5 — with no discount, net == gross and nothing changes.
+// subtotal is the NET after discount (the taxable base) plus any
+// stored POS fee, so subtotal + VAT == grand holds for every caller
+// exactly as before D5 — with no discount and no fee, net == gross
+// and nothing changes.
 func (s *Store) InvoiceTotals(ctx context.Context, invoiceID int64) (subtotal, vat, grand money.Piaster, err error) {
 	totals, err := s.InvoiceTotalsDetailed(ctx, invoiceID)
 	if err != nil {
@@ -660,5 +685,5 @@ func (s *Store) InvoiceTotals(ctx context.Context, invoiceID int64) (subtotal, v
 		}
 		return 0, 0, 0, err
 	}
-	return totals.Net, totals.VAT, totals.Grand, nil
+	return totals.Net + totals.Fee, totals.VAT, totals.Grand, nil
 }

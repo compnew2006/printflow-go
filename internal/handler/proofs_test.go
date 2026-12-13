@@ -395,3 +395,121 @@ func TestPortalProofDecideAndTicketBlock(t *testing.T) {
 		t.Fatalf("proof activity rows = %d, want 4", n)
 	}
 }
+
+// rgbProofPDF is a hand-made uncompressed PDF: A4 MediaBox, no
+// TrimBox/BleedBox, an unembedded font and DeviceRGB colour + image.
+// Every readiness warning v1 knows should fire — and none may block.
+var rgbProofPDF = []byte("%PDF-1.4\n" +
+	"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+	"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n" +
+	"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] " +
+	"/Resources << /ColorSpace << /CS1 /DeviceRGB >> >> >>\nendobj\n" +
+	"4 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT >>\nendobj\n" +
+	"5 0 obj\n<< /Type /XObject /Subtype /Image /Width 2480 /Height 3508 " +
+	"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 4 >>\nstream\nxxxx\nendstream\nendobj\n" +
+	"trailer << /Root 1 0 R >>\n%%EOF\n")
+
+// TestProofPDFReadinessWarningOnly: the «جاهزية طباعة» summary is
+// computed at upload, shown on the staff proofs page and on the
+// customer portal BEFORE the approve button, and never blocks
+// upload or approval — not even for a corrupt PDF. Branch and
+// foreign-customer isolation cover the summary like the proof.
+func TestProofPDFReadinessWarningOnly(t *testing.T) {
+	env := newProofEnv(t)
+
+	if status, body := env.uploadProof(t, "des1", "art.pdf", rgbProofPDF, nil); status != http.StatusSeeOther {
+		t.Fatalf("rgb pdf upload = %d, want 303; body: %s", status, body)
+	}
+	var readiness string
+	if err := env.tenantDB.QueryRow("SELECT readiness FROM proofs").Scan(&readiness); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"جاهزية الطباعة", "تحذير فقط — الاعتماد متاح", "210×297", "TrimBox", "RGB", "يبدو إن الخطوط مش مضمّنة"} {
+		if !strings.Contains(readiness, want) {
+			t.Fatalf("stored readiness missing %q:\n%s", want, readiness)
+		}
+	}
+
+	// Staff page shows it; another branch's designer sees nothing.
+	status, body, _ := getCustomers(t, env.ts, "/work-orders/"+proofOrderID+"/proofs", env.sessions["mgr1"])
+	if status != http.StatusOK || !strings.Contains(body, "جاهزية الطباعة") || !strings.Contains(body, "TrimBox") {
+		t.Fatalf("staff proofs page = %d; body: %s", status, body)
+	}
+	if status, body, _ := getCustomers(t, env.ts, "/work-orders/"+proofOrderID+"/proofs", env.sessions["des2"]); status != http.StatusNotFound || strings.Contains(body, "جاهزية") {
+		t.Fatalf("other-branch proofs page = %d, want 404 without readiness", status)
+	}
+
+	// Portal: warning renders before the approve button; the foreign
+	// customer's portal never sees it.
+	status, body, _ = getCustomers(t, env.ts, "/p/"+env.token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("portal = %d; body: %s", status, body)
+	}
+	warnAt := strings.Index(body, "تحذير فقط — الاعتماد متاح")
+	approveAt := strings.Index(body, "اعتمد البروفة")
+	if warnAt < 0 || approveAt < 0 || warnAt > approveAt {
+		t.Fatalf("portal warning/approve order: warn=%d approve=%d; body: %s", warnAt, approveAt, body)
+	}
+	if _, body, _ := getCustomers(t, env.ts, "/p/"+env.token2, nil); strings.Contains(body, "تحذير فقط") || strings.Contains(body, "TrimBox") {
+		t.Fatalf("foreign portal leaked readiness; body: %s", body)
+	}
+
+	// Approval succeeds despite every warning firing.
+	v1 := env.latestProofPublicID(t)
+	if status, body := env.portalDecide(t, env.token, v1, "approve", ""); status != http.StatusSeeOther {
+		t.Fatalf("approve warned proof = %d, want 303; body: %s", status, body)
+	}
+
+	// Corrupt PDF (valid %PDF magic, garbage body, no %%EOF): upload
+	// still succeeds, readiness says «تعذّر فحص», approval still works.
+	corrupt := []byte("%PDF-1.4\n\x00\x01\x02 not really a pdf body")
+	if status, body := env.uploadProof(t, "des1", "broken.pdf", corrupt, nil); status != http.StatusSeeOther {
+		t.Fatalf("corrupt pdf upload = %d, want 303; body: %s", status, body)
+	}
+	if err := env.tenantDB.QueryRow(
+		"SELECT readiness FROM proofs ORDER BY version DESC LIMIT 1",
+	).Scan(&readiness); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readiness, "تعذّر فحص جاهزية الطباعة") {
+		t.Fatalf("corrupt readiness = %q, want تعذّر فحص", readiness)
+	}
+	v2 := env.latestProofPublicID(t)
+	if status, body := env.portalDecide(t, env.token, v2, "approve", ""); status != http.StatusSeeOther {
+		t.Fatalf("approve corrupt proof = %d, want 303; body: %s", status, body)
+	}
+
+	// Non-PDF proof: no readiness block stored or shown.
+	if status, body := env.uploadProof(t, "des1", "proof.svg", cleanSVG, nil); status != http.StatusSeeOther {
+		t.Fatalf("svg upload = %d; body: %s", status, body)
+	}
+	if err := env.tenantDB.QueryRow(
+		"SELECT readiness FROM proofs ORDER BY version DESC LIMIT 1",
+	).Scan(&readiness); err != nil {
+		t.Fatal(err)
+	}
+	if readiness != "" {
+		t.Fatalf("svg readiness = %q, want empty", readiness)
+	}
+}
+
+// TestProofAIReadiness: .ai proofs are PDF-based, so the same
+// warning-only readiness summary is computed and stored for them.
+func TestProofAIReadiness(t *testing.T) {
+	env := newProofEnv(t)
+	if status, body := env.uploadProof(t, "des1", "art.ai", rgbProofPDF, nil); status != http.StatusSeeOther {
+		t.Fatalf("ai upload = %d, want 303; body: %s", status, body)
+	}
+	var ext, readiness string
+	if err := env.tenantDB.QueryRow("SELECT ext, readiness FROM proofs").Scan(&ext, &readiness); err != nil {
+		t.Fatal(err)
+	}
+	if ext != ".ai" {
+		t.Fatalf("ext = %q, want .ai", ext)
+	}
+	for _, want := range []string{"جاهزية الطباعة", "تحذير فقط — الاعتماد متاح", "210×297"} {
+		if !strings.Contains(readiness, want) {
+			t.Fatalf("ai readiness missing %q:\n%s", want, readiness)
+		}
+	}
+}

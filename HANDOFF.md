@@ -341,7 +341,7 @@ printflow-go/
 ├── internal/config/config.go   # PORT (8080) / DATA_DIR (./data) / SESSION_SECRET (إجباري)
 ├── internal/db/db.go           # Open + WAL + migration runner
 ├── internal/db/migrations/system/001_system.sql … 002_sessions.sql
-├── internal/db/migrations/tenant/001_init.sql … 038_invoice_discount.sql   # (028 أصول، 029 رفع، 030 بوابة F1، 031 بروفات F2، 032 إشعارات F3، 033 مدفوعات F4، 034 أوامر شراء F5، 035 ضريبة مصروف F7، 036 شحنات F8، 037 مسحات F9، 038 خصم فاتورة D5)
+├── internal/db/migrations/tenant/001_init.sql … 040_proof_readiness.sql   # (028 أصول، 029 رفع، 030 بوابة F1، 031 بروفات F2، 032 إشعارات F3، 033 مدفوعات F4، 034 أوامر شراء F5، 035 ضريبة مصروف F7، 036 شحنات F8، 037 مسحات F9، 038 خصم فاتورة D5، 039 كاشير POS، 040 جاهزية طباعة البروفة)
 ├── internal/auth/auth.go / csrf.go / permissions.go   # bcrypt + جلسات + CSRF + كتالوج صلاحيات 17+43=60 (Task 32 + إضافات المرحلة 10 + POS #120)
 ├── internal/handler/           # auth/admin_tenants/workshop + workorder/invoices/customers/suppliers/expenses/treasury/tracking/employees/counters/quotations/reports/activity/users/events/dashboard/assets/costs/uploads (Task 35) + export (Task 36) + portal/proofs/followups/payments/purchase_orders/backup/tax_report/shipments/barcode (المرحلة 10 F1–F10)
 ├── internal/middleware/        # middleware.go: SecurityHeaders + RequireAuth/RequirePermission (Resolver)؛ hardening.go (Task 38): صفحة خطأ عامة + Recover + Robots
@@ -361,6 +361,13 @@ printflow-go/
 ├── internal/upload/upload.go   # Task 34: قائمة بيضاء + magic bytes + تعقيم SVG ورفض المراجع الخارجية (#68) + تخزين آمن (بلا HTTP/حدود)
 └── static/robots.txt           # منع زحف افتراضي (Task 38)، يفتحه PRINTFLOW_ROBOTS_ALLOW
 ```
+
+### جاهزية طباعة البروفة (warning-only، 2026-12-13)
+
+- **إيه:** عند رفع بروفة `.pdf`/`.ai` بيتحسب ملخص عربي «جاهزية الطباعة (تحذير فقط — الاعتماد متاح)» بـ `internal/pdfready` (stdlib فقط، ماسح متسامح على البايتات اللي في الذاكرة أصلًا — pdfcpu اتقيّم واترفض للنسخة الأولى: تبعية كبيرة وAPI ألفا وسطح هجوم واسع مقابل تحذير بس). بيتحفظ في `proofs.readiness` (migration 040) وبيظهر في صفحة بروفات الموظفين وفي بوابة العميل **قبل** زرار الاعتماد. `DecideProof` ما بيقراهوش أبدًا — لا الرفع ولا الاعتماد بيتمنعوا بيه، والملف التالف بيخزّن «تعذّر فحص جاهزية الطباعة» ويكمل عادي.
+- **بيفحص:** إصدار PDF و`%%EOF`، عدد الصفحات، MediaBox/TrimBox/BleedBox بالمليمتر (تحذير غياب Trim/Bleed أو مقاسات مختلطة)، `/BaseFont` مقابل أدلة تضمين `/FontFile{,2,3}` بصياغة احتمالية («يبدو/ممكن»)، مساحات الألوان (DeviceRGB يحذّر وDeviceCMYK تمام)، صور XObject بأبعادها ومساحة لونها (RGB يحذّر). أجسام الـ streams بتتشال قبل المسح عشان نص الصفحة ما يعملش إيجابيات كاذبة.
+- **تصليب مراجعة PR #122:** الفحص بيتحسب في `receiveFile` **قبل** `uploadMu` (مش جوه قفل الحصة/التخزين)، وكل مسح بيمشي match بـ match بحدود مبكرة (صفحات/boxes/خطوط/FontFile/ألوان/objects/صور) فالملف الكثيف/العدائي ما يفرضش تخصيصات على قدّ علاماته وعدد الصفحات المعروض مقصوص؛ `Check` بيسترجع أي panic لـ«تعذّر فحص». صياغة Trim/Bleed بتعترف بالافتراضي (CropBox/الوراثة)، وRGB/CMYK/`/Encrypt` احتمالية، وأعداد ObjStm تقريبية، وأسماء الخطوط منضّفة من control chars، والقيم الضخمة غير الصالحة بتتتجاهل.
+- **حدود مؤجلة وموثقة في الملخص نفسه:** الدقة الفعلية ppi (محتاجة مصفوفة موضع الصورة)، القواميس المخفية في compressed object streams (بيتنبّه لو `/ObjStm` ظاهر)، ICC/output intent، تغطية الحبر، overprint، الشفافية. ده فحص جزئي مش preflight.
 
 ## 12. كيف تكمل (checklist للوكيل التالي)
 

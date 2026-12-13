@@ -115,10 +115,10 @@ func TestPOSSaleShiftCloseRefundScenario(t *testing.T) {
 	}
 
 	// Checkout by card: the surcharge is 2.5% of the VAT-inclusive
-	// 14250 = 356 (half-up), grossed up into a fee line of 312 so
-	// line+VAT land on 356: gross 12812, VAT 1794, grand 14606 —
-	// the payment, wallet movement and shift total all carry it,
-	// and fee_amount is the actual 356 surcharge.
+	// 14250 = 356 (half-up), stored exactly on the invoice: gross
+	// 12500, VAT 1750, fee 356, grand 14606 — the payment, wallet
+	// movement and shift total all carry it, and fee_amount is the
+	// actual 356 surcharge.
 	sale, change, err := s.POSCheckout(ctx, shift.PublicID, sc, card.PublicID, 0, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -475,8 +475,8 @@ func TestPOSZeroTotalCheckoutRefusedCleanly(t *testing.T) {
 
 // TestPOSFeeSemanticsWithDiscount pins the fee contract: the
 // surcharge the customer pays on top of the VAT-inclusive sale total
-// is the method's % of that total (grossed up through discount+VAT
-// as an invoice line), and fee_amount is that actual surcharge —
+// is the method's % of that total, rounded half-up exactly and
+// stored on the invoice, and fee_amount is that actual surcharge —
 // the fee is not itself taxed a second time on top.
 func TestPOSFeeSemanticsWithDiscount(t *testing.T) {
 	ctx := context.Background()
@@ -488,8 +488,7 @@ func TestPOSFeeSemanticsWithDiscount(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Gross 10000, 10% discount -> net 9000, VAT 1260, grand 10260.
-	// Intended surcharge = 2.5% of 10260 = 257 (half-up). The fee
-	// line grosses up to 250 so discount+VAT on it land on 257.
+	// Surcharge = 2.5% of 10260 = 257 (half-up), stored exactly.
 	if err := s.POSAddLine(ctx, shift.PublicID, sc, store.POSLineInput{
 		CustomLabel: "بند", CustomUnitPrice: 10000, Qty: 1,
 	}, 1); err != nil {
@@ -512,6 +511,49 @@ func TestPOSFeeSemanticsWithDiscount(t *testing.T) {
 	paid, balance, err := s.InvoiceBalance(ctx, sale.InvoiceID)
 	if err != nil || paid != 10517 || balance != 0 {
 		t.Fatalf("invoice paid/balance = %d/%d err %v, want 10517/0", paid, balance, err)
+	}
+}
+
+// TestPOSFeeRoundingHalfUpExact pins the Instinct PR #120 defect:
+// a VAT-inclusive total of 115 piasters at a 2.5% method fee owes a
+// fee of exactly 3 piasters (115 x 2.5% = 2.875, half-up) and a
+// grand total of 118 — not the 2/117 the old grossed-up fee line
+// landed on (an integer line through 14% VAT jumps the surcharge
+// 2 -> 4, so 3 was unreachable and the tie rounded the customer
+// down). The invoice totals and balance must carry the same 118.
+func TestPOSFeeRoundingHalfUpExact(t *testing.T) {
+	ctx := context.Background()
+	s, sc, shift, _ := posReviewSetup(t)
+	card, err := s.CreatePOSPaymentMethod(ctx, store.POSPaymentMethod{
+		Name: "كارت برسوم", Kind: store.POSMethodCard, FeeBps: 250, BranchID: 1,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gross 101 + VAT 14 = grand 115 before the fee.
+	if err := s.POSAddLine(ctx, shift.PublicID, sc, store.POSLineInput{
+		CustomLabel: "بند", CustomUnitPrice: 101, Qty: 1,
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	_, totals, err := s.POSCart(ctx, shift.PublicID, sc)
+	if err != nil || totals.Grand != 115 {
+		t.Fatalf("cart totals = %+v err %v, want grand 115 before fee", totals, err)
+	}
+	sale, _, err := s.POSCheckout(ctx, shift.PublicID, sc, card.PublicID, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sale.Amount != 118 || sale.FeeAmount != 3 {
+		t.Fatalf("fee sale = amount %d fee %d, want 118/3 (115 + 2.5%% half-up)", sale.Amount, sale.FeeAmount)
+	}
+	paid, balance, err := s.InvoiceBalance(ctx, sale.InvoiceID)
+	if err != nil || paid != 118 || balance != 0 {
+		t.Fatalf("invoice paid/balance = %d/%d err %v, want 118/0", paid, balance, err)
+	}
+	invTotals, err := s.InvoiceTotalsDetailed(ctx, sale.InvoiceID)
+	if err != nil || invTotals.Grand != 118 || invTotals.Fee != 3 || invTotals.VAT != 14 {
+		t.Fatalf("invoice totals = %+v err %v, want grand 118 fee 3 vat 14", invTotals, err)
 	}
 }
 

@@ -71,7 +71,10 @@ type proofRow struct {
 	OriginalName string
 	SizeLabel    string
 	CustomerNote string
-	CreatedAt    string
+	// Readiness is the warning-only «جاهزية طباعة» summary for
+	// .pdf/.ai proofs ("" otherwise); rendered as plain text.
+	Readiness string
+	CreatedAt string
 }
 
 type proofsPage struct {
@@ -105,6 +108,7 @@ func (s *Server) renderProofs(w http.ResponseWriter, r *http.Request, uc uploadC
 			OriginalName: p.OriginalName,
 			SizeLabel:    storage.FormatBytes(p.SizeBytes),
 			CustomerNote: p.CustomerNote,
+			Readiness:    p.Readiness,
 			CreatedAt:    formatInvoiceDate(p.CreatedAt),
 		})
 	}
@@ -169,11 +173,15 @@ func (s *Server) ProofUpload(w http.ResponseWriter, r *http.Request) {
 			}
 			turnaround = &days
 		}
-		_, refusal := s.receiveFile(r, uc, false, func(f receivedFile) error {
+		// checkReadiness=true: receiveFile computes the warning-only
+		// «جاهزية طباعة» summary before taking uploadMu and hands it
+		// over as f.Readiness; this callback only persists the row.
+		_, refusal := s.receiveFile(r, uc, false, true, func(f receivedFile) error {
 			_, err := uc.st.SubmitProof(r.Context(), store.ProofInput{
 				OrderID: ref.ID, FilePath: f.StoredName,
 				OriginalName: f.OriginalName, Ext: f.Ext, SizeBytes: f.SizeBytes,
-				BranchID: ref.BranchID, CreatedBy: user.ID,
+				Readiness: f.Readiness,
+				BranchID:  ref.BranchID, CreatedBy: user.ID,
 				TurnaroundDays: turnaround,
 			})
 			return err

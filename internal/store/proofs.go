@@ -70,10 +70,14 @@ type Proof struct {
 	SizeBytes    int64
 	Status       string
 	CustomerNote string
-	BranchID     int64
-	CreatedBy    int64
-	DecidedAt    string
-	CreatedAt    string
+	// Readiness is the warning-only «جاهزية طباعة» summary computed
+	// at upload (internal/pdfready); "" for non-PDF proofs and rows
+	// predating migration 040. Display only — DecideProof ignores it.
+	Readiness string
+	BranchID  int64
+	CreatedBy int64
+	DecidedAt string
+	CreatedAt string
 	// OrderPublicID and OrderStage are transient, populated only by
 	// DecideProof (the order's public id and its canonical stage
 	// after the decision) so the handler can publish the live
@@ -87,11 +91,14 @@ type Proof struct {
 // non-nil, updates orders.turnaround_days in the same transaction
 // (the upload form's promised production time after approval).
 type ProofInput struct {
-	OrderID        int64
-	FilePath       string
-	OriginalName   string
-	Ext            string
-	SizeBytes      int64
+	OrderID      int64
+	FilePath     string
+	OriginalName string
+	Ext          string
+	SizeBytes    int64
+	// Readiness is the pdfready summary for .pdf/.ai proofs ("" for
+	// other types); stored verbatim, never validated or blocking.
+	Readiness      string
 	BranchID       int64
 	CreatedBy      int64
 	TurnaroundDays *int
@@ -139,10 +146,10 @@ func (s *Store) SubmitProof(ctx context.Context, in ProofInput) (Proof, error) {
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO proofs (public_id, order_id, version, file_path, original_name,
-		                     ext, size_bytes, status, branch_id, created_by)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                     ext, size_bytes, status, readiness, branch_id, created_by)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		publicID, in.OrderID, version, in.FilePath, in.OriginalName,
-		in.Ext, in.SizeBytes, ProofStatusPending, in.BranchID, in.CreatedBy,
+		in.Ext, in.SizeBytes, ProofStatusPending, in.Readiness, in.BranchID, in.CreatedBy,
 	)
 	if err != nil {
 		return Proof{}, fmt.Errorf("insert proof: %w", err)
@@ -168,19 +175,19 @@ func (s *Store) SubmitProof(ctx context.Context, in ProofInput) (Proof, error) {
 	return Proof{
 		ID: id, PublicID: publicID, OrderID: in.OrderID, Version: version,
 		FilePath: in.FilePath, OriginalName: in.OriginalName, Ext: in.Ext,
-		SizeBytes: in.SizeBytes, Status: ProofStatusPending,
+		SizeBytes: in.SizeBytes, Status: ProofStatusPending, Readiness: in.Readiness,
 		BranchID: in.BranchID, CreatedBy: in.CreatedBy,
 	}, nil
 }
 
 const proofSelect = `SELECT id, public_id, order_id, version, file_path, original_name,
-	ext, size_bytes, status, customer_note, branch_id, created_by,
+	ext, size_bytes, status, customer_note, readiness, branch_id, created_by,
 	COALESCE(decided_at, ''), created_at FROM proofs`
 
 func scanProof(sc uploadScanner) (Proof, error) {
 	var p Proof
 	err := sc.Scan(&p.ID, &p.PublicID, &p.OrderID, &p.Version, &p.FilePath,
-		&p.OriginalName, &p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote,
+		&p.OriginalName, &p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.Readiness,
 		&p.BranchID, &p.CreatedBy, &p.DecidedAt, &p.CreatedAt)
 	return p, err
 }
@@ -227,10 +234,13 @@ func (s *Store) ProofByPublicID(ctx context.Context, publicID string) (Proof, er
 // status, their note, and the invoice the order belongs to. No file
 // path, no internal ids.
 type PortalProof struct {
-	PublicID      string
-	Version       int
-	Status        string
-	CustomerNote  string
+	PublicID     string
+	Version      int
+	Status       string
+	CustomerNote string
+	// Readiness is the warning-only «جاهزية طباعة» summary ("" when
+	// none); the portal shows it before the approve/reject buttons.
+	Readiness     string
 	InvoiceNumber string
 	CreatedAt     string
 }
@@ -255,7 +265,7 @@ func (s *Store) ScopedProofs(ctx context.Context, requestID, branchID int64) ([]
 
 func (s *Store) listProofs(ctx context.Context, where string, args []any) ([]PortalProof, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.public_id, p.version, p.status, p.customer_note,
+		`SELECT p.public_id, p.version, p.status, p.customer_note, p.readiness,
 		        COALESCE(i.number, ''), p.created_at
 		   FROM proofs p
 		   JOIN orders o ON o.id = p.order_id
@@ -271,7 +281,7 @@ func (s *Store) listProofs(ctx context.Context, where string, args []any) ([]Por
 	var proofs []PortalProof
 	for rows.Next() {
 		var p PortalProof
-		if err := rows.Scan(&p.PublicID, &p.Version, &p.Status, &p.CustomerNote,
+		if err := rows.Scan(&p.PublicID, &p.Version, &p.Status, &p.CustomerNote, &p.Readiness,
 			&p.InvoiceNumber, &p.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan portal proof: %w", err)
 		}
@@ -304,7 +314,7 @@ func (s *Store) proofFile(ctx context.Context, where string, args []any) (Proof,
 	var p Proof
 	err := s.db.QueryRowContext(ctx,
 		`SELECT p.id, p.public_id, p.order_id, p.version, p.file_path, p.original_name,
-		        p.ext, p.size_bytes, p.status, p.customer_note, p.branch_id, p.created_by,
+		        p.ext, p.size_bytes, p.status, p.customer_note, p.readiness, p.branch_id, p.created_by,
 		        COALESCE(p.decided_at, ''), p.created_at
 		   FROM proofs p
 		   JOIN orders o ON o.id = p.order_id
@@ -312,7 +322,7 @@ func (s *Store) proofFile(ctx context.Context, where string, args []any) (Proof,
 		  WHERE `+where,
 		args...,
 	).Scan(&p.ID, &p.PublicID, &p.OrderID, &p.Version, &p.FilePath, &p.OriginalName,
-		&p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.BranchID, &p.CreatedBy,
+		&p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.Readiness, &p.BranchID, &p.CreatedBy,
 		&p.DecidedAt, &p.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Proof{}, ErrProofNotFound
@@ -371,7 +381,7 @@ func (s *Store) decideProof(ctx context.Context, where string, args []any, appro
 	var turnaround int
 	err = tx.QueryRowContext(ctx,
 		`SELECT p.id, p.public_id, p.order_id, p.version, p.file_path, p.original_name,
-		        p.ext, p.size_bytes, p.status, p.customer_note, p.branch_id, p.created_by,
+		        p.ext, p.size_bytes, p.status, p.customer_note, p.readiness, p.branch_id, p.created_by,
 		        COALESCE(p.decided_at, ''), p.created_at, o.stage_id, o.turnaround_days, o.public_id
 		   FROM proofs p
 		   JOIN orders o ON o.id = p.order_id
@@ -379,7 +389,7 @@ func (s *Store) decideProof(ctx context.Context, where string, args []any, appro
 		  WHERE `+where,
 		args...,
 	).Scan(&p.ID, &p.PublicID, &p.OrderID, &p.Version, &p.FilePath, &p.OriginalName,
-		&p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.BranchID, &p.CreatedBy,
+		&p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.Readiness, &p.BranchID, &p.CreatedBy,
 		&p.DecidedAt, &p.CreatedAt, &stageID, &turnaround, &p.OrderPublicID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Proof{}, ErrProofNotFound

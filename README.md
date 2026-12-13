@@ -57,7 +57,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | 10 | Materials & stock | Paper/materials catalogue (coated, bristol, duplex, kraft… weights and sizes), sheet/waste calculator with auto-suggestion | Unique constraint: the same paper can never carry two prices |
 | 11 | Fixed assets | Register of shop assets and their value | — |
 | 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub — it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap and does not read, parse or store its contents (see Known limits) |
-| 13 | Activity log | For audited business mutations, the activity row is written atomically in the same transaction as the change; a few audit rows are separate best-effort writes instead (login/logout, backup download/restore and export — a log failure there is server-logged and does not block the action) — and many, but not every, creates are audited (e.g. purchase-order and supplier creation currently write no activity row); exportable | — |
+| 13 | Activity log | For audited business mutations, the activity row is written atomically in the same transaction as the change; a few audit rows are separate best-effort writes instead (login/logout, backup download/restore and the `/export/*` downloads — customers/invoices CSV and all.json; the reports and VAT CSVs write no activity row — a log failure there is server-logged and does not block the action) — and many, but not every, creates are audited (e.g. purchase-order and supplier creation currently write no activity row); exportable | — |
 | 14 | Reports | Equal-length period comparison, wallet reconciliation, top customers/services, VAT report, formula-injection-safe CSV export | 14% VAT by invoice finalise date |
 | 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 17 screens + 43 operations = 60 switches, 4 not yet enforced and honestly labelled |
 
@@ -66,7 +66,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | Feature | What it does |
 |---|---|
 | Customer portal | Private link per customer (random token stored hashed, 30-day expiry, revocable and re-issuable): only their own quotes, invoices and orders |
-| Proof approval | Customer approves or rejects with a note, versioned; approval moves the job from design to printing and recomputes the delivery date |
+| Proof approval | Customer approves or rejects with a note, versioned; approval moves the job from design to printing and recomputes the delivery date. PDF/AI proofs also get a warning-only print-readiness summary («جاهزية طباعة») at upload — page size in mm, TrimBox/BleedBox presence, font-embedding evidence, RGB-vs-CMYK and image dimensions — shown to staff and to the customer before the approve button; it never blocks upload or approval, and an unreadable file just says the check could not run. It is a partial scan (no effective ppi, ink coverage, ICC/output-intent, overprint or transparency checks; dictionaries hidden in compressed object streams are invisible to it), not a preflight pass |
 | WhatsApp notifications | Through the owner's own GOWA gateway (no new provider, no secrets in code): automatically on "ready for delivery" and on invoice issue; follow-ups for quiet quotes and unpaid invoices are **manual** — staff send each one from the follow-ups chase list, nothing is chased automatically |
 | Partial payments & aging | Payments against invoices, debt aging, statements reconciled with balances |
 | Purchase orders | Supplier orders with partial receiving |
@@ -196,6 +196,7 @@ internal/
   money/               piaster money + half-up rounding
   notify/              WhatsApp notifications and follow-ups
   portal/              customer portal, token links, proofs
+  pdfready/            warning-only PDF print-readiness scan (stdlib, tolerant)
   pricing/             pricing pipeline and the eleven tab calculators
   seed/                first super-admin + demo seed
   storage/             storage accounting from real bytes on disk
