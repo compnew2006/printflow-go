@@ -191,7 +191,7 @@ func (s *Server) QuotationConvert(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/quotations", http.StatusSeeOther)
 		case errors.Is(err, store.ErrQuotationNotFound):
 			http.Error(w, err.Error(), http.StatusNotFound)
-		case errors.Is(err, store.ErrQuotationAlreadyConverted):
+		case errors.Is(err, store.ErrQuotationAlreadyConverted), errors.Is(err, store.ErrStorefrontState):
 			s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error(), quotationsPage{})
 		default:
 			log.Printf("convert quotation: %v", err)
@@ -234,6 +234,8 @@ func (s *Server) QuotationDelete(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/quotations", http.StatusSeeOther)
 		case errors.Is(err, store.ErrQuotationNotFound):
 			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, store.ErrStorefrontState):
+			s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error(), quotationsPage{})
 		default:
 			log.Printf("delete quotation: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)

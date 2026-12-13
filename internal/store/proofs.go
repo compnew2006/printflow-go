@@ -250,15 +250,29 @@ type PortalProof struct {
 // order → invoice → customer, exactly like PortalDataFor's jobs.
 func (s *Store) PortalProofs(ctx context.Context, customerID, branchID int64) ([]PortalProof, error) {
 	clause, args := portalBranchClause("o", branchID)
+	return s.listProofs(ctx, "i.customer_id = ?"+clause,
+		append([]any{customerID}, args...))
+}
+
+// ScopedProofs lists the proofs of ONE storefront request's order in
+// exactly its branch — the request-scoped token's whole proof view.
+// A request with no order yet (unpriced) lists nothing.
+func (s *Store) ScopedProofs(ctx context.Context, requestID, branchID int64) ([]PortalProof, error) {
+	return s.listProofs(ctx,
+		"o.id = (SELECT order_id FROM storefront_requests WHERE id = ? AND branch_id = ?) AND o.branch_id = ?",
+		[]any{requestID, branchID, branchID})
+}
+
+func (s *Store) listProofs(ctx context.Context, where string, args []any) ([]PortalProof, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.public_id, p.version, p.status, p.customer_note, p.readiness,
 		        COALESCE(i.number, ''), p.created_at
 		   FROM proofs p
 		   JOIN orders o ON o.id = p.order_id
 		   JOIN invoices i ON i.id = o.invoice_id
-		  WHERE i.customer_id = ?`+clause+`
+		  WHERE `+where+`
 		  ORDER BY p.id DESC`,
-		append([]any{customerID}, args...)...,
+		args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("portal proofs: %w", err)
@@ -284,6 +298,19 @@ func (s *Store) PortalProofs(ctx context.Context, customerID, branchID int64) ([
 // ErrProofNotFound (the handler's generic 404).
 func (s *Store) PortalProofFile(ctx context.Context, customerID, branchID int64, publicID string) (Proof, error) {
 	clause, args := portalBranchClause("o", branchID)
+	return s.proofFile(ctx, "p.public_id = ? AND i.customer_id = ?"+clause,
+		append([]any{publicID, customerID}, args...))
+}
+
+// ScopedProofFile is PortalProofFile for the request-scoped token:
+// only a proof on that one request's order, in its branch.
+func (s *Store) ScopedProofFile(ctx context.Context, requestID, branchID int64, publicID string) (Proof, error) {
+	return s.proofFile(ctx,
+		"p.public_id = ? AND o.id = (SELECT order_id FROM storefront_requests WHERE id = ? AND branch_id = ?) AND o.branch_id = ?",
+		[]any{publicID, requestID, branchID, branchID})
+}
+
+func (s *Store) proofFile(ctx context.Context, where string, args []any) (Proof, error) {
 	var p Proof
 	err := s.db.QueryRowContext(ctx,
 		`SELECT p.id, p.public_id, p.order_id, p.version, p.file_path, p.original_name,
@@ -292,8 +319,8 @@ func (s *Store) PortalProofFile(ctx context.Context, customerID, branchID int64,
 		   FROM proofs p
 		   JOIN orders o ON o.id = p.order_id
 		   JOIN invoices i ON i.id = o.invoice_id
-		  WHERE p.public_id = ? AND i.customer_id = ?`+clause,
-		append([]any{publicID, customerID}, args...)...,
+		  WHERE `+where,
+		args...,
 	).Scan(&p.ID, &p.PublicID, &p.OrderID, &p.Version, &p.FilePath, &p.OriginalName,
 		&p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.Readiness, &p.BranchID, &p.CreatedBy,
 		&p.DecidedAt, &p.CreatedAt)
@@ -320,6 +347,22 @@ func (s *Store) PortalProofFile(ctx context.Context, customerID, branchID int64,
 // stage and due date untouched. The activity row (user_id 0 — the
 // customer) commits with the decision.
 func (s *Store) DecideProof(ctx context.Context, customerID, branchID int64, proofPublicID string, approved bool, note string, now time.Time) (Proof, error) {
+	clause, args := portalBranchClause("o", branchID)
+	return s.decideProof(ctx,
+		"p.public_id = ? AND i.customer_id = ?"+clause,
+		append([]any{proofPublicID, customerID}, args...), approved, note, now)
+}
+
+// DecideProofScoped is DecideProof for the request-scoped token:
+// only a proof on that one request's order, in its branch. A proof
+// on any other order of the same customer is foreign here.
+func (s *Store) DecideProofScoped(ctx context.Context, requestID, branchID int64, proofPublicID string, approved bool, note string, now time.Time) (Proof, error) {
+	return s.decideProof(ctx,
+		"p.public_id = ? AND o.id = (SELECT order_id FROM storefront_requests WHERE id = ? AND branch_id = ?) AND o.branch_id = ?",
+		[]any{proofPublicID, requestID, branchID, branchID}, approved, note, now)
+}
+
+func (s *Store) decideProof(ctx context.Context, where string, args []any, approved bool, note string, now time.Time) (Proof, error) {
 	note = strings.TrimSpace(note)
 	if !approved && note == "" {
 		return Proof{}, ErrProofNoteRequired
@@ -333,7 +376,6 @@ func (s *Store) DecideProof(ctx context.Context, customerID, branchID int64, pro
 	}
 	defer tx.Rollback()
 
-	clause, args := portalBranchClause("o", branchID)
 	var p Proof
 	var stageID int64
 	var turnaround int
@@ -344,8 +386,8 @@ func (s *Store) DecideProof(ctx context.Context, customerID, branchID int64, pro
 		   FROM proofs p
 		   JOIN orders o ON o.id = p.order_id
 		   JOIN invoices i ON i.id = o.invoice_id
-		  WHERE p.public_id = ? AND i.customer_id = ?`+clause,
-		append([]any{proofPublicID, customerID}, args...)...,
+		  WHERE `+where,
+		args...,
 	).Scan(&p.ID, &p.PublicID, &p.OrderID, &p.Version, &p.FilePath, &p.OriginalName,
 		&p.Ext, &p.SizeBytes, &p.Status, &p.CustomerNote, &p.Readiness, &p.BranchID, &p.CreatedBy,
 		&p.DecidedAt, &p.CreatedAt, &stageID, &turnaround, &p.OrderPublicID)

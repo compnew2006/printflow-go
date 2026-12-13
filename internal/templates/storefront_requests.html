@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>طلبات المتجر — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="quotations-page">
+<main>
+<h1>طلبات المتجر</h1>
+<p>طلبات الطباعة المخصصة اللي وصلت من صفحة المتجر العامة. سعّر الطلب، والعميل هيعتمد السعر والبروفة من رابط طلبه الخاص قبل التحويل لفاتورة وأمر شغل.</p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+
+<table>
+<thead>
+<tr><th>العميل</th><th>الشغل</th><th>الكمية</th><th>محتاجه يوم</th><th>الفرع</th><th>الحالة</th><th>إجراءات</th></tr>
+</thead>
+<tbody>
+{{range .Requests}}<tr>
+<td>{{.CustomerName}}<br>{{.CustomerPhone}}</td>
+<td>{{.WorkType}}{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}{{if .FileURL}}<br><a href="{{.FileURL}}">ملف العميل ({{.FileOriginalName}})</a>{{end}}</td>
+<td>{{.Qty}}</td>
+<td>{{.NeededBy}}</td>
+<td>{{.BranchName}}</td>
+<td>{{.StatusLabel}}{{if .QuotationTotal}}<br>عرض {{.QuotationNumber}}: {{.QuotationTotal}} جنيه شامل الضريبة (صالح لحد {{.QuotationValidUntil}}){{end}}{{if .PriceApproved}}<br>العميل اعتمد السعر{{end}}{{if .ProofLabel}}<br>البروفة: {{.ProofLabel}}{{end}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
+<td>
+{{if .CanPrice}}
+<form method="post" action="/storefront-requests/{{.PublicID}}/price">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>الإجمالي قبل الضريبة (جنيه) <input type="text" name="total" inputmode="decimal" required></label>
+<label>العرض صالح لحد <input type="date" name="valid_until" value="{{$.DefaultValidUntil}}" required></label>
+<label>فرع التنفيذ
+<select name="branch_id">
+{{range .Branches}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<button type="submit">سعّر الطلب</button>
+</form>
+<form method="post" action="/storefront-requests/{{.PublicID}}/reject">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">ارفض الطلب</button>
+</form>
+{{end}}
+{{if .ProofsURL}}<p><a href="{{.ProofsURL}}">البروفات</a></p>{{end}}
+{{if .CanConvert}}
+<form method="post" action="/storefront-requests/{{.PublicID}}/convert">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">حوّل لفاتورة وأمر شغل</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7">مفيش طلبات متجر لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+{{if gt .TotalPages 1}}<nav>
+{{if .PrevPage}}<a href="/storefront-requests?page={{.PrevPage}}">الصفحة اللي قبلها</a>{{end}}
+<span>صفحة {{.Page}} من {{.TotalPages}}</span>
+{{if .NextPage}}<a href="/storefront-requests?page={{.NextPage}}">الصفحة اللي بعدها</a>{{end}}
+</nav>{{end}}
+</main>
+</body>
+</html>

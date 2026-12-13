@@ -240,7 +240,7 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 // 500. (AddLine's own Arabic validation errors are unreachable from
 // here: label/qty/unit-price are validated before the call.)
 func (s *Server) renderWorkOrderStoreError(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, draftID int64, err error) {
-	if limits.IsLimitError(err) {
+	if limits.IsLimitError(err) || errors.Is(err, store.ErrStorefrontState) {
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
 		return
 	}
@@ -1293,7 +1293,7 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := st.SetInvoiceDiscount(r.Context(), draftID, pct, user.ID); err != nil {
-			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
+			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) || errors.Is(err, store.ErrStorefrontState) {
 				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
 				return
 			}
@@ -1427,7 +1427,7 @@ func (s *Server) WorkOrderSetCustomer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := st.SetInvoiceCustomer(r.Context(), draftID, customerID, user.ID); err != nil {
-			if errors.Is(err, store.ErrInvoiceCustomerNotFound) || errors.Is(err, store.ErrInvoiceCustomerLocked) {
+			if errors.Is(err, store.ErrInvoiceCustomerNotFound) || errors.Is(err, store.ErrInvoiceCustomerLocked) || errors.Is(err, store.ErrStorefrontState) {
 				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
 				return
 			}

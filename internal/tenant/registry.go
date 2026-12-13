@@ -235,6 +235,19 @@ func TenantDBFromRequest(r *http.Request, reg *Registry) (*sql.DB, error) {
 // queried is skipped — it cannot hold a usable token, and one broken
 // tenant must not take every other tenant's portal down with it.
 func (r *Registry) PortalTokenDB(tokenHash string) (*sql.DB, string, error) {
+	return r.tokenDB("portal_tokens", tokenHash)
+}
+
+// StorefrontTokenDB is PortalTokenDB for the request-scoped
+// storefront token (migration 043): the /r/{token} link carries no
+// slug either, so resolution scans tenant DBs the same way. The two
+// token tables are disjoint by construction — a scoped token never
+// resolves through PortalTokenDB and vice versa.
+func (r *Registry) StorefrontTokenDB(tokenHash string) (*sql.DB, string, error) {
+	return r.tokenDB("storefront_request_tokens", tokenHash)
+}
+
+func (r *Registry) tokenDB(table, tokenHash string) (*sql.DB, string, error) {
 	slugs, err := r.tenantSlugs()
 	if err != nil {
 		return nil, "", err
@@ -246,7 +259,7 @@ func (r *Registry) PortalTokenDB(tokenHash string) (*sql.DB, string, error) {
 		}
 		var n int
 		err = tdb.QueryRow(
-			"SELECT COUNT(*) FROM portal_tokens WHERE token_hash = ?", tokenHash,
+			"SELECT COUNT(*) FROM "+table+" WHERE token_hash = ?", tokenHash,
 		).Scan(&n)
 		if err != nil {
 			continue

@@ -344,6 +344,7 @@ func (s *Store) DeleteCustomer(ctx context.Context, publicID string, userID, bra
 		`DELETE FROM customers
 		 WHERE public_id = ?
 		   AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.customer_id = customers.id)
+		   AND NOT EXISTS (SELECT 1 FROM storefront_requests WHERE storefront_requests.customer_id = customers.id)
 		   AND NOT EXISTS (SELECT 1 FROM payments
 		                   JOIN invoices ON invoices.id = payments.invoice_id
 		                   WHERE invoices.customer_id = customers.id)`,

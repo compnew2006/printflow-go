@@ -120,6 +120,7 @@ var tableSpecs = []tableSpec{
 	{"notifications", []string{"id", "public_id", "template", "entity", "entity_public_id", "status", "branch_id", "created_by", "created_at"}, "branch"},
 	{"shipments", []string{"id", "public_id", "order_id", "branch_id", "method", "tracking_no", "status", "handed_to", "created_by", "created_at"}, "branch"},
 	{"shipment_events", []string{"id", "public_id", "shipment_id", "old_status", "new_status", "old_tracking_no", "new_tracking_no", "changed_by", "created_at"}, "shipment_event"},
+	{"storefront_requests", []string{"id", "public_id", "customer_id", "branch_id", "work_type", "description", "dimensions", "qty", "material", "finish", "needed_by", "file_original_name", "file_ext", "file_size_bytes", "status", "quotation_id", "invoice_id", "order_id", "price_approved_at", "created_at"}, "branch"},
 	{"floor_scans", []string{"id", "public_id", "order_id", "branch_id", "scanned_by", "scanned_at"}, "branch"},
 	{"activity_log", []string{"id", "public_id", "user_id", "action", "entity", "entity_public_id", "branch_id", "created_at"}, "branch"},
 	{"users", []string{"id", "public_id", "login", "name", "role", "active", "branch_id", "created_at"}, ""},

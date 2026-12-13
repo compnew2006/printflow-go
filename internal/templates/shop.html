@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.ShopName}} — اطلب طباعة مخصصة</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="portal-page">
+<main>
+<h1>{{.ShopName}}</h1>
+{{if .Done}}
+<h2>وصلنا طلبك، شكرًا ليك</h2>
+<p>هنراجع الطلب ونسعّره، وهتلاقي السعر والبروفة في صفحة الطلب ده عشان تعتمدهم قبل ما نبدأ الشغل.</p>
+{{if .RequestURL}}<p>رابط صفحة طلبك (احفظه، هو اللي هتتابع وتعتمد منه — الرابط ده للطلب ده بس):<br>
+<a href="{{.RequestURL}}">{{.RequestURL}}</a></p>{{end}}
+<p>الدفع بيكون في المحل أو تحويل بنكي بعد اعتمادك للسعر والبروفة — مفيش دفع أونلاين هنا.</p>
+{{else}}
+<p>اطلب شغل طباعة مخصص من غير ما تعمل حساب: املأ الطلب، وهنسعّره ونبعتلك بروفة تعتمدها قبل التنفيذ. الدفع في المحل أو تحويل بنكي بعد الاعتماد.</p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<form method="post" action="/shop/{{.Slug}}/request" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<p hidden aria-hidden="true"><label>سيب الخانة دي فاضية <input type="text" name="website" tabindex="-1" autocomplete="off"></label></p>
+<label>اسمك
+<input type="text" name="name" value="{{.FormName}}" required maxlength="100">
+</label>
+<label>رقم الواتساب
+<input type="tel" name="phone" value="{{.FormPhone}}" required placeholder="01012345678">
+</label>
+<label>فرع الاستلام
+<select name="branch_id">
+{{range .Branches}}<option value="{{.ID}}"{{if eq .ID $.FormBranchID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<label>نوع الشغل
+<select name="work_type">
+{{range .WorkTypes}}<option value="{{.}}"{{if eq . $.FormWorkType}} selected{{end}}>{{.}}</option>
+{{end}}</select>
+</label>
+<label>وصف الشغل
+<textarea name="description" required maxlength="2000" rows="4">{{.FormDescription}}</textarea>
+</label>
+<label>المقاسات (اختياري)
+<input type="text" name="dimensions" value="{{.FormDimensions}}" maxlength="100" placeholder="زي A5 أو 70×100 سم">
+</label>
+<label>الكمية
+<input type="number" name="qty" value="{{.FormQty}}" min="1" max="1000000" required>
+</label>
+<label>الخامة (اختياري)
+<input type="text" name="material" value="{{.FormMaterial}}" maxlength="100" placeholder="زي كوشيه 150 جرام">
+</label>
+<label>التشطيب (اختياري)
+<input type="text" name="finish" value="{{.FormFinish}}" maxlength="100" placeholder="زي سولفان مطفي، قص، تجليد">
+</label>
+<label>محتاج الشغل يوم
+<input type="date" name="needed_by" value="{{.FormNeededBy}}" required>
+</label>
+<label>ملف التصميم (اختياري — PDF أو صورة)
+<input type="file" name="file" accept=".pdf,.ai,.jpg,.jpeg,.png,.svg">
+</label>
+<button type="submit">ابعت الطلب</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

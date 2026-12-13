@@ -261,6 +261,11 @@ func (s *Store) ConvertQuotation(ctx context.Context, publicID string, userID in
 		return fmt.Errorf("begin convert quotation: %w", err)
 	}
 	defer tx.Rollback()
+	// A storefront-linked quotation converts only inside
+	// ConvertStorefrontRequest, after customer approvals.
+	if err := guardStorefrontQuotation(ctx, tx, publicID, sc); err != nil {
+		return err
+	}
 	query := "UPDATE quotations SET status = 'converted' WHERE public_id = ? AND status = 'saved'"
 	args := []any{publicID}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
@@ -311,6 +316,9 @@ func (s *Store) DeleteQuotation(ctx context.Context, publicID string, userID int
 		return fmt.Errorf("begin delete quotation: %w", err)
 	}
 	defer tx.Rollback()
+	if err := guardStorefrontQuotation(ctx, tx, publicID, sc); err != nil {
+		return err
+	}
 	query := "DELETE FROM quotations WHERE public_id = ?"
 	args := []any{publicID}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {

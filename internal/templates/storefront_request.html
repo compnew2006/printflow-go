@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>طلبك — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="portal-page">
+<main>
+<h1>طلبك عند المطبعة</h1>
+<p>دي صفحة الطلب ده بس: هتلاقي السعر والبروفة هنا عشان تعتمدهم قبل ما نبدأ الشغل. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
+
+<table>
+<tbody>
+<tr><th>الشغل</th><td>{{.WorkType}}{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}</td></tr>
+<tr><th>الكمية</th><td>{{.Qty}}</td></tr>
+<tr><th>محتاجه يوم</th><td>{{.NeededBy}}</td></tr>
+<tr><th>فرع الاستلام</th><td>{{.BranchName}}</td></tr>
+<tr><th>الحالة</th><td>{{.StatusLabel}}</td></tr>
+{{if .QuotationTotal}}<tr><th>السعر</th><td>الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})
+{{if .CanApprovePrice}}
+<form method="post" action="{{.ApproveURL}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit">اعتمد السعر</button>
+</form>
+{{else if .PriceApproved}}<br>اعتمدت السعر{{end}}
+</td></tr>{{end}}
+{{if .InvoiceNumber}}<tr><th>الفاتورة</th><td>فاتورة {{.InvoiceNumber}}{{if .QuotationTotal}} — {{.QuotationTotal}} جنيه شامل الضريبة{{end}}</td></tr>{{end}}
+</tbody>
+</table>
+{{if .PayNote}}<p>{{.PayNote}}</p>{{end}}
+
+{{if .Proofs}}
+<h2>البروفة</h2>
+<table>
+<thead>
+<tr><th>النسخة</th><th>الحالة</th><th>ملحوظتك</th><th>جاهزية الطباعة</th><th>قرارك</th></tr>
+</thead>
+<tbody>
+{{range .Proofs}}<tr>
+<td>{{.Version}}</td>
+<td>{{.StatusLabel}}</td>
+<td>{{.CustomerNote}}</td>
+<td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
+<td><a href="{{.DownloadURL}}">نزّل البروفة</a>
+{{if .Pending}}
+<form method="post" action="{{.DecideURL}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit" name="decision" value="approve">اعتمد البروفة</button>
+<label>سبب الرفض <input type="text" name="note" maxlength="1000"></label>
+<button type="submit" name="decision" value="reject">ارفض</button>
+</form>
+{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</main>
+</body>
+</html>
