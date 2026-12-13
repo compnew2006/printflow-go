@@ -224,3 +224,120 @@ func TestPOSDefaultsFailureSurfaces(t *testing.T) {
 		t.Fatalf("GET /pos with broken defaults = %d, want 500", status)
 	}
 }
+
+// TestPOSPriorShiftRefundVisibleInUI: a sale from a closed prior
+// shift is listed (and searchable by invoice number) in the refund
+// section of the current open shift for a pos.refund holder, its
+// refund posts against the current shift, another branch's sale is
+// never listed, and a user without pos.refund sees no refund form
+// for it.
+func TestPOSPriorShiftRefundVisibleInUI(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234551", "management", "management")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234552", "employee", "employee")
+	// A refundable sale in branch 2 (closed shift), seeded directly:
+	// it must never surface in branch 1's refund list.
+	for _, q := range []string{
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+		`INSERT INTO pos_terminals (id, public_id, name, branch_id) VALUES (901, 'posbranch2terminal00001', 'كاشير فرع تاني', 2)`,
+		`INSERT INTO pos_shifts (id, public_id, terminal_id, branch_id, status) VALUES (901, 'posbranch2shift000000001', 901, 2, 'closed')`,
+		`INSERT INTO invoices (id, public_id, number, status, created_by, branch_id) VALUES (901, 'posbranch2invoice0000001', 'BR2-999', 'finalised', 1, 2)`,
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id) VALUES ('posbranch2sale0000000001', 901, 901, 'cash', 'sale', 1140, 2)`,
+	} {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts := newPOSServer(t, sqldb)
+	mgmt := loginAs(t, ts, "management")
+	_, body := getPage(t, ts, "/pos", mgmt)
+	csrf := extractCSRFToken(t, body)
+
+	openShift := func() string {
+		t.Helper()
+		status, loc := posPost(t, ts, "/pos/shifts/open", url.Values{
+			"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
+		}, mgmt)
+		if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
+			t.Fatalf("open shift = %d loc %q, want 303 with shift", status, loc)
+		}
+		return strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
+	}
+
+	// Prior shift: one custom-line cash sale (10 + VAT = 11.40), then close.
+	priorShift := openShift()
+	if status, _ := posPost(t, ts, "/pos/shifts/"+priorShift+"/lines", url.Values{
+		"csrf_token": {csrf}, "custom_label": {"شغل وردية فاتت"}, "custom_price": {"10"}, "qty": {"1"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("add line = %d, want 303", status)
+	}
+	if status, _ := posPost(t, ts, "/pos/shifts/"+priorShift+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("checkout = %d, want 303", status)
+	}
+	var saleID, invoiceNumber string
+	if err := sqldb.QueryRow(`SELECT ps.public_id, i.number FROM pos_sales ps JOIN invoices i ON i.id = ps.invoice_id WHERE ps.kind = 'sale' AND ps.branch_id = 1`).
+		Scan(&saleID, &invoiceNumber); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := posPost(t, ts, "/pos/shifts/"+priorShift+"/close", url.Values{
+		"csrf_token": {csrf}, "actual_cash": {"11.40"}, "actual_card": {"0"}, "actual_transfer": {"0"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("close prior shift = %d, want 303", status)
+	}
+
+	// Current shift: the prior sale is refundable from here.
+	currentShift := openShift()
+	status, body := getPage(t, ts, "/pos?shift="+currentShift, mgmt)
+	if status != http.StatusOK {
+		t.Fatalf("GET /pos current shift = %d", status)
+	}
+	if !strings.Contains(body, `name="sale" value="`+saleID+`"`) || !strings.Contains(body, invoiceNumber) {
+		t.Fatalf("prior-shift sale %s (invoice %s) not refundable in current shift UI; body: %s", saleID, invoiceNumber, body)
+	}
+	if strings.Contains(body, "BR2-999") || strings.Contains(body, "posbranch2sale0000000001") {
+		t.Fatal("other-branch sale leaked into the refund list")
+	}
+	// Search by invoice number keeps it; a foreign invoice finds nothing.
+	_, body = getPage(t, ts, "/pos?shift="+currentShift+"&rq="+url.QueryEscape(invoiceNumber), mgmt)
+	if !strings.Contains(body, `name="sale" value="`+saleID+`"`) {
+		t.Fatalf("refund search %q lost the prior sale; body: %s", invoiceNumber, body)
+	}
+	_, body = getPage(t, ts, "/pos?shift="+currentShift+"&rq=BR2-999", mgmt)
+	if strings.Contains(body, "BR2-999") && strings.Contains(body, "posbranch2sale0000000001") {
+		t.Fatal("refund search surfaced the other-branch sale")
+	}
+	if strings.Contains(body, `name="sale" value="`+saleID+`"`) {
+		t.Fatal("refund search for a foreign invoice still listed the branch-1 sale")
+	}
+
+	// Employee (no pos.refund) gets no refund form for the prior sale.
+	emp := loginAs(t, ts, "employee")
+	_, empBody := getPage(t, ts, "/pos?shift="+currentShift, emp)
+	if strings.Contains(empBody, `name="sale" value="`+saleID+`"`) {
+		t.Fatal("employee without pos.refund saw the prior-sale refund form")
+	}
+
+	// Refund it from the current shift: recorded against THIS shift.
+	_, body = getPage(t, ts, "/pos?shift="+currentShift, mgmt)
+	csrf = extractCSRFToken(t, body)
+	if status, _ := posPost(t, ts, "/pos/shifts/"+currentShift+"/refund", url.Values{
+		"csrf_token": {csrf}, "sale": {saleID}, "amount": {""},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("prior-shift refund = %d, want 303", status)
+	}
+	var refundShiftPublicID string
+	if err := sqldb.QueryRow(`SELECT sh.public_id FROM pos_sales ps JOIN pos_shifts sh ON sh.id = ps.shift_id WHERE ps.kind = 'refund'`).
+		Scan(&refundShiftPublicID); err != nil {
+		t.Fatal(err)
+	}
+	if refundShiftPublicID != currentShift {
+		t.Fatalf("refund recorded on shift %s, want current shift %s", refundShiftPublicID, currentShift)
+	}
+	// Fully refunded: it drops out of the refund list.
+	_, body = getPage(t, ts, "/pos?shift="+currentShift, mgmt)
+	if strings.Contains(body, `name="sale" value="`+saleID+`"`) {
+		t.Fatal("fully refunded prior sale still listed as refundable")
+	}
+}
