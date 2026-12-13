@@ -198,7 +198,7 @@ var ShopHTML string
 //go:embed storefront_requests.html
 var StorefrontRequestsHTML string
 
-// StorefrontRequestHTML is the request-scoped page (migration 042):
+// StorefrontRequestHTML is the request-scoped page (migration 043):
 // exactly one storefront request — its quote, proof decision and pay
 // note — never customer history, and no customer name/phone (the
 // submitter proved no identity).

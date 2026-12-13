@@ -37,7 +37,7 @@
 //
 // A successful submit finds/creates the customer by WhatsApp mobile
 // and issues a PURPOSE-SCOPED token for this one request (/r/{token},
-// migration 042): it sees/decides only this request's quote and
+// migration 043): it sees/decides only this request's quote and
 // proof, never customer history, and never revokes the customer's
 // real portal link. A phone number typed into a public form proves
 // no identity, so it must never yield a portal credential — that
@@ -390,7 +390,9 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var createErr error
-		_, refusal := s.receiveFile(r, uc, false, func(f receivedFile) error {
+		// checkReadiness=false: the pdfready scan is proof-only
+		// (#122); a storefront request file stores no readiness.
+		_, refusal := s.receiveFile(r, uc, false, false, func(f receivedFile) error {
 			in.FileStoredName = f.StoredName
 			in.FileOriginalName = f.OriginalName
 			in.FileExt = f.Ext

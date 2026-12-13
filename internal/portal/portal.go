@@ -74,7 +74,7 @@ func Verify(presented, storedHash, purpose, expiresAt, revokedAt string, now tim
 }
 
 // VerifyPurpose is Verify for a token minted for wantPurpose (the
-// storefront request-scoped token, migration 042): the stored
+// storefront request-scoped token, migration 043): the stored
 // purpose must equal wantPurpose exactly, so a token of one purpose
 // can never verify as another. Everything else — format,
 // constant-time hash compare, revocation, expiry, fail-closed

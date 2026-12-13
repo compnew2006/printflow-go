@@ -239,7 +239,7 @@ func (r *Registry) PortalTokenDB(tokenHash string) (*sql.DB, string, error) {
 }
 
 // StorefrontTokenDB is PortalTokenDB for the request-scoped
-// storefront token (migration 042): the /r/{token} link carries no
+// storefront token (migration 043): the /r/{token} link carries no
 // slug either, so resolution scans tenant DBs the same way. The two
 // token tables are disjoint by construction — a scoped token never
 // resolves through PortalTokenDB and vice versa.

@@ -14,7 +14,7 @@ import (
 	"printflow-go/internal/portal"
 )
 
-// Storefront custom requests (EgyPrint item 2; migrations 041-042).
+// Storefront custom requests (EgyPrint item 2; migrations 041 + 043).
 //
 // This is deliberately NOT a second quoting/invoicing/proof system.
 // A public request is only an inbox row linked to the existing
@@ -25,7 +25,7 @@ import (
 //     typed into a public form proves no identity: matching an
 //     existing customer by phone must never yield a credential for
 //     that customer. The submit therefore issues a purpose-scoped
-//     token (migration 042) bound to this one request — it sees and
+//     token (migration 043) bound to this one request — it sees and
 //     decides only this request's quote/proof, never customer
 //     history, and issuing it never revokes the customer's real
 //     portal link. A customer minted by the storefront is
@@ -65,7 +65,7 @@ const (
 )
 
 // StorefrontTokenPurpose is the only purpose a request-scoped token
-// may carry (migration 042 CHECK). It is deliberately distinct from
+// may carry (migration 043 CHECK). It is deliberately distinct from
 // portal.Purpose: a scoped token can never verify as a portal token.
 const StorefrontTokenPurpose = "storefront_request"
 
@@ -83,7 +83,7 @@ const (
 	MaxStorefrontPendingCustomers   = 50
 )
 
-// StorefrontToken is one request-scoped link row (migration 042).
+// StorefrontToken is one request-scoped link row (migration 043).
 // BranchID is the request's branch, never 0. The raw token is never
 // on this struct; TokenHash is populated only by
 // StorefrontTokenByHash for the constant-time verify.

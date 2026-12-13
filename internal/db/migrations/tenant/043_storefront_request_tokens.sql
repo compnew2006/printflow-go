@@ -1,4 +1,6 @@
 -- Storefront request-scoped tokens (PR #125 review, P0 fix).
+-- Numbered 043: 041 is storefront requests, 042 was taken by the
+-- POS invoice fee_amount migration (#127) before this landed.
 --
 -- A public storefront submit proves NOTHING about identity: the
 -- submitter typed a name and a phone number, and matching an
