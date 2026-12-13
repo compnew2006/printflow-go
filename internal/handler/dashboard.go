@@ -60,6 +60,7 @@ var dashboardTiles = []dashboardTile{
 	{"المستخدمون والصلاحيات", "/users"},
 	{"المتابعات", "/follow-ups"},
 	{"أوامر الشراء", "/purchase-orders"},
+	{"نقطة البيع", "/pos"},
 }
 
 // dashboardKPIs returns the 4 KPI cards computed from the tenant DB

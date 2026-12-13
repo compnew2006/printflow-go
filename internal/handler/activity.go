@@ -57,6 +57,13 @@ var activityActionLabels = map[string]string{
 	"proof.submit":             "رفع بروفة",
 	"proof.approve":            "العميل اعتمد البروفة",
 	"proof.reject":             "العميل رفض البروفة",
+	"pos.sale":                 "بيع نقطة بيع",
+	"pos.refund":               "استرداد نقطة بيع",
+	"pos.shift.open":           "فتح وردية كاشير",
+	"pos.shift.close":          "قفل وردية كاشير",
+	"pos.terminal.create":      "أضاف نقطة بيع",
+	"pos.method.create":        "أضاف وسيلة دفع",
+	"pos.product.create":       "أضاف منتج نقطة بيع",
 }
 
 var activityEntityLabels = map[string]string{

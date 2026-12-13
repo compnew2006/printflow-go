@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نقطة البيع — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="pos-page">
+<main>
+<h1>نقطة البيع (الكاشير)</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+
+<p class="filters"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a></p>
+
+{{if .OpenShifts}}
+<h2>الورديات المفتوحة</h2>
+<p class="filters">
+{{range .OpenShifts}}<a href="/pos?shift={{.PublicID}}">{{.TerminalName}}</a> · {{end}}
+</p>
+{{end}}
+
+{{if .CanShift}}
+<h2>فتح وردية</h2>
+<form method="post" action="/pos/shifts/open">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>نقطة البيع
+<select name="terminal">
+{{range .Terminals}}<option value="{{.PublicID}}">{{.Name}}</option>{{end}}
+</select>
+</label>
+<label>العهدة الافتتاحية بالجنيه
+<input type="text" name="opening_float" inputmode="decimal" placeholder="0">
+</label>
+<button type="submit">افتح الوردية</button>
+</form>
+{{end}}
+
+{{if .ShiftID}}
+<h2>وردية {{.TerminalName}} — عهدة افتتاحية {{.OpeningFloat}} جنيه</h2>
+<p>المتوقع دلوقتي: كاش <strong>{{.ExpectedCash}}</strong> · كارت <strong>{{.ExpectedCard}}</strong> · تحويل <strong>{{.ExpectedTr}}</strong> جنيه</p>
+
+<h2>المنتجات</h2>
+<form method="get" action="/pos" class="search-form">
+<input type="hidden" name="shift" value="{{.ShiftID}}">
+<label>ابحث عن منتج
+<input type="search" name="q" value="{{.Query}}">
+</label>
+<button type="submit">ابحث</button>
+</form>
+
+<div class="pos-grid">
+{{range .Products}}
+<section class="pos-card">
+<h3>{{.Name}}</h3>
+<p class="price">{{.Price}} جنيه{{if .Area}} / متر مربع{{end}}</p>
+{{if $.CanSell}}
+<form method="post" action="/pos/shifts/{{$.ShiftID}}/lines">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<input type="hidden" name="source" value="{{.Source}}">
+<input type="hidden" name="product" value="{{.PublicID}}">
+{{if .Area}}
+<details class="dim-dialog">
+<summary>المقاس</summary>
+<label>العرض بالمتر
+<input type="text" name="width_m" inputmode="decimal" required>
+</label>
+<label>الطول بالمتر
+<input type="text" name="height_m" inputmode="decimal" required>
+</label>
+</details>
+{{end}}
+<label>الكمية
+<input type="number" name="qty" value="1" min="1" required>
+</label>
+<button type="submit">ضيف للسلة</button>
+</form>
+{{end}}
+</section>
+{{else}}<p>مفيش منتجات مطابقة — ضيف منتج من إعدادات نقطة البيع تحت، أو استخدم بند مخصص</p>
+{{end}}
+</div>
+
+{{if .CanSell}}
+<h2>بند مخصص</h2>
+<form method="post" action="/pos/shifts/{{.ShiftID}}/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>اسم البند
+<input type="text" name="custom_label" required>
+</label>
+<label>سعر الوحدة بالجنيه
+<input type="text" name="custom_price" inputmode="decimal" required>
+</label>
+<label>الكمية
+<input type="number" name="qty" value="1" min="1" required>
+</label>
+<button type="submit">ضيف البند</button>
+</form>
+{{end}}
+
+<h2>السلة</h2>
+<table>
+<thead>
+<tr><th>البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr>
+</thead>
+<tbody>
+{{range .Cart}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.UnitPrice}}</td><td>{{.Total}}</td></tr>
+{{else}}<tr><td colspan="4">السلة فاضية</td></tr>
+{{end}}</tbody>
+</table>
+<p class="totals">الإجمالي قبل الضريبة: {{.CartGross}} · ضريبة القيمة المضافة: {{.CartVAT}} · <strong>المطلوب: {{.CartGrand}} جنيه</strong></p>
+
+{{if .CanSell}}
+<h2>إتمام البيع</h2>
+<form method="post" action="/pos/shifts/{{.ShiftID}}/checkout">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>وسيلة الدفع
+<select name="method">
+{{range .Methods}}<option value="{{.PublicID}}">{{.Name}} ({{.Kind}}{{if ne .FeeLabel "0%"}} — رسوم {{.FeeLabel}}{{end}})</option>{{end}}
+</select>
+</label>
+<label>المبلغ المستلم بالجنيه (سيبه فاضي لو بالظبط)
+<input type="text" name="tendered" inputmode="decimal">
+</label>
+<button type="submit">تم البيع</button>
+</form>
+<form method="post" action="/pos/shifts/{{.ShiftID}}/clear">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<button type="submit">امسح السلة</button>
+</form>
+{{end}}
+
+<h2>عمليات الوردية</h2>
+<table>
+<thead>
+<tr><th>فاتورة</th><th>النوع</th><th>الوسيلة</th><th>المبلغ</th><th>الرسوم</th><th>المسترجع</th><th>استرداد</th></tr>
+</thead>
+<tbody>
+{{range .Sales}}<tr>
+<td>{{.InvoiceNumber}}</td><td>{{.KindLabel}}</td><td>{{.MethodName}}</td>
+<td>{{.Amount}}</td><td>{{.FeeAmount}}</td><td>{{.Refunded}}</td>
+<td>{{if .CanRefund}}
+<form method="post" action="/pos/shifts/{{$.ShiftID}}/refund">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<input type="hidden" name="sale" value="{{.PublicID}}">
+<label>المبلغ (فاضي = الكل {{.Remaining}})
+<input type="text" name="amount" inputmode="decimal">
+</label>
+<button type="submit">استرد</button>
+</form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7">مفيش عمليات في الوردية دي لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+{{if .CanShift}}
+<h2>قفل الوردية والمطابقة</h2>
+<p>المتوقع: كاش {{.ExpectedCash}} (شامل العهدة) · كارت {{.ExpectedCard}} · تحويل {{.ExpectedTr}} جنيه. اكتب المعدود فعليًا:</p>
+<form method="post" action="/pos/shifts/{{.ShiftID}}/close">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>كاش معدود بالجنيه
+<input type="text" name="actual_cash" inputmode="decimal">
+</label>
+<label>كارت معدود بالجنيه
+<input type="text" name="actual_card" inputmode="decimal">
+</label>
+<label>تحويل معدود بالجنيه
+<input type="text" name="actual_transfer" inputmode="decimal">
+</label>
+<button type="submit">اقفل الوردية</button>
+</form>
+{{end}}
+{{else}}
+<p>مفيش وردية مفتوحة — افتح وردية عشان تبدأ البيع</p>
+{{end}}
+
+{{if .Closed}}
+<h2>آخر ورديات مقفولة (متوقع / معدود / فرق)</h2>
+<table>
+<thead>
+<tr><th>النقطة</th><th>اتقفلت</th><th>كاش</th><th>كارت</th><th>تحويل</th></tr>
+</thead>
+<tbody>
+{{range .Closed}}<tr>
+<td>{{.TerminalName}}</td><td>{{.ClosedAt}}</td>
+<td>{{.ExpectedCash}} / {{.ActualCash}} / {{.VarianceCash}}</td>
+<td>{{.ExpectedCard}} / {{.ActualCard}} / {{.VarianceCard}}</td>
+<td>{{.ExpectedTr}} / {{.ActualTr}} / {{.VarianceTr}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+
+{{if .CanManage}}
+<h2>إعدادات نقطة البيع</h2>
+
+<h3>نقطة بيع جديدة</h3>
+<form method="post" action="/pos/terminals">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>الاسم
+<input type="text" name="name" required>
+</label>
+<button type="submit">ضيف النقطة</button>
+</form>
+
+<h3>وسيلة دفع جديدة</h3>
+<form method="post" action="/pos/methods">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>الاسم
+<input type="text" name="name" required>
+</label>
+<label>النوع
+<select name="kind">
+<option value="cash">كاش</option>
+<option value="card">كارت</option>
+<option value="transfer">تحويل</option>
+</select>
+</label>
+<label>رسوم % (اختياري — زي 2.5)
+<input type="text" name="fee_pct" inputmode="decimal">
+</label>
+<label>محفظة الخزينة (اختياري)
+<select name="wallet">
+<option value="">من غير محفظة</option>
+{{range .Wallets}}<option value="{{.PublicID}}">{{.Name}}</option>{{end}}
+</select>
+</label>
+<button type="submit">ضيف الوسيلة</button>
+</form>
+
+<h3>منتج جديد</h3>
+<form method="post" action="/pos/products">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>الاسم
+<input type="text" name="name" required>
+</label>
+<label>النوع
+<select name="kind">
+<option value="unit">بالقطعة</option>
+<option value="area">بالمتر المربع (مقاس عند البيع)</option>
+</select>
+</label>
+<label>السعر بالجنيه (للقطعة، أو للمتر المربع)
+<input type="text" name="price" inputmode="decimal" required>
+</label>
+<button type="submit">ضيف المنتج</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

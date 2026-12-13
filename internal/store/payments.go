@@ -194,6 +194,23 @@ func (s *Store) RecordPaymentWith(ctx context.Context, in RecordPaymentInput) (P
 		return Payment{}, 0, fmt.Errorf("begin record payment: %w", err)
 	}
 	defer tx.Rollback()
+	payment, balance, err := s.recordPaymentTx(ctx, tx, in, publicID, paidAtStr, walletArg)
+	if err != nil {
+		return Payment{}, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Payment{}, 0, fmt.Errorf("commit record payment: %w", err)
+	}
+	return payment, balance, nil
+}
+
+// recordPaymentTx is RecordPaymentWith inside the caller's
+// transaction — the POS checkout (pos.go) finalises the invoice,
+// records this payment and links the shift atomically, reusing the
+// guarded insert + wallet movement instead of duplicating them. The
+// caller pre-validates amount/method and supplies the generated
+// public id, paid-at stamp and wallet argument.
+func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymentInput, publicID, paidAtStr string, walletArg any) (Payment, money.Piaster, error) {
 
 	// Guarded insert FIRST (no prior reads in this transaction): the
 	// finalised + amount <= remaining predicates are evaluated by
@@ -272,9 +289,6 @@ func (s *Store) RecordPaymentWith(ctx context.Context, in RecordPaymentInput) (P
 	}
 	if err := s.logCreateTx(ctx, tx, in.ActorID, "invoice.payment", "invoice", invPublicID, branchID); err != nil {
 		return Payment{}, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Payment{}, 0, fmt.Errorf("commit record payment: %w", err)
 	}
 	payment := Payment{
 		ID: paymentID, PublicID: publicID, InvoiceID: in.InvoiceID,
