@@ -52,7 +52,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | 7 | Suppliers | Payables and purchase orders with partial receiving | — |
 | 8 | Expenses | Branch-scoped, plus external-work costs | — |
 | 9 | External-work costs | Cost of work produced outside the shop | — |
-| 10 | Materials & stock | Paper/materials catalogue (coated, bristol, duplex, kraft… weights and sizes), sheet/waste calculator with auto-suggestion, plate stock deduction | Unique constraint: the same paper can never carry two prices |
+| 10 | Materials & stock | Paper/materials catalogue (coated, bristol, duplex, kraft… weights and sizes), sheet/waste calculator with auto-suggestion | Unique constraint: the same paper can never carry two prices |
 | 11 | Fixed assets | Register of shop assets and their value | — |
 | 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub (see Known limits) |
 | 13 | Activity log | Atomic log written with every creation, exportable | — |
