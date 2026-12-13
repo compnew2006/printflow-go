@@ -334,3 +334,31 @@ func TestCheckImageCountArabicForms(t *testing.T) {
 		t.Fatalf("summary missing «و2 صورتان كمان»:\n%s", r.Summary)
 	}
 }
+
+// Dual agreement in the RGB-image warning: 2 images take «ظاهرتان»
+// and «حوّلهما»; singular/plural keep «ظاهرة»/«حوّلها».
+func TestCheckRGBImageWarningAgreement(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want string
+	}{
+		{1, "فيه 1 صورة ظاهرة بألوان RGB جوه الملف — حوّلها CMYK"},
+		{2, "فيه 2 صورتان ظاهرتان بألوان RGB جوه الملف — حوّلهما CMYK"},
+		{7, "فيه 7 صور ظاهرة بألوان RGB جوه الملف — حوّلها CMYK"},
+		{11, "فيه 11 صورة ظاهرة بألوان RGB جوه الملف — حوّلها CMYK"},
+	} {
+		objects := []string{
+			"<< /Type /Catalog /Pages 2 0 R >>",
+			"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+			"<< /Type /Page /Parent 2 0 R " + a4Media + " >>",
+		}
+		for i := 0; i < tc.n; i++ {
+			objects = append(objects, "<< /Type /XObject /Subtype /Image /Width 100 /Height 100"+
+				" /ColorSpace /DeviceRGB /Length 4 >>\nstream\nxxxx\nendstream")
+		}
+		r := pdfready.Check(handPDF("1.4", objects...))
+		if joined := strings.Join(r.Warnings, "\n"); !strings.Contains(joined, tc.want) {
+			t.Fatalf("n=%d warnings missing %q:\n%s", tc.n, tc.want, joined)
+		}
+	}
+}

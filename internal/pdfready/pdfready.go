@@ -266,7 +266,13 @@ func check(data []byte, version string) Report {
 		}
 	}
 	if rgbImages > 0 {
-		warn = append(warn, fmt.Sprintf("يبدو إن فيه %s ظاهرة بألوان RGB جوه الملف — حوّلها CMYK قبل الطباعة عشان اللون ما يتغيّرش.", pricing.ArabicCountLabel(rgbImages, "صورة", "صورتان", "صور")))
+		// Dual agreement: «2 صورتان ظاهرتان … حوّلهما»; singular and
+		// non-human plural take «ظاهرة … حوّلها».
+		shown, convert := "ظاهرة", "حوّلها"
+		if rgbImages == 2 {
+			shown, convert = "ظاهرتان", "حوّلهما"
+		}
+		warn = append(warn, fmt.Sprintf("يبدو إن فيه %s %s بألوان RGB جوه الملف — %s CMYK قبل الطباعة عشان اللون ما يتغيّرش.", pricing.ArabicCountLabel(rgbImages, "صورة", "صورتان", "صور"), shown, convert))
 	}
 	if hasEncrypt {
 		warn = append(warn, "يبدو إن الملف محمي أو مشفر (فيه إشارة /Encrypt ظاهرة) — ممكن يرفض يفتح في برامج الطباعة، اتأكد إنه بيفتح من غير كلمة سر.")
