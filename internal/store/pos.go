@@ -1,0 +1,1504 @@
+// POS cashier (EgyPrint item 1): terminals, shifts, payment methods
+// with an optional fee %, a product grid, refunds from shift orders,
+// and close reconciliation (expected vs actual per kind + variance).
+//
+// REUSE, no parallel systems: the cart is a normal draft invoice
+// (CreateDraft — so the invoices/month limit applies — plus AddLine),
+// checkout is finaliseTx + recordPaymentTx in ONE transaction (number,
+// work order, payment row, treasury movement, activity), the grid
+// lists the existing catalog (papers + finishing services) alongside
+// POS-only products, area lines price through pricing.OutdoorCost,
+// and refunds write the treasury 'out' movement through
+// AddMovementTx. pos_sales (migration 039) only links the resulting
+// invoice to the shift/method that took the money.
+//
+// Money is int64 piasters; every total is computed server-side from
+// stored lines/prices — a posted price is only ever read for a custom
+// line, never for a catalog/POS product. The method fee is basis
+// points (integer): the surcharge is that % of the VAT-inclusive
+// sale total, grossed up into an invoice line at checkout (so the
+// discount+VAT the line passes through land on the intended
+// surcharge, never taxing the fee a second time on top), and
+// pos_sales.fee_amount stores the actual surcharge paid.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"printflow-go/internal/money"
+	"printflow-go/internal/pricing"
+)
+
+// POS payment-method kinds. 'transfer' maps to the payments table's
+// 'bank' code at checkout; cash/card keep their codes.
+const (
+	POSMethodCash     = "cash"
+	POSMethodCard     = "card"
+	POSMethodTransfer = "transfer"
+)
+
+// POS product kinds: per piece, or per m² with a dimension dialog.
+const (
+	POSProductUnit = "unit"
+	POSProductArea = "area"
+)
+
+// Grid item sources: a POS product, or an existing catalog row.
+const (
+	POSSourceProduct   = "product"
+	POSSourcePaper     = "paper"
+	POSSourceFinishing = "finishing"
+)
+
+// Shift statuses and pos_sales kinds (migration 039 CHECKs).
+const (
+	POSShiftOpen   = "open"
+	POSShiftClosed = "closed"
+	POSSaleSale    = "sale"
+	POSSaleRefund  = "refund"
+)
+
+// ErrPOSNotFound is returned for an unknown — or out-of-branch-scope —
+// terminal/shift/method/product/sale: foreign and unknown look alike.
+var ErrPOSNotFound = errors.New("العنصر غير موجود")
+
+// POSTerminal is one cashier terminal in a branch.
+type POSTerminal struct {
+	ID       int64
+	PublicID string
+	Name     string
+	BranchID int64
+	Active   bool
+}
+
+// POSPaymentMethod is one tender type: kind cash/card/transfer, an
+// optional fee in basis points (250 = 2.5%), and the treasury wallet
+// the money lands in (0 = none, no movement written).
+type POSPaymentMethod struct {
+	ID       int64
+	PublicID string
+	Name     string
+	Kind     string
+	FeeBps   int
+	WalletID int64
+	BranchID int64
+	Active   bool
+}
+
+// FeeLabel renders the fee percent for display ("2.5%" / "0%").
+func (m POSPaymentMethod) FeeLabel() string {
+	whole, frac := m.FeeBps/100, m.FeeBps%100
+	if frac == 0 {
+		return fmt.Sprintf("%d%%", whole)
+	}
+	return strings.TrimRight(fmt.Sprintf("%d.%02d", whole, frac), "0") + "%"
+}
+
+// posUniqueOrWrap maps a UNIQUE-constraint refusal to the friendly
+// duplicate-name validation message, and lets every other storage
+// failure surface as the internal error it is (never masked as a
+// duplicate).
+func posUniqueOrWrap(err error, dupMsg, wrap string) error {
+	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return validationErrorf("%s", dupMsg)
+	}
+	return fmt.Errorf("%s: %w", wrap, err)
+}
+
+// KindLabel is the Arabic display name of the method kind.
+func (m POSPaymentMethod) KindLabel() string { return POSMethodKindLabel(m.Kind) }
+
+// POSMethodKindLabel is the Arabic display name of a method kind.
+func POSMethodKindLabel(kind string) string {
+	switch kind {
+	case POSMethodCash:
+		return "كاش"
+	case POSMethodCard:
+		return "كارت"
+	case POSMethodTransfer:
+		return "تحويل"
+	default:
+		return kind
+	}
+}
+
+// POSProduct is one grid item. Source says where it lives: a POS
+// product (unit/area), a catalog paper (price per sheet) or a catalog
+// finishing service (its rate). Price is piasters — per piece, per
+// m² for area, per sheet/rate for catalog rows.
+type POSProduct struct {
+	ID       int64
+	PublicID string
+	Name     string
+	Kind     string
+	Price    money.Piaster
+	BranchID int64
+	Active   bool
+	Source   string
+}
+
+// POSShift is one cashier shift. Expected*/Actual* are the close
+// snapshot (zero while open — live expected comes from
+// POSShiftTotals); variance is derived, never stored.
+type POSShift struct {
+	ID               int64
+	PublicID         string
+	TerminalID       int64
+	TerminalName     string
+	BranchID         int64
+	Status           string
+	OpeningFloat     money.Piaster
+	OpenedBy         int64
+	OpenedAt         string
+	DraftInvoiceID   int64
+	ExpectedCash     money.Piaster
+	ExpectedCard     money.Piaster
+	ExpectedTransfer money.Piaster
+	ActualCash       money.Piaster
+	ActualCard       money.Piaster
+	ActualTransfer   money.Piaster
+	ClosedBy         int64
+	ClosedAt         string
+}
+
+// VarianceCash/Card/Transfer is actual - expected at close.
+func (sh POSShift) VarianceCash() money.Piaster     { return sh.ActualCash - sh.ExpectedCash }
+func (sh POSShift) VarianceCard() money.Piaster     { return sh.ActualCard - sh.ExpectedCard }
+func (sh POSShift) VarianceTransfer() money.Piaster { return sh.ActualTransfer - sh.ExpectedTransfer }
+
+// POSSale is one pos_sales row: a sale (its finalised invoice, the
+// amount paid incl. fee, the fee part) or a refund against a sale.
+// Refunded is filled by ListPOSSales for sale rows.
+type POSSale struct {
+	ID            int64
+	PublicID      string
+	ShiftID       int64
+	InvoiceID     int64
+	InvoiceNumber string
+	MethodKind    string
+	MethodName    string
+	Kind          string
+	Amount        money.Piaster
+	FeeAmount     money.Piaster
+	Refunded      money.Piaster
+	BranchID      int64
+	CreatedBy     int64
+	CreatedAt     string
+}
+
+// POSShiftTotals is a shift's live expected money per kind: cash
+// includes the opening float; refunds subtract from their kind.
+type POSShiftTotals struct {
+	ExpectedCash     money.Piaster
+	ExpectedCard     money.Piaster
+	ExpectedTransfer money.Piaster
+	SalesCount       int
+	RefundsCount     int
+}
+
+// POSLineInput is one add-to-cart request. A product line names its
+// source + public id (price read from the DB, never the caller); an
+// area product also carries the dimension-dialog width/height in
+// metres. A custom line (ProductPublicID empty) carries its own label
+// and unit price — the only caller-priced line.
+type POSLineInput struct {
+	Source          string
+	ProductPublicID string
+	Qty             int
+	WidthM          float64
+	HeightM         float64
+	CustomLabel     string
+	CustomUnitPrice money.Piaster
+}
+
+// POSCartLine is one cart (draft invoice) line for display.
+type POSCartLine struct {
+	Label     string
+	Qty       int
+	UnitPrice money.Piaster
+	Total     money.Piaster
+}
+
+func posBranch(branchID int64) int64 {
+	if branchID <= 0 {
+		return 1
+	}
+	return branchID
+}
+
+// EnsurePOSDefaults seeds a branch's default terminal + cash/card/
+// transfer methods when missing (branch 1 is seeded by migration 039;
+// a branch created later gets them on first POS use). Idempotent via
+// the UNIQUE(branch_id, name) constraints.
+func (s *Store) EnsurePOSDefaults(ctx context.Context, branchID int64) error {
+	branchID = posBranch(branchID)
+	for _, seed := range []struct{ table, name, kind string }{
+		{"pos_terminals", "كاشير 1", ""},
+		{"pos_payment_methods", "كاش", POSMethodCash},
+		{"pos_payment_methods", "كارت", POSMethodCard},
+		{"pos_payment_methods", "تحويل", POSMethodTransfer},
+	} {
+		publicID, err := newPublicID()
+		if err != nil {
+			return fmt.Errorf("generate pos default public id: %w", err)
+		}
+		var q string
+		var args []any
+		if seed.kind == "" {
+			q = `INSERT OR IGNORE INTO pos_terminals (public_id, name, branch_id) VALUES (?, ?, ?)`
+			args = []any{publicID, seed.name, branchID}
+		} else {
+			q = `INSERT OR IGNORE INTO pos_payment_methods (public_id, name, kind, fee_bps, branch_id) VALUES (?, ?, ?, 0, ?)`
+			args = []any{publicID, seed.name, seed.kind, branchID}
+		}
+		if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+			return fmt.Errorf("seed pos default %s: %w", seed.name, err)
+		}
+	}
+	return nil
+}
+
+// CreatePOSTerminal adds a terminal to a branch (unique name there).
+func (s *Store) CreatePOSTerminal(ctx context.Context, name string, branchID, actorID int64) (POSTerminal, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return POSTerminal{}, validationErrorf("اسم نقطة البيع مطلوب")
+	}
+	branchID = posBranch(branchID)
+	publicID, err := newPublicID()
+	if err != nil {
+		return POSTerminal{}, fmt.Errorf("generate terminal public id: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSTerminal{}, fmt.Errorf("begin create terminal: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO pos_terminals (public_id, name, branch_id) VALUES (?, ?, ?)`,
+		publicID, name, branchID)
+	if err != nil {
+		return POSTerminal{}, posUniqueOrWrap(err, "نقطة بيع بنفس الاسم موجودة في الفرع ده", "insert pos terminal")
+	}
+	id, _ := res.LastInsertId()
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.terminal.create", "pos_terminal", publicID, branchID); err != nil {
+		return POSTerminal{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSTerminal{}, fmt.Errorf("commit create terminal: %w", err)
+	}
+	return POSTerminal{ID: id, PublicID: publicID, Name: name, BranchID: branchID, Active: true}, nil
+}
+
+// ListPOSTerminals returns the terminals visible under sc.
+func (s *Store) ListPOSTerminals(ctx context.Context, sc BranchScope) ([]POSTerminal, error) {
+	query := `SELECT id, public_id, name, branch_id, active FROM pos_terminals WHERE active = 1`
+	var args []any
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY branch_id, id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pos terminals: %w", err)
+	}
+	defer rows.Close()
+	var out []POSTerminal
+	for rows.Next() {
+		var t POSTerminal
+		var active int
+		if err := rows.Scan(&t.ID, &t.PublicID, &t.Name, &t.BranchID, &active); err != nil {
+			return nil, fmt.Errorf("scan pos terminal: %w", err)
+		}
+		t.Active = active == 1
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// CreatePOSPaymentMethod adds a tender type. Kind must be
+// cash/card/transfer, fee 0..10000 bps, and a named wallet must sit
+// in the method's branch (the payment rule, checked up front).
+func (s *Store) CreatePOSPaymentMethod(ctx context.Context, m POSPaymentMethod, actorID int64) (POSPaymentMethod, error) {
+	m.Name = strings.TrimSpace(m.Name)
+	if m.Name == "" {
+		return POSPaymentMethod{}, validationErrorf("اسم وسيلة الدفع مطلوب")
+	}
+	switch m.Kind {
+	case POSMethodCash, POSMethodCard, POSMethodTransfer:
+	default:
+		return POSPaymentMethod{}, validationErrorf("نوع وسيلة الدفع لازم يكون كاش أو كارت أو تحويل")
+	}
+	if m.FeeBps < 0 || m.FeeBps > 10000 {
+		return POSPaymentMethod{}, validationErrorf("نسبة الرسوم لازم تكون من 0 لـ 100%%")
+	}
+	m.BranchID = posBranch(m.BranchID)
+	publicID, err := newPublicID()
+	if err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("generate pos method public id: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("begin create pos method: %w", err)
+	}
+	defer tx.Rollback()
+	var walletArg any
+	if m.WalletID > 0 {
+		var walletBranch int64
+		err := tx.QueryRowContext(ctx, "SELECT branch_id FROM wallets WHERE id = ?", m.WalletID).Scan(&walletBranch)
+		if errors.Is(err, sql.ErrNoRows) {
+			return POSPaymentMethod{}, ErrWalletNotFound
+		}
+		if err != nil {
+			return POSPaymentMethod{}, fmt.Errorf("pos method wallet lookup: %w", err)
+		}
+		if walletBranch != m.BranchID {
+			return POSPaymentMethod{}, validationErrorf("المحفظة دي من فرع تاني غير فرع وسيلة الدفع")
+		}
+		walletArg = m.WalletID
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO pos_payment_methods (public_id, name, kind, fee_bps, wallet_id, branch_id)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		publicID, m.Name, m.Kind, m.FeeBps, walletArg, m.BranchID)
+	if err != nil {
+		return POSPaymentMethod{}, posUniqueOrWrap(err, "وسيلة دفع بنفس الاسم موجودة في الفرع ده", "insert pos method")
+	}
+	id, _ := res.LastInsertId()
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.method.create", "pos_payment_method", publicID, m.BranchID); err != nil {
+		return POSPaymentMethod{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("commit create pos method: %w", err)
+	}
+	m.ID, m.PublicID, m.Active = id, publicID, true
+	return m, nil
+}
+
+// ListPOSPaymentMethods returns the active methods visible under sc.
+func (s *Store) ListPOSPaymentMethods(ctx context.Context, sc BranchScope) ([]POSPaymentMethod, error) {
+	query := `SELECT id, public_id, name, kind, fee_bps, COALESCE(wallet_id, 0), branch_id, active
+	          FROM pos_payment_methods WHERE active = 1`
+	var args []any
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY branch_id, id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pos methods: %w", err)
+	}
+	defer rows.Close()
+	var out []POSPaymentMethod
+	for rows.Next() {
+		var m POSPaymentMethod
+		var active int
+		if err := rows.Scan(&m.ID, &m.PublicID, &m.Name, &m.Kind, &m.FeeBps, &m.WalletID, &m.BranchID, &active); err != nil {
+			return nil, fmt.Errorf("scan pos method: %w", err)
+		}
+		m.Active = active == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// CreatePOSProduct adds a grid product (unit or area-priced).
+func (s *Store) CreatePOSProduct(ctx context.Context, p POSProduct, actorID int64) (POSProduct, error) {
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		return POSProduct{}, validationErrorf("اسم المنتج مطلوب")
+	}
+	if p.Kind == "" {
+		p.Kind = POSProductUnit
+	}
+	if p.Kind != POSProductUnit && p.Kind != POSProductArea {
+		return POSProduct{}, validationErrorf("نوع المنتج لازم يكون بالقطعة أو بالمتر المربع")
+	}
+	if p.Price < 0 {
+		return POSProduct{}, validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
+	}
+	p.BranchID = posBranch(p.BranchID)
+	publicID, err := newPublicID()
+	if err != nil {
+		return POSProduct{}, fmt.Errorf("generate pos product public id: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSProduct{}, fmt.Errorf("begin create pos product: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO pos_products (public_id, name, kind, price, branch_id) VALUES (?, ?, ?, ?, ?)`,
+		publicID, p.Name, p.Kind, int64(p.Price), p.BranchID)
+	if err != nil {
+		return POSProduct{}, posUniqueOrWrap(err, "منتج بنفس الاسم موجود في الفرع ده", "insert pos product")
+	}
+	id, _ := res.LastInsertId()
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.product.create", "pos_product", publicID, p.BranchID); err != nil {
+		return POSProduct{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSProduct{}, fmt.Errorf("commit create pos product: %w", err)
+	}
+	p.ID, p.PublicID, p.Active, p.Source = id, publicID, true, POSSourceProduct
+	return p, nil
+}
+
+// ListPOSProducts is the product grid: POS products in scope plus the
+// existing catalog (papers at price/sheet, finishing services at
+// their rate — tenant-wide like the catalog itself), filtered by a
+// name search q (empty = all). Prices are read here, server-side.
+func (s *Store) ListPOSProducts(ctx context.Context, sc BranchScope, q string) ([]POSProduct, error) {
+	q = strings.TrimSpace(q)
+	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+	var out []POSProduct
+
+	query := `SELECT id, public_id, name, kind, price, branch_id FROM pos_products WHERE active = 1`
+	args := []any{}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND " + clause
+		args = append(args, cargs...)
+	}
+	if q != "" {
+		query += ` AND name LIKE ? ESCAPE '\'`
+		args = append(args, like)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY name, id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pos products: %w", err)
+	}
+	for rows.Next() {
+		var p POSProduct
+		var price int64
+		if err := rows.Scan(&p.ID, &p.PublicID, &p.Name, &p.Kind, &price, &p.BranchID); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan pos product: %w", err)
+		}
+		p.Price, p.Active, p.Source = money.Piaster(price), true, POSSourceProduct
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("list pos products: %w", err)
+	}
+	rows.Close()
+
+	papers, err := s.ListPapers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, paper := range papers {
+		name := fmt.Sprintf("ورق %s %d جرام (%d×%d مم)", paper.Kind, paper.GSM, paper.WidthMM, paper.HeightMM)
+		if q != "" && !strings.Contains(name, q) {
+			continue
+		}
+		out = append(out, POSProduct{
+			ID: paper.ID, PublicID: paper.PublicID, Name: name, Kind: POSProductUnit,
+			Price: paper.PricePerSheet, Active: true, Source: POSSourcePaper,
+		})
+	}
+
+	finRows, err := s.db.QueryContext(ctx,
+		`SELECT id, public_id, label, basis, rate FROM finishing_services ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list catalog finishing for pos: %w", err)
+	}
+	defer finRows.Close()
+	for finRows.Next() {
+		var id, rate int64
+		var publicID, label, basis string
+		if err := finRows.Scan(&id, &publicID, &label, &basis, &rate); err != nil {
+			return nil, fmt.Errorf("scan catalog finishing: %w", err)
+		}
+		if q != "" && !strings.Contains(label, q) {
+			continue
+		}
+		out = append(out, POSProduct{
+			ID: id, PublicID: publicID, Name: label + " (" + finishingBasisLabel(basis) + ")",
+			Kind: POSProductUnit, Price: money.Piaster(rate), Active: true, Source: POSSourceFinishing,
+		})
+	}
+	return out, finRows.Err()
+}
+
+func finishingBasisLabel(basis string) string {
+	switch basis {
+	case "per_piece":
+		return "للقطعة"
+	case "per_sheet":
+		return "للفرخ"
+	case "per_face":
+		return "للوجه"
+	case "flat":
+		return "مبلغ ثابت"
+	default:
+		return basis
+	}
+}
+
+// OpenPOSShift opens a shift on a terminal visible under sc with an
+// opening cash float. One open shift per terminal (partial UNIQUE
+// index): a second open is refused, never merged.
+func (s *Store) OpenPOSShift(ctx context.Context, terminalPublicID string, sc BranchScope, openingFloat money.Piaster, actorID int64) (POSShift, error) {
+	if openingFloat < 0 {
+		return POSShift{}, validationErrorf("العهدة الافتتاحية ما ينفعش تكون بالسالب")
+	}
+	var terminal POSTerminal
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, name, branch_id FROM pos_terminals WHERE public_id = ? AND active = 1`,
+		terminalPublicID).Scan(&terminal.ID, &terminal.PublicID, &terminal.Name, &terminal.BranchID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && terminal.BranchID != sc.BranchID) {
+		return POSShift{}, ErrPOSNotFound
+	}
+	if err != nil {
+		return POSShift{}, fmt.Errorf("pos terminal lookup: %w", err)
+	}
+	publicID, err := newPublicID()
+	if err != nil {
+		return POSShift{}, fmt.Errorf("generate pos shift public id: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSShift{}, fmt.Errorf("begin open pos shift: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO pos_shifts (public_id, terminal_id, branch_id, opening_float, opened_by)
+		 VALUES (?, ?, ?, ?, ?)`,
+		publicID, terminal.ID, terminal.BranchID, int64(openingFloat), actorID); err != nil {
+		return POSShift{}, posUniqueOrWrap(err, "نقطة البيع دي عليها وردية مفتوحة أصلًا — اقفلها الأول", "insert pos shift")
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.shift.open", "pos_shift", publicID, terminal.BranchID); err != nil {
+		return POSShift{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSShift{}, fmt.Errorf("commit open pos shift: %w", err)
+	}
+	return s.POSShiftByPublicID(ctx, publicID, BranchScope{BranchID: terminal.BranchID})
+}
+
+const posShiftCols = `sh.id, sh.public_id, sh.terminal_id, t.name, sh.branch_id, sh.status,
+	sh.opening_float, sh.opened_by, sh.opened_at, COALESCE(sh.draft_invoice_id, 0),
+	COALESCE(sh.expected_cash, 0), COALESCE(sh.expected_card, 0), COALESCE(sh.expected_transfer, 0),
+	COALESCE(sh.actual_cash, 0), COALESCE(sh.actual_card, 0), COALESCE(sh.actual_transfer, 0),
+	COALESCE(sh.closed_by, 0), COALESCE(sh.closed_at, '')`
+
+func scanPOSShift(row interface{ Scan(...any) error }) (POSShift, error) {
+	var sh POSShift
+	var float, expCash, expCard, expTransfer, actCash, actCard, actTransfer int64
+	err := row.Scan(&sh.ID, &sh.PublicID, &sh.TerminalID, &sh.TerminalName, &sh.BranchID,
+		&sh.Status, &float, &sh.OpenedBy, &sh.OpenedAt, &sh.DraftInvoiceID,
+		&expCash, &expCard, &expTransfer, &actCash, &actCard, &actTransfer,
+		&sh.ClosedBy, &sh.ClosedAt)
+	if err != nil {
+		return POSShift{}, err
+	}
+	sh.OpeningFloat = money.Piaster(float)
+	sh.ExpectedCash, sh.ExpectedCard, sh.ExpectedTransfer =
+		money.Piaster(expCash), money.Piaster(expCard), money.Piaster(expTransfer)
+	sh.ActualCash, sh.ActualCard, sh.ActualTransfer =
+		money.Piaster(actCash), money.Piaster(actCard), money.Piaster(actTransfer)
+	return sh, nil
+}
+
+// POSShiftByPublicID loads one shift visible under sc; foreign and
+// unknown are both ErrPOSNotFound.
+func (s *Store) POSShiftByPublicID(ctx context.Context, publicID string, sc BranchScope) (POSShift, error) {
+	sh, err := scanPOSShift(s.db.QueryRowContext(ctx,
+		`SELECT `+posShiftCols+` FROM pos_shifts sh JOIN pos_terminals t ON t.id = sh.terminal_id
+		 WHERE sh.public_id = ?`, publicID))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && sh.BranchID != sc.BranchID) {
+		return POSShift{}, ErrPOSNotFound
+	}
+	if err != nil {
+		return POSShift{}, fmt.Errorf("pos shift lookup: %w", err)
+	}
+	return sh, nil
+}
+
+// ListOpenPOSShifts returns the open shifts visible under sc, oldest
+// first (the page's shift picker).
+func (s *Store) ListOpenPOSShifts(ctx context.Context, sc BranchScope) ([]POSShift, error) {
+	query := `SELECT ` + posShiftCols + ` FROM pos_shifts sh JOIN pos_terminals t ON t.id = sh.terminal_id
+	          WHERE sh.status = 'open'`
+	var args []any
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND sh." + clause
+		args = append(args, cargs...)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY sh.id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("list open pos shifts: %w", err)
+	}
+	defer rows.Close()
+	var out []POSShift
+	for rows.Next() {
+		sh, err := scanPOSShift(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan pos shift: %w", err)
+		}
+		out = append(out, sh)
+	}
+	return out, rows.Err()
+}
+
+// ListClosedPOSShifts returns recent closed shifts under sc (the
+// reconciliation history), newest first, capped at limit.
+func (s *Store) ListClosedPOSShifts(ctx context.Context, sc BranchScope, limit int) ([]POSShift, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	query := `SELECT ` + posShiftCols + ` FROM pos_shifts sh JOIN pos_terminals t ON t.id = sh.terminal_id
+	          WHERE sh.status = 'closed'`
+	var args []any
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		query += " AND sh." + clause
+		args = append(args, cargs...)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY sh.id DESC LIMIT ?", append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list closed pos shifts: %w", err)
+	}
+	defer rows.Close()
+	var out []POSShift
+	for rows.Next() {
+		sh, err := scanPOSShift(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan pos shift: %w", err)
+		}
+		out = append(out, sh)
+	}
+	return out, rows.Err()
+}
+
+// posOpenShift loads a shift and requires it open (the sell/refund/
+// close gate).
+func (s *Store) posOpenShift(ctx context.Context, publicID string, sc BranchScope) (POSShift, error) {
+	sh, err := s.POSShiftByPublicID(ctx, publicID, sc)
+	if err != nil {
+		return POSShift{}, err
+	}
+	if sh.Status != POSShiftOpen {
+		return POSShift{}, validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+	}
+	return sh, nil
+}
+
+// posCartFinalisedError is the explicit refusal for a cart whose
+// invoice was finalised outside POS (e.g. from the invoice page):
+// the link is dropped, the finalised invoice and its lines are
+// never touched, and the cashier continues on a fresh cart.
+func posCartFinalisedError() error {
+	return validationErrorf("سلة الوردية كانت فاتورة اتقفلت بره نقطة البيع — فكينا ربطها بالوردية وبنودها زي ما هي، كمّل على سلة جديدة")
+}
+
+// posShiftCartTx re-reads a shift's status + linked cart invoice
+// (and that invoice's status, "" when none is linked or it is gone)
+// inside the caller's transaction, so clear/checkout/close/add-line
+// decide on the state the transaction will actually write against —
+// never on a pre-transaction read a concurrent finalise/close can
+// invalidate.
+func posShiftCartTx(ctx context.Context, tx *sql.Tx, shiftID int64) (status string, draftID int64, invoiceStatus string, err error) {
+	err = tx.QueryRowContext(ctx,
+		`SELECT sh.status, COALESCE(sh.draft_invoice_id, 0), COALESCE(i.status, '')
+		   FROM pos_shifts sh
+		   LEFT JOIN invoices i ON i.id = sh.draft_invoice_id
+		  WHERE sh.id = ?`, shiftID).Scan(&status, &draftID, &invoiceStatus)
+	if err != nil {
+		return "", 0, "", fmt.Errorf("re-read pos shift cart: %w", err)
+	}
+	return status, draftID, invoiceStatus, nil
+}
+
+// posUnlinkCartTx drops the shift->cart link (only that exact link)
+// inside the caller's transaction. It never deletes the invoice or
+// its lines.
+func posUnlinkCartTx(ctx context.Context, tx *sql.Tx, shiftID, draftID int64) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE pos_shifts SET draft_invoice_id = NULL WHERE id = ? AND draft_invoice_id = ?`,
+		shiftID, draftID); err != nil {
+		return fmt.Errorf("unlink pos cart: %w", err)
+	}
+	return nil
+}
+
+// posInsertCartLineTx inserts one cart line inside tx, guarded by a
+// single statement: the shift must still be open, still linked to
+// this invoice, and the invoice still a draft. A concurrent close /
+// clear / external finalise makes it affect zero rows (clean
+// refusal) instead of landing a line where it no longer belongs.
+func posInsertCartLineTx(ctx context.Context, tx *sql.Tx, shiftID, draftID, branchID int64, label string, qty int, unitPrice money.Piaster, pricingJSON string) (bool, error) {
+	if unitPrice > 0 && int64(qty) > math.MaxInt64/int64(unitPrice) {
+		return false, validationErrorf("إجمالي البند أكبر من الحد المسموح")
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 SELECT ?, ?, ?, ?, ?, ?, ?
+		  WHERE EXISTS (SELECT 1 FROM pos_shifts sh
+		                 JOIN invoices i ON i.id = sh.draft_invoice_id
+		                WHERE sh.id = ? AND sh.draft_invoice_id = ?
+		                  AND sh.status = 'open' AND i.status = 'draft')`,
+		draftID, label, qty, int64(unitPrice), int64(qty)*int64(unitPrice), pricingJSON, branchID,
+		shiftID, draftID)
+	if err != nil {
+		return false, fmt.Errorf("insert pos cart line: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	return affected > 0, err
+}
+
+// POSAddLine adds one line to the shift's cart, creating the draft
+// invoice on first use (CreateDraft, so the invoices/month limit
+// applies exactly like the work-order flow). Product prices are read
+// from the DB; an area product prices width x height x price/m² x qty
+// through pricing.OutdoorCost as ONE line of that total. The link +
+// line insert are one guarded transaction: a cart finalised outside
+// POS is unlinked with a validation message (its lines untouched),
+// and a shift closed under the add refuses cleanly — never a line
+// on a finalised invoice, never a 500.
+func (s *Store) POSAddLine(ctx context.Context, shiftPublicID string, sc BranchScope, in POSLineInput, actorID int64) error {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return err
+	}
+	if in.Qty <= 0 {
+		return validationErrorf("الكمية لازم تكون أكبر من صفر")
+	}
+	label, qty, unitPrice, pricingJSON, err := s.posResolveLine(ctx, sh, in)
+	if err != nil {
+		return err
+	}
+	// Two attempts: a concurrent add/clear can move the cart between
+	// the read and the guarded write; the second attempt re-reads
+	// and lands on the cart that won.
+	for attempt := 0; attempt < 2; attempt++ {
+		fresh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+		if err != nil {
+			return err
+		}
+		if fresh.Status != POSShiftOpen {
+			return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+		}
+		if fresh.DraftInvoiceID == 0 {
+			draft, err := s.CreateDraft(ctx, actorID, sh.BranchID)
+			if err != nil {
+				return err // includes the invoices/month limit error
+			}
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				return fmt.Errorf("begin pos add line: %w", err)
+			}
+			res, err := tx.ExecContext(ctx,
+				`UPDATE pos_shifts SET draft_invoice_id = ? WHERE id = ? AND status = 'open' AND draft_invoice_id IS NULL`,
+				draft.ID, sh.ID)
+			if err != nil {
+				tx.Rollback()
+				return fmt.Errorf("link pos cart draft: %w", err)
+			}
+			if affected, _ := res.RowsAffected(); affected == 0 {
+				// A concurrent add linked its own cart (or the
+				// shift closed): drop the orphan draft and retry
+				// against the fresh state.
+				tx.Rollback()
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draft.ID)
+				continue
+			}
+			inserted, err := posInsertCartLineTx(ctx, tx, sh.ID, draft.ID, sh.BranchID, label, qty, unitPrice, pricingJSON)
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+			if !inserted {
+				tx.Rollback()
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draft.ID)
+				return validationErrorf("السلة اتغيرت أثناء الإضافة — حاول تاني")
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit pos add line: %w", err)
+			}
+			return nil
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin pos add line: %w", err)
+		}
+		status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if status != POSShiftOpen {
+			tx.Rollback()
+			return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+		}
+		if draftID == 0 {
+			tx.Rollback() // cleared concurrently; retry creates a cart
+			continue
+		}
+		if invoiceStatus != InvoiceStatusDraft {
+			if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+				tx.Rollback()
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit pos cart unlink: %w", err)
+			}
+			return posCartFinalisedError()
+		}
+		inserted, err := posInsertCartLineTx(ctx, tx, sh.ID, draftID, sh.BranchID, label, qty, unitPrice, pricingJSON)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if !inserted {
+			tx.Rollback()
+			return validationErrorf("السلة اتغيرت أثناء الإضافة — حاول تاني")
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit pos add line: %w", err)
+		}
+		return nil
+	}
+	return validationErrorf("السلة اتغيرت أثناء الإضافة — حاول تاني")
+}
+
+// posResolveLine turns a line request into (label, qty, unit price,
+// pricing_json) with the price always from the DB except custom lines.
+func (s *Store) posResolveLine(ctx context.Context, sh POSShift, in POSLineInput) (string, int, money.Piaster, string, error) {
+	if strings.TrimSpace(in.ProductPublicID) == "" {
+		label := strings.TrimSpace(in.CustomLabel)
+		if label == "" {
+			return "", 0, 0, "", validationErrorf("اسم البند المخصص مطلوب")
+		}
+		if in.CustomUnitPrice < 0 {
+			return "", 0, 0, "", validationErrorf("سعر البند ما ينفعش يكون بالسالب")
+		}
+		return label, in.Qty, in.CustomUnitPrice, `{"pos":"custom"}`, nil
+	}
+	switch in.Source {
+	case POSSourceProduct:
+		var name, kind string
+		var price, branchID int64
+		err := s.db.QueryRowContext(ctx,
+			`SELECT name, kind, price, branch_id FROM pos_products WHERE public_id = ? AND active = 1`,
+			in.ProductPublicID).Scan(&name, &kind, &price, &branchID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && branchID != sh.BranchID) {
+			return "", 0, 0, "", ErrPOSNotFound
+		}
+		if err != nil {
+			return "", 0, 0, "", fmt.Errorf("pos product lookup: %w", err)
+		}
+		if kind == POSProductArea {
+			if !(in.WidthM > 0) || !(in.HeightM > 0) {
+				return "", 0, 0, "", validationErrorf("اكتب العرض والطول بالمتر للمنتج ده")
+			}
+			total, err := pricing.OutdoorCost(in.WidthM, in.HeightM, money.Piaster(price), in.Qty)
+			if err != nil {
+				return "", 0, 0, "", validationErrorf("المقاس أو السعر أكبر من الحد المسموح")
+			}
+			label := fmt.Sprintf("%s (%g×%g م × %d)", name, in.WidthM, in.HeightM, in.Qty)
+			record := fmt.Sprintf(`{"pos":"area","width_m":%g,"height_m":%g,"qty":%d,"price_per_sqm_piasters":%d}`,
+				in.WidthM, in.HeightM, in.Qty, price)
+			// One line of the computed total; real qty in the label
+			// + pricing_json (the Task 16 storage convention).
+			return label, 1, total, record, nil
+		}
+		return name, in.Qty, money.Piaster(price), `{"pos":"product"}`, nil
+	case POSSourcePaper:
+		var kind string
+		var gsm, widthMM, heightMM int
+		var price int64
+		err := s.db.QueryRowContext(ctx,
+			`SELECT kind, gsm, width_mm, height_mm, price_per_sheet FROM papers WHERE public_id = ?`,
+			in.ProductPublicID).Scan(&kind, &gsm, &widthMM, &heightMM, &price)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", 0, 0, "", ErrPOSNotFound
+		}
+		if err != nil {
+			return "", 0, 0, "", fmt.Errorf("pos paper lookup: %w", err)
+		}
+		return fmt.Sprintf("ورق %s %d جرام (%d×%d مم)", kind, gsm, widthMM, heightMM),
+			in.Qty, money.Piaster(price), `{"pos":"paper"}`, nil
+	case POSSourceFinishing:
+		var label, basis string
+		var rate int64
+		err := s.db.QueryRowContext(ctx,
+			`SELECT label, basis, rate FROM finishing_services WHERE public_id = ?`,
+			in.ProductPublicID).Scan(&label, &basis, &rate)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", 0, 0, "", ErrPOSNotFound
+		}
+		if err != nil {
+			return "", 0, 0, "", fmt.Errorf("pos finishing lookup: %w", err)
+		}
+		return label + " (" + finishingBasisLabel(basis) + ")", in.Qty, money.Piaster(rate),
+			`{"pos":"finishing"}`, nil
+	default:
+		return "", 0, 0, "", validationErrorf("مصدر المنتج مش معروف")
+	}
+}
+
+// POSCart returns the shift cart's lines and server-computed totals
+// (empty cart = no lines, zero totals).
+func (s *Store) POSCart(ctx context.Context, shiftPublicID string, sc BranchScope) ([]POSCartLine, Totals, error) {
+	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+	if err != nil {
+		return nil, Totals{}, err
+	}
+	if sh.DraftInvoiceID == 0 {
+		return nil, Totals{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT label, qty, unit_price FROM invoice_lines WHERE invoice_id = ? ORDER BY id`,
+		sh.DraftInvoiceID)
+	if err != nil {
+		return nil, Totals{}, fmt.Errorf("list pos cart lines: %w", err)
+	}
+	defer rows.Close()
+	var lines []POSCartLine
+	for rows.Next() {
+		var line POSCartLine
+		var unit int64
+		if err := rows.Scan(&line.Label, &line.Qty, &unit); err != nil {
+			return nil, Totals{}, fmt.Errorf("scan pos cart line: %w", err)
+		}
+		line.UnitPrice = money.Piaster(unit)
+		line.Total = money.Piaster(int64(line.Qty) * unit)
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, Totals{}, fmt.Errorf("list pos cart lines: %w", err)
+	}
+	totals, err := s.InvoiceTotalsDetailed(ctx, sh.DraftInvoiceID)
+	return lines, totals, err
+}
+
+// POSClearCart discards the shift's cart draft (lines + invoice), so
+// an abandoned cart neither blocks closing nor eats the month limit.
+// A cart whose invoice was finalised outside POS is NOT discarded:
+// it is unlinked, its lines stay intact, and the caller gets a
+// validation message saying so. The lines delete itself is guarded
+// to draft invoices only, inside the same transaction that re-read
+// the shift — a finalise racing the clear can never lose lines.
+func (s *Store) POSClearCart(ctx context.Context, shiftPublicID string, sc BranchScope, actorID int64) error {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin clear pos cart: %w", err)
+	}
+	defer tx.Rollback()
+	status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+	if err != nil {
+		return err
+	}
+	if status != POSShiftOpen {
+		return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+	}
+	if draftID == 0 {
+		return nil
+	}
+	if invoiceStatus != InvoiceStatusDraft {
+		if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit pos cart unlink: %w", err)
+		}
+		return posCartFinalisedError()
+	}
+	if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM invoice_lines WHERE invoice_id = ?
+		   AND EXISTS (SELECT 1 FROM invoices WHERE id = ? AND status = 'draft')`,
+		draftID, draftID); err != nil {
+		return fmt.Errorf("delete pos cart lines: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draftID); err != nil {
+		return fmt.Errorf("delete pos cart draft: %w", err)
+	}
+	return tx.Commit()
+}
+
+// posFeeLine computes the checkout fee line for a method fee in
+// basis points. Semantics, pinned by test: the surcharge on top of
+// the VAT-inclusive sale total is feeBps of that total; the fee
+// line is grossed up so that after the invoice discount and 14% VAT
+// pass over it, the grand total rises by exactly that surcharge
+// (nearest piaster, never rounding the customer up on a tie).
+// Returns the line amount, the actual surcharge (what
+// pos_sales.fee_amount stores), and the final totals.
+func posFeeLine(gross money.Piaster, discountPct, feeBps int) (line, surcharge money.Piaster, totals Totals) {
+	before := TotalsFor(gross, discountPct)
+	if feeBps <= 0 || before.Grand <= 0 {
+		return 0, 0, before
+	}
+	intended := money.Piaster(money.RoundHalfUp(int64(before.Grand)*int64(feeBps), 10000))
+	if intended <= 0 {
+		return 0, 0, before
+	}
+	disc := discountPct
+	if disc < 0 {
+		disc = 0
+	}
+	if disc > 99 {
+		disc = 99 // 100% discount has a zero grand, handled above
+	}
+	// line x (1-disc) x (1+VAT) = intended, solved for the line,
+	// then searched around the estimate for the nearest surcharge
+	// (discount/VAT rounding can shift the optimum, more so the
+	// deeper the discount).
+	estimate := money.RoundHalfUp(int64(intended)*10000, int64(100-disc)*int64(100+InvoiceVATPercent))
+	radius := int64(8) + 200/int64(100-disc)
+	bestLine, bestSurcharge, bestTotals := money.Piaster(0), money.Piaster(0), before
+	bestDiff := money.Piaster(-1)
+	for candidate := estimate - radius; candidate <= estimate+radius; candidate++ {
+		if candidate < 1 {
+			continue
+		}
+		candTotals := TotalsFor(gross+money.Piaster(candidate), discountPct)
+		candSurcharge := candTotals.Grand - before.Grand
+		diff := candSurcharge - intended
+		if diff < 0 {
+			diff = -diff
+		}
+		if bestDiff < 0 || diff < bestDiff ||
+			(diff == bestDiff && candSurcharge < bestSurcharge) {
+			bestLine, bestSurcharge, bestTotals, bestDiff =
+				money.Piaster(candidate), candSurcharge, candTotals, diff
+		}
+	}
+	return bestLine, bestSurcharge, bestTotals
+}
+
+// POSCheckout sells the shift's cart: in ONE transaction it adds the
+// method fee line (when fee > 0), finalises the invoice (finaliseTx:
+// number + work order + activity), records the full payment
+// (recordPaymentTx: payment row + treasury movement), links the
+// pos_sales row and clears the cart. Tendered 0 means exact; a
+// tendered amount below the grand total refuses before anything is
+// stored, and the change is returned for the cashier.
+func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc BranchScope, methodPublicID string, tendered money.Piaster, actorID int64) (POSSale, money.Piaster, error) {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return POSSale{}, 0, err
+	}
+	if sh.DraftInvoiceID == 0 {
+		return POSSale{}, 0, validationErrorf("السلة فاضية — ضيف بند واحد على الأقل")
+	}
+	var method POSPaymentMethod
+	err = s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, name, kind, fee_bps, COALESCE(wallet_id, 0), branch_id
+		 FROM pos_payment_methods WHERE public_id = ? AND active = 1`,
+		methodPublicID).Scan(&method.ID, &method.PublicID, &method.Name, &method.Kind,
+		&method.FeeBps, &method.WalletID, &method.BranchID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && method.BranchID != sh.BranchID) {
+		return POSSale{}, 0, ErrPOSNotFound
+	}
+	if err != nil {
+		return POSSale{}, 0, fmt.Errorf("pos method lookup: %w", err)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSSale{}, 0, fmt.Errorf("begin pos checkout: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Re-read the cart inside the transaction (BEGIN IMMEDIATE: no
+	// concurrent writer can move it) and compute totals from stored
+	// lines only.
+	status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+	if err != nil {
+		return POSSale{}, 0, err
+	}
+	if status != POSShiftOpen || draftID == 0 {
+		return POSSale{}, 0, validationErrorf("السلة فاضية أو الوردية اتقفلت")
+	}
+	if invoiceStatus != InvoiceStatusDraft {
+		// Finalised outside POS: unlink it (lines intact), sell
+		// nothing, and say so — never finalise it a second time.
+		if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+			return POSSale{}, 0, err
+		}
+		if err := tx.Commit(); err != nil {
+			return POSSale{}, 0, fmt.Errorf("commit pos cart unlink: %w", err)
+		}
+		return POSSale{}, 0, posCartFinalisedError()
+	}
+	var gross int64
+	var lineCount int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(qty * unit_price), 0), COUNT(*) FROM invoice_lines WHERE invoice_id = ?`,
+		draftID).Scan(&gross, &lineCount); err != nil {
+		return POSSale{}, 0, fmt.Errorf("sum pos cart: %w", err)
+	}
+	if lineCount == 0 {
+		return POSSale{}, 0, validationErrorf("السلة فاضية — ضيف بند واحد على الأقل")
+	}
+	var discountPct int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT discount_pct FROM invoices WHERE id = ?`, draftID).Scan(&discountPct); err != nil {
+		return POSSale{}, 0, fmt.Errorf("read pos cart discount: %w", err)
+	}
+	beforeFee := TotalsFor(money.Piaster(gross), discountPct)
+	if beforeFee.Grand <= 0 {
+		// Free lines / 100% discount: a clean refusal that stores
+		// nothing (a zero payment would trip the payments CHECK).
+		return POSSale{}, 0, validationErrorf("إجمالي السلة صفر — ضيف بند بسعر أو امسح السلة، مفيش بيع بمبلغ صفر")
+	}
+	feeLine, fee, totals := posFeeLine(money.Piaster(gross), discountPct, method.FeeBps)
+	if tendered > 0 && tendered < totals.Grand {
+		return POSSale{}, 0, validationErrorf("المبلغ المستلم أقل من الإجمالي %s جنيه", totals.Grand.String())
+	}
+	if method.Kind != POSMethodCash && tendered > totals.Grand {
+		return POSSale{}, 0, validationErrorf("الباقي للكاش بس — وسيلة الدفع دي بتتخصم بالإجمالي بالظبط")
+	}
+	if feeLine > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+			 VALUES (?, ?, 1, ?, ?, ?, ?)`,
+			draftID, "رسوم دفع ("+method.Name+" "+method.FeeLabel()+")",
+			int64(feeLine), int64(feeLine), `{"pos":"fee"}`, sh.BranchID); err != nil {
+			return POSSale{}, 0, fmt.Errorf("insert pos fee line: %w", err)
+		}
+	}
+
+	inv, err := s.finaliseTx(ctx, tx, draftID, actorID)
+	if err != nil {
+		return POSSale{}, 0, err
+	}
+	paymentMethod := method.Kind
+	if paymentMethod == POSMethodTransfer {
+		paymentMethod = PaymentMethodBank
+	}
+	paymentPublicID, err := newPublicID()
+	if err != nil {
+		return POSSale{}, 0, fmt.Errorf("generate pos payment public id: %w", err)
+	}
+	var walletArg any
+	if method.WalletID > 0 {
+		walletArg = method.WalletID
+	}
+	if _, _, err := s.recordPaymentTx(ctx, tx, RecordPaymentInput{
+		InvoiceID: inv.ID, Amount: totals.Grand, Method: paymentMethod,
+		WalletID: method.WalletID, ActorID: actorID,
+	}, paymentPublicID, isoCutoff(time.Now()), walletArg); err != nil {
+		return POSSale{}, 0, err
+	}
+
+	salePublicID, err := newPublicID()
+	if err != nil {
+		return POSSale{}, 0, fmt.Errorf("generate pos sale public id: %w", err)
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, payment_method_id, method_kind, kind, amount, fee_amount, branch_id, created_by)
+		 VALUES (?, ?, ?, ?, ?, 'sale', ?, ?, ?, ?)`,
+		salePublicID, sh.ID, inv.ID, method.ID, method.Kind,
+		int64(totals.Grand), int64(fee), sh.BranchID, actorID)
+	if err != nil {
+		return POSSale{}, 0, fmt.Errorf("insert pos sale: %w", err)
+	}
+	saleID, _ := res.LastInsertId()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE pos_shifts SET draft_invoice_id = NULL WHERE id = ?`, sh.ID); err != nil {
+		return POSSale{}, 0, fmt.Errorf("clear pos cart link: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.sale", "invoice", inv.PublicID, sh.BranchID); err != nil {
+		return POSSale{}, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSSale{}, 0, fmt.Errorf("commit pos checkout: %w", err)
+	}
+	change := money.Piaster(0)
+	if tendered > totals.Grand {
+		change = tendered - totals.Grand
+	}
+	return POSSale{
+		ID: saleID, PublicID: salePublicID, ShiftID: sh.ID, InvoiceID: inv.ID,
+		InvoiceNumber: inv.Number, MethodKind: method.Kind, MethodName: method.Name,
+		Kind: POSSaleSale, Amount: totals.Grand, FeeAmount: fee,
+		BranchID: sh.BranchID, CreatedBy: actorID,
+	}, change, nil
+}
+
+// ListPOSSales returns a shift's sales and refunds in order, sale
+// rows carrying how much was already refunded against them.
+func (s *Store) ListPOSSales(ctx context.Context, shiftPublicID string, sc BranchScope) ([]POSSale, error) {
+	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT ps.id, ps.public_id, ps.shift_id, ps.invoice_id, COALESCE(i.number, ''),
+		        ps.method_kind, COALESCE(m.name, ''), ps.kind, ps.amount, ps.fee_amount,
+		        COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0),
+		        ps.branch_id, ps.created_by, ps.created_at
+		 FROM pos_sales ps
+		 JOIN invoices i ON i.id = ps.invoice_id
+		 LEFT JOIN pos_payment_methods m ON m.id = ps.payment_method_id
+		 WHERE ps.shift_id = ? ORDER BY ps.id`, sh.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list pos sales: %w", err)
+	}
+	defer rows.Close()
+	var out []POSSale
+	for rows.Next() {
+		var sale POSSale
+		var amount, fee, refunded int64
+		if err := rows.Scan(&sale.ID, &sale.PublicID, &sale.ShiftID, &sale.InvoiceID,
+			&sale.InvoiceNumber, &sale.MethodKind, &sale.MethodName, &sale.Kind,
+			&amount, &fee, &refunded, &sale.BranchID, &sale.CreatedBy, &sale.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan pos sale: %w", err)
+		}
+		sale.Amount, sale.FeeAmount, sale.Refunded =
+			money.Piaster(amount), money.Piaster(fee), money.Piaster(refunded)
+		out = append(out, sale)
+	}
+	return out, rows.Err()
+}
+
+// POSRefund refunds amount (0 = the sale's un-refunded remainder)
+// from a POS sale of the same branch into the current open shift:
+// a pos_sales refund row + the treasury 'out' movement from the
+// method's wallet (when one is set) + activity, in one transaction.
+// Refunding beyond the remainder is refused by the guarded insert.
+// The invoice stays paid (no credit-note system exists); the refund
+// is visible here, in the treasury ledger and in the shift totals.
+func (s *Store) POSRefund(ctx context.Context, shiftPublicID, salePublicID string, sc BranchScope, amount money.Piaster, actorID int64) (POSSale, error) {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return POSSale{}, err
+	}
+	var orig POSSale
+	var origAmount, refunded int64
+	var methodID, walletID sql.NullInt64
+	err = s.db.QueryRowContext(ctx,
+		`SELECT ps.id, ps.public_id, ps.invoice_id, COALESCE(i.number, ''), ps.method_kind,
+		        COALESCE(m.name, ''), ps.amount, ps.payment_method_id, m.wallet_id,
+		        COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0),
+		        ps.branch_id
+		 FROM pos_sales ps
+		 JOIN invoices i ON i.id = ps.invoice_id
+		 LEFT JOIN pos_payment_methods m ON m.id = ps.payment_method_id
+		 WHERE ps.public_id = ? AND ps.kind = 'sale'`, salePublicID).
+		Scan(&orig.ID, &orig.PublicID, &orig.InvoiceID, &orig.InvoiceNumber, &orig.MethodKind,
+			&orig.MethodName, &origAmount, &methodID, &walletID, &refunded, &orig.BranchID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && orig.BranchID != sh.BranchID) {
+		return POSSale{}, ErrPOSNotFound
+	}
+	if err != nil {
+		return POSSale{}, fmt.Errorf("pos sale lookup: %w", err)
+	}
+	orig.Amount = money.Piaster(origAmount)
+	remaining := orig.Amount - money.Piaster(refunded)
+	if amount == 0 {
+		amount = remaining
+	}
+	if amount <= 0 || amount > remaining {
+		return POSSale{}, validationErrorf("مبلغ الاسترداد لازم يكون أكبر من صفر ومش أكتر من المتبقي %s جنيه", remaining.String())
+	}
+
+	publicID, err := newPublicID()
+	if err != nil {
+		return POSSale{}, fmt.Errorf("generate pos refund public id: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSSale{}, fmt.Errorf("begin pos refund: %w", err)
+	}
+	defer tx.Rollback()
+	// Guarded insert: the remainder AND shift-still-open predicates
+	// are evaluated by the statement itself inside the transaction,
+	// so concurrent refunds cannot over-refund and a shift closed
+	// after the pre-check cannot take a refund.
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, payment_method_id, method_kind, kind, amount, refund_of_id, branch_id, created_by)
+		 SELECT ?, ?, ps.invoice_id, ps.payment_method_id, ps.method_kind, 'refund', ?, ps.id, ?, ?
+		   FROM pos_sales ps
+		  WHERE ps.id = ? AND ps.kind = 'sale'
+		    AND EXISTS (SELECT 1 FROM pos_shifts WHERE id = ? AND status = 'open')
+		    AND ? <= ps.amount - COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0)`,
+		publicID, sh.ID, int64(amount), sh.BranchID, actorID, orig.ID, sh.ID, int64(amount))
+	if err != nil {
+		return POSSale{}, fmt.Errorf("insert pos refund: %w", err)
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		var shiftStatus string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT status FROM pos_shifts WHERE id = ?`, sh.ID).Scan(&shiftStatus); err == nil &&
+			shiftStatus != POSShiftOpen {
+			return POSSale{}, validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+		}
+		return POSSale{}, validationErrorf("مبلغ الاسترداد أكبر من المتبقي على العملية دي")
+	}
+	refundID, _ := res.LastInsertId()
+	if walletID.Valid && walletID.Int64 > 0 {
+		label := "استرداد نقطة بيع"
+		if orig.InvoiceNumber != "" {
+			label = "استرداد نقطة بيع — فاتورة رقم " + orig.InvoiceNumber
+		}
+		if _, err := s.AddMovementTx(ctx, tx, walletID.Int64, Movement{
+			Kind: MovementOut, Amount: amount, Label: label, CreatedBy: actorID,
+		}); err != nil {
+			return POSSale{}, err
+		}
+	}
+	var invPublicID string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT public_id FROM invoices WHERE id = ?`, orig.InvoiceID).Scan(&invPublicID); err != nil {
+		return POSSale{}, fmt.Errorf("pos refund invoice lookup: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.refund", "invoice", invPublicID, sh.BranchID); err != nil {
+		return POSSale{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSSale{}, fmt.Errorf("commit pos refund: %w", err)
+	}
+	return POSSale{
+		ID: refundID, PublicID: publicID, ShiftID: sh.ID, InvoiceID: orig.InvoiceID,
+		InvoiceNumber: orig.InvoiceNumber, MethodKind: orig.MethodKind, MethodName: orig.MethodName,
+		Kind: POSSaleRefund, Amount: amount, BranchID: sh.BranchID, CreatedBy: actorID,
+	}, nil
+}
+
+// posShiftTotalsTx computes expected money per kind from pos_sales:
+// sales add, refunds subtract, cash also carries the opening float.
+func posShiftTotalsTx(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, shiftID int64, openingFloat money.Piaster) (POSShiftTotals, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT method_kind, kind, COALESCE(SUM(amount), 0), COUNT(*) FROM pos_sales
+		 WHERE shift_id = ? GROUP BY method_kind, kind`, shiftID)
+	if err != nil {
+		return POSShiftTotals{}, fmt.Errorf("pos shift totals: %w", err)
+	}
+	defer rows.Close()
+	totals := POSShiftTotals{ExpectedCash: openingFloat}
+	for rows.Next() {
+		var kind, saleKind string
+		var sum int64
+		var count int
+		if err := rows.Scan(&kind, &saleKind, &sum, &count); err != nil {
+			return POSShiftTotals{}, fmt.Errorf("scan pos shift totals: %w", err)
+		}
+		delta := money.Piaster(sum)
+		if saleKind == POSSaleRefund {
+			delta = -delta
+			totals.RefundsCount += count
+		} else {
+			totals.SalesCount += count
+		}
+		switch kind {
+		case POSMethodCash:
+			totals.ExpectedCash += delta
+		case POSMethodCard:
+			totals.ExpectedCard += delta
+		case POSMethodTransfer:
+			totals.ExpectedTransfer += delta
+		}
+	}
+	return totals, rows.Err()
+}
+
+// POSShiftTotals is the live expected money for a shift (open or
+// closed), computed from its pos_sales rows.
+func (s *Store) POSShiftTotals(ctx context.Context, shiftPublicID string, sc BranchScope) (POSShiftTotals, error) {
+	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+	if err != nil {
+		return POSShiftTotals{}, err
+	}
+	return posShiftTotalsTx(ctx, s.db, sh.ID, sh.OpeningFloat)
+}
+
+// ClosePOSShift closes an open shift with the counted actuals per
+// kind, storing the expected snapshot computed in the same
+// transaction. A cart with lines blocks the close (sell it or clear
+// it first); closing twice is refused by the guarded update.
+func (s *Store) ClosePOSShift(ctx context.Context, shiftPublicID string, sc BranchScope, actualCash, actualCard, actualTransfer money.Piaster, actorID int64) (POSShift, error) {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return POSShift{}, err
+	}
+	if actualCash < 0 || actualCard < 0 || actualTransfer < 0 {
+		return POSShift{}, validationErrorf("المبالغ المعدودة ما ينفعش تكون بالسالب")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSShift{}, fmt.Errorf("begin close pos shift: %w", err)
+	}
+	defer tx.Rollback()
+	status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+	if err != nil {
+		return POSShift{}, err
+	}
+	if status != POSShiftOpen {
+		return POSShift{}, validationErrorf("الوردية دي مقفولة أصلًا")
+	}
+	if draftID != 0 && invoiceStatus != InvoiceStatusDraft {
+		// Finalised outside POS: unlink it (lines intact) and stop;
+		// the next close attempt proceeds on a clean shift.
+		if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+			return POSShift{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return POSShift{}, fmt.Errorf("commit pos cart unlink: %w", err)
+		}
+		return POSShift{}, posCartFinalisedError()
+	}
+	if draftID != 0 {
+		var lines int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM invoice_lines WHERE invoice_id = ?`, draftID).Scan(&lines); err != nil {
+			return POSShift{}, fmt.Errorf("count pos cart lines: %w", err)
+		}
+		if lines > 0 {
+			return POSShift{}, validationErrorf("السلة فيها بنود لسه — كمّل البيع أو امسح السلة قبل ما تقفل الوردية")
+		}
+		// An empty linked draft is discarded with the close.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE pos_shifts SET draft_invoice_id = NULL WHERE id = ?`, sh.ID); err != nil {
+			return POSShift{}, fmt.Errorf("unlink empty pos cart: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draftID); err != nil {
+			return POSShift{}, fmt.Errorf("delete empty pos cart: %w", err)
+		}
+	}
+	totals, err := posShiftTotalsTx(ctx, tx, sh.ID, sh.OpeningFloat)
+	if err != nil {
+		return POSShift{}, err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE pos_shifts
+		    SET status = 'closed', expected_cash = ?, expected_card = ?, expected_transfer = ?,
+		        actual_cash = ?, actual_card = ?, actual_transfer = ?,
+		        closed_by = ?, closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		  WHERE id = ? AND status = 'open'`,
+		int64(totals.ExpectedCash), int64(totals.ExpectedCard), int64(totals.ExpectedTransfer),
+		int64(actualCash), int64(actualCard), int64(actualTransfer), actorID, sh.ID)
+	if err != nil {
+		return POSShift{}, fmt.Errorf("close pos shift: %w", err)
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		return POSShift{}, validationErrorf("الوردية دي مقفولة أصلًا")
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.shift.close", "pos_shift", sh.PublicID, sh.BranchID); err != nil {
+		return POSShift{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSShift{}, fmt.Errorf("commit close pos shift: %w", err)
+	}
+	return s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+}

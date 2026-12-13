@@ -338,6 +338,21 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 		return Invoice{}, fmt.Errorf("begin finalise: %w", err)
 	}
 	defer tx.Rollback()
+	inv, err := s.finaliseTx(ctx, tx, invoiceID, userID)
+	if err != nil {
+		return Invoice{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Invoice{}, fmt.Errorf("commit finalise: %w", err)
+	}
+	return inv, nil
+}
+
+// finaliseTx is Finalise inside the caller's transaction — the POS
+// checkout (pos.go) finalises, records the payment and links the
+// shift in ONE transaction, reusing this exact transition instead of
+// duplicating number assignment / work-order creation.
+func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID int64) (Invoice, error) {
 
 	res, err := tx.ExecContext(ctx,
 		`UPDATE invoices
@@ -402,9 +417,6 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 	// a finalise can never commit without its order or with two.
 	if err := ensureOrderForInvoiceTx(ctx, tx, invoiceID); err != nil {
 		return Invoice{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Invoice{}, fmt.Errorf("commit finalise: %w", err)
 	}
 	return inv, nil
 }

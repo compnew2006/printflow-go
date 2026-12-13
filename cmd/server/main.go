@@ -193,6 +193,21 @@ func main() {
 	// handlers; foreign job code = generic 404). A scan records a
 	// server-timestamped measurement only — it never moves the
 	// stage, sends a message, or changes a price.
+	// POS cashier (EgyPrint item 1): terminals, shifts with float +
+	// close reconciliation, product grid over the catalog + POS
+	// products, custom/area lines, fee-bearing payment methods and
+	// refunds — all on the existing invoice/payment/treasury flow
+	// (pos.* permission gates + CSRF inside the handlers).
+	mux.HandleFunc("GET /pos", srv.POSPage)
+	mux.HandleFunc("POST /pos/terminals", srv.POSTerminalCreate)
+	mux.HandleFunc("POST /pos/methods", srv.POSMethodCreate)
+	mux.HandleFunc("POST /pos/products", srv.POSProductCreate)
+	mux.HandleFunc("POST /pos/shifts/open", srv.POSShiftOpen)
+	mux.HandleFunc("POST /pos/shifts/{shiftID}/lines", srv.POSLineAdd)
+	mux.HandleFunc("POST /pos/shifts/{shiftID}/clear", srv.POSCartClear)
+	mux.HandleFunc("POST /pos/shifts/{shiftID}/checkout", srv.POSCheckout)
+	mux.HandleFunc("POST /pos/shifts/{shiftID}/refund", srv.POSRefund)
+	mux.HandleFunc("POST /pos/shifts/{shiftID}/close", srv.POSShiftClose)
 	mux.HandleFunc("GET /scan", srv.ScanPage)
 	mux.HandleFunc("POST /scan", srv.ScanCreate)
 	mux.HandleFunc("POST /work-orders/{publicID}/proofs", srv.ProofUpload)

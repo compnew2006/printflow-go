@@ -175,3 +175,11 @@ var ShipmentsHTML string
 //
 //go:embed scan.html
 var ScanHTML string
+
+// POSHTML is the POS cashier page (EgyPrint item 1): product grid +
+// search, dimension dialog (<details>) for area products, cart,
+// checkout, shift open/close reconciliation, refunds and settings —
+// server-rendered Arabic RTL, no JavaScript.
+//
+//go:embed pos.html
+var POSHTML string
