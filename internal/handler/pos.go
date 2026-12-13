@@ -1,0 +1,610 @@
+// POS cashier (EgyPrint item 1): the /pos surface.
+//
+//	GET  /pos                                  grid + cart + shift (pos.view)
+//	POST /pos/terminals|methods|products       settings (pos.manage)
+//	POST /pos/shifts/open                      open shift (pos.shift)
+//	POST /pos/shifts/{id}/lines|clear|checkout sell (pos.sell)
+//	POST /pos/shifts/{id}/refund               refund (pos.refund)
+//	POST /pos/shifts/{id}/close                close + reconcile (pos.shift)
+//
+// Everything money-shaped is reused: the cart is a draft invoice, a
+// sale is a finalised invoice + payment + treasury movement, the grid
+// lists the existing catalog next to POS products (store/pos.go).
+// CSRF on every POST (checkCustomerCSRF; router-wide RequireCSRF is
+// defence in depth), permission checked before any lookup, branch
+// scope is the session branch unless branches.cross — a foreign
+// shift/terminal/method is a generic refusal, never a leak. Prices
+// are read server-side from the DB; only a custom line's price comes
+// from the form. No JavaScript: the dimension dialog is a <details>
+// form per area product, search is a GET form.
+package handler
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/limits"
+	"printflow-go/internal/money"
+	"printflow-go/internal/store"
+	"printflow-go/internal/templates"
+)
+
+var posTemplate = template.Must(template.New("pos").Parse(templates.POSHTML))
+
+type posProductRow struct {
+	PublicID string
+	Source   string
+	Name     string
+	Price    string
+	Area     bool
+}
+
+type posMethodRow struct {
+	PublicID string
+	Name     string
+	Kind     string
+	FeeLabel string
+}
+
+type posSaleRow struct {
+	PublicID      string
+	InvoiceNumber string
+	MethodName    string
+	KindLabel     string
+	Amount        string
+	FeeAmount     string
+	Refunded      string
+	Remaining     string
+	CanRefund     bool
+}
+
+type posClosedRow struct {
+	TerminalName string
+	ClosedAt     string
+	ExpectedCash string
+	ActualCash   string
+	VarianceCash string
+	ExpectedCard string
+	ActualCard   string
+	VarianceCard string
+	ExpectedTr   string
+	ActualTr     string
+	VarianceTr   string
+}
+
+type posPage struct {
+	Error     string
+	Notice    string
+	Query     string
+	CSRF      string
+	CanSell   bool
+	CanShift  bool
+	CanRefund bool
+	CanManage bool
+
+	Terminals  []store.POSTerminal
+	Methods    []posMethodRow
+	Wallets    []invoiceWalletOption
+	OpenShifts []store.POSShift
+	Closed     []posClosedRow
+
+	// Current shift ("" = none open / none picked).
+	ShiftID      string
+	TerminalName string
+	OpeningFloat string
+	Products     []posProductRow
+	Cart         []store.POSCartLine
+	CartGross    string
+	CartVAT      string
+	CartGrand    string
+	Sales        []posSaleRow
+	ExpectedCash string
+	ExpectedCard string
+	ExpectedTr   string
+}
+
+// posGate resolves store + scope and enforces one pos.* key before
+// any lookup.
+func (s *Server) posGate(w http.ResponseWriter, r *http.Request, op, msg string) (*store.Store, *sql.DB, store.BranchScope, bool) {
+	st, sqldb, ok := s.sectionStore(w, r, "نقطة البيع للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+	if !ok {
+		return nil, nil, store.BranchScope{}, false
+	}
+	if !requirePermission(w, r, sqldb, "pos", op, msg) {
+		return nil, nil, store.BranchScope{}, false
+	}
+	sc, ok := sessionBranchScope(w, r, sqldb)
+	if !ok {
+		return nil, nil, store.BranchScope{}, false
+	}
+	return st, sqldb, sc, true
+}
+
+// POSPage serves GET /pos?q=&shift=&msg= (pos.view).
+func (s *Server) POSPage(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		st, sqldb, sc, ok := s.posGate(w, r, "view", "مش مسموح لك تشوف نقطة البيع")
+		if !ok {
+			return
+		}
+		s.renderPOS(w, r, st, sqldb, sc, http.StatusOK, "")
+	})(w, r)
+}
+
+func posNotice(code, invoice, change string) string {
+	switch code {
+	case "opened":
+		return "الوردية اتفتحت — بيع براحتك"
+	case "sold":
+		msg := "البيع تم"
+		if invoice != "" {
+			msg += " — فاتورة رقم " + invoice
+		}
+		if change != "" && change != "0.00" {
+			msg += " — الباقي للعميل " + change + " جنيه"
+		}
+		return msg
+	case "refunded":
+		return "الاسترداد اتسجل"
+	case "closed":
+		return "الوردية اتقفلت والمطابقة تحت"
+	case "saved":
+		return "اتحفظ"
+	case "cleared":
+		return "السلة اتمسحت"
+	default:
+		return ""
+	}
+}
+
+func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, status int, errMsg string) {
+	user := UserFromContext(r)
+	// First POS use in a branch seeds its terminal + default methods.
+	// A seeding failure surfaces as a 500, never a silently
+	// half-empty page with no terminal/methods to pick.
+	if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
+		log.Printf("pos defaults: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	csrf, err := s.sessionCSRFToken(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	page := posPage{
+		Error: errMsg,
+		Query: strings.TrimSpace(r.URL.Query().Get("q")),
+		CSRF:  csrf,
+	}
+	if errMsg == "" {
+		page.Notice = posNotice(r.URL.Query().Get("msg"),
+			r.URL.Query().Get("invoice"), r.URL.Query().Get("change"))
+	}
+	for _, gate := range []struct {
+		op  string
+		dst *bool
+	}{
+		{"sell", &page.CanSell}, {"shift", &page.CanShift},
+		{"refund", &page.CanRefund}, {"manage", &page.CanManage},
+	} {
+		if ok, err := auth.HasPermission(sqldb, user, "pos", gate.op); err == nil && ok {
+			*gate.dst = true
+		}
+	}
+	// Dropdown options stay in the session branch even for a
+	// branches.cross user: terminal/method/wallet picks feed
+	// session-branch creates (and a session-branch shift's
+	// checkout), which refuse foreign rows — offering them would
+	// only dead-end. Cross-branch open/closed shifts still list.
+	sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
+	var loadErr error
+	if page.Terminals, loadErr = st.ListPOSTerminals(r.Context(), sessionScope); loadErr != nil {
+		log.Printf("pos terminals: %v", loadErr)
+	}
+	methods, err := st.ListPOSPaymentMethods(r.Context(), sessionScope)
+	if err != nil {
+		log.Printf("pos methods: %v", err)
+	}
+	for _, m := range methods {
+		page.Methods = append(page.Methods, posMethodRow{
+			PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
+		})
+	}
+	if wallets, _, err := st.ListWallets(r.Context(), sessionScope); err == nil {
+		for _, wallet := range wallets {
+			page.Wallets = append(page.Wallets, invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name})
+		}
+	}
+	if page.OpenShifts, err = st.ListOpenPOSShifts(r.Context(), sc); err != nil {
+		log.Printf("pos open shifts: %v", err)
+	}
+	if closed, err := st.ListClosedPOSShifts(r.Context(), sc, 10); err == nil {
+		for _, sh := range closed {
+			page.Closed = append(page.Closed, posClosedRow{
+				TerminalName: sh.TerminalName, ClosedAt: formatInvoiceDate(sh.ClosedAt),
+				ExpectedCash: sh.ExpectedCash.String(), ActualCash: sh.ActualCash.String(), VarianceCash: sh.VarianceCash().String(),
+				ExpectedCard: sh.ExpectedCard.String(), ActualCard: sh.ActualCard.String(), VarianceCard: sh.VarianceCard().String(),
+				ExpectedTr: sh.ExpectedTransfer.String(), ActualTr: sh.ActualTransfer.String(), VarianceTr: sh.VarianceTransfer().String(),
+			})
+		}
+	}
+
+	// Current shift: the picked one, else the first open shift.
+	shiftID := strings.TrimSpace(r.URL.Query().Get("shift"))
+	var current *store.POSShift
+	for i := range page.OpenShifts {
+		if shiftID == "" || page.OpenShifts[i].PublicID == shiftID {
+			current = &page.OpenShifts[i]
+			break
+		}
+	}
+	if current != nil {
+		page.ShiftID = current.PublicID
+		page.TerminalName = current.TerminalName
+		page.OpeningFloat = current.OpeningFloat.String()
+		// Methods of the shift's own branch only at checkout.
+		if current.BranchID != sessionBranchID(user) {
+			if branchMethods, err := st.ListPOSPaymentMethods(r.Context(), store.BranchScope{BranchID: current.BranchID}); err == nil {
+				page.Methods = page.Methods[:0]
+				for _, m := range branchMethods {
+					page.Methods = append(page.Methods, posMethodRow{
+						PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
+					})
+				}
+			}
+		}
+		products, err := st.ListPOSProducts(r.Context(), store.BranchScope{BranchID: current.BranchID}, page.Query)
+		if err != nil {
+			log.Printf("pos products: %v", err)
+		}
+		for _, p := range products {
+			page.Products = append(page.Products, posProductRow{
+				PublicID: p.PublicID, Source: p.Source, Name: p.Name,
+				Price: p.Price.String(), Area: p.Kind == store.POSProductArea,
+			})
+		}
+		cart, totals, err := st.POSCart(r.Context(), current.PublicID, sc)
+		if err != nil {
+			log.Printf("pos cart: %v", err)
+		}
+		page.Cart = cart
+		page.CartGross, page.CartVAT, page.CartGrand = totals.Gross.String(), totals.VAT.String(), totals.Grand.String()
+		if sales, err := st.ListPOSSales(r.Context(), current.PublicID, sc); err == nil {
+			for _, sale := range sales {
+				row := posSaleRow{
+					PublicID: sale.PublicID, InvoiceNumber: sale.InvoiceNumber,
+					MethodName: sale.MethodName, Amount: sale.Amount.String(),
+					FeeAmount: sale.FeeAmount.String(), Refunded: sale.Refunded.String(),
+				}
+				if sale.Kind == store.POSSaleRefund {
+					row.KindLabel = "استرداد"
+				} else {
+					row.KindLabel = "بيع"
+					remaining := sale.Amount - sale.Refunded
+					row.Remaining = remaining.String()
+					row.CanRefund = page.CanRefund && remaining > 0
+				}
+				page.Sales = append(page.Sales, row)
+			}
+		}
+		if totals, err := st.POSShiftTotals(r.Context(), current.PublicID, sc); err == nil {
+			page.ExpectedCash = totals.ExpectedCash.String()
+			page.ExpectedCard = totals.ExpectedCard.String()
+			page.ExpectedTr = totals.ExpectedTransfer.String()
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := posTemplate.Execute(w, page); err != nil {
+		log.Printf("render pos: %v", err)
+	}
+}
+
+// posError re-renders the page at 422 for a user-facing refusal
+// (validation / limit / not-found), 500 otherwise.
+func (s *Server) posError(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, err error) {
+	if errors.Is(err, store.ErrValidation) || errors.Is(err, store.ErrPOSNotFound) ||
+		errors.Is(err, store.ErrWalletNotFound) || limits.IsLimitError(err) {
+		s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Printf("pos: %v", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+func posRedirect(w http.ResponseWriter, r *http.Request, shiftID, msg string) {
+	target := "/pos?msg=" + msg
+	if shiftID != "" {
+		target += "&shift=" + shiftID
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// POSTerminalCreate serves POST /pos/terminals (pos.manage).
+func (s *Server) POSTerminalCreate(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		_, err := st.CreatePOSTerminal(r.Context(), r.FormValue("name"), sessionBranchID(user), user.ID)
+		return err
+	})
+}
+
+// POSMethodCreate serves POST /pos/methods (pos.manage): name, kind,
+// fee_pct (percent text, optional), wallet (public id, optional).
+func (s *Server) POSMethodCreate(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		feeBps, ok := parsePercentBps(r.FormValue("fee_pct"))
+		if !ok {
+			return fmt.Errorf("%w: نسبة الرسوم لازم تكون رقم زي 2.5", store.ErrValidation)
+		}
+		var walletID int64
+		if walletPublicID := strings.TrimSpace(r.FormValue("wallet")); walletPublicID != "" {
+			wallet, err := scopedWallet(r, st, sc, walletPublicID)
+			if err != nil {
+				return err
+			}
+			walletID = wallet.ID
+		}
+		_, err := st.CreatePOSPaymentMethod(r.Context(), store.POSPaymentMethod{
+			Name: r.FormValue("name"), Kind: strings.TrimSpace(r.FormValue("kind")),
+			FeeBps: feeBps, WalletID: walletID, BranchID: sessionBranchID(user),
+		}, user.ID)
+		return err
+	})
+}
+
+// POSProductCreate serves POST /pos/products (pos.manage): name, kind
+// unit/area, price EGP (per piece, or per m² for area).
+func (s *Server) POSProductCreate(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		price, ok := parseMoneyEGP(r.FormValue("price"))
+		if !ok {
+			return fmt.Errorf("%w: اكتب السعر بالجنيه زي 10 أو 10.50", store.ErrValidation)
+		}
+		_, err := st.CreatePOSProduct(r.Context(), store.POSProduct{
+			Name: r.FormValue("name"), Kind: strings.TrimSpace(r.FormValue("kind")),
+			Price: price, BranchID: sessionBranchID(user),
+		}, user.ID)
+		return err
+	})
+}
+
+// posManage is the shared settings POST shape: CSRF, pos.manage,
+// run, PRG or 422.
+func (s *Server) posManage(w http.ResponseWriter, r *http.Request, run func(*store.Store, store.BranchScope, *auth.User) error) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, sc, ok := s.posGate(w, r, "manage", "مش مسموح لك تعدل إعدادات نقطة البيع")
+		if !ok {
+			return
+		}
+		if err := run(st, sc, UserFromContext(r)); err != nil {
+			s.posError(w, r, st, sqldb, sc, err)
+			return
+		}
+		posRedirect(w, r, "", "saved")
+	})(w, r)
+}
+
+// POSShiftOpen serves POST /pos/shifts/open (pos.shift): terminal +
+// opening float EGP (empty = 0).
+func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, sc, ok := s.posGate(w, r, "shift", "مش مسموح لك تفتح وردية")
+		if !ok {
+			return
+		}
+		var float money.Piaster
+		if raw := strings.TrimSpace(r.FormValue("opening_float")); raw != "" {
+			parsed, ok := parseMoneyEGP(raw)
+			if !ok {
+				s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+					"اكتب العهدة الافتتاحية بالجنيه زي 100 أو 100.50")
+				return
+			}
+			float = parsed
+		}
+		shift, err := st.OpenPOSShift(r.Context(), strings.TrimSpace(r.FormValue("terminal")), sc, float, user.ID)
+		if err != nil {
+			s.posError(w, r, st, sqldb, sc, err)
+			return
+		}
+		posRedirect(w, r, shift.PublicID, "opened")
+	})(w, r)
+}
+
+// POSLineAdd serves POST /pos/shifts/{shiftID}/lines (pos.sell): a
+// grid product (source + product + qty, area adds width_m/height_m)
+// or a custom line (custom_label + custom_price + qty).
+func (s *Server) POSLineAdd(w http.ResponseWriter, r *http.Request) {
+	s.posShiftAction(w, r, "sell", "مش مسموح لك تبيع من نقطة البيع",
+		func(st *store.Store, sc store.BranchScope, user *auth.User, shiftID string) (string, error) {
+			qty, ok := parseIntField(r.FormValue("qty"))
+			if !ok || qty <= 0 || qty > 10_000_000 {
+				return "", fmt.Errorf("%w: الكمية لازم تكون رقم أكبر من صفر", store.ErrValidation)
+			}
+			in := store.POSLineInput{
+				Source:          strings.TrimSpace(r.FormValue("source")),
+				ProductPublicID: strings.TrimSpace(r.FormValue("product")),
+				Qty:             qty,
+			}
+			if in.ProductPublicID == "" {
+				price, ok := parseMoneyEGP(r.FormValue("custom_price"))
+				if !ok {
+					return "", fmt.Errorf("%w: اكتب سعر البند بالجنيه زي 10 أو 10.50", store.ErrValidation)
+				}
+				in.CustomLabel = r.FormValue("custom_label")
+				in.CustomUnitPrice = price
+			} else {
+				if raw := strings.TrimSpace(r.FormValue("width_m")); raw != "" {
+					dim, ok := parsePositiveDecimal(raw)
+					if !ok {
+						return "", fmt.Errorf("%w: العرض بالمتر لازم يكون رقم أكبر من صفر", store.ErrValidation)
+					}
+					in.WidthM = dim
+				}
+				if raw := strings.TrimSpace(r.FormValue("height_m")); raw != "" {
+					dim, ok := parsePositiveDecimal(raw)
+					if !ok {
+						return "", fmt.Errorf("%w: الطول بالمتر لازم يكون رقم أكبر من صفر", store.ErrValidation)
+					}
+					in.HeightM = dim
+				}
+			}
+			return "saved", st.POSAddLine(r.Context(), shiftID, sc, in, user.ID)
+		})
+}
+
+// POSCartClear serves POST /pos/shifts/{shiftID}/clear (pos.sell).
+func (s *Server) POSCartClear(w http.ResponseWriter, r *http.Request) {
+	s.posShiftAction(w, r, "sell", "مش مسموح لك تبيع من نقطة البيع",
+		func(st *store.Store, sc store.BranchScope, user *auth.User, shiftID string) (string, error) {
+			return "cleared", st.POSClearCart(r.Context(), shiftID, sc, user.ID)
+		})
+}
+
+// POSCheckout serves POST /pos/shifts/{shiftID}/checkout (pos.sell):
+// method + tendered EGP (empty = exact).
+func (s *Server) POSCheckout(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, sc, ok := s.posGate(w, r, "sell", "مش مسموح لك تبيع من نقطة البيع")
+		if !ok {
+			return
+		}
+		shiftID := r.PathValue("shiftID")
+		var tendered money.Piaster
+		if raw := strings.TrimSpace(r.FormValue("tendered")); raw != "" {
+			parsed, ok := parseMoneyEGP(raw)
+			if !ok {
+				s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+					"اكتب المبلغ المستلم بالجنيه زي 200 أو 200.50")
+				return
+			}
+			tendered = parsed
+		}
+		sale, change, err := st.POSCheckout(r.Context(), shiftID, sc,
+			strings.TrimSpace(r.FormValue("method")), tendered, user.ID)
+		if err != nil {
+			s.posError(w, r, st, sqldb, sc, err)
+			return
+		}
+		http.Redirect(w, r, "/pos?msg=sold&shift="+shiftID+
+			"&invoice="+sale.InvoiceNumber+"&change="+change.String(), http.StatusSeeOther)
+	})(w, r)
+}
+
+// POSRefund serves POST /pos/shifts/{shiftID}/refund (pos.refund):
+// sale + amount EGP (empty = full remainder).
+func (s *Server) POSRefund(w http.ResponseWriter, r *http.Request) {
+	s.posShiftAction(w, r, "refund", "مش مسموح لك تعمل استرداد",
+		func(st *store.Store, sc store.BranchScope, user *auth.User, shiftID string) (string, error) {
+			var amount money.Piaster
+			if raw := strings.TrimSpace(r.FormValue("amount")); raw != "" {
+				parsed, ok := parseMoneyEGP(raw)
+				if !ok || parsed <= 0 {
+					return "", fmt.Errorf("%w: اكتب مبلغ الاسترداد بالجنيه أكبر من صفر", store.ErrValidation)
+				}
+				amount = parsed
+			}
+			_, err := st.POSRefund(r.Context(), shiftID,
+				strings.TrimSpace(r.FormValue("sale")), sc, amount, user.ID)
+			return "refunded", err
+		})
+}
+
+// POSShiftClose serves POST /pos/shifts/{shiftID}/close (pos.shift):
+// counted actuals per kind, EGP (empty = 0).
+func (s *Server) POSShiftClose(w http.ResponseWriter, r *http.Request) {
+	s.posShiftAction(w, r, "shift", "مش مسموح لك تقفل وردية",
+		func(st *store.Store, sc store.BranchScope, user *auth.User, shiftID string) (string, error) {
+			actuals := make([]money.Piaster, 3)
+			for i, field := range []string{"actual_cash", "actual_card", "actual_transfer"} {
+				if raw := strings.TrimSpace(r.FormValue(field)); raw != "" {
+					parsed, ok := parseMoneyEGP(raw)
+					if !ok {
+						return "", fmt.Errorf("%w: اكتب المبالغ المعدودة بالجنيه صح", store.ErrValidation)
+					}
+					actuals[i] = parsed
+				}
+			}
+			_, err := st.ClosePOSShift(r.Context(), shiftID, sc, actuals[0], actuals[1], actuals[2], user.ID)
+			return "closed", err
+		})
+}
+
+// posShiftAction is the shared shift POST shape: CSRF, the pos.*
+// gate, run against the {shiftID} path value, PRG back to the shift
+// (or the page after close) / 422.
+func (s *Server) posShiftAction(w http.ResponseWriter, r *http.Request, op, msg string,
+	run func(*store.Store, store.BranchScope, *auth.User, string) (string, error)) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, sc, ok := s.posGate(w, r, op, msg)
+		if !ok {
+			return
+		}
+		shiftID := r.PathValue("shiftID")
+		notice, err := run(st, sc, UserFromContext(r), shiftID)
+		if err != nil {
+			s.posError(w, r, st, sqldb, sc, err)
+			return
+		}
+		if notice == "closed" {
+			posRedirect(w, r, "", notice)
+			return
+		}
+		posRedirect(w, r, shiftID, notice)
+	})(w, r)
+}
+
+// parsePercentBps parses a percent text ("2", "2.5", "2.55", empty =
+// 0) to integer basis points without floats. More than two decimals
+// or a sign is refused.
+func parsePercentBps(raw string) (int, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, true
+	}
+	whole, frac, hasDot := strings.Cut(raw, ".")
+	if whole == "" || len(whole) > 3 || !allDigits(whole) {
+		return 0, false
+	}
+	wholeN, err := strconv.Atoi(whole)
+	if err != nil || wholeN < 0 {
+		return 0, false
+	}
+	fracN := 0
+	if hasDot {
+		if frac == "" || len(frac) > 2 || !allDigits(frac) {
+			return 0, false
+		}
+		fracN, err = strconv.Atoi(frac)
+		if err != nil {
+			return 0, false
+		}
+		if len(frac) == 1 {
+			fracN *= 10
+		}
+	}
+	return wholeN*100 + fracN, true
+}

@@ -4,7 +4,9 @@
 // operation switches (30 from Task 32 + customers.portal, Task F1,
 // + followups.view, Task F3, + invoices.payment, Task F4,
 // + purchase_orders.view/create/receive, Task F5,
-// + shipments.view/manage, Task F8, + workshop.scan, Task F9).
+// + shipments.view/manage, Task F8, + workshop.scan, Task F9),
+// plus the POS cashier (EgyPrint item 1): the pos screen switch and
+// pos.sell / pos.shift / pos.refund / pos.manage — 17 + 43 = 60.
 // The audit reports never enumerated the exact
 // switches, so the catalogue is defined here from the design doc's
 // 15 pages + the counters page (= 16 screens) and from the permission
@@ -64,7 +66,7 @@ type Switch struct {
 // Key is the dotted permission key, e.g. "customers.delete".
 func (s Switch) Key() string { return PermissionKey(s.Screen, s.Operation) }
 
-// ScreenSwitches are the 16 screen switches (operation "view"): the
+// ScreenSwitches are the 17 screen switches (operation "view"): the
 // design doc's 15 pages plus machine counters. External costs and
 // fixed assets were wired in Task 33; inventory was wired in Task 35
 // (catalog page + paper photos), so every screen switch is enforced.
@@ -85,9 +87,10 @@ var ScreenSwitches = []Switch{
 	{"activity", "view", "سجل النشاط", true, ""},
 	{"reports", "view", "التقارير", true, ""},
 	{"users", "view", "المستخدمون والصلاحيات", true, ""},
+	{"pos", "view", "نقطة البيع (الكاشير)", true, ""}, // EgyPrint item 1: GET /pos
 }
 
-// OperationSwitches are the 39 operation switches. Each enforced one
+// OperationSwitches are the 43 operation switches. Each enforced one
 // names a real, complete endpoint/check in this codebase; the rest
 // are labelled with what is missing (endpoint, or — attendance —
 // the import itself behind its stub).
@@ -123,17 +126,21 @@ var OperationSwitches = []Switch{
 	{"users", "create", "إضافة مستخدم", true, ""},
 	{"users", "permissions", "تعديل صلاحيات المستخدمين", true, ""},
 	{"users", "assign", "تعيين فرع / ربط موظف بمستخدم", true, ""},
-	{"reports", "export", "تصدير التقارير", true, ""},                         // Task 36: GET /reports/export.csv
-	{"followups", "view", "المتابعات (عرض وإرسال تذكير واتساب)", true, ""},    // Task F3: GET /follow-ups + chase
-	{"purchase_orders", "view", "أوامر الشراء (عرض)", true, ""},               // Task F5: GET /purchase-orders
-	{"purchase_orders", "create", "إنشاء أمر شراء", true, ""},                 // Task F5: POST /purchase-orders
-	{"purchase_orders", "receive", "استلام أمر شراء (جزئي / كامل)", true, ""}, // Task F5: POST /purchase-orders/{id}/receive
-	{"activity", "export", "تصدير سجل النشاط", true, ""},                      // Task F6: GET /export/all.json carries activity_log and requires this key
-	{"shipments", "view", "الشحن والتسليم (عرض)", true, ""},                   // Task F8: GET /work-orders/{id}/shipments
-	{"shipments", "manage", "الشحن والتسليم (إضافة وتصحيح)", true, ""},        // Task F8: POST shipments + correct
+	{"reports", "export", "تصدير التقارير", true, ""},                           // Task 36: GET /reports/export.csv
+	{"followups", "view", "المتابعات (عرض وإرسال تذكير واتساب)", true, ""},      // Task F3: GET /follow-ups + chase
+	{"purchase_orders", "view", "أوامر الشراء (عرض)", true, ""},                 // Task F5: GET /purchase-orders
+	{"purchase_orders", "create", "إنشاء أمر شراء", true, ""},                   // Task F5: POST /purchase-orders
+	{"purchase_orders", "receive", "استلام أمر شراء (جزئي / كامل)", true, ""},   // Task F5: POST /purchase-orders/{id}/receive
+	{"activity", "export", "تصدير سجل النشاط", true, ""},                        // Task F6: GET /export/all.json carries activity_log and requires this key
+	{"shipments", "view", "الشحن والتسليم (عرض)", true, ""},                     // Task F8: GET /work-orders/{id}/shipments
+	{"shipments", "manage", "الشحن والتسليم (إضافة وتصحيح)", true, ""},          // Task F8: POST shipments + correct
+	{"pos", "sell", "بيع من نقطة البيع (سلة وإتمام بيع)", true, ""},             // EgyPrint item 1: POST /pos/shifts/{id}/lines|clear|checkout
+	{"pos", "shift", "فتح وقفل وردية الكاشير", true, ""},                        // EgyPrint item 1: POST /pos/shifts/open + /close
+	{"pos", "refund", "استرداد من عمليات الوردية", true, ""},                    // EgyPrint item 1: POST /pos/shifts/{id}/refund
+	{"pos", "manage", "إعدادات نقطة البيع (نقاط ووسائل دفع ومنتجات)", true, ""}, // EgyPrint item 1: POST /pos/terminals|methods|products
 }
 
-// AllSwitches returns the full catalogue: 16 screens + 39 operations.
+// AllSwitches returns the full catalogue: 17 screens + 43 operations.
 func AllSwitches() []Switch {
 	all := make([]Switch, 0, len(ScreenSwitches)+len(OperationSwitches))
 	all = append(all, ScreenSwitches...)
@@ -142,7 +149,7 @@ func AllSwitches() []Switch {
 }
 
 var catalogueKeys = func() map[string]bool {
-	m := make(map[string]bool, 55)
+	m := make(map[string]bool, 60)
 	for _, sw := range AllSwitches() {
 		m[sw.Key()] = true
 	}
@@ -176,11 +183,11 @@ func ValidRole(role string) bool {
 // are handled in RoleDefault (every key), not listed here.
 var roleDefaults = map[string][]string{
 	"management": {
-		// All 16 screens.
+		// All 17 screens.
 		"dashboard.view", "work_orders.view", "tracking.view", "quotations.view",
 		"treasury.view", "customers.view", "suppliers.view", "expenses.view",
 		"external_costs.view", "inventory.view", "assets.view", "employees.view",
-		"counters.view", "activity.view", "reports.view", "users.view",
+		"counters.view", "activity.view", "reports.view", "users.view", "pos.view",
 		// Operations: everything except the transitions (MT8: moving
 		// work forward is the workshop's/designer's job), branches.cross
 		// (existing semantics: management is branch-scoped until granted)
@@ -198,6 +205,7 @@ var roleDefaults = map[string][]string{
 		"stages.settings", "reports.export", "activity.export", "followups.view",
 		"purchase_orders.view", "purchase_orders.create", "purchase_orders.receive",
 		"shipments.view", "shipments.manage",
+		"pos.sell", "pos.shift", "pos.refund", "pos.manage",
 	},
 	"employee": {
 		"dashboard.view", "work_orders.view", "tracking.view", "quotations.view",
@@ -205,6 +213,7 @@ var roleDefaults = map[string][]string{
 		"customers.create", "suppliers.create", "expenses.create",
 		"counters.record", "quotations.create", "quotations.convert",
 		"invoices.view", "invoices.create", "invoices.finalise",
+		"pos.view", "pos.sell", "pos.shift",
 	},
 	"workshop": {
 		"dashboard.view", "tracking.view", "counters.view",
@@ -300,7 +309,7 @@ func HasPermission(db *sql.DB, user *User, screen, op string) (bool, error) {
 // its switches from this — display only; enforcement is always
 // HasPermission on the server at request time.
 func EffectivePermissions(db *sql.DB, user *User) (map[string]bool, error) {
-	effective := make(map[string]bool, 55)
+	effective := make(map[string]bool, 60)
 	if user == nil {
 		return effective, nil
 	}
