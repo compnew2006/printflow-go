@@ -39,7 +39,8 @@
 <p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
 {{end}}<p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
 <p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
-<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+{{if .Fee}}<p>رسوم دفع: {{.Fee}} جنيه</p>
+{{end}}<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
 {{if .PayCode}}<p>كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 
 {{if .Finalised}}<h2>الدفعات</h2>

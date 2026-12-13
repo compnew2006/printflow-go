@@ -26,7 +26,8 @@
 <p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
 {{end}}<p>المجموع: {{.Subtotal}} جنيه</p>
 <p>ضريبة القيمة المضافة: {{.VAT}} جنيه</p>
-<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+{{if .Fee}}<p>رسوم دفع: {{.Fee}} جنيه</p>
+{{end}}<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
 <p>حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
 
 <p><a href="{{.BackURL}}">رجوع لصفحتك</a></p>

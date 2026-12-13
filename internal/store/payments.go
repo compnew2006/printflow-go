@@ -123,17 +123,18 @@ type RecordPaymentInput struct {
 }
 
 // SQL fragments for an invoices row aliased i. The grand-total
-// expression mirrors InvoiceTotals/TotalsFor exactly: gross from
+// expression mirrors InvoiceTotals/TotalsWithFee exactly: gross from
 // stored lines, discount amount RoundHalfUp(gross*discount_pct, 100)
 // subtracted, VAT 14% of the net rounded half up — (x*n + 50) / 100
 // is RoundHalfUp(x*n, 100) for the non-negative values the line and
-// discount_pct CHECKs guarantee, in SQLite integer arithmetic. With
-// discount_pct = 0 (every pre-D5 row) this is the old expression.
+// discount_pct CHECKs guarantee, in SQLite integer arithmetic — plus
+// the stored POS fee_amount (migration 042, 0 for non-POS rows).
+// With discount_pct = 0 and fee_amount = 0 this is the old expression.
 const invoiceSubtotalExpr = `COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 	                 WHERE invoice_id = i.id), 0)`
 const invoiceDiscountExpr = `((` + invoiceSubtotalExpr + ` * i.discount_pct + 50) / 100)`
 const invoiceNetExpr = `(` + invoiceSubtotalExpr + ` - ` + invoiceDiscountExpr + `)`
-const invoiceGrandExpr = `(` + invoiceNetExpr + ` + (` + invoiceNetExpr + ` * 14 + 50) / 100)`
+const invoiceGrandExpr = `(` + invoiceNetExpr + ` + (` + invoiceNetExpr + ` * 14 + 50) / 100 + i.fee_amount)`
 const invoicePaidExpr = `COALESCE((SELECT SUM(amount) FROM payments
 	                 WHERE invoice_id = i.id), 0)`
 

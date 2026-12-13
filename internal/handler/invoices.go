@@ -76,7 +76,10 @@ type invoicePage struct {
 	DiscountPct int
 	Subtotal    string
 	VAT         string
-	Grand       string
+	// Fee is the stored POS surcharge, "" when none (the template
+	// shows the row only then).
+	Fee   string
+	Grand string
 	// DiscountAction renders the discount form while the invoice is
 	// a draft AND the viewer holds invoices.create (the POST's own
 	// gate — a viewer without it never sees a form that would 403;
@@ -336,6 +339,9 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		Grand:        totals.Grand.String(),
 		CustomerID:   customerID.Int64,
 		CustomerName: customerName.String,
+	}
+	if totals.Fee > 0 {
+		page.Fee = totals.Fee.String()
 	}
 	if inv.Status == store.InvoiceStatusFinalised {
 		page.Status = "مقفولة"

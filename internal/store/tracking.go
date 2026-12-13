@@ -244,7 +244,7 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		       o.ready_for_delivery, o.created_at,
 		       COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                 WHERE invoice_id = o.invoice_id), 0),
-		       COALESCE(i.discount_pct, 0)
+		       COALESCE(i.discount_pct, 0), COALESCE(i.fee_amount, 0)
 		FROM orders o
 		JOIN stages st ON st.id = o.stage_id
 		LEFT JOIN invoices i ON i.id = o.invoice_id
@@ -277,10 +277,11 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		var ready int
 		var subtotal int64
 		var discountPct int
+		var feeAmount int64
 		if err := rows.Scan(&o.ID, &o.PublicID, &invoiceID, &o.InvoicePublicID,
 			&o.InvoiceNumber, &o.CustomerName, &o.StageID, &o.Stage,
 			&o.StageColour, &o.AssigneeName, &o.DueDate, &o.BranchID,
-			&ready, &o.CreatedAt, &subtotal, &discountPct); err != nil {
+			&ready, &o.CreatedAt, &subtotal, &discountPct, &feeAmount); err != nil {
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
 		o.HasInvoice = invoiceID.Valid
@@ -291,8 +292,9 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		if o.HasInvoice {
 			// Grand total exactly as InvoiceTotals computes it:
 			// gross from stored lines, discount subtracted, 14%
-			// VAT on the net rounded half up.
-			o.TotalPiasters = int64(TotalsFor(money.Piaster(subtotal), discountPct).Grand)
+			// VAT on the net rounded half up, plus any stored
+			// POS fee.
+			o.TotalPiasters = int64(TotalsWithFee(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount)).Grand)
 		}
 		if o.DueDate != "" && o.StageID != deliveredStageID() {
 			if due, err := time.Parse("2006-01-02", o.DueDate); err == nil && due.Before(todayDate) {
