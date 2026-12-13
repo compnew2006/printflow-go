@@ -45,6 +45,7 @@
 <h2>المنتجات</h2>
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
+<input type="hidden" name="rq" value="{{.RefundQuery}}">
 <label>ابحث عن منتج
 <input type="search" name="q" value="{{.Query}}">
 </label>
@@ -135,13 +136,37 @@
 <h2>عمليات الوردية</h2>
 <table>
 <thead>
-<tr><th>فاتورة</th><th>النوع</th><th>الوسيلة</th><th>المبلغ</th><th>الرسوم</th><th>المسترجع</th><th>استرداد</th></tr>
+<tr><th>فاتورة</th><th>النوع</th><th>الوسيلة</th><th>المبلغ</th><th>الرسوم</th><th>المسترجع</th><th>المتبقي</th></tr>
 </thead>
 <tbody>
 {{range .Sales}}<tr>
 <td>{{.InvoiceNumber}}</td><td>{{.KindLabel}}</td><td>{{.MethodName}}</td>
-<td>{{.Amount}}</td><td>{{.FeeAmount}}</td><td>{{.Refunded}}</td>
-<td>{{if .CanRefund}}
+<td>{{.Amount}}</td><td>{{.FeeAmount}}</td><td>{{.Refunded}}</td><td>{{.Remaining}}</td>
+</tr>
+{{else}}<tr><td colspan="7">مفيش عمليات في الوردية دي لسه</td></tr>
+{{end}}</tbody>
+</table>
+
+{{if .CanRefund}}
+<h2>استرداد عملية</h2>
+<p>عمليات قابلة للاسترداد من الوردية دي وورديات قبلها في نفس الفرع — الاسترداد بيتسجل على الوردية المفتوحة دي.</p>
+<form method="get" action="/pos" class="search-form">
+<input type="hidden" name="shift" value="{{.ShiftID}}">
+<input type="hidden" name="q" value="{{.Query}}">
+<label>ابحث برقم الفاتورة
+<input type="search" name="rq" value="{{.RefundQuery}}">
+</label>
+<button type="submit">ابحث</button>
+</form>
+<table>
+<thead>
+<tr><th>فاتورة</th><th>التاريخ</th><th>الوردية</th><th>الوسيلة</th><th>المبلغ</th><th>المسترجع</th><th>المتبقي</th><th>استرداد</th></tr>
+</thead>
+<tbody>
+{{range .Refundable}}<tr>
+<td>{{.InvoiceNumber}}</td><td>{{.Date}}</td><td>{{.ShiftLabel}}</td><td>{{.MethodName}}</td>
+<td>{{.Amount}}</td><td>{{.Refunded}}</td><td>{{.Remaining}}</td>
+<td>
 <form method="post" action="/pos/shifts/{{$.ShiftID}}/refund">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="sale" value="{{.PublicID}}">
@@ -150,11 +175,12 @@
 </label>
 <button type="submit">استرد</button>
 </form>
-{{end}}</td>
+</td>
 </tr>
-{{else}}<tr><td colspan="7">مفيش عمليات في الوردية دي لسه</td></tr>
+{{else}}<tr><td colspan="8">مفيش عمليات قابلة للاسترداد{{if .RefundQuery}} مطابقة للبحث{{end}}</td></tr>
 {{end}}</tbody>
 </table>
+{{end}}
 
 {{if .CanShift}}
 <h2>قفل الوردية والمطابقة</h2>

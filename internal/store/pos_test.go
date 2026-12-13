@@ -577,3 +577,112 @@ func TestPOSDuplicateNameVsInternalError(t *testing.T) {
 		t.Fatalf("storage failure err = %v, want a non-validation internal error", err)
 	}
 }
+
+// TestPOSRefundableSalesAcrossShifts: the refund list for a current
+// open shift reaches back to sales from earlier (closed) shifts of
+// the same branch — searchable by invoice number, fully-refunded
+// sales drop out — while another branch's sales never appear, and a
+// refund taken from the list is recorded against the current shift.
+func TestPOSRefundableSalesAcrossShifts(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	sc := store.BranchScope{BranchID: 1}
+	if _, err := db.Exec(`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`); err != nil {
+		t.Fatal(err)
+	}
+
+	sellAndClose := func(branchID int64, label string) store.POSSale {
+		t.Helper()
+		bsc := store.BranchScope{BranchID: branchID}
+		if err := s.EnsurePOSDefaults(ctx, branchID); err != nil {
+			t.Fatal(err)
+		}
+		terminals, err := s.ListPOSTerminals(ctx, bsc)
+		if err != nil || len(terminals) != 1 {
+			t.Fatalf("branch %d terminals = %+v err %v", branchID, terminals, err)
+		}
+		methods, err := s.ListPOSPaymentMethods(ctx, bsc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cash store.POSPaymentMethod
+		for _, m := range methods {
+			if m.Kind == store.POSMethodCash {
+				cash = m
+			}
+		}
+		shift, err := s.OpenPOSShift(ctx, terminals[0].PublicID, bsc, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.POSAddLine(ctx, shift.PublicID, bsc, store.POSLineInput{
+			CustomLabel: label, CustomUnitPrice: 1000, Qty: 1,
+		}, 1); err != nil {
+			t.Fatal(err)
+		}
+		sale, _, err := s.POSCheckout(ctx, shift.PublicID, bsc, cash.PublicID, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ClosePOSShift(ctx, shift.PublicID, bsc, sale.Amount, 0, 0, 1); err != nil {
+			t.Fatal(err)
+		}
+		return sale
+	}
+
+	prior := sellAndClose(1, "بيع وردية فاتت") // 1140, shift closed
+	foreign := sellAndClose(2, "بيع فرع تاني") // same shape, branch 2
+
+	// A fresh open shift in branch 1.
+	terminals, err := s.ListPOSTerminals(ctx, sc)
+	if err != nil || len(terminals) != 1 {
+		t.Fatalf("terminals = %+v err %v", terminals, err)
+	}
+	current, err := s.OpenPOSShift(ctx, terminals[0].PublicID, sc, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := s.ListPOSRefundableSales(ctx, current.PublicID, sc, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].PublicID != prior.PublicID || list[0].Refunded != 0 {
+		t.Fatalf("refundable = %+v, want just prior-shift sale %s (foreign %s hidden)", list, prior.PublicID, foreign.PublicID)
+	}
+	// Search by invoice number finds it; the foreign invoice finds nothing.
+	list, err = s.ListPOSRefundableSales(ctx, current.PublicID, sc, prior.InvoiceNumber, 50)
+	if err != nil || len(list) != 1 || list[0].PublicID != prior.PublicID {
+		t.Fatalf("search %q = %+v err %v, want the prior sale", prior.InvoiceNumber, list, err)
+	}
+	list, err = s.ListPOSRefundableSales(ctx, current.PublicID, sc, foreign.InvoiceNumber, 50)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("search foreign invoice %q = %+v err %v, want none", foreign.InvoiceNumber, list, err)
+	}
+	// A branch-2 scope cannot even address the branch-1 shift.
+	if _, err := s.ListPOSRefundableSales(ctx, current.PublicID, store.BranchScope{BranchID: 2}, "", 50); err == nil {
+		t.Fatal("branch-2 scope listed branch-1 refundable sales")
+	}
+
+	// Refunding from the list records against the CURRENT shift and
+	// the remainder stays listed; refunding the rest drops it out.
+	refund, err := s.POSRefund(ctx, current.PublicID, prior.PublicID, sc, 140, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refund.ShiftID != current.ID {
+		t.Fatalf("refund shift = %d, want current shift %d", refund.ShiftID, current.ID)
+	}
+	list, err = s.ListPOSRefundableSales(ctx, current.PublicID, sc, "", 50)
+	if err != nil || len(list) != 1 || list[0].Refunded != 140 {
+		t.Fatalf("after partial refund list = %+v err %v, want prior sale refunded 140", list, err)
+	}
+	if _, err := s.POSRefund(ctx, current.PublicID, prior.PublicID, sc, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	list, err = s.ListPOSRefundableSales(ctx, current.PublicID, sc, "", 50)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("after full refund list = %+v err %v, want empty", list, err)
+	}
+}

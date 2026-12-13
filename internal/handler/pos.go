@@ -56,6 +56,8 @@ type posMethodRow struct {
 type posSaleRow struct {
 	PublicID      string
 	InvoiceNumber string
+	Date          string
+	ShiftLabel    string
 	MethodName    string
 	KindLabel     string
 	Amount        string
@@ -80,14 +82,15 @@ type posClosedRow struct {
 }
 
 type posPage struct {
-	Error     string
-	Notice    string
-	Query     string
-	CSRF      string
-	CanSell   bool
-	CanShift  bool
-	CanRefund bool
-	CanManage bool
+	Error       string
+	Notice      string
+	Query       string
+	RefundQuery string
+	CSRF        string
+	CanSell     bool
+	CanShift    bool
+	CanRefund   bool
+	CanManage   bool
 
 	Terminals  []store.POSTerminal
 	Methods    []posMethodRow
@@ -105,6 +108,7 @@ type posPage struct {
 	CartVAT      string
 	CartGrand    string
 	Sales        []posSaleRow
+	Refundable   []posSaleRow
 	ExpectedCash string
 	ExpectedCard string
 	ExpectedTr   string
@@ -180,9 +184,10 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		return
 	}
 	page := posPage{
-		Error: errMsg,
-		Query: strings.TrimSpace(r.URL.Query().Get("q")),
-		CSRF:  csrf,
+		Error:       errMsg,
+		Query:       strings.TrimSpace(r.URL.Query().Get("q")),
+		RefundQuery: strings.TrimSpace(r.URL.Query().Get("rq")),
+		CSRF:        csrf,
 	}
 	if errMsg == "" {
 		page.Notice = posNotice(r.URL.Query().Get("msg"),
@@ -288,11 +293,31 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 					row.KindLabel = "استرداد"
 				} else {
 					row.KindLabel = "بيع"
-					remaining := sale.Amount - sale.Refunded
-					row.Remaining = remaining.String()
-					row.CanRefund = page.CanRefund && remaining > 0
+					row.Remaining = (sale.Amount - sale.Refunded).String()
 				}
 				page.Sales = append(page.Sales, row)
+			}
+		}
+		// Refundable sales across shifts (this branch only, prior
+		// shifts included) — pos.refund holders only; the refund
+		// itself posts against this open shift (POSRefund).
+		if page.CanRefund {
+			refundable, err := st.ListPOSRefundableSales(r.Context(), current.PublicID, sc, page.RefundQuery, 50)
+			if err != nil {
+				log.Printf("pos refundable sales: %v", err)
+			}
+			for _, sale := range refundable {
+				shiftLabel := "وردية سابقة"
+				if sale.ShiftID == current.ID {
+					shiftLabel = "الوردية دي"
+				}
+				page.Refundable = append(page.Refundable, posSaleRow{
+					PublicID: sale.PublicID, InvoiceNumber: sale.InvoiceNumber,
+					Date: formatInvoiceDate(sale.CreatedAt), ShiftLabel: shiftLabel,
+					MethodName: sale.MethodName, Amount: sale.Amount.String(),
+					FeeAmount: sale.FeeAmount.String(), Refunded: sale.Refunded.String(),
+					Remaining: (sale.Amount - sale.Refunded).String(), CanRefund: true,
+				})
 			}
 		}
 		if totals, err := st.POSShiftTotals(r.Context(), current.PublicID, sc); err == nil {
