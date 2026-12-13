@@ -38,6 +38,7 @@ import (
 	"printflow-go/internal/auth"
 	"printflow-go/internal/barcode"
 	"printflow-go/internal/live"
+	"printflow-go/internal/pdfready"
 	"printflow-go/internal/storage"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -71,7 +72,10 @@ type proofRow struct {
 	OriginalName string
 	SizeLabel    string
 	CustomerNote string
-	CreatedAt    string
+	// Readiness is the warning-only «جاهزية طباعة» summary for
+	// .pdf/.ai proofs ("" otherwise); rendered as plain text.
+	Readiness string
+	CreatedAt string
 }
 
 type proofsPage struct {
@@ -105,6 +109,7 @@ func (s *Server) renderProofs(w http.ResponseWriter, r *http.Request, uc uploadC
 			OriginalName: p.OriginalName,
 			SizeLabel:    storage.FormatBytes(p.SizeBytes),
 			CustomerNote: p.CustomerNote,
+			Readiness:    p.Readiness,
 			CreatedAt:    formatInvoiceDate(p.CreatedAt),
 		})
 	}
@@ -170,10 +175,20 @@ func (s *Server) ProofUpload(w http.ResponseWriter, r *http.Request) {
 			turnaround = &days
 		}
 		_, refusal := s.receiveFile(r, uc, false, func(f receivedFile) error {
+			// Warning-only print-readiness («جاهزية طباعة») for
+			// PDF-based proofs, computed from the bytes already in
+			// memory. pdfready.Check never fails: an unreadable
+			// file stores «تعذّر فحص جاهزية الطباعة» and the upload
+			// proceeds; approval is never blocked by the result.
+			readiness := ""
+			if f.Ext == ".pdf" || f.Ext == ".ai" {
+				readiness = pdfready.Check(f.Data).Summary
+			}
 			_, err := uc.st.SubmitProof(r.Context(), store.ProofInput{
 				OrderID: ref.ID, FilePath: f.StoredName,
 				OriginalName: f.OriginalName, Ext: f.Ext, SizeBytes: f.SizeBytes,
-				BranchID: ref.BranchID, CreatedBy: user.ID,
+				Readiness: readiness,
+				BranchID:  ref.BranchID, CreatedBy: user.ID,
 				TurnaroundDays: turnaround,
 			})
 			return err

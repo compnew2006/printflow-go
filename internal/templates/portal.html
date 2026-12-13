@@ -26,7 +26,7 @@
 <h2>البروفات</h2>
 <table>
 <thead>
-<tr><th>الفاتورة</th><th>الإصدار</th><th>الحالة</th><th>الملف</th><th>قرارك</th></tr>
+<tr><th>الفاتورة</th><th>الإصدار</th><th>الحالة</th><th>الملف</th><th>جاهزية الطباعة</th><th>قرارك</th></tr>
 </thead>
 <tbody>
 {{range .Proofs}}<tr>
@@ -34,6 +34,7 @@
 <td>إصدار {{.Version}}</td>
 <td>{{.StatusLabel}}{{if .CustomerNote}} — ملاحظتك: {{.CustomerNote}}{{end}}</td>
 <td><a href="{{.DownloadURL}}">نزّل البروفة</a></td>
+<td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
 <td>{{if .Pending}}
 <form method="post" action="{{.DecideURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -48,7 +49,7 @@
 </form>
 {{else}}—{{end}}</td>
 </tr>
-{{else}}<tr><td colspan="5">مفيش بروفات لحد دلوقتي</td></tr>
+{{else}}<tr><td colspan="6">مفيش بروفات لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 

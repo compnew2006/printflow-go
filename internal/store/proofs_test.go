@@ -299,3 +299,47 @@ func TestSubmitProofValidatesTurnaroundAndOrder(t *testing.T) {
 		t.Fatalf("unknown order err = %v, want sql.ErrNoRows", err)
 	}
 }
+
+// TestProofReadinessRoundTripAndPortalScope: the warning-only
+// readiness summary stored via ProofInput comes back on the staff
+// list and the customer's portal list, stays invisible to another
+// customer / another branch scope, and never affects DecideProof.
+func TestProofReadinessRoundTripAndPortalScope(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := store.NewStore(tenantDB, limits.Limits{MaxBranches: 3, MaxCustomers: 500, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	customerID, orderID, _ := seedProofOrder(t, tenantDB, s, 1)
+
+	const summary = "جاهزية الطباعة (تحذير فقط — الاعتماد متاح):\nتنبيه: فيه ألوان RGB"
+	p, err := s.SubmitProof(ctx, store.ProofInput{
+		OrderID: orderID, FilePath: "0123456789abcdef0123456789abcdef.pdf",
+		OriginalName: "art.pdf", Ext: ".pdf", SizeBytes: 456,
+		Readiness: summary, BranchID: 1, CreatedBy: 1,
+	})
+	if err != nil {
+		t.Fatalf("SubmitProof: %v", err)
+	}
+	if p.Readiness != summary {
+		t.Fatalf("submitted readiness = %q, want %q", p.Readiness, summary)
+	}
+	listed, err := s.ListProofsForOrder(ctx, orderID)
+	if err != nil || len(listed) != 1 || listed[0].Readiness != summary {
+		t.Fatalf("ListProofsForOrder = %+v, %v", listed, err)
+	}
+	portal, err := s.PortalProofs(ctx, customerID, 1)
+	if err != nil || len(portal) != 1 || portal[0].Readiness != summary {
+		t.Fatalf("PortalProofs own = %+v, %v", portal, err)
+	}
+	// Other branch scope and foreign customer: no proof, no summary.
+	if other, err := s.PortalProofs(ctx, customerID, 2); err != nil || len(other) != 0 {
+		t.Fatalf("PortalProofs other branch = %+v, %v", other, err)
+	}
+	if foreign, err := s.PortalProofs(ctx, customerID+999, 1); err != nil || len(foreign) != 0 {
+		t.Fatalf("PortalProofs foreign = %+v, %v", foreign, err)
+	}
+	// Approval ignores the warning entirely.
+	decided, err := s.DecideProof(ctx, customerID, 1, p.PublicID, true, "", time.Now())
+	if err != nil || decided.Status != store.ProofStatusApproved || decided.Readiness != summary {
+		t.Fatalf("DecideProof = %+v, %v", decided, err)
+	}
+}

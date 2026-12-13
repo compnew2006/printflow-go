@@ -194,6 +194,11 @@ type receivedFile struct {
 	OriginalName string
 	Ext          string
 	SizeBytes    int64
+	// Data is the file bytes as stored (post SVG sanitising),
+	// already fully in memory under the 10 MiB endpoint cap. Proof
+	// uploads run the warning-only pdfready scan over it; other
+	// callers ignore it. Never persisted as-is.
+	Data []byte
 }
 
 // receiveUpload runs the upload pipeline for one multipart "file"
@@ -300,6 +305,7 @@ func (s *Server) receiveFile(r *http.Request, uc uploadContext, imagesOnly bool,
 		OriginalName: sanitiseOriginalName(header.Filename),
 		Ext:          ext,
 		SizeBytes:    int64(len(data)),
+		Data:         data,
 	}
 	if err := persist(f); err != nil {
 		// No orphans: the row failed, so the file goes too.
