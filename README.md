@@ -4,7 +4,7 @@
 
 ### A multi-tenant print-shop management system — from pricing to delivery, in one static binary.
 
-Arabic RTL first. Go + SQLite. Every shop sees only its own data, every branch only its own work, the workshop moves jobs without ever seeing prices, and the customer follows their order live from a private link.
+Arabic RTL first. Go + SQLite. Every shop sees only its own data, branch-scoped work stays in its branch (customers and suppliers are shared across a tenant's branches), the workshop moves jobs without ever seeing prices, and the customer follows their order live from a private link.
 
 ⭐ *Found it useful? Star the repo — it helps other print shops and developers find it.*
 
@@ -13,11 +13,13 @@ Arabic RTL first. Go + SQLite. Every shop sees only its own data, every branch o
 ![Arabic RTL](https://img.shields.io/badge/Arabic-RTL-2E7D32)
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-B71C1C)](LICENSE)
 ![Platforms: Windows | macOS | Linux](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-455A64)
-[![GitHub stars](https://img.shields.io/github/stars/compnew2006/printflow-go?style=flat&label=Stars)](https://github.com/compnew2006/printflow-go/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/compnew2006/printflow-go?style=flat&label=Stars)](https://github.com/compnew2006/printflow-go)
 
-![PrintFlow Go dashboard — demo seed data](docs/assets/dashboard.png)
+![PrintFlow Go dashboard — demo seed data, as of 13 December 2026](docs/assets/dashboard.png)
 
-> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. Current deployment is **local only (localhost)** — there is no production deployment yet — and the licence is **proprietary, evaluation only** (see [Licence](#licence)).
+*Dashboard with demo seed data, as of 13 December 2026 — the UI may have changed since; refresh this screenshot when it does.*
+
+> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. There is **no production deployment and no official release binary yet** — intended use today is local evaluation by authorised users. Note the server binds `":PORT"` (all interfaces), **not loopback (`127.0.0.1`) only**, so do not expose it to a network you do not trust. The licence is **proprietary, evaluation only** (see [Licence](#licence)).
 
 ---
 
@@ -29,7 +31,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 
 | Role | What they get |
 |---|---|
-| Shop owner / management | Pricing, profit, payments and reports in one place; each branch isolated unless explicitly granted cross-branch access |
+| Shop owner / management | Pricing, profit, payments and reports in one place; branch-scoped records stay in their branch unless explicitly granted cross-branch access; customers and suppliers are tenant-shared |
 | Workshop | Job stages, machines, moving work forward — **with no prices anywhere** |
 | Designer | The design stage alone, handing off to printing — also with no prices |
 | Customer | A private link showing only their own quotes, invoices and live order status |
@@ -43,19 +45,19 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 
 | # | Module | What it does | Real numbers |
 |---|---|---|---|
-| 1 | Dashboard | Live KPIs from the data: today's sales, this month's orders, customer receivables, low-stock alerts | — |
+| 1 | Dashboard | Live KPIs from the data: today's sales, this month's orders, customer receivables, out-of-stock alerts (stock rows at quantity 0 only — there is no reorder threshold) | — |
 | 2 | Work orders & pricing | One work order, 11 pricing tabs, one server-side pricing pipeline: cost → profit → discount → 14% VAT | 11 tabs (2 verified to the piaster + 9 marked "preliminary pricing") |
-| 3 | Tracking & stages | One state machine for all work, live updates over SSE on every screen | 6 stages: new, design, printing, finishing, ready for delivery, delivered |
+| 3 | Tracking & stages | One state machine for all work, live updates over SSE on the tracking page (and the customer portal) | 6 stages: new, design, printing, finishing, ready for delivery, delivered |
 | 4 | Quotations | Status computed from dates (expired quotes never count as open), convert to invoice behind a permission | — |
-| 5 | Treasury | Wallets and movements; balance computed from movements, never stored; an over-balance movement is rejected atomically | — |
+| 5 | Treasury | Wallets and movements; balance computed from movements, never stored; a wallet-funded expense above the wallet's computed balance is rejected atomically; a manual "out" movement is **not** balance-checked (it may record an overdraft or correction) | — |
 | 6 | Customers | Real server-side search, IDOR-safe customer profile, debts, statements, aging, partial payments | Random public IDs in URLs |
 | 7 | Suppliers | Payables and purchase orders with partial receiving | — |
-| 8 | Expenses | Branch-scoped, plus external-work costs | — |
+| 8 | Expenses | Branch comes from the paying wallet (a wallet-less expense is tenant-level, visible cross-branch only), plus external-work costs | — |
 | 9 | External-work costs | Cost of work produced outside the shop | — |
 | 10 | Materials & stock | Paper/materials catalogue (coated, bristol, duplex, kraft… weights and sizes), sheet/waste calculator with auto-suggestion | Unique constraint: the same paper can never carry two prices |
 | 11 | Fixed assets | Register of shop assets and their value | — |
-| 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub (see Known limits) |
-| 13 | Activity log | Atomic log written with every creation, exportable | — |
+| 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub — it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap and does not read, parse or store its contents (see Known limits) |
+| 13 | Activity log | Atomic log written in the same transaction for audited actions — many, but not every, creates (e.g. purchase-order and supplier creation currently write no activity row); exportable | — |
 | 14 | Reports | Equal-length period comparison, wallet reconciliation, top customers/services, VAT report, formula-injection-safe CSV export | 14% VAT by invoice finalise date |
 | 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 16 screens + 39 operations, 4 switches not yet enforced and honestly labelled |
 
@@ -65,7 +67,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 |---|---|
 | Customer portal | Private link per customer (random token stored hashed, 30-day expiry, revocable and re-issuable): only their own quotes, invoices and orders |
 | Proof approval | Customer approves or rejects with a note, versioned; approval moves the job from design to printing and recomputes the delivery date |
-| WhatsApp notifications | Through the owner's own GOWA gateway (no new provider, no secrets in code): on "ready for delivery" and on invoice issue, plus follow-ups for quiet quotes and unpaid invoices |
+| WhatsApp notifications | Through the owner's own GOWA gateway (no new provider, no secrets in code): automatically on "ready for delivery" and on invoice issue; follow-ups for quiet quotes and unpaid invoices are **manual** — staff send each one from the follow-ups chase list, nothing is chased automatically |
 | Partial payments & aging | Payments against invoices, debt aging, statements reconciled with balances |
 | Purchase orders | Supplier orders with partial receiving |
 | Backup, restore & export | Full tenant backup (databases + files) and CSV/JSON export, permission-gated per section |
@@ -84,20 +86,22 @@ Auditing the original demo found problems that cannot ship in a production syste
 
 | Problem in the original | PrintFlow Go |
 |---|---|
-| **No login at all** — any direct URL opened customer and treasury data; logout was cosmetic | Server session on every page without exception; logout really revokes the session |
+| **No login at all** — any direct URL opened customer and treasury data; logout was cosmetic | Server session on staff pages; the customer portal is separate and uses its own private token link, not a staff session. Logout really revokes the session |
 | **IDOR** — sequential IDs (`customer_profile.php?id=1…15`) exposed other customers | Random public IDs in URLs; isolation at the data layer, not the UI |
 | **Offset finishing never added to the total** — 1,010 instead of 1,450 EGP [confirmed critical defect] | Mandatory fix in the pricing engine, proven by an acceptance test with exact numbers |
 | Add-to-invoice with no validation (empty name + quantity 0 = phantom line); negative quantity and profit accepted | Server-side validation on every input; negative profit rejected (floor 0%) |
 | Customer search did not filter; machine-counter dropdown was empty | Real server-side search; counters wired to the machine catalogue |
 | Report comparison over unequal periods; expired quotes counted as "open" | Equal-length period comparison; quote status computed from its date |
-| No CSP, HSTS or CSRF protection; permissions were UI-only and never saved | Full security headers, CSRF on every mutating POST, permissions enforced on the server |
+| No CSP, HSTS or CSRF protection; permissions were UI-only and never saved | Security headers (HSTS only when the request arrives over TLS, never on plain HTTP), CSRF on every mutating POST, permissions enforced on the server |
 | Duplicate stock paper with conflicting prices | Unique catalogue constraint: the same paper can never carry two prices |
 
 ---
 
 ## Run it in two steps
 
-**Requirements:** Go 1.27.5 to build from source. Current deployment is local only (localhost) — there is no server deployment in this version.
+**Who this is for:** the owner and users the owner has authorised in writing (e.g. under a commercial licence). The [licence](#licence) itself allows viewing the source and running official release binaries for evaluation only — it does not grant a general right to copy, modify, build or run the source, and **no official release binary has been published yet**, so that evaluation route is not available yet either. Do not follow these steps unless you are authorised.
+
+**Requirements:** Go 1.27.5 to build from source. There is no production/server deployment in this version, and the binary binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks or firewall the port.
 
 ### Step 1: build and run
 
@@ -136,7 +140,7 @@ PF_TENANT_SLUG=demo ./printflow -seed-demo
 
 | Environment variable | Required? | What it does |
 |---|---|---|
-| `SESSION_SECRET` | Yes | Session signing secret — environment only, never in a file |
+| `SESSION_SECRET` | Yes | Required at startup (the server refuses to start without it), environment only, never in a file. Note: it does **not** currently sign sessions — sessions are random server-side tokens stored hashed in the database |
 | `PRINTFLOW_ADMIN_PASSWORD` | First run only | Initial password for super-admin `admin`, forced change |
 | `PORT` | No (8080) | Listen port |
 | `DATA_DIR` | No (`./data`) | Databases and uploaded-files directory |
@@ -157,14 +161,14 @@ These are not marketing numbers — they are acceptance tests in the code; chang
 ## How it works inside
 
 - **One separate SQLite file per tenant + one `system.db`** for tenants, plans and the super-admin. Isolation is at the data layer (the tenant database handle is selected from the session), not mere UI hiding. The shared-database `tenant_id` model is rejected by design, and tenant deletion is out of scope (suspension only).
-- **Branches:** every work order, invoice, treasury movement and stock row carries `branch_id`. A branch user sees only their branch unless they hold the `branches.cross` permission. Customers and suppliers are tenant-shared; balances are branch-scoped where it matters.
+- **Branches:** every work order, invoice, treasury movement and stock row carries `branch_id`. A branch user sees only their branch unless they hold the `branches.cross` permission. Customers and suppliers are tenant-shared (no `branch_id` of their own); branch-scoped records and balances computed from them stay in scope unless `branches.cross` is granted.
 - **One work-order record, one 6-stage state machine.** Workshop and designer move work forward with no prices; management alone sees pricing, profit and payments, and only management can move a job back a stage. Reaching "ready for delivery" raises a flag for management.
-- **Live updates over SSE** (not WebSocket: one-way, standard library, auto-reconnect): any stage transition appears instantly on tracking, workshop, designer, management and customer-portal screens, with no reload (15-second polling fallback).
+- **Live updates over SSE** (not WebSocket: one-way, standard library, auto-reconnect): a stage transition appears instantly on the screens that actually subscribe — the staff tracking page and the customer portal — with no reload (15-second polling fallback). Other screens (workshop, designer, management, dashboard) do not subscribe and update on their next load.
 - **Money is `int64` piasters** — floats are banned for money, rounding is half-up, and every total is recomputed and validated on the server; there is no pricing logic in the browser.
 - **The cart is a draft invoice saved in the database**, not browser state. Finalising an invoice locks it against edits.
-- **Tech:** Go 1.27.5 — `net/http` (1.22+ patterns) + `html/template` from the standard library. No web framework (no Gin/Echo), no ORM, hand-written SQL with prepared statements always. The only two external dependencies are `modernc.org/sqlite` and `golang.org/x/crypto` (bcrypt). SQLite with WAL + `foreign_keys=ON` + `busy_timeout=5000` + `_txlock=immediate`, pure Go with no CGO, so it builds to one static binary.
+- **Tech:** Go 1.27.5 — `net/http` (1.22+ patterns) + `html/template` from the standard library. No web framework (no Gin/Echo), no ORM, hand-written SQL with prepared statements always. There are two direct external dependencies — `modernc.org/sqlite` and `golang.org/x/crypto` (bcrypt) — plus their transitive (indirect) dependencies, all listed in `go.mod`. SQLite with WAL + `foreign_keys=ON` + `busy_timeout=5000` + `_txlock=immediate`, pure Go with no CGO, so it builds to one static binary.
 - **UI:** server-rendered pages (auto-escaping; `template.HTML` banned with user data), one hand-written embedded CSS, Arabic RTL, no external fonts or assets, no JS framework — except a tiny `EventSource` client for live updates. And no "preparing" screen: the server answers immediately or returns a clear error.
-- **Security:** server session + bcrypt (cost 12) on every page, forced password change on first login, lockout after 5 failed attempts. CSRF on every mutating POST; cookies HttpOnly + Secure (on HTTPS) + SameSite=Lax. HSTS, CSP (`default-src 'self'; frame-ancestors 'none'; object-src 'none'`), `X-Frame-Options: DENY`, nosniff, and `robots.txt` denies crawling by default. Uploads are allowlisted with magic-byte checks, SVG sanitising and rejection of any external reference, stored outside the web root under random names, downloaded by public ID only. Arabic error pages (403/404/500) leak no existence: a stranger's record and a missing one return the same response. No secrets in code, ever — environment variables only.
+- **Security:** server session + bcrypt (cost 12) on staff pages (the customer portal instead uses its own separate, hashed, expiring token link), forced password change on first login, lockout after 5 failed attempts. CSRF on every mutating POST; cookies HttpOnly + Secure (on HTTPS) + SameSite=Lax. HSTS only over TLS (not sent on plain HTTP), CSP (`default-src 'self'; frame-ancestors 'none'; object-src 'none'`), `X-Frame-Options: DENY`, nosniff, and `robots.txt` denies crawling by default. Uploads are allowlisted with magic-byte checks, SVG sanitising and rejection of any external reference, stored outside the web root under random names, downloaded by public ID only. Arabic error pages (403/404/500) leak no existence: a stranger's record and a missing one return the same response. No secrets in code, ever — environment variables only.
 - **Backup** means copying the whole `DATA_DIR` after stopping all writers, or a consistent snapshot including databases and files together — never copying SQLite/WAL files one by one while writing.
 - **Best practice beats original behaviour** where they conflict, and the difference is recorded.
 
@@ -235,14 +239,14 @@ Development is TDD (failing test first), `gofmt` + `go vet` clean before every c
 
 ## Project status — honestly
 
-Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. Every feature landed as its own branch and PR (PRs up to **#118**), with review and tests, and repeated external evaluations with no blockers in their scope.
+Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. Every feature landed as its own branch and PR (PRs up to **#119**), with review and tests, and repeated external evaluations with no blockers in their scope.
 
 **Known limits, honestly:**
 
-- The nine pricing tabs other than offset and digital are labelled **"preliminary pricing"** in the UI itself — their basis is built and tested, but their exact formulas have not yet been matched line by line against the original demo, and no formula in them is invented. **Parity work is currently blocked because the original demo's free trial expired on 13 December**, so there is no original source to compare against until one is available again. Current formulas and ready-made comparison cases are in [`docs/stage4-parity.md`](docs/stage4-parity.md).
-- Excel attendance import is still a **stub**, honestly labelled in the permission catalogue (it validates and stores nothing).
+- The nine pricing tabs other than offset and digital are labelled **"preliminary pricing"** in the UI itself — their basis is built and tested, but their exact formulas have not yet been extracted from, or verified line by line against, the original demo. They implement the recorded basis maths only, with no extra terms added beyond that basis — which does not prove the basis matches the original; terms may still be missing or different until extraction is done. The original public demo is reachable without a login (checked 13 December 2026), so **extraction/comparison work is reopened, not blocked** — it simply has not been done yet for these nine tabs. Current formulas and ready-made comparison cases are in [`docs/stage4-parity.md`](docs/stage4-parity.md).
+- Excel attendance import is still a **stub**, honestly labelled in the permission catalogue: it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap — it does not read, parse or store the file's contents.
 - Barcode/QR codes print as **text**; rendering the code image is documented follow-up work.
-- **Local-only deployment** in this version; no production deployment yet.
+- **No production deployment or official release binary yet** in this version; intended use is local evaluation by authorised users, and the server binds `":PORT"` (all interfaces), not loopback only.
 - 4 permission switches are labelled in the catalogue as **not yet enforced**: edit customer, delete supplier, delete expense (no screens for them yet), and attendance import.
 - The full 15-page browser comparison against the original demo and the security re-test are still pending (the rest of Stage 9).
 
@@ -251,22 +255,22 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 ## FAQ
 
 **Can I run it in production today?**
-No — honestly. Deployment is local only (localhost), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
+No — honestly. There is no production deployment or official release binary yet (and a local run binds all interfaces on `":PORT"`, not loopback only), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
 
 **What exactly is the licence?**
-Proprietary and closed — not MIT or any open-source licence. You may view the source and download and run official releases **for evaluation only**. Production, commercial or hosted use, or redistribution, needs a written commercial licence. Full text in [`LICENSE`](LICENSE).
+Proprietary and closed — not MIT or any open-source licence. You may view the source **for evaluation only**, and — once any exist — download and run official release binaries for evaluation only; **no official release has been published yet**, so there is currently no official binary to download. Production, commercial or hosted use, or redistribution, needs a written commercial licence. Full text in [`LICENSE`](LICENSE).
 
 **Is each shop's data really isolated?**
-Yes, at the data layer, not the UI: each tenant has a completely separate SQLite file, and the database handle is selected from the session. Inside a tenant, each branch is isolated from the others unless explicitly granted `branches.cross`, and URLs use random public IDs against IDOR. Dedicated test scenarios cover tenant and branch isolation.
+Yes, at the data layer, not the UI: each tenant has a completely separate SQLite file, and the database handle is selected from the session. Inside a tenant, branch-scoped records (orders, invoices, wallets, movements, stock…) stay in their branch unless explicitly granted `branches.cross`, while customers and suppliers are shared across the tenant's branches, and URLs use random public IDs against IDOR. Dedicated test scenarios cover tenant and branch isolation.
 
 **How do WhatsApp notifications work?**
-Through the owner's own GOWA gateway, not a new provider, with no secrets in code: set `PRINTFLOW_WHATSAPP_GATEWAY_URL` and the gateway credentials in the environment. Notifications fire on "ready for delivery" and on invoice issue, with follow-ups for quiet quotes and unpaid invoices. Without the gateway configured, notifications are quietly disabled and the rest of the system runs normally.
+Through the owner's own GOWA gateway, not a new provider, with no secrets in code: set `PRINTFLOW_WHATSAPP_GATEWAY_URL` and the gateway credentials in the environment. Notifications fire automatically on "ready for delivery" and on invoice issue. Follow-ups for quiet quotes and unpaid invoices are **manual**: they appear on a chase list and a staff member sends each reminder explicitly — nothing is chased automatically. Without the gateway configured, notifications are quietly disabled and the rest of the system runs normally.
 
 **What is the state of the nine pricing tabs?**
-They are labelled "preliminary pricing" in the UI itself. Offset and digital are verified against acceptance numbers from the original (see [Worked example](#worked-example-acceptance-tests)); the other nine have a built, tested basis but their exact formulas have not yet been matched line by line against the original demo — and parity is blocked because the original demo's free trial expired on 13 December. No formula is invented, and ready-made comparison cases are documented in [`docs/stage4-parity.md`](docs/stage4-parity.md).
+They are labelled "preliminary pricing" in the UI itself. Offset and digital are verified against acceptance numbers from the original (see [Worked example](#worked-example-acceptance-tests)); the other nine have a built, tested basis but their exact formulas have not yet been extracted from, or verified line by line against, the original demo. The original public demo is reachable without a login (checked 13 December 2026), so extraction is reopened — it just has not been done yet. The tabs implement the recorded basis maths only, with no extra terms beyond that basis, which does not by itself prove the basis matches the original. Ready-made comparison cases are documented in [`docs/stage4-parity.md`](docs/stage4-parity.md).
 
 **Where does it run — Windows or Linux?**
-One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. But supported deployment today is local only (localhost) — there is no production server deployment in this version.
+One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. But there is no production server deployment or official release binary in this version, and a local run binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks.
 
 **Will the workshop see prices?**
 No. Workshop and designer see stages and machines and move work forward with no prices anywhere; pricing, profit and payments are management-only, and only management can move a job back a stage.
@@ -297,7 +301,7 @@ Licence note: contributing does not change the project's closed licence — read
 
 **Proprietary commercial licence** — © 2026 Noiemany Mostafa Mohamed, all rights reserved. Full text in [`LICENSE`](LICENSE). In short:
 
-- Allowed: viewing the source, and downloading and running official releases **for evaluation only**.
+- Allowed: viewing the source **for evaluation only**, and downloading and running official releases for evaluation only once any are published — **none has been published yet, so there is no official binary yet**.
 - Not allowed without a written commercial licence from the owner: production or commercial use, hosting as a service for others, copying or modification, redistribution, sublicensing, sale or rental.
 - Third-party components (such as `modernc.org/sqlite` and `golang.org/x/crypto`) are not owned by the project owner and remain under their own licences.
 - For a commercial licence, contact the owner: [@compnew2006](https://github.com/compnew2006).
