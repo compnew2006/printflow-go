@@ -80,9 +80,10 @@ func TestDashboardRequiresAuth(t *testing.T) {
 		t.Errorf("dashboard has %d zero count KPI values, want 2:\n%s", n, html)
 	}
 
-	// All 19 navigation tiles (15 audit modules + المتابعات, Task F3,
+	// All 20 navigation tiles (15 audit modules + المتابعات, Task F3,
 	// + أوامر الشراء, Task F5, + نقطة البيع, EgyPrint item 1,
-	// + طلبات المتجر, EgyPrint item 2), label + module href. Every target is a
+	// + طلبات المتجر, EgyPrint item 2, + حاسبة تقطيع الفرخ,
+	// EgyPrint item 5), label + module href. Every target is a
 	// real route; الخامات والمخزون points at the paper catalog
 	// (/catalog/papers) — it used to link /products, a 404.
 	tiles := []struct{ label, href string }{
@@ -105,6 +106,7 @@ func TestDashboardRequiresAuth(t *testing.T) {
 		{"أوامر الشراء", "/purchase-orders"},
 		{"نقطة البيع", "/pos"},
 		{"طلبات المتجر", "/storefront-requests"},
+		{"حاسبة تقطيع الفرخ", "/sheet-cut-calculator"},
 	}
 	if n := strings.Count(html, `class="tile"`); n != len(tiles) {
 		t.Errorf("dashboard has %d tiles, want %d", n, len(tiles))
