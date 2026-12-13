@@ -1471,9 +1471,11 @@ func (s *Server) WorkOrderSetCustomer(w http.ResponseWriter, r *http.Request) {
 // between area (length x width cm, price/m²) and linear metre
 // (length cm, price/linear-m), optional minimum billable area. With
 // a catalog product picked, the price resolves server-side at the
-// draft customer's price level and any posted unit_price is ignored;
-// without one, the entered rate is the calculator input (outdoor
-// precedent). Totals reuse pricing.AreaCost/LinearCost + Total.
+// draft customer's price level and any posted unit_price is ignored,
+// and the product min-area is a floor (effective min = max(posted,
+// product min)); without one, the entered rate is the calculator
+// input (outdoor precedent). Totals reuse pricing.AreaCost/
+// LinearCost + Total.
 func priceSizedLine(r *http.Request, st *store.Store, label string, qty, profitPct int, level string, branchID int64) (pricedLine, string) {
 	mode := strings.TrimSpace(r.FormValue("mode"))
 	if mode != store.SizedModeArea && mode != store.SizedModeLinear {
@@ -1517,10 +1519,8 @@ func priceSizedLine(r *http.Request, st *store.Store, label string, qty, profitP
 			return pricedLine{}, "المنتج المختار مش بيتسعر بالطريقة دي — غيّر طريقة التسعير أو المنتج"
 		}
 		unitPrice = resolved.Price
-		if minArea == 0 {
-			minArea = resolved.MinAreaM2
-			record["min_area_m2"] = minArea
-		}
+		minArea = math.Max(minArea, resolved.MinAreaM2)
+		record["min_area_m2"] = minArea
 		record["product_source"] = source
 		record["product_public_id"] = publicID
 		record["product_name"] = resolved.Name

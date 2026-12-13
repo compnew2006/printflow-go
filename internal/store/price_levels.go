@@ -212,9 +212,11 @@ const (
 // SizedLineInput is one by-size (or unit) line for an invoice draft
 // or a quotation. UnitPrice is piasters per m² (area), per linear
 // metre (linear) or per piece (unit) — and is IGNORED when
-// ProductPublicID names a catalog row: the price (and product
-// min-area, when MinAreaM2 is 0) then come from the DB at the
-// customer's level. Dimensions are centimetres.
+// ProductPublicID names a catalog row: the price then comes from
+// the DB at the customer's level, and the product min-area is a
+// floor (effective min = max(posted MinAreaM2, product min), so a
+// smaller posted value cannot undercut the catalog minimum).
+// Dimensions are centimetres.
 type SizedLineInput struct {
 	Label           string
 	Qty             int
@@ -263,9 +265,7 @@ func (s *Store) computeSizedLine(ctx context.Context, in SizedLineInput, level s
 		}
 		unitPrice = resolved.Price
 		productName = resolved.Name
-		if minArea == 0 {
-			minArea = resolved.MinAreaM2
-		}
+		minArea = math.Max(minArea, resolved.MinAreaM2)
 		if label == "" {
 			label = resolved.Name
 		}

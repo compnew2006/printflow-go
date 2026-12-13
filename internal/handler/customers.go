@@ -167,8 +167,13 @@ func (s *Server) CustomersList(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// CustomerCreate serves POST /customers. Only name and phone are read
-// from the form — an opening-balance field, if posted, is ignored.
+// CustomerCreate serves POST /customers (customers.create). Only
+// name, phone and price_level are read from the form — an
+// opening-balance field, if posted, is ignored. A non-retail
+// price_level additionally requires customers.edit (the same gate
+// as the profile price-level update): without it the create is 403
+// and nothing is stored, so customers.create alone can never mint
+// a trade/wholesale customer; retail/empty needs create only.
 func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -182,10 +187,16 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "customers", "create", "مش مسموح لك تضيف عملاء") {
 			return
 		}
+		priceLevel := strings.TrimSpace(r.FormValue("price_level"))
+		if priceLevel != "" && priceLevel != store.PriceLevelRetail {
+			if !requirePermission(w, r, sqldb, "customers", "edit", "مش مسموح لك تعدل مستوى سعر العميل") {
+				return
+			}
+		}
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
 		_, err := st.AddCustomer(r.Context(), store.Customer{
-			Name: name, Phone: phone, PriceLevel: strings.TrimSpace(r.FormValue("price_level")),
+			Name: name, Phone: phone, PriceLevel: priceLevel,
 			ActorID: user.ID, ActorBranchID: sessionBranchID(user),
 		})
 		if err != nil {

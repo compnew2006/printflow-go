@@ -224,3 +224,43 @@ func TestPOSLevelAndLinearProduct(t *testing.T) {
 		t.Fatalf("cart gross = %d, %v; want 12000", totals.Gross, err)
 	}
 }
+
+// Product minimum area is a floor: a smaller posted min-area cannot
+// undercut it, a larger posted min-area still applies (max of both).
+func TestSizedLineProductMinAreaFloor(t *testing.T) {
+	s, ctx := levelsStore(t)
+	prod, err := s.CreatePOSProduct(ctx, store.POSProduct{
+		Name: "بانر بحد أدنى", Kind: store.POSProductArea, Price: 5000,
+		MinAreaM2: 2, BranchID: 1,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		postedMin float64
+		wantGross money.Piaster
+	}{
+		{0.5, 10000}, // posted 0.5 < product 2 -> billed 2 m² x 50
+		{0, 10000},   // no posted min -> product 2
+		{3, 15000},   // posted 3 > product 2 -> billed 3 m² x 50
+	} {
+		inv, err := s.CreateDraft(ctx, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddSizedLine(ctx, inv.ID, store.SizedLineInput{
+			Label: "صغير", Qty: 1, Mode: store.SizedModeArea,
+			LengthCm: 50, WidthCm: 50, MinAreaM2: tc.postedMin,
+			ProductSource: store.POSSourceProduct, ProductPublicID: prod.PublicID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		totals, err := s.InvoiceTotalsDetailed(ctx, inv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if totals.Gross != tc.wantGross {
+			t.Fatalf("posted min %g: gross = %d, want %d", tc.postedMin, totals.Gross, tc.wantGross)
+		}
+	}
+}

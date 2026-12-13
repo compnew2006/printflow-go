@@ -166,3 +166,89 @@ func TestQuotationProductLineTradeLevel(t *testing.T) {
 		t.Fatalf("total = %d, want 16000 (2 x 2m² x trade 40)", total)
 	}
 }
+
+// Work-order sized form: product minimum area is a floor — a smaller
+// posted min_area_m2 cannot undercut it.
+func TestSizedFormProductMinAreaFloor(t *testing.T) {
+	sqldb := openTestDB(t)
+	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3, MaxCustomers: 500, MaxInvoicesMonth: 500})
+	prod, err := st.CreatePOSProduct(context.Background(), store.POSProduct{
+		Name: "بانر بحد أدنى", Kind: store.POSProductArea, Price: 5000,
+		MinAreaM2: 2, BranchID: 1,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newWorkOrderServer(t, sqldb)
+	admin := loginAs(t, ts, "admin")
+	_, body := getWorkOrder(t, ts, admin)
+	csrf := extractCSRFToken(t, body)
+	// 50x50cm, posted min 0.5, product min 2 -> billed 2 m² x 50 = 100.
+	status, body, _ := postCustomerForm(t, ts, "/work-orders/new/lines", url.Values{
+		"csrf_token": {csrf}, "tab": {"sized"}, "mode": {"area"},
+		"label": {"صغير"}, "qty": {"1"}, "length_cm": {"50"}, "width_cm": {"50"},
+		"product": {"product|" + prod.PublicID}, "min_area_m2": {"0.5"}, "profit_pct": {"0"},
+	}, admin)
+	if status != http.StatusOK {
+		t.Fatalf("add sized line = %d; body: %s", status, body)
+	}
+	var lineTotal int64
+	var pricingJSON string
+	if err := sqldb.QueryRow(`SELECT line_total, pricing_json FROM invoice_lines`).Scan(&lineTotal, &pricingJSON); err != nil {
+		t.Fatal(err)
+	}
+	if lineTotal != 10000 || !strings.Contains(pricingJSON, `"min_area_m2":2`) {
+		t.Fatalf("line = %d %s, want 10000 with min_area_m2 2 (product floor)", lineTotal, pricingJSON)
+	}
+}
+
+// Customer create: a non-retail price_level needs customers.edit
+// (same gate as the profile price-level update) — an employee with
+// customers.create but no customers.edit gets 403 and nothing is
+// stored; retail create still works, and an editor may set trade.
+func TestCustomerCreateNonRetailLevelNeedsEdit(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234571", "emp-level", "employee")
+	ts := newCustomerServer(t, sqldb)
+	emp := loginAs(t, ts, "emp-level")
+	_, body, _ := getCustomers(t, ts, "/customers", emp)
+	csrf := extractCSRFToken(t, body)
+
+	status, _, _ := postCustomerForm(t, ts, "/customers", url.Values{
+		"csrf_token": {csrf}, "name": {"تاجر ممنوع"}, "price_level": {"trade"},
+	}, emp)
+	if status != http.StatusForbidden {
+		t.Fatalf("employee create trade customer = %d, want 403", status)
+	}
+	var n int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM customers WHERE name = 'تاجر ممنوع'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("forbidden create stored %d rows (%v), want 0", n, err)
+	}
+	// Retail (explicit or default) needs only customers.create.
+	for _, form := range []url.Values{
+		{"csrf_token": {csrf}, "name": {"قطاعي صريح"}, "price_level": {"retail"}},
+		{"csrf_token": {csrf}, "name": {"قطاعي افتراضي"}},
+	} {
+		status, body, _ = postCustomerForm(t, ts, "/customers", form, emp)
+		if status != http.StatusSeeOther {
+			t.Fatalf("employee create retail %v = %d, want 303; body: %s", form["name"], status, body)
+		}
+	}
+	// Admin holds customers.edit: trade at create is stored.
+	admin := loginAs(t, ts, "admin")
+	_, body, _ = getCustomers(t, ts, "/customers", admin)
+	adminCSRF := extractCSRFToken(t, body)
+	status, body, _ = postCustomerForm(t, ts, "/customers", url.Values{
+		"csrf_token": {adminCSRF}, "name": {"تاجر مسموح"}, "price_level": {"trade"},
+	}, admin)
+	if status != http.StatusSeeOther {
+		t.Fatalf("admin create trade customer = %d, want 303; body: %s", status, body)
+	}
+	var level string
+	if err := sqldb.QueryRow(`SELECT price_level FROM customers WHERE name = 'تاجر مسموح'`).Scan(&level); err != nil || level != "trade" {
+		t.Fatalf("stored level = %q (%v), want trade", level, err)
+	}
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM customers WHERE price_level != 'retail'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("non-retail customers = %d (%v), want exactly the admin-created one", n, err)
+	}
+}
