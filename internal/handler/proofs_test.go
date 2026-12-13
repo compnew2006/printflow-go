@@ -492,3 +492,24 @@ func TestProofPDFReadinessWarningOnly(t *testing.T) {
 		t.Fatalf("svg readiness = %q, want empty", readiness)
 	}
 }
+
+// TestProofAIReadiness: .ai proofs are PDF-based, so the same
+// warning-only readiness summary is computed and stored for them.
+func TestProofAIReadiness(t *testing.T) {
+	env := newProofEnv(t)
+	if status, body := env.uploadProof(t, "des1", "art.ai", rgbProofPDF, nil); status != http.StatusSeeOther {
+		t.Fatalf("ai upload = %d, want 303; body: %s", status, body)
+	}
+	var ext, readiness string
+	if err := env.tenantDB.QueryRow("SELECT ext, readiness FROM proofs").Scan(&ext, &readiness); err != nil {
+		t.Fatal(err)
+	}
+	if ext != ".ai" {
+		t.Fatalf("ext = %q, want .ai", ext)
+	}
+	for _, want := range []string{"جاهزية الطباعة", "تحذير فقط — الاعتماد متاح", "210×297"} {
+		if !strings.Contains(readiness, want) {
+			t.Fatalf("ai readiness missing %q:\n%s", want, readiness)
+		}
+	}
+}

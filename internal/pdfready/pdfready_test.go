@@ -156,3 +156,160 @@ func TestCheckStreamContentDoesNotFalsePositive(t *testing.T) {
 		t.Fatalf("warnings = %v, want none (stream text leaked); summary:\n%s", r.Warnings, r.Summary)
 	}
 }
+
+// Dense/adversarial input: hundreds of thousands of repeated
+// markers must hit the early caps — capped page count, bounded
+// summary — instead of a match list proportional to the input.
+func TestCheckDenseMatchesBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("%PDF-1.7\n")
+	b.WriteString(strings.Repeat("/Type /Page ", 50000))
+	b.WriteString(strings.Repeat("/BaseFont /DenseFont ", 30000))
+	b.WriteString(strings.Repeat("/DeviceRGB ", 30000))
+	b.WriteString(strings.Repeat("/FontFile2 ", 20000))
+	b.WriteString(strings.Repeat("/MediaBox [0 0 595.28 841.89] ", 20000))
+	b.WriteString(strings.Repeat("1 0 obj << /Subtype /Image /Width 10 /Height 10 /ColorSpace /DeviceRGB >> endobj\n", 20000))
+	b.WriteString("\n%%EOF\n")
+	r := pdfready.Check([]byte(b.String()))
+	if r.Unchecked {
+		t.Fatalf("Unchecked = true for dense input; summary: %s", r.Summary)
+	}
+	if !r.PagesCapped || r.Pages != 10000 {
+		t.Fatalf("pages = %d capped=%v, want capped at 10000", r.Pages, r.PagesCapped)
+	}
+	if !strings.Contains(r.Summary, "أكتر من 10000") {
+		t.Fatalf("summary does not cap displayed page count:\n%s", r.Summary)
+	}
+	if len(r.Summary) > 5000 {
+		t.Fatalf("summary length = %d, want bounded (<5000):\n%s", len(r.Summary), r.Summary)
+	}
+	if len(r.Warnings) > 20 {
+		t.Fatalf("warnings = %d, want bounded", len(r.Warnings))
+	}
+}
+
+func TestCheckObjStmAndEncryptApproximateProbabilistic(t *testing.T) {
+	data := handPDF("1.7",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R "+a4Media+
+			" /TrimBox [0 0 595.28 841.89] /BleedBox [0 0 595.28 841.89] >>",
+		"<< /Type /ObjStm /N 5 /First 40 /Length 4 >>\nstream\nxxxx\nendstream",
+		"<< /Encrypt 6 0 R /Root 1 0 R >>",
+		"<< /Filter /Standard /V 2 /R 3 >>",
+	)
+	r := pdfready.Check(data)
+	joined := strings.Join(r.Warnings, "\n")
+	// Counts are approximate when object streams hide dictionaries.
+	if !strings.Contains(r.Summary, "حوالي 1") || !strings.Contains(joined, "تقريبي") {
+		t.Fatalf("ObjStm counts not marked approximate:\n%s", r.Summary)
+	}
+	// /Encrypt evidence is probabilistic, never a flat claim.
+	if !strings.Contains(joined, "يبدو إن الملف محمي أو مشفر") {
+		t.Fatalf("Encrypt warning missing/not probabilistic:\n%s", joined)
+	}
+}
+
+func TestCheckPartialFontEmbedding(t *testing.T) {
+	data := handPDF("1.7",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R "+a4Media+
+			" /TrimBox [0 0 595.28 841.89] /BleedBox [0 0 595.28 841.89] >>",
+		"<< /Type /Font /Subtype /TrueType /BaseFont /Cairo-Regular >>",
+		"<< /Type /Font /Subtype /TrueType /BaseFont /Amiri-Bold >>",
+		"<< /Type /FontDescriptor /FontName /Cairo-Regular /FontFile2 7 0 R >>",
+		"<< /Length 4 >>\nstream\nxxxx\nendstream",
+	)
+	r := pdfready.Check(data)
+	joined := strings.Join(r.Warnings, "\n")
+	if !strings.Contains(joined, "بعض الخطوط ممكن تكون مش مضمّنة") {
+		t.Fatalf("partial embedding (2 fonts, 1 FontFile) not warned:\n%s", r.Summary)
+	}
+}
+
+func TestCheckStandard14NeedsNoEmbedding(t *testing.T) {
+	data := handPDF("1.7",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R "+a4Media+
+			" /TrimBox [0 0 595.28 841.89] /BleedBox [0 0 595.28 841.89]"+
+			" /Resources << /ColorSpace << /CS1 /DeviceCMYK >> >> >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
+	)
+	r := pdfready.Check(data)
+	if len(r.Warnings) != 0 {
+		t.Fatalf("standard-14 fonts warned: %v\n%s", r.Warnings, r.Summary)
+	}
+	// CMYK presence is probabilistic too («غالبًا»), not a guarantee
+	// that everything in the file is CMYK.
+	if !strings.Contains(r.Summary, "غالبًا") {
+		t.Fatalf("CMYK wording not probabilistic:\n%s", r.Summary)
+	}
+}
+
+// Missing Trim/Bleed wording must admit the PDF defaults
+// (CropBox, inheritance) instead of claiming they are undefined.
+func TestCheckTrimBleedWordingAdmitsDefaults(t *testing.T) {
+	data := handPDF("1.7",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R "+a4Media+" >>",
+	)
+	r := pdfready.Check(data)
+	joined := strings.Join(r.Warnings, "\n")
+	for _, want := range []string{"TrimBox صريح", "BleedBox صريح", "CropBox", "موروث", "افتراضيًا"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("Trim/Bleed warning missing %q:\n%s", want, joined)
+		}
+	}
+	for _, banned := range []string{"مش معرّف", "مش معرّفة"} {
+		if strings.Contains(joined, banned) {
+			t.Fatalf("Trim/Bleed warning still claims undefined (%q):\n%s", banned, joined)
+		}
+	}
+}
+
+// A #xx escape must not smuggle control characters (newline, ESC)
+// into the stored summary via a font name.
+func TestCheckFontNameControlCharsSanitized(t *testing.T) {
+	data := handPDF("1.7",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R "+a4Media+
+			" /TrimBox [0 0 595.28 841.89] /BleedBox [0 0 595.28 841.89] >>",
+		"<< /Type /Font /Subtype /TrueType /BaseFont /Evil#0A#1BFont >>",
+	)
+	r := pdfready.Check(data)
+	if strings.ContainsRune(r.Summary, '\x1b') {
+		t.Fatalf("summary contains ESC from font name:\n%q", r.Summary)
+	}
+	if strings.Contains(r.Summary, "Evil\n") {
+		t.Fatalf("font name forged a summary line:\n%q", r.Summary)
+	}
+	if !strings.Contains(r.Summary, "EvilFont") {
+		t.Fatalf("sanitized font name missing:\n%s", r.Summary)
+	}
+}
+
+// Absurd box/dimension values are ignored, never displayed.
+func TestCheckHugeBoxAndDimensionIgnored(t *testing.T) {
+	data := handPDF("1.7",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99999999 99999999] >>",
+		"<< /Type /XObject /Subtype /Image /Width 999999999 /Height 10"+
+			" /ColorSpace /DeviceCMYK /Length 4 >>\nstream\nxxxx\nendstream",
+	)
+	r := pdfready.Check(data)
+	if strings.Contains(r.Summary, "99999999") || strings.Contains(r.Summary, "999999999") {
+		t.Fatalf("huge values displayed:\n%s", r.Summary)
+	}
+	if !strings.Contains(r.Summary, "أبعاد مش معروفة") {
+		t.Fatalf("huge image dimension not reported unknown:\n%s", r.Summary)
+	}
+	if !strings.Contains(strings.Join(r.Warnings, "\n"), "تعذّر قراءة مقاس الصفحة") {
+		t.Fatalf("huge MediaBox not treated as unreadable:\n%s", r.Summary)
+	}
+}

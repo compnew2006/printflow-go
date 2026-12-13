@@ -7,7 +7,12 @@
 // graph, decryption, writers) for what is only ever a warning. This
 // package is a tolerant scanner over the raw bytes: it never parses
 // the xref table, never decompresses anything, never fails, and
-// never blocks an upload or an approval. A file it cannot make sense
+// never blocks an upload or an approval. Every scan iterates
+// matches one at a time under an early cap (pages, boxes, fonts,
+// FontFiles, colour spaces, objects/images), so dense or
+// adversarial input cannot force allocations proportional to its
+// marker count, and Check recovers any panic into the same
+// «تعذّر فحص» warning. A file it cannot make sense
 // of yields Unchecked with «تعذّر فحص جاهزية الطباعة» and the proof
 // flows on exactly as before.
 //
@@ -39,6 +44,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Report is the outcome of Check. Summary is the Arabic multi-line
@@ -46,11 +52,16 @@ import (
 // Warnings are the individual «تنبيه» lines inside it. Unchecked
 // means the scan could not make sense of the file at all.
 type Report struct {
-	Version   string
-	Pages     int
-	Unchecked bool
-	Warnings  []string
-	Summary   string
+	Version string
+	// Pages is capped at maxPages: a dense/adversarial file with
+	// more page markers than that reports Pages == maxPages with
+	// PagesCapped set, and the summary says «أكتر من» instead of
+	// printing an unbounded (and untrustworthy) exact count.
+	Pages       int
+	PagesCapped bool
+	Unchecked   bool
+	Warnings    []string
+	Summary     string
 }
 
 const (
@@ -60,9 +71,30 @@ const (
 	// limitsLine keeps the partial nature of the scan explicit.
 	limitsLine = "فحص جزئي من غير فتح الملف بالكامل: مش بيحسب دقة الصور الفعلية (ppi) ولا تغطية الحبر ولا ملفات الألوان (ICC) — المراجعة اليدوية قبل الطباعة لسه لازمة."
 
-	maxFonts  = 50
-	maxImages = 100
-	maxBoxes  = 200
+	// Early caps: every scan below iterates matches one at a time
+	// and stops at its cap, so a dense/adversarial 10 MiB proof
+	// (hundreds of thousands of repeated markers) can never force
+	// a FindAll(-1)-sized allocation or an unbounded summary.
+	// Counts past a cap are reported as approximate/capped, never
+	// as exact.
+	maxFonts         = 50    // distinct font names kept
+	maxFontMatches   = 10000 // /BaseFont matches examined
+	maxFontFiles     = maxFonts + 1
+	maxImages        = 100
+	maxObjects       = 20000 // indirect objects examined for images
+	maxBoxesPerKind  = 200
+	maxBoxMatches    = 2000 // box matches examined, all kinds
+	maxColorMatches  = 10000
+	maxPages         = 10000
+	maxDistinctSizes = 10
+	// Plausibility bounds: PDF page boxes top out at 14400pt
+	// (200in) per side in the spec's implementation limits, and a
+	// raster dimension past 100k px is not a print image. Values
+	// outside are ignored as invalid instead of displayed.
+	maxBoxSidePt     = 14400
+	maxImageDim      = 100000
+	maxCoordChars    = 20 // longer numeric tokens are not parsed
+	maxFontNameRunes = 100
 )
 
 var (
@@ -100,43 +132,97 @@ func trimNum(v float64) string {
 // Check scans data (a .pdf/.ai proof already size-capped and
 // magic-checked by the upload pipeline) and always returns a
 // Report. It has no error return on purpose: there is no outcome
-// that may fail the upload.
-func Check(data []byte) Report {
-	r := Report{}
+// that may fail the upload. A panic anywhere in the scan is
+// recovered here and reported as «تعذّر فحص» — a warning, never a
+// failed upload (and the caller computes this before storing the
+// file, so there is no orphan to clean up either).
+func Check(data []byte) (r Report) {
+	defer func() {
+		if recover() != nil {
+			r = Report{Version: r.Version}.unchecked()
+		}
+	}()
+	r.Version = parseVersion(data)
+	return check(data, r.Version)
+}
+
+func parseVersion(data []byte) string {
 	head := data
 	if len(head) > 1024 {
 		head = head[:1024]
 	}
 	if m := versionRe.FindSubmatch(head); m != nil {
-		r.Version = string(m[1])
+		return string(m[1])
 	}
+	return ""
+}
+
+func check(data []byte, version string) Report {
+	r := Report{Version: version}
 	if r.Version == "" {
 		return r.unchecked()
 	}
 
 	text := stripStreams(string(data))
-	r.Pages = len(pageRe.FindAllString(text, -1))
+	// Page markers, counted one match at a time and capped: the
+	// (maxPages+1)-th marker only sets PagesCapped, it is not
+	// counted or stored.
+	forEachMatch(pageRe, text, maxPages+1, func([]string) bool {
+		if r.Pages >= maxPages {
+			r.PagesCapped = true
+			return false
+		}
+		r.Pages++
+		return true
+	})
 
 	boxes := map[string][]box{}
-	for _, m := range boxRe.FindAllStringSubmatch(text, maxBoxes) {
-		x1, _ := strconv.ParseFloat(m[2], 64)
-		y1, _ := strconv.ParseFloat(m[3], 64)
-		x2, _ := strconv.ParseFloat(m[4], 64)
-		y2, _ := strconv.ParseFloat(m[5], 64)
+	forEachMatch(boxRe, text, maxBoxMatches, func(m []string) bool {
+		if len(boxes[m[1]]) >= maxBoxesPerKind {
+			return true
+		}
+		coords := make([]float64, 4)
+		for i, tok := range m[2:6] {
+			if len(tok) > maxCoordChars {
+				return true // absurd numeric token: ignore the box
+			}
+			v, err := strconv.ParseFloat(tok, 64)
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				return true
+			}
+			coords[i] = v
+		}
+		wPt, hPt := math.Abs(coords[2]-coords[0]), math.Abs(coords[3]-coords[1])
+		if wPt <= 0 || hPt <= 0 || wPt > maxBoxSidePt || hPt > maxBoxSidePt {
+			return true // invalid/huge box: ignore, never display
+		}
 		// PDF points → mm (72pt = 25.4mm).
 		boxes[m[1]] = append(boxes[m[1]], box{
-			wMM: math.Abs(x2-x1) * 25.4 / 72,
-			hMM: math.Abs(y2-y1) * 25.4 / 72,
+			wMM: wPt * 25.4 / 72,
+			hMM: hPt * 25.4 / 72,
 		})
-	}
+		return true
+	})
 
 	fonts := distinctFonts(text)
-	fontFiles := len(fontFileRe.FindAllString(text, -1))
+	// Only 0 vs fewer-than-fonts vs enough matters, so counting
+	// FontFiles stops at maxFontFiles instead of scanning them all.
+	fontFiles := 0
+	forEachMatch(fontFileRe, text, maxFontFiles, func([]string) bool {
+		fontFiles++
+		return true
+	})
 	colors := map[string]int{}
-	for _, m := range colorRe.FindAllStringSubmatch(text, -1) {
+	forEachMatch(colorRe, text, maxColorMatches, func(m []string) bool {
 		colors[m[1]]++
-	}
+		// Everything the summary can say is already known once
+		// these four have each been seen; stop early.
+		return !(colors["DeviceRGB"] > 0 && colors["CalRGB"] > 0 &&
+			colors["DeviceCMYK"] > 0 && colors["DeviceGray"] > 0)
+	})
 	images := scanImages(text)
+	hasObjStm := strings.Contains(text, "/ObjStm")
+	hasEncrypt := strings.Contains(text, "/Encrypt")
 
 	// Nothing recognisable at all (no pages, boxes, fonts or colour
 	// spaces): say so instead of inventing a clean bill of health.
@@ -157,15 +243,19 @@ func Check(data []byte) Report {
 	if sizes := distinctSizes(boxes["MediaBox"]); len(sizes) > 1 {
 		warn = append(warn, "الصفحات بمقاسات مختلفة ("+joinBoxes(sizes)+") — اتأكد إن ده مقصود قبل الطباعة.")
 	}
+	// TrimBox/BleedBox are optional in PDF: both default to the
+	// CropBox (itself defaulting to MediaBox) and page boxes are
+	// inheritable from the Pages tree, so "no explicit box visible
+	// in this partial scan" must not be stated as "undefined".
 	if r.Pages > 0 && len(boxes["TrimBox"]) == 0 {
-		warn = append(warn, "مفيش TrimBox ظاهر (مقاس القص النهائي مش معرّف) — المطبعة هتخمّن مقاس القص من مقاس الصفحة.")
+		warn = append(warn, "مفيش TrimBox صريح ظاهر في الفحص الجزئي — ممكن يكون موروث من مستوى أعلى أو واخد قيمة CropBox افتراضيًا، فاتأكد يدويًا إن مقاس القص النهائي هو المقصود.")
 	}
 	if r.Pages > 0 && len(boxes["BleedBox"]) == 0 {
-		warn = append(warn, "مفيش BleedBox ظاهر (منطقة الهالك/النزيف مش معرّفة) — لو التصميم واصل لحافة القص ممكن يظهر خط أبيض.")
+		warn = append(warn, "مفيش BleedBox صريح ظاهر في الفحص الجزئي — ممكن يكون موروث أو واخد قيمة CropBox افتراضيًا (يعني من غير هالك زيادة)، فلو التصميم واصل لحافة القص اتأكد إن فيه هالك كفاية عشان ما يظهرش خط أبيض.")
 	}
 	warn = append(warn, fontWarnings(fonts, fontFiles)...)
 	if colors["DeviceRGB"] > 0 || colors["CalRGB"] > 0 {
-		warn = append(warn, "فيه ألوان RGB في الملف — الطباعة CMYK، والألوان ممكن تتغيّر عند التحويل. الأفضل تصدير الملف CMYK.")
+		warn = append(warn, "يبدو إن فيه ألوان RGB ظاهرة في الملف — الطباعة CMYK، والألوان ممكن تتغيّر عند التحويل. الأفضل تصدير الملف CMYK.")
 	}
 	rgbImages := 0
 	for _, im := range images {
@@ -174,17 +264,47 @@ func Check(data []byte) Report {
 		}
 	}
 	if rgbImages > 0 {
-		warn = append(warn, fmt.Sprintf("فيه %d صورة بألوان RGB جوه الملف — حوّلها CMYK قبل الطباعة عشان اللون ما يتغيّرش.", rgbImages))
+		warn = append(warn, fmt.Sprintf("يبدو إن فيه %d صورة ظاهرة بألوان RGB جوه الملف — حوّلها CMYK قبل الطباعة عشان اللون ما يتغيّرش.", rgbImages))
 	}
-	if strings.Contains(text, "/Encrypt") {
-		warn = append(warn, "الملف محمي بكلمة سر (مشفر) — ممكن يرفض يفتح في برامج الطباعة.")
+	if hasEncrypt {
+		warn = append(warn, "يبدو إن الملف محمي أو مشفر (فيه إشارة /Encrypt ظاهرة) — ممكن يرفض يفتح في برامج الطباعة، اتأكد إنه بيفتح من غير كلمة سر.")
 	}
-	if strings.Contains(text, "/ObjStm") {
-		warn = append(warn, "الملف بيستخدم ضغط كائنات (object streams)، فجزء من بياناته مش ظاهر للفحص الجزئي ده — النتيجة تقريبية.")
+	if hasObjStm {
+		warn = append(warn, "الملف بيستخدم ضغط كائنات (object streams)، فجزء من بياناته مش ظاهر للفحص الجزئي ده — عدد الصفحات والخطوط والصور اللي فوق تقريبي وممكن يكون أقل من الحقيقي.")
 	}
 	r.Warnings = warn
-	r.Summary = r.render(boxes, colors, images)
+	r.Summary = r.render(boxes, colors, images, hasObjStm)
 	return r
+}
+
+// forEachMatch calls fn for each match of re in text, one at a
+// time via FindStringSubmatchIndex on the remaining tail, stopping
+// after limit matches or when fn returns false. It never builds
+// the full match list, so dense input cannot force an allocation
+// proportional to the match count; group strings are substrings
+// of text, not copies.
+func forEachMatch(re *regexp.Regexp, text string, limit int, fn func(groups []string) bool) {
+	pos := 0
+	for n := 0; n < limit && pos <= len(text); n++ {
+		loc := re.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			return
+		}
+		groups := make([]string, len(loc)/2)
+		for i := range groups {
+			if loc[2*i] >= 0 {
+				groups[i] = text[pos+loc[2*i] : pos+loc[2*i+1]]
+			}
+		}
+		if !fn(groups) {
+			return
+		}
+		advance := loc[1]
+		if advance <= 0 {
+			advance = 1
+		}
+		pos += advance
+	}
 }
 
 func (r Report) unchecked() Report {
@@ -198,12 +318,18 @@ func (r Report) unchecked() Report {
 	return r
 }
 
-func (r Report) render(boxes map[string][]box, colors map[string]int, images []imageInfo) string {
+func (r Report) render(boxes map[string][]box, colors map[string]int, images []imageInfo, approx bool) string {
 	var b strings.Builder
 	b.WriteString(headerLine + "\n")
 	facts := []string{"إصدار PDF: " + r.Version}
 	if r.Pages > 0 {
-		facts = append(facts, fmt.Sprintf("الصفحات: %d", r.Pages))
+		pages := fmt.Sprintf("الصفحات: %d", r.Pages)
+		if r.PagesCapped {
+			pages = fmt.Sprintf("الصفحات: أكتر من %d (العدد اتقصّ عند الحد ده في الفحص)", r.Pages)
+		} else if approx {
+			pages = fmt.Sprintf("الصفحات: حوالي %d (تقريبي)", r.Pages)
+		}
+		facts = append(facts, pages)
 	}
 	if sizes := distinctSizes(boxes["MediaBox"]); len(sizes) > 0 {
 		facts = append(facts, "مقاس الصفحة: "+joinBoxes(sizes))
@@ -215,10 +341,10 @@ func (r Report) render(boxes map[string][]box, colors map[string]int, images []i
 		facts = append(facts, "الهالك (BleedBox): "+joinBoxes(sizes))
 	}
 	if colors["DeviceCMYK"] > 0 {
-		facts = append(facts, "فيه ألوان CMYK (مناسبة للطباعة)")
+		facts = append(facts, "فيه إشارة لألوان CMYK ظاهرة (مناسبة للطباعة غالبًا)")
 	}
 	if colors["DeviceGray"] > 0 {
-		facts = append(facts, "فيه تدرّج رمادي (DeviceGray)")
+		facts = append(facts, "فيه إشارة لتدرّج رمادي ظاهرة (DeviceGray)")
 	}
 	if len(images) > 0 {
 		parts := make([]string, 0, len(images))
@@ -227,7 +353,11 @@ func (r Report) render(boxes map[string][]box, colors map[string]int, images []i
 				parts = append(parts, fmt.Sprintf("و%d صورة كمان", len(images)-5))
 				break
 			}
-			parts = append(parts, fmt.Sprintf("%d×%d بكسل", im.width, im.height))
+			if im.width > 0 && im.height > 0 {
+				parts = append(parts, fmt.Sprintf("%d×%d بكسل", im.width, im.height))
+			} else {
+				parts = append(parts, "صورة بأبعاد مش معروفة")
+			}
 		}
 		facts = append(facts, "صور: "+strings.Join(parts, "، "))
 	}
@@ -288,26 +418,53 @@ func isSpaceOrGT(c byte) bool {
 }
 
 // distinctFonts returns display names (subset prefix stripped,
-// #xx escapes decoded), sorted, capped.
+// #xx escapes decoded, control characters removed), sorted,
+// capped. Matches are examined one at a time up to maxFontMatches
+// and collection stops at maxFonts distinct names, so a file
+// repeating /BaseFont hundreds of thousands of times costs a
+// bounded scan, not a full match list.
 func distinctFonts(text string) []string {
 	seen := map[string]bool{}
 	var fonts []string
-	for _, m := range baseFontRe.FindAllStringSubmatch(text, -1) {
-		name := decodeName(m[1])
+	forEachMatch(baseFontRe, text, maxFontMatches, func(m []string) bool {
+		raw := m[1]
+		if len(raw) > 4*maxFontNameRunes {
+			raw = raw[:4*maxFontNameRunes]
+		}
+		name := sanitizeFontName(decodeName(raw))
 		if i := strings.Index(name, "+"); i == 6 { // subset tag ABCDEF+
 			name = name[i+1:]
 		}
 		if name == "" || seen[name] {
-			continue
+			return true
 		}
 		seen[name] = true
 		fonts = append(fonts, name)
-		if len(fonts) >= maxFonts {
-			break
-		}
-	}
+		return len(fonts) < maxFonts
+	})
 	sort.Strings(fonts)
 	return fonts
+}
+
+// sanitizeFontName makes a decoded /BaseFont name safe to store
+// and display: invalid UTF-8 is dropped, control and bidi-format
+// characters (which a #xx escape can smuggle in, e.g. #0A for a
+// newline that would forge extra summary lines) are removed, and
+// the name is capped in runes.
+func sanitizeFontName(name string) string {
+	name = strings.ToValidUTF8(name, "")
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || (r >= '\u202a' && r <= '\u202e') ||
+			(r >= '\u2066' && r <= '\u2069') {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if runes := []rune(name); len(runes) > maxFontNameRunes {
+		name = string(runes[:maxFontNameRunes])
+	}
+	return name
 }
 
 func decodeName(s string) string {
@@ -360,29 +517,41 @@ type imageInfo struct {
 // scanImages reads image XObject dictionaries object by object so
 // Width/Height/ColorSpace are taken from the image's own dictionary,
 // not a neighbour's. Files whose objects are compressed yield none.
+// Objects are examined one at a time up to maxObjects and images
+// kept up to maxImages; absurd dimensions are ignored (reported
+// as unknown) instead of displayed.
 func scanImages(text string) []imageInfo {
 	var images []imageInfo
-	for _, m := range objectRe.FindAllStringSubmatch(text, -1) {
+	forEachMatch(objectRe, text, maxObjects, func(m []string) bool {
 		body := m[1]
 		if !imageRe.MatchString(body) {
-			continue
+			return true
 		}
-		im := imageInfo{}
-		if w := widthRe.FindStringSubmatch(body); w != nil {
-			im.width, _ = strconv.Atoi(w[1])
-		}
-		if h := heightRe.FindStringSubmatch(body); h != nil {
-			im.height, _ = strconv.Atoi(h[1])
+		im := imageInfo{
+			width:  imageDim(widthRe, body),
+			height: imageDim(heightRe, body),
 		}
 		if c := colorRe.FindStringSubmatch(body); c != nil {
 			im.colorSpace = c[1]
 		}
 		images = append(images, im)
-		if len(images) >= maxImages {
-			break
-		}
-	}
+		return len(images) < maxImages
+	})
 	return images
+}
+
+// imageDim returns a plausible pixel dimension from a dictionary,
+// or 0 (unknown) for a missing, unparseable or absurd value.
+func imageDim(re *regexp.Regexp, body string) int {
+	m := re.FindStringSubmatch(body)
+	if m == nil || len(m[1]) > maxCoordChars {
+		return 0
+	}
+	v, err := strconv.Atoi(m[1])
+	if err != nil || v <= 0 || v > maxImageDim {
+		return 0
+	}
+	return v
 }
 
 func distinctSizes(list []box) []box {
@@ -397,6 +566,9 @@ func distinctSizes(list []box) []box {
 		}
 		if !found {
 			out = append(out, b)
+			if len(out) >= maxDistinctSizes {
+				break
+			}
 		}
 	}
 	return out
