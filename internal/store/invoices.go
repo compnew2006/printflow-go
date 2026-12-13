@@ -410,17 +410,48 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 }
 
 // SetInvoiceDiscount stores a draft invoice's discount percent
-// (D5). The percent is validated server-side to [0, 100]
-// (ErrDiscountOutOfRange, nothing stored); the UPDATE itself is
-// guarded to drafts only, atomic under SQLite's write lock, so a
-// discount can never land on an invoice finalised between a check
-// and the write — a finalised invoice returns
-// ErrInvoiceDiscountLocked, an unknown one ErrInvoiceNotFound.
-func (s *Store) SetInvoiceDiscount(ctx context.Context, invoiceID int64, discountPct int) error {
+// (D5) and writes its activity_log entry in the same transaction
+// (LogTx policy — a discount change is never silently unaudited and
+// never half-committed). The percent is validated server-side to
+// [0, 100] (ErrDiscountOutOfRange, nothing stored, nothing logged);
+// a finalised invoice returns ErrInvoiceDiscountLocked and an
+// unknown one ErrInvoiceNotFound, likewise logging nothing.
+//
+// The entry's actor is actorID (handlers pass the session user;
+// actorID <= 0 is a seed/test caller and skips the row, the
+// logCreateTx rule), the entity is the invoice's public id in its
+// branch, and the old->new percent rides in the action code
+// ("invoice.discount:10->0") because activity_log has no details
+// column — the activity page translates the prefix and shows the
+// percents. The old percent is read inside the transaction, and
+// the UPDATE stays guarded to drafts, so a discount can never land
+// (or log) on an invoice finalised between the read and the write.
+func (s *Store) SetInvoiceDiscount(ctx context.Context, invoiceID int64, discountPct int, actorID int64) error {
 	if discountPct < 0 || discountPct > 100 {
 		return ErrDiscountOutOfRange
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin set invoice discount: %w", err)
+	}
+	defer tx.Rollback()
+	var publicID, status string
+	var oldPct int
+	var branchID int64
+	err = tx.QueryRowContext(ctx,
+		"SELECT public_id, status, discount_pct, branch_id FROM invoices WHERE id = ?",
+		invoiceID,
+	).Scan(&publicID, &status, &oldPct, &branchID)
+	if err == sql.ErrNoRows {
+		return ErrInvoiceNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read invoice %d: %w", invoiceID, err)
+	}
+	if status != InvoiceStatusDraft {
+		return ErrInvoiceDiscountLocked
+	}
+	res, err := tx.ExecContext(ctx,
 		"UPDATE invoices SET discount_pct = ? WHERE id = ? AND status = ?",
 		discountPct, invoiceID, InvoiceStatusDraft)
 	if err != nil {
@@ -431,17 +462,15 @@ func (s *Store) SetInvoiceDiscount(ctx context.Context, invoiceID int64, discoun
 		return fmt.Errorf("invoice discount rows affected: %w", err)
 	}
 	if affected == 0 {
-		var status string
-		err := s.db.QueryRowContext(ctx,
-			"SELECT status FROM invoices WHERE id = ?", invoiceID,
-		).Scan(&status)
-		if err == sql.ErrNoRows {
-			return ErrInvoiceNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read invoice %d: %w", invoiceID, err)
-		}
+		// Finalised between the read and the guarded update.
 		return ErrInvoiceDiscountLocked
+	}
+	action := fmt.Sprintf("invoice.discount:%d->%d", oldPct, discountPct)
+	if err := s.logCreateTx(ctx, tx, actorID, action, "invoice", publicID, branchID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit set invoice discount: %w", err)
 	}
 	return nil
 }

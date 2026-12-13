@@ -78,7 +78,9 @@ type invoicePage struct {
 	VAT         string
 	Grand       string
 	// DiscountAction renders the discount form while the invoice is
-	// a draft (never on the print copy, never once finalised).
+	// a draft AND the viewer holds invoices.create (the POST's own
+	// gate — a viewer without it never sees a form that would 403;
+	// never on the print copy, never once finalised).
 	DiscountAction string
 	// CustomerName is the linked customer's name ("" = walk-in, the
 	// template says «من غير عميل»). CustomerAction/Customers render
@@ -404,15 +406,21 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		}
 		page.CSRFToken = token
 		page.FinaliseAction = "/invoices/" + inv.PublicID + "/finalise"
-		page.DiscountAction = "/invoices/" + inv.PublicID + "/discount"
-		page.CustomerAction = "/invoices/" + inv.PublicID + "/customer"
-		customers, err := listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName)
-		if err != nil {
-			log.Printf("invoice customers: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
+		// Fail closed like the reports export link: a permission
+		// lookup error hides the forms, the POSTs re-check anyway.
+		// One invoices.create check gates both draft-edit forms and
+		// the customer list (names must not render to a denied user).
+		if canCreate, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "create"); err == nil && canCreate {
+			page.DiscountAction = "/invoices/" + inv.PublicID + "/discount"
+			page.CustomerAction = "/invoices/" + inv.PublicID + "/customer"
+			customers, err := listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName)
+			if err != nil {
+				log.Printf("invoice customers: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			page.Customers = customers
 		}
-		page.Customers = customers
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -428,7 +436,9 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 // invoice while it is still a draft. Access is the invoice page's
 // own rule (loadAccessibleInvoice: creator/management + branch) plus
 // invoices.create, the draft-editing permission; a finalised
-// invoice's discount is locked (422, nothing stored). Success is
+// invoice's discount is locked (422, nothing stored, nothing
+// logged). A successful set writes its activity entry in the
+// store transaction (actor, invoice, old->new percent). Success is
 // Post/Redirect/Get back to the invoice page.
 func (s *Server) InvoiceSetDiscount(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -457,7 +467,7 @@ func (s *Server) InvoiceSetDiscount(w http.ResponseWriter, r *http.Request) {
 			s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, validationErr, false)
 			return
 		}
-		if err := st.SetInvoiceDiscount(r.Context(), inv.ID, pct); err != nil {
+		if err := st.SetInvoiceDiscount(r.Context(), inv.ID, pct, UserFromContext(r).ID); err != nil {
 			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return

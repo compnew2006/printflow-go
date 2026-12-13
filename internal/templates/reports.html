@@ -44,7 +44,7 @@
 {{end}}</tbody>
 </table>
 <p class="note">المبيعات والضريبة والإجمالي محسوبين من بنود الفواتير المقفولة نفسها. الربح محسوب على البنود اللي تكلفتها معروفة من التسعير بس.</p>
-{{if .CostUnknownLines}}<p class="note">فيه {{.CostUnknownLines}} بند تكلفته مش معروفة (مبيعاته {{.CostUnknownSubtotal}} جنيه) — مستبعد من الربح ومش متخمن.</p>{{end}}
+{{if .CostUnknownLines}}<p class="note">فيه {{.CostUnknownLines}} بند تكلفته مش معروفة (مبيعاته قبل الخصم والضريبة {{.CostUnknownSubtotal}} جنيه) — مستبعد من الربح ومش متخمن.</p>{{end}}
 {{if .ShowNoWalletNote}}<p class="note">فيه {{.ExpensesNoWalletCount}} مصروف من غير محفظة بإجمالي {{.ExpensesNoWalletTotal}} جنيه — مش داخل في مصروفات الفرع ده لأنه مش مربوط بفرع.</p>{{end}}
 
 <h2>التحصيلات بمكوناتها</h2>
@@ -84,7 +84,7 @@
 <h2>أعلى الخدمات</h2>
 <table>
 <thead>
-<tr><th>الخدمة</th><th>عدد البنود</th><th>المبيعات قبل الضريبة</th></tr>
+<tr><th>الخدمة</th><th>عدد البنود</th><th>المبيعات قبل الخصم والضريبة</th></tr>
 </thead>
 <tbody>
 {{range .TopServices}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>

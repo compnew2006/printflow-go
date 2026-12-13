@@ -35,6 +35,8 @@ func seedActivityRows(t *testing.T, sqldb *sql.DB) {
 		 VALUES ('act000000000000000000001', 1, 'invoice.finalise', 'invoice', 'invAAA', 1, '2026-12-01T10:00:00.000Z')`,
 		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
 		 VALUES ('act000000000000000000002', 1, 'expense.create', 'expense', 'expBBB', 1, '2026-12-05T10:00:00.000Z')`,
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000003', 1, 'invoice.customer', 'invoice', 'invCCC', 1, '2026-12-06T10:00:00.000Z')`,
 	}
 	for _, stmt := range stmts {
 		if _, err := sqldb.Exec(stmt); err != nil {
@@ -69,7 +71,7 @@ func TestActivityAnonymousAndWorkshopGate(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("management = %d; body: %s", status, body)
 	}
-	for _, want := range []string{"invAAA", "expBBB", "invoice.finalise", "expense.create"} {
+	for _, want := range []string{"invAAA", "expBBB", "invCCC", "invoice.finalise", "expense.create", "عدّل عميل فاتورة"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("activity page missing %q; body: %s", want, body)
 		}

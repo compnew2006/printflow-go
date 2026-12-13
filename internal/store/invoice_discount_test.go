@@ -29,7 +29,7 @@ func TestInvoiceDiscountAuditVariant(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddLine: %v", err)
 	}
-	if err := s.SetInvoiceDiscount(ctx, inv.ID, 10); err != nil {
+	if err := s.SetInvoiceDiscount(ctx, inv.ID, 10, 1); err != nil {
 		t.Fatalf("SetInvoiceDiscount(10): %v", err)
 	}
 
@@ -81,7 +81,7 @@ func TestInvoiceDiscountAuditVariant(t *testing.T) {
 	if bal, err := s.RecordPayment(ctx, inv.ID, 124351); err != nil || bal != 0 {
 		t.Fatalf("pay discounted grand: balance %d err %v, want 0", bal, err)
 	}
-	if err := s.SetInvoiceDiscount(ctx, inv.ID, 5); err == nil {
+	if err := s.SetInvoiceDiscount(ctx, inv.ID, 5, 1); err == nil {
 		t.Fatal("discount change on finalised invoice accepted")
 	}
 	if totals, err := s.InvoiceTotalsDetailed(ctx, inv.ID); err != nil || totals.DiscountPct != 10 || totals.Grand != 124351 {
@@ -105,29 +105,29 @@ func TestSetInvoiceDiscountValidation(t *testing.T) {
 		t.Fatalf("AddLine: %v", err)
 	}
 	for _, pct := range []int{-1, 101, 1000} {
-		if err := s.SetInvoiceDiscount(ctx, inv.ID, pct); err == nil {
+		if err := s.SetInvoiceDiscount(ctx, inv.ID, pct, 1); err == nil {
 			t.Fatalf("SetInvoiceDiscount(%d) accepted, want validation error", pct)
 		}
 	}
 	if totals, err := s.InvoiceTotalsDetailed(ctx, inv.ID); err != nil || totals.DiscountPct != 0 || totals.Grand != 11400 {
 		t.Fatalf("totals after refused percents = %+v err %v, want pct 0 grand 11400", totals, err)
 	}
-	if err := s.SetInvoiceDiscount(ctx, 99999, 10); !errors.Is(err, store.ErrInvoiceNotFound) {
+	if err := s.SetInvoiceDiscount(ctx, 99999, 10, 1); !errors.Is(err, store.ErrInvoiceNotFound) {
 		t.Fatalf("unknown invoice err = %v, want ErrInvoiceNotFound", err)
 	}
-	if err := s.SetInvoiceDiscount(ctx, inv.ID, 100); err != nil {
+	if err := s.SetInvoiceDiscount(ctx, inv.ID, 100, 1); err != nil {
 		t.Fatalf("SetInvoiceDiscount(100): %v", err)
 	}
 	if totals, err := s.InvoiceTotalsDetailed(ctx, inv.ID); err != nil ||
 		totals.Discount != 10000 || totals.Net != 0 || totals.VAT != 0 || totals.Grand != 0 {
 		t.Fatalf("100%% totals = %+v err %v, want discount 10000 net/vat/grand 0", totals, err)
 	}
-	if err := s.SetInvoiceDiscount(ctx, inv.ID, 0); err != nil {
+	if err := s.SetInvoiceDiscount(ctx, inv.ID, 0, 1); err != nil {
 		t.Fatalf("SetInvoiceDiscount(0): %v", err)
 	}
 	// Re-submitting the same percent is a no-op success, not
 	// "locked": the guarded UPDATE matches the draft row.
-	if err := s.SetInvoiceDiscount(ctx, inv.ID, 0); err != nil {
+	if err := s.SetInvoiceDiscount(ctx, inv.ID, 0, 1); err != nil {
 		t.Fatalf("SetInvoiceDiscount(0) again: %v", err)
 	}
 	if totals, err := s.InvoiceTotalsDetailed(ctx, inv.ID); err != nil || totals.Grand != 11400 {

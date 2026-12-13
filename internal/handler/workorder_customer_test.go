@@ -297,6 +297,9 @@ func TestWorkOrderCustomerPickerGatesAndBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.AddCustomer(context.Background(), store.Customer{Name: "عميل تاني مخفي"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := sqldb.Exec(
 		"INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')",
 	); err != nil {
@@ -343,6 +346,38 @@ func TestWorkOrderCustomerPickerGatesAndBranch(t *testing.T) {
 		"INSERT INTO permissions (user_id, screen, operation, allowed) VALUES (?, 'invoices', 'create', 0)",
 		empID); err != nil {
 		t.Fatal(err)
+	}
+	// Denied: neither page renders the picker forms, and customer
+	// names from the list never reach the denied user (the invoice
+	// page still names its own linked customer — that is the
+	// invoice's data, not the list).
+	_, body = getWorkOrder(t, ts, cookie)
+	for _, banned := range []string{
+		"عميل مشترك", "عميل تاني مخفي",
+		`action="/work-orders/new/customer"`, `action="/work-orders/new/discount"`,
+	} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("denied work-order page leaks %q; body: %s", banned, body)
+		}
+	}
+	var draftPublic string
+	if err := sqldb.QueryRow(
+		"SELECT public_id FROM invoices WHERE status = 'draft' ORDER BY id DESC LIMIT 1",
+	).Scan(&draftPublic); err != nil {
+		t.Fatal(err)
+	}
+	status, body = getInvoice(t, ts, draftPublic, cookie)
+	if status != http.StatusOK || !strings.Contains(body, "العميل: عميل مشترك") {
+		t.Fatalf("denied invoice page status = %d; body: %s", status, body)
+	}
+	for _, banned := range []string{
+		"عميل تاني مخفي",
+		`action="/invoices/` + draftPublic + `/customer"`,
+		`action="/invoices/` + draftPublic + `/discount"`,
+	} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("denied invoice page leaks %q; body: %s", banned, body)
+		}
 	}
 	_, body = getWorkOrder(t, ts, cookie)
 	status, _ = postCustomerPicker(t, ts, "/work-orders/new/customer",

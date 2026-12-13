@@ -109,8 +109,12 @@ type TopCustomer struct {
 	Grand        money.Piaster // net after discount + per-invoice VAT
 }
 
-// TopService is one invoice-line label's period total (subtotal,
-// before VAT), recomputed from qty x unit_price.
+// TopService is one invoice-line label's period total: the gross
+// line sum (qty x unit_price), BEFORE discount and VAT — unlike
+// SalesSubtotal, which is net of discount. The discount is
+// per-invoice and is never allocated back to lines/services, so no
+// net-of-discount per-service figure exists; the page labels the
+// column «المبيعات قبل الخصم والضريبة» to keep the two apart.
 type TopService struct {
 	Label     string
 	LineCount int
@@ -163,10 +167,16 @@ type MonthlySummary struct {
 
 	// Cost/profit from pricing_json cost_piasters (the line's total
 	// cost as the calculators record it — not per unit). Lines
-	// without a usable cost are unknown: counted, subtotalled, and
-	// excluded from GrossProfit, which is therefore the profit on
-	// cost-known lines only: (their subtotal) - CostKnown. VAT is
-	// not revenue and never enters profit.
+	// without a usable cost are unknown: counted, subtotalled
+	// (CostUnknownSubtotal is their GROSS line sum, before discount
+	// and VAT, like TopService.Amount), and excluded from
+	// GrossProfit. GrossProfit is therefore (cost-known lines'
+	// gross subtotal) - CostKnown - SalesDiscount: the period's
+	// whole discount comes off (summarySales), unallocated per
+	// line, so with cost-unknown lines present it understates
+	// known-line profit by their share of the discount — exact
+	// when every line's cost is known. VAT is not revenue and
+	// never enters profit.
 	CostKnown             money.Piaster
 	CostKnownLines        int
 	CostUnknownLines      int

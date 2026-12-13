@@ -36,6 +36,7 @@ var activityTemplate = template.Must(template.New("activity").Parse(templates.Ac
 // unknown codes show as stored.
 var activityActionLabels = map[string]string{
 	"invoice.finalise":         "قفّل فاتورة",
+	"invoice.customer":         "عدّل عميل فاتورة",
 	"customer.create":          "أضاف عميل",
 	"customer.delete":          "مسح عميل",
 	"wallet.create":            "أضاف محفظة",
@@ -75,6 +76,12 @@ var activityEntityLabels = map[string]string{
 func activityLabel(labels map[string]string, code string) string {
 	if label, ok := labels[code]; ok {
 		return label
+	}
+	// Discount sets carry old->new percent in the action code
+	// ("invoice.discount:10->0", store.SetInvoiceDiscount — the log
+	// has no details column); translate the prefix, keep the percents.
+	if pcts, ok := strings.CutPrefix(code, "invoice.discount:"); ok {
+		return "عدّل خصم فاتورة (" + pcts + "%)"
 	}
 	return code
 }

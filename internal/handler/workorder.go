@@ -132,6 +132,11 @@ type woPage struct {
 	Subtotal    string
 	VAT         string
 	Grand       string
+	// CanEditDraft renders the draft-edit forms (customer picker,
+	// discount) only for an invoices.create holder (the POSTs' own
+	// gate — a work_orders.view viewer without it never sees a form
+	// that would 403, nor the customer names behind the picker).
+	CanEditDraft bool
 }
 
 // WorkOrderNew serves GET /work-orders/new (work_orders.view — the
@@ -329,6 +334,11 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		return
 	}
 	page.CSRFToken = token
+	// Fail closed like the reports export link: a permission lookup
+	// error hides the form, the POST re-checks anyway.
+	if canCreate, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "create"); err == nil && canCreate {
+		page.CanEditDraft = true
+	}
 	if page.Papers, err = st.ListPapers(r.Context()); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -341,7 +351,10 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if draftID > 0 {
+	// Customer names load only for a draft editor: a denied viewer
+	// gets neither the picker nor any customer name (fail closed —
+	// CanEditDraft is already false on a permission lookup error).
+	if page.CanEditDraft && draftID > 0 {
 		var customerID sql.NullInt64
 		var customerName sql.NullString
 		err := sqldb.QueryRowContext(r.Context(),
@@ -355,9 +368,11 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		page.CustomerID = customerID.Int64
 		page.CustomerName = customerName.String
 	}
-	if page.Customers, err = listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+	if page.CanEditDraft {
+		if page.Customers, err = listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName); err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 	}
 	if draftID > 0 {
 		lines, err := listDraftLines(r.Context(), sqldb, draftID)
@@ -1226,7 +1241,9 @@ func parseDiscountPct(r *http.Request) (int, string) {
 // pipeline always supported. Same gates as adding a line (auth,
 // CSRF, invoices.create — editing draft totals is pricing authority);
 // validation runs before any draft creation, so a refused percent
-// neither changes the draft nor burns an invoices/month slot.
+// neither changes the draft nor burns an invoices/month slot. A
+// successful set writes its activity entry in the store
+// transaction (actor, invoice, old->new percent).
 func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -1270,7 +1287,7 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
 		}
-		if err := st.SetInvoiceDiscount(r.Context(), draftID, pct); err != nil {
+		if err := st.SetInvoiceDiscount(r.Context(), draftID, pct, user.ID); err != nil {
 			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
 				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
 				return
@@ -1291,6 +1308,9 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 // The 500 cap mirrors the quotations picker (the default plan's
 // customer limit); the draft's current customer is always included
 // even past the cap, so the selected option can never vanish.
+// Known limit: past 500 customers, anyone beyond the first 500 by
+// name cannot be picked here (no search/pagination yet) — raising
+// the plan's customer limit means revisiting this picker.
 func listCustomerOptions(ctx context.Context, sqldb *sql.DB, currentID int64, currentName string) ([]woCustomerOption, error) {
 	rows, err := sqldb.QueryContext(ctx,
 		"SELECT id, name FROM customers ORDER BY name, id LIMIT 500")
@@ -1340,8 +1360,7 @@ func parseCustomerPicker(r *http.Request) (int64, string) {
 // clears the link for a walk-in), so the finalised invoice drives
 // the portal, debt, statement and follow-ups. Same gates as adding a
 // line (auth, CSRF, invoices.create — editing the draft); the
-// customer list itself follows the quotations-picker precedent (names
-// only, no customers.view gate on picking). Validation — shape and
+// picker and its customer names render only behind that same gate. Validation — shape and
 // existence — runs before any draft creation, so a refused pick
 // neither changes the draft nor burns an invoices/month slot; the
 // store re-checks existence and the draft lock in its transaction.
