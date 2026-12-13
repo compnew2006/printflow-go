@@ -939,13 +939,23 @@ body.tracking-page form.settings label { flex: 1 1 10rem; margin-bottom: 0; }
 
 /* Permission switches: label.check cards; the whole card is the
    target and a checked switch reads at a glance. Content is mixed
-   text/spans, so the card is block-shaped, not label.check's flex. */
+   text/spans, so the card is block-shaped, not label.check's flex.
+   The container is flex-wrap with a gap (not inline-block cards with
+   physical margins): template whitespace between labels would push
+   the second card to the next row, and a physical margin breaks
+   the row in RTL / overflows on mobile. Basis is half the row
+   minus half the gap, so exactly two cards share a row. */
+body.users-page .switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+}
 body.users-page .switches label.check {
-  display: inline-block;
-  width: calc(50% - var(--space-2));
+  flex: 1 1 calc(50% - var(--space-2) / 2);
+  min-width: 0;
   min-height: var(--touch-min);
-  vertical-align: top;
-  margin: 0 var(--space-2) var(--space-2) 0;
+  margin: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -1152,7 +1162,7 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   .tile { padding: var(--space-4) var(--space-3); }
 
   body.admin-page .limits label { width: 100%; }
-  body.users-page .switches label.check { width: 100%; margin-inline-end: 0; }
+  body.users-page .switches label.check { flex-basis: 100%; }
   body.admin-page section { padding: var(--space-4); }
   body.auth-page main { padding: var(--space-6) var(--space-5); }
 
