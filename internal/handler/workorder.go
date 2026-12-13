@@ -998,10 +998,10 @@ func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPc
 	}
 	priced := pricedLine{label: label, afterProfit: afterProfit, pricingJSON: marshalRecord(record)}
 	if suggested > 0 {
-		priced.suggestion = fmt.Sprintf("المقترح لمقاس الشغلانة على الفرخ ده: %d نسخة في الفرخ", suggested)
+		priced.suggestion = fmt.Sprintf("المقترح لمقاس الشغلانة على الفرخ ده: %s في الفرخ", arabicCountLabel(suggested, "نسخة", "نسختان", "نسخ"))
 	}
 	if pieces == 1 && suggested >= 4 {
-		priced.warning = fmt.Sprintf("تحذير: كاتب نسخة واحدة في الفرخ، والمقاس يركب %d نسخة في الفرخ — راجع قبل ما تكمل عشان ما تحرقش ورق على الفاضي", suggested)
+		priced.warning = fmt.Sprintf("تحذير: كاتب نسخة واحدة في الفرخ، والمقاس يركب %s في الفرخ — راجع قبل ما تكمل عشان ما تحرقش ورق على الفاضي", arabicCountLabel(suggested, "نسخة", "نسختان", "نسخ"))
 	}
 	return priced, ""
 }
@@ -1091,7 +1091,7 @@ func priceDigitalLine(r *http.Request, label string, qty, profitPct int, finishi
 	}
 	return pricedLine{
 		label: label, afterProfit: afterProfit, pricingJSON: marshalRecord(record),
-		suggestion: fmt.Sprintf("التركيب: %d نسخة في الفرخ، والشغلانة محتاجة %d فرخ", breakdown.PiecesPerSheet, breakdown.Sheets),
+		suggestion: fmt.Sprintf("التركيب: %s في الفرخ، والشغلانة محتاجة %d فرخ", arabicCountLabel(breakdown.PiecesPerSheet, "نسخة", "نسختان", "نسخ"), breakdown.Sheets),
 	}, ""
 }
 

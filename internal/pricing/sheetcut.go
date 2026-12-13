@@ -33,7 +33,10 @@ const (
 // a saw/blade kerf consumed between pieces, and the chosen layout
 // (columns x rows, straight or rotated) the page draws. With kerf 0
 // and rotation allowed, PiecesPerSheet equals
-// Imposition(pieceW, pieceH, sheetW, sheetH).
+// Imposition(pieceW, pieceH, sheetW, sheetH) in layouts SheetCut
+// accepts; where no piece fits Imposition returns 0 while SheetCut
+// errors (422 in the UI), and over-cap layouts are rejected here
+// while Imposition still returns the count.
 
 // SheetCutInput is one sheet-cut calculation. Sheet and piece
 // dimensions are centimetres; KerfMM is millimetres (the unit blades
