@@ -81,6 +81,9 @@ func TestSheetCutCalculatorExactExample(t *testing.T) {
 	}
 	for _, want := range []string{
 		"48 قطعة في الفرخ",
+		// Instinct #138 display finding: bare «4 × 12» reads swapped
+		// in RTL; the label names columns/rows explicitly.
+		"4 أعمدة × 12 صف",
 		"عدد الأفرخ المطلوبة: 1",
 		"الهالك: 3.3%",
 		"تكلفة القطعة: 15.00 جنيه",
