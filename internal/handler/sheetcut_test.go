@@ -219,6 +219,9 @@ func TestSheetCutCalculatorArabicCountForms(t *testing.T) {
 		if !strings.Contains(body, tc.want) {
 			t.Fatalf("sheet %sx%s: result missing %q; body: %s", tc.sheetW, tc.sheetH, tc.want, body)
 		}
+		if !strings.Contains(body, "شكل التقطيع: "+tc.wantPieces) {
+			t.Fatalf("sheet %sx%s: aria-label missing %q; body: %s", tc.sheetW, tc.sheetH, tc.wantPieces, body)
+		}
 		if !strings.Contains(body, tc.wantPieces) {
 			t.Fatalf("sheet %sx%s: result missing %q; body: %s", tc.sheetW, tc.sheetH, tc.wantPieces, body)
 		}

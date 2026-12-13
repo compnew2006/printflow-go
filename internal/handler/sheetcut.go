@@ -170,7 +170,7 @@ func (s *Server) SheetCutCalculator(w http.ResponseWriter, r *http.Request) {
 // arabicCountLabel renders "N <noun>" with the Arabic count form:
 // singular for 1 (1 عمود), dual for 2 (2 عمودان), plural for 3-10
 // (4 أعمدة), singular again for 11+ (12 صف). one is both the 1 and
-// the 11+ form for the nouns used here (عمود/صف).
+// the 11+ form for the nouns used here (عمود/صف/قطعة).
 func arabicCountLabel(n int, one, two, few string) string {
 	switch {
 	case n == 2:
@@ -232,8 +232,8 @@ func parseNonNegativeDecimal(raw string) (float64, bool) {
 func sheetCutLayoutSVG(sheetW, sheetH, kerfCM float64, res pricing.SheetCutResult) template.HTML {
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="sheet-cut-layout" viewBox="0 0 %s %s" role="img" aria-label="شكل التقطيع: %d قطعة في الفرخ">`,
-		num(sheetW), num(sheetH), res.PiecesPerSheet)
+	fmt.Fprintf(&b, `<svg class="sheet-cut-layout" viewBox="0 0 %s %s" role="img" aria-label="شكل التقطيع: %s في الفرخ">`,
+		num(sheetW), num(sheetH), arabicCountLabel(res.PiecesPerSheet, "قطعة", "قطعتان", "قطع"))
 	fmt.Fprintf(&b, `<rect class="sheet-cut-sheet" x="0" y="0" width="%s" height="%s"></rect>`,
 		num(sheetW), num(sheetH))
 	stepX := res.PieceW + kerfCM
