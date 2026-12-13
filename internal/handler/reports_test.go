@@ -179,7 +179,7 @@ func TestReportsTopServicesHeaderGrossLabel(t *testing.T) {
 	for _, want := range []string{
 		"<th>المبيعات قبل الخصم والضريبة</th>",  // TopServices header: gross
 		"<td>المبيعات قبل الضريبة</td>",         // summary row: net, unchanged
-		"مبيعاته قبل الخصم والضريبة 50.00 جنيه", // cost-unknown note: gross
+		"فيه 1 بند — التكلفة مش معروفة (المبيعات قبل الخصم والضريبة 50.00 جنيه)", // cost-unknown note: gross + count form
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("reports page missing %q; body: %s", want, body)

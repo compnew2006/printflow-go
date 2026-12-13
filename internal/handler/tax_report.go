@@ -44,6 +44,7 @@ type vatReportPage struct {
 	Rows       []reportRow
 	// Wallet-less recorded input VAT excluded in branch scope.
 	InputNoWalletCount int
+	InputNoWalletLabel string
 	InputNoWalletVAT   string
 	ShowNoWalletNote   bool
 }
@@ -140,6 +141,7 @@ func (s *Server) VATReportPage(w http.ResponseWriter, r *http.Request) {
 			HasSummary:         true,
 			Rows:               vatRows(current, previous),
 			InputNoWalletCount: current.InputNoWalletCount,
+			InputNoWalletLabel: arabicCountLabel(current.InputNoWalletCount, "مصروف", "مصروفان", "مصروفات"),
 			InputNoWalletVAT:   current.InputNoWalletVAT.String(),
 			ShowNoWalletNote:   !sc.CrossBranch && current.InputNoWalletCount > 0,
 		}

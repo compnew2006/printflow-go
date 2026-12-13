@@ -157,7 +157,7 @@ func validateExportPeriod(from, to string) error {
 		return fmt.Errorf("تاريخ البداية لازم يكون قبل تاريخ النهاية أو زيّه")
 	}
 	if days := int(t.Sub(f).Hours()/24) + 1; days > maxExportDays {
-		return fmt.Errorf("الفترة أطول من %d يوم — قسّم التصدير على فترات أصغر", maxExportDays)
+		return fmt.Errorf("الفترة أطول من %s — قسّم التصدير على فترات أصغر", arabicCountLabel(maxExportDays, "يوم", "يومان", "أيام"))
 	}
 	return nil
 }

@@ -124,8 +124,10 @@ type reportsPage struct {
 	Assignees        []reportAssigneeRow
 	// Honesty notes, shown only when they bite.
 	CostUnknownLines      int
+	CostUnknownLabel      string
 	CostUnknownSubtotal   string
 	ExpensesNoWalletCount int
+	ExpensesNoWalletLabel string
 	ExpensesNoWalletTotal string
 	ShowNoWalletNote      bool
 	// Job profitability (EgyPrint item 4): per finalised job in the
@@ -137,6 +139,7 @@ type reportsPage struct {
 	JobsOther        string
 	JobsProfit       string
 	JobsUnknownLines int
+	JobsUnknownLabel string
 }
 
 func (s *Server) reportsStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
@@ -221,6 +224,7 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 		page.JobsOther = jobTotals.OtherCost.String()
 		page.JobsProfit = jobTotals.Profit.String()
 		page.JobsUnknownLines = jobTotals.OtherUnknownLines
+		page.JobsUnknownLabel = arabicCountLabel(jobTotals.OtherUnknownLines, "بند", "بندان", "بنود")
 		// Export link visibility only — fail closed (hide) on error;
 		// the export endpoint enforces reports.export itself.
 		if canExport, err := auth.HasPermission(sqldb, user, "reports", "export"); err == nil && canExport {
@@ -252,8 +256,10 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 		HasSummary:            true,
 		CollectionsTotal:      cur.CollectionsTotal.String(),
 		CostUnknownLines:      cur.CostUnknownLines,
+		CostUnknownLabel:      arabicCountLabel(cur.CostUnknownLines, "بند", "بندان", "بنود"),
 		CostUnknownSubtotal:   cur.CostUnknownSubtotal.String(),
 		ExpensesNoWalletCount: cur.ExpensesNoWalletCount,
+		ExpensesNoWalletLabel: arabicCountLabel(cur.ExpensesNoWalletCount, "مصروف", "مصروفان", "مصروفات"),
 		ExpensesNoWalletTotal: cur.ExpensesNoWalletTotal.String(),
 		// The wallet-less note matters only when those expenses are
 		// excluded from the total (branch scope); cross-branch they

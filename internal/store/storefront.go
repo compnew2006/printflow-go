@@ -12,6 +12,7 @@ import (
 	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
 	"printflow-go/internal/portal"
+	"printflow-go/internal/pricing"
 )
 
 // Storefront custom requests (EgyPrint item 2; migrations 041 + 043).
@@ -212,7 +213,7 @@ func NormalizeEgyptianMobile(raw string) (string, bool) {
 func cappedField(name, value string, max int) (string, error) {
 	value = strings.TrimSpace(value)
 	if utf8.RuneCountInString(value) > max {
-		return "", validationErrorf("%s طويل قوي — اختصره في %d حرف", name, max)
+		return "", validationErrorf("%s طويل قوي — اختصره في %s", name, pricing.ArabicCountLabel(max, "حرف", "حرفان", "أحرف"))
 	}
 	return value, nil
 }

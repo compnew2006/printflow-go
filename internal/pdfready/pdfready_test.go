@@ -313,3 +313,24 @@ func TestCheckHugeBoxAndDimensionIgnored(t *testing.T) {
 		t.Fatalf("huge MediaBox not treated as unreadable:\n%s", r.Summary)
 	}
 }
+
+// Arabic count forms for image counts: 7 RGB images → «7 صور» in the
+// warning and «و2 صورتان كمان» in the summary overflow.
+func TestCheckImageCountArabicForms(t *testing.T) {
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R " + a4Media + " >>",
+	}
+	for i := 0; i < 7; i++ {
+		objects = append(objects, "<< /Type /XObject /Subtype /Image /Width 100 /Height 100"+
+			" /ColorSpace /DeviceRGB /Length 4 >>\nstream\nxxxx\nendstream")
+	}
+	r := pdfready.Check(handPDF("1.4", objects...))
+	if joined := strings.Join(r.Warnings, "\n"); !strings.Contains(joined, "7 صور") {
+		t.Fatalf("warnings missing «7 صور»:\n%s", joined)
+	}
+	if !strings.Contains(r.Summary, "و2 صورتان كمان") {
+		t.Fatalf("summary missing «و2 صورتان كمان»:\n%s", r.Summary)
+	}
+}
