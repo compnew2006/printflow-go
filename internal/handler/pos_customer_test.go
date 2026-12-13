@@ -6,6 +6,7 @@ package handler_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -128,5 +129,75 @@ func TestPOSCustomerPickerAndPricePreview(t *testing.T) {
 	var linkedID int64
 	if err := sqldb.QueryRow(`SELECT COALESCE(customer_id, 0) FROM invoices WHERE status = 'finalised'`).Scan(&linkedID); err != nil || linkedID != cust.ID {
 		t.Fatalf("finalised invoice customer = %d err %v, want %d", linkedID, err, cust.ID)
+	}
+}
+
+// A walk-in (visitor) sale has no linked customer to carry the
+// price level, so the level picked on the card must survive the
+// add-line redirect — otherwise the grid falls back to retail and
+// the next line silently prices retail. Same for the 422
+// re-render and the custom-line form.
+func TestPOSVisitorLevelSurvivesAddLine(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234552", "employee", "employee")
+	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3, MaxCustomers: 500, MaxInvoicesMonth: 500})
+	ctx := context.Background()
+	trade, wholesale := money.Piaster(4000), money.Piaster(3000)
+	prod, err := st.CreatePOSProduct(ctx, store.POSProduct{
+		Name: "فينيل زائر", Kind: store.POSProductUnit, Price: 5000,
+		PriceTrade: &trade, PriceWholesale: &wholesale, BranchID: 1,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newPOSServer(t, sqldb)
+	emp := loginAs(t, ts, "employee")
+	_, body := getPage(t, ts, "/pos", emp)
+	csrf := extractCSRFToken(t, body)
+	status, loc := posPost(t, ts, "/pos/shifts/open", urlValues(
+		"csrf_token", csrf, "terminal", "000000000000000000000301", "opening_float", "0"), emp)
+	if status != http.StatusSeeOther {
+		t.Fatalf("open shift = %d loc %q", status, loc)
+	}
+	shiftID := strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
+	linesPath := "/pos/shifts/" + shiftID + "/lines"
+
+	_, body = getPage(t, ts, "/pos?shift="+shiftID+"&level=trade", emp)
+	csrf = extractCSRFToken(t, body)
+	if !strings.Contains(body, `<input type="hidden" name="price_level" value="trade">`) {
+		t.Fatalf("custom-line form does not carry the visitor level; body: %s", body)
+	}
+	status, loc = posPost(t, ts, linesPath, urlValues(
+		"csrf_token", csrf, "source", "product", "product", prod.PublicID,
+		"qty", "1", "price_level", "trade"), emp)
+	if status != http.StatusSeeOther || !strings.Contains(loc, "level=trade") {
+		t.Fatalf("add line = %d loc %q, want 303 keeping level=trade", status, loc)
+	}
+	_, body = getPage(t, ts, loc, emp)
+	if !strings.Contains(body, "سعر البيع: 40.00 جنيه (تجاري)") ||
+		!strings.Contains(body, `<option value="trade" selected>تجاري</option>`) {
+		t.Fatalf("card price/select lost the visitor level after add; body: %s", body)
+	}
+	csrf = extractCSRFToken(t, body)
+
+	// A refused add re-renders at the posted level, not retail.
+	resp := postForm(t, ts.URL+linesPath, urlValues(
+		"csrf_token", csrf, "source", "product", "product", prod.PublicID,
+		"qty", "0", "price_level", "wholesale"), []*http.Cookie{emp})
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	status, body = resp.StatusCode, string(raw)
+	if status != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "سعر البيع: 30.00 جنيه (جملة)") {
+		t.Fatalf("refused add = %d, want 422 at wholesale preview; body: %s", status, body)
+	}
+	csrf = extractCSRFToken(t, body)
+
+	// Custom line keeps the level too.
+	status, loc = posPost(t, ts, linesPath, urlValues(
+		"csrf_token", csrf, "custom_label", "قص", "custom_price", "10",
+		"qty", "1", "price_level", "trade"), emp)
+	if status != http.StatusSeeOther || !strings.Contains(loc, "level=trade") {
+		t.Fatalf("add custom line = %d loc %q, want 303 keeping level=trade", status, loc)
 	}
 }
