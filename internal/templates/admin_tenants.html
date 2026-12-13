@@ -9,7 +9,7 @@
 <body class="admin-page">
 <main>
 <h1>إدارة المستأجرين</h1>
-<p><a href="/">رجوع للرئيسية</a></p>
+<p class="back-row"><a class="back-link" href="/">رجوع للرئيسية</a></p>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 <section>
@@ -42,7 +42,7 @@
 {{range .Tenants}}
 <div class="tenant">
 <h3>{{.Name}} — {{.Slug}}</h3>
-<p>الخطة: {{.Plan}} — الحالة: {{.Status}}</p>
+<p class="summary">الخطة: {{.Plan}} — الحالة: <span class="badge">{{.Status}}</span></p>
 <form method="post" action="/admin/tenants/{{.Slug}}/limits">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <div class="limits">
@@ -76,12 +76,12 @@
 {{if eq .Status "active"}}
 <form method="post" action="/admin/tenants/{{.Slug}}/suspend">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit">إيقاف المستأجر</button>
+<button class="btn-danger" type="submit">إيقاف المستأجر</button>
 </form>
 {{end}}
 </div>
 {{else}}
-<p>مفيش مستأجرين لسه.</p>
+<p class="empty">مفيش مستأجرين لسه.</p>
 {{end}}
 </section>
 </main>

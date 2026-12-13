@@ -10,7 +10,7 @@
 <main>
 <h1>سجل النشاط</h1>
 
-<form method="get" action="/activity">
+<form class="filter-bar" method="get" action="/activity">
 <label>من تاريخ
 <input type="date" name="from" value="{{.From}}">
 </label>
@@ -43,7 +43,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>إجمالي النتائج: {{.Total}} — صفحة {{.Page}} من {{.Pages}} ({{.PageSize}} في الصفحة)</p>
+<p class="summary">إجمالي النتائج: {{.Total}} — صفحة {{.Page}} من {{.Pages}} ({{.PageSize}} في الصفحة)</p>
 
 <table>
 <thead>
@@ -58,11 +58,11 @@
 <td>{{.EntityPublicID}}</td>
 <td>{{.BranchID}}</td>
 </tr>
-{{else}}<tr><td colspan="6">مفيش نشاط مطابق للفلاتر دي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش نشاط مطابق للفلاتر دي</td></tr>
 {{end}}</tbody>
 </table>
 
-<nav>
+<nav class="pagination" aria-label="صفحات القائمة">
 {{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي فاتت</a>{{end}}
 {{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي جاية</a>{{end}}
 </nav>

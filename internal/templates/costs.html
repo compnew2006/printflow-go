@@ -10,7 +10,7 @@
 <main>
 <h1>تكاليف الشغل الخارجي</h1>
 
-<form method="get" action="/costs">
+<form class="filter-bar" method="get" action="/costs">
 <label>من تاريخ
 <input type="date" name="from" value="{{.From}}">
 </label>
@@ -23,7 +23,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 {{if not .Error}}
-<p>الفترة: {{.From}} لحد {{.To}} — إجمالي تكاليف الشغل الخارجي: <strong>{{.Total}} جنيه</strong></p>
+<p class="summary">الفترة: {{.From}} لحد {{.To}} — إجمالي تكاليف الشغل الخارجي: <strong>{{.Total}} جنيه</strong></p>
 
 {{if .Costs}}
 <table>

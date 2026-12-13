@@ -34,22 +34,22 @@
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
 <td>{{.CreatedAt}}</td>
-<td><a href="/uploads/{{.PublicID}}">نزّل</a></td>
+<td><a class="btn btn-secondary btn-sm" href="/uploads/{{.PublicID}}">نزّل</a></td>
 <td>
 <form class="delete-form" method="post" action="/uploads/{{.PublicID}}/delete">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="return_to" value="{{.ReturnTo}}">
-<label><input type="checkbox" name="confirm" value="1"> تأكيد الحذف</label>
-<button type="submit">احذف</button>
+<label class="check"><input type="checkbox" name="confirm" value="1"> تأكيد الحذف</label>
+<button class="btn-danger" type="submit">احذف</button>
 </form>
 </td>
 </tr>
 {{end}}</tbody>
 </table>
-{{else}}<p class="note">مفيش صور للصنف ده لسه</p>
+{{else}}<p class="empty">مفيش صور للصنف ده لسه</p>
 {{end}}
 </section>
-{{else}}<p>الكتالوج فاضي لسه — مفيش أصناف ورق</p>
+{{else}}<p class="empty">الكتالوج فاضي لسه — مفيش أصناف ورق</p>
 {{end}}
 </main>
 </body>

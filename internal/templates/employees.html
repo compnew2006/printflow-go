@@ -19,10 +19,10 @@
 </thead>
 <tbody>
 {{range .Employees}}<tr><td>{{.Name}}</td><td>{{.Salary}}</td><td>{{.HourlyRate}}</td><td>{{.WorkStart}} – {{.WorkEnd}}</td><td>{{if .FridayOff}}أيوه{{else}}لأ{{end}}</td><td>{{if .OvertimeX15}}أيوه{{else}}لأ{{end}}</td><td>{{.GraceMinutes}}</td><td>{{.OrderCount}}</td></tr>
-{{else}}<tr><td colspan="8">مفيش موظفين لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="8">مفيش موظفين لسه</td></tr>
 {{end}}</tbody>
 </table>
-<p>عدد أوامر الشغل المسندة بيتحسب من حساب المستخدم المربوط بالموظف — الموظف اللي مش مربوط بحساب بيظهر — لحد ما يتربط من صفحة المستخدمين.</p>
+<p class="note">عدد أوامر الشغل المسندة بيتحسب من حساب المستخدم المربوط بالموظف — الموظف اللي مش مربوط بحساب بيظهر — لحد ما يتربط من صفحة المستخدمين.</p>
 
 <h2>موظف جديد</h2>
 <form method="post" action="/employees">
@@ -39,8 +39,8 @@
 <label>نهاية الشغل
 <input type="time" name="work_end" value="{{.FormWorkEnd}}">
 </label>
-<label><input type="checkbox" name="friday_off" value="1"{{if .FormFridayOff}} checked{{end}}> الجمعة إجازة</label>
-<label><input type="checkbox" name="overtime_x1_5" value="1"{{if .FormOvertimeX15}} checked{{end}}> الإضافي ×1.5</label>
+<label class="check"><input type="checkbox" name="friday_off" value="1"{{if .FormFridayOff}} checked{{end}}> الجمعة إجازة</label>
+<label class="check"><input type="checkbox" name="overtime_x1_5" value="1"{{if .FormOvertimeX15}} checked{{end}}> الإضافي ×1.5</label>
 <label>دقايق السماح
 <input type="number" name="grace_minutes" min="0" max="120" step="1" value="{{.FormGraceMinutes}}">
 </label>

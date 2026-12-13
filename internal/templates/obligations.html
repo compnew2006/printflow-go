@@ -6,14 +6,14 @@
 <title>الالتزامات المتكررة — PrintFlow</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="obligations-page">
 <main>
 <h1>الالتزامات المتكررة</h1>
-<p><a href="/">رجوع للوحة التحكم</a></p>
+<p class="back-row"><a class="back-link" href="/">رجوع للوحة التحكم</a></p>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <p class="note">إيجار، اشتراكات، أي مبلغ بيتكرر. لما تدفع، بيتم تسجيله مصروف عادي وبيتقدّم تاريخ الاستحقاق فترة واحدة.</p>
 
-{{if .CanCreate}}<form method="post" action="/obligations">
+{{if .CanCreate}}<form class="inline-form" method="post" action="/obligations">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الاسم <input type="text" name="label" value="{{.FormLabel}}" required></label>
 <label>المبلغ (جنيه) <input type="number" name="amount" min="0" step="any" value="{{.FormAmount}}" required></label>
@@ -35,13 +35,13 @@
 <tbody>
 {{range .Rows}}<tr>
 <td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.PeriodLabel}}</td><td>{{.NextDue}}</td>
-<td>{{if .Overdue}}متأخر{{else if .DueSoon}}قرب يستحق{{else}}لسه بدري{{end}}</td>
+<td>{{if .Overdue}}<span class="badge badge--danger">متأخر</span>{{else if .DueSoon}}<span class="badge badge--warning">قرب يستحق</span>{{else}}<span class="badge badge--success">لسه بدري</span>{{end}}</td>
 {{if $.CanCreate}}<td><form method="post" action="/obligations/{{.PublicID}}/pay"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="expected_due" value="{{.NextDue}}"><button type="submit">ادفع</button></form></td>
-<td><form method="post" action="/obligations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">احذف</button></form></td>{{end}}
+<td><form method="post" action="/obligations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn-danger" type="submit">احذف</button></form></td>{{end}}
 </tr>{{end}}
 </tbody>
 </table>
-{{else}}<p>مفيش التزامات متكررة لسه.</p>{{end}}
+{{else}}<p class="empty">مفيش التزامات متكررة لسه.</p>{{end}}
 </main>
 </body>
 </html>

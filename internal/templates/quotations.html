@@ -9,7 +9,7 @@
 <body class="quotations-page">
 <main>
 <h1>عروض الأسعار</h1>
-<p>عروض مفتوحة: {{.OpenCount}} — إجمالي المفتوح: {{.OpenTotal}} جنيه</p>
+<p class="summary">عروض مفتوحة: {{.OpenCount}} — إجمالي المفتوح: {{.OpenTotal}} جنيه</p>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
@@ -71,9 +71,9 @@
 <tr><th>رقم العرض</th><th>العميل</th><th>الإجمالي (جنيه)</th><th>صالح لحد</th><th>الحالة</th><th>إجراءات</th></tr>
 </thead>
 <tbody>
-{{range .Quotations}}<tr><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Total}}</td><td>{{.ValidUntil}}</td><td>{{.DisplayStatus}}</td>
-<td>{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button type="submit">احذف</button></form>{{end}}</td></tr>
-{{else}}<tr><td colspan="6">مفيش عروض أسعار في الحالة دي</td></tr>
+{{range .Quotations}}<tr><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Total}}</td><td>{{.ValidUntil}}</td><td><span class="badge">{{.DisplayStatus}}</span></td>
+<td>{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label class="check"><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button class="btn-danger" type="submit">احذف</button></form>{{end}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش عروض أسعار في الحالة دي</td></tr>
 {{end}}</tbody>
 </table>
 </main>
