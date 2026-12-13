@@ -13,8 +13,13 @@ import (
 // Expense is one recorded expense. Amount is int64 piasters and always
 // positive (the direction is in the row itself, not the sign).
 //
-// There is deliberately NO branch_id (MT7 delta): an expense inherits
-// its branch from its wallet. WalletID 0 means no wallet (stored
+// Branch attribution (MT7, extended by migration 048): a wallet
+// expense inherits its wallet's branch; an expense whose source
+// knows its branch but records no wallet movement (a recurring-
+// obligation payment) carries branch_id explicitly; a wallet-less
+// expense with branch_id NULL is tenant-level. Visibility is
+// COALESCE(wallet branch, branch_id) everywhere. WalletID 0 means
+// no wallet (stored
 // NULL, no movement). With a wallet, AddExpense enforces existence +
 // sufficient computed balance and writes the 'out' movement in the
 // same transaction (Task 25); expenses.wallet_id has no FK (SQLite
@@ -32,6 +37,10 @@ type Expense struct {
 	// whether amounts were VAT-inclusive.
 	VATAmount money.Piaster
 	WalletID  int64 // 0 = no wallet
+	// BranchID is the explicit branch attribution (migration 048),
+	// 0 = none (tenant-level when also wallet-less). Read back by
+	// ListExpenses as the effective branch (wallet branch first).
+	BranchID  int64
 	SpentAt   string
 	CreatedBy int64
 	CreatedAt string
@@ -186,10 +195,13 @@ func (s *Store) insertExpense(ctx context.Context, q expenseQuerier, e Expense) 
 // ListExpenses returns one page of the expenses visible under sc,
 // newest first, the total number visible (independent of the page),
 // and their total amount in piasters — count and sum cover the
-// visible set only, never the whole tenant. Visibility follows the
-// wallet (MT7): a wallet expense belongs to its wallet's branch, and
-// a wallet-less expense is tenant-level, visible only cross-branch
-// (branches.cross). This is exactly the rule the reports expense
+// visible set only, never the whole tenant. Visibility is the
+// effective branch COALESCE(wallet branch, expenses.branch_id)
+// (MT7 + migration 048): a wallet expense belongs to its wallet's
+// branch, an obligation-payment expense to the obligation's branch,
+// and a wallet-less NULL-branch expense is tenant-level, visible
+// only cross-branch (branches.cross). This is exactly the rule the
+// reports expense
 // total uses (summaryExpenses in reports.go), so the page and the
 // report never diverge; the report additionally surfaces the
 // wallet-less subset separately. A limit <= 0 falls back to 20 and a
@@ -201,12 +213,13 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 	if offset < 0 {
 		offset = 0
 	}
-	// LEFT JOIN + w.branch_id = ? drops wallet-less rows (NULL branch)
-	// in a branch scope and keeps them cross-branch, as in reports.
+	// LEFT JOIN + COALESCE(w.branch_id, e.branch_id) = ? drops
+	// tenant-level rows (NULL effective branch) in a branch scope
+	// and keeps them cross-branch, as in reports.
 	where := ""
 	var scopeArgs []any
 	if !sc.CrossBranch {
-		where = " WHERE w.branch_id = ?"
+		where = " WHERE COALESCE(w.branch_id, e.branch_id) = ?"
 		scopeArgs = append(scopeArgs, sc.BranchID)
 	}
 	var total int
@@ -219,7 +232,7 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 		return nil, 0, 0, fmt.Errorf("count expenses: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.id, e.public_id, e.label, e.amount, e.vat_amount, e.wallet_id, e.spent_at, e.created_by, e.created_at
+		`SELECT e.id, e.public_id, e.label, e.amount, e.vat_amount, e.wallet_id, e.spent_at, e.created_by, e.created_at, COALESCE(w.branch_id, e.branch_id, 0)
 		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id`+where+`
 		 ORDER BY e.id DESC LIMIT ? OFFSET ?`,
 		append(scopeArgs, limit, offset)...,
@@ -234,7 +247,7 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 		var amount, vatAmount int64
 		var walletID sql.NullInt64
 		if err := rows.Scan(&e.ID, &e.PublicID, &e.Label, &amount, &vatAmount, &walletID,
-			&e.SpentAt, &e.CreatedBy, &e.CreatedAt); err != nil {
+			&e.SpentAt, &e.CreatedBy, &e.CreatedAt, &e.BranchID); err != nil {
 			return nil, 0, 0, fmt.Errorf("scan expense: %w", err)
 		}
 		e.Amount = money.Piaster(amount)

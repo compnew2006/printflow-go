@@ -324,6 +324,13 @@ func main() {
 	// by the existing catalog screen permission (inventory.view).
 	mux.HandleFunc("GET /sheet-cut-calculator", srv.SheetCutCalculatorPage)
 	mux.HandleFunc("POST /sheet-cut-calculator", srv.SheetCutCalculator)
+	mux.HandleFunc("POST /preferences", srv.PreferencesUpdate)
+	mux.HandleFunc("GET /installation-calendar", srv.InstallationCalendarPage)
+	mux.HandleFunc("POST /installation-calendar/{publicID}", srv.InstallationDateSet)
+	mux.HandleFunc("GET /obligations", srv.ObligationsPage)
+	mux.HandleFunc("POST /obligations", srv.ObligationCreate)
+	mux.HandleFunc("POST /obligations/{publicID}/pay", srv.ObligationPay)
+	mux.HandleFunc("POST /obligations/{publicID}/delete", srv.ObligationDelete)
 	mux.HandleFunc("POST /catalog/papers/{publicID}/photo", srv.PaperPhotoUpload)
 	mux.HandleFunc("GET /uploads/{publicID}", srv.UploadDownload)
 	mux.HandleFunc("POST /uploads/{publicID}/delete", srv.UploadDelete)

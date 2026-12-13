@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تقويم التركيب — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+<h1>تقويم التركيب</h1>
+<p><a href="/">رجوع للوحة التحكم</a></p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<form method="get" action="/installation-calendar">
+<label>الشهر <input type="month" name="month" value="{{.Month}}"></label>
+<button type="submit">اعرض</button>
+<a href="/installation-calendar?month={{.PrevMonth}}">الشهر اللي فات</a>
+<a href="/installation-calendar?month={{.NextMonth}}">الشهر الجاي</a>
+</form>
+
+<h2>تركيبات {{.Month}}</h2>
+{{if .Scheduled}}
+<table>
+<thead><tr><th>التاريخ</th><th>العميل</th><th>الفاتورة</th><th>المرحلة</th><th>غيّر التاريخ</th></tr></thead>
+<tbody>
+{{range .Scheduled}}<tr>
+<td>{{.Date}}</td><td>{{.CustomerName}}</td><td>{{.InvoiceNumber}}</td><td>{{.Stage}}</td>
+<td><form method="post" action="/installation-calendar/{{.OrderPublicID}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="month" value="{{$.Month}}">
+<input type="date" name="installation_date" value="{{.Date}}">
+<button type="submit">احفظ</button></form></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>مفيش تركيبات متجدولة في الشهر ده.</p>{{end}}
+
+<h2>شغل لسه من غير تاريخ تركيب</h2>
+{{if .Unscheduled}}
+<table>
+<thead><tr><th>العميل</th><th>الفاتورة</th><th>المرحلة</th><th>حدّد تاريخ التركيب</th></tr></thead>
+<tbody>
+{{range .Unscheduled}}<tr>
+<td>{{.CustomerName}}</td><td>{{.InvoiceNumber}}</td><td>{{.Stage}}</td>
+<td><form method="post" action="/installation-calendar/{{.OrderPublicID}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="month" value="{{$.Month}}">
+<input type="date" name="installation_date" required>
+<button type="submit">جدول</button></form></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>كل الشغل المفتوح ليه تاريخ تركيب.</p>{{end}}
+</main>
+</body>
+</html>

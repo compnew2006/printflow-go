@@ -116,7 +116,8 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	}
 	rows.Close()
 
-	// Recorded input VAT: expenses in scope (wallet branch, MT7).
+	// Recorded input VAT: expenses in scope (effective branch
+	// COALESCE(wallet branch, branch_id), MT7 + migration 048).
 	query := `SELECT COUNT(*),
 			COALESCE(SUM(CASE WHEN e.vat_amount > 0 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(e.vat_amount), 0)
@@ -124,7 +125,7 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 		WHERE date(e.spent_at, 'localtime') BETWEEN ? AND ?`
 	args := []any{from, to}
 	if !sc.CrossBranch {
-		query += " AND w.branch_id = ?"
+		query += " AND COALESCE(w.branch_id, e.branch_id) = ?"
 		args = append(args, sc.BranchID)
 	}
 	var inputVAT int64
@@ -137,7 +138,7 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	var noWalletVAT int64
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(vat_amount), 0) FROM expenses
-		 WHERE wallet_id IS NULL AND vat_amount > 0
+		 WHERE wallet_id IS NULL AND branch_id IS NULL AND vat_amount > 0
 		   AND date(spent_at, 'localtime') BETWEEN ? AND ?`,
 		from, to).Scan(&sum.InputNoWalletCount, &noWalletVAT); err != nil {
 		return VATSummary{}, fmt.Errorf("vat report wallet-less expenses: %w", err)

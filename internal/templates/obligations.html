@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الالتزامات المتكررة — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+<h1>الالتزامات المتكررة</h1>
+<p><a href="/">رجوع للوحة التحكم</a></p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<p class="note">إيجار، اشتراكات، أي مبلغ بيتكرر. لما تدفع، بيتم تسجيله مصروف عادي وبيتقدّم تاريخ الاستحقاق فترة واحدة.</p>
+
+<form method="post" action="/obligations">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الاسم <input type="text" name="label" value="{{.FormLabel}}" required></label>
+<label>المبلغ (جنيه) <input type="number" name="amount" min="0" step="any" value="{{.FormAmount}}" required></label>
+<label>التكرار
+<select name="period">
+<option value="weekly">أسبوعي</option>
+<option value="monthly" selected>شهري</option>
+<option value="quarterly">ربع سنوي</option>
+<option value="yearly">سنوي</option>
+</select></label>
+<label>أقرب استحقاق <input type="date" name="next_due" value="{{.FormNextDue}}" required></label>
+<label>نبّهني قبلها بكام يوم <input type="number" name="remind_days" min="0" max="90" value="7"></label>
+<button type="submit">ضيف الالتزام</button>
+</form>
+
+{{if .Rows}}
+<table>
+<thead><tr><th>الاسم</th><th>المبلغ</th><th>التكرار</th><th>الاستحقاق الجاي</th><th>الحالة</th><th></th><th></th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.PeriodLabel}}</td><td>{{.NextDue}}</td>
+<td>{{if .Overdue}}متأخر{{else if .DueSoon}}قرب يستحق{{else}}لسه بدري{{end}}</td>
+<td><form method="post" action="/obligations/{{.PublicID}}/pay"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="expected_due" value="{{.NextDue}}"><button type="submit">ادفع</button></form></td>
+<td><form method="post" action="/obligations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">احذف</button></form></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>مفيش التزامات متكررة لسه.</p>{{end}}
+</main>
+</body>
+</html>

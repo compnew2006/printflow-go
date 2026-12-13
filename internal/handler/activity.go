@@ -42,6 +42,7 @@ var activityActionLabels = map[string]string{
 	"wallet.create":            "أضاف محفظة",
 	"treasury.movement.create": "حركة خزينة",
 	"expense.create":           "سجّل مصروف",
+	"obligation.pay":           "دفع التزام متكرر",
 	"quotation.create":         "عمل عرض سعر",
 	"quotation.convert":        "حوّل عرض سعر",
 	"quotation.delete":         "مسح عرض سعر",
@@ -69,18 +70,19 @@ var activityActionLabels = map[string]string{
 }
 
 var activityEntityLabels = map[string]string{
-	"invoice":          "فاتورة",
-	"customer":         "عميل",
-	"wallet":           "محفظة",
-	"expense":          "مصروف",
-	"quotation":        "عرض سعر",
-	"employee":         "موظف",
-	"counter":          "عداد ماكينة",
-	"order":            "أمر شغل",
-	"user":             "مستخدم",
-	"asset":            "أصل ثابت",
-	"proof":            "بروفة",
-	"product_bom_line": "خامة منتج",
+	"invoice":              "فاتورة",
+	"customer":             "عميل",
+	"wallet":               "محفظة",
+	"expense":              "مصروف",
+	"recurring_obligation": "التزام متكرر",
+	"quotation":            "عرض سعر",
+	"employee":             "موظف",
+	"counter":              "عداد ماكينة",
+	"order":                "أمر شغل",
+	"user":                 "مستخدم",
+	"asset":                "أصل ثابت",
+	"proof":                "بروفة",
+	"product_bom_line":     "خامة منتج",
 }
 
 func activityLabel(labels map[string]string, code string) string {
