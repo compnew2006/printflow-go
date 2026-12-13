@@ -159,6 +159,7 @@ func main() {
 	mux.HandleFunc("POST /customers", srv.CustomerCreate)
 	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
 	mux.HandleFunc("POST /customers/{publicID}/delete", srv.CustomerDelete)
+	mux.HandleFunc("POST /customers/{publicID}/price-level", srv.CustomerPriceLevelUpdate)
 	// Customer portal (Stage 10, Task F1): management issue/revoke
 	// (auth + CSRF + customers.portal + branch scope inside the
 	// handlers) and the no-login customer surface. The portal GETs

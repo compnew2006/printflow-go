@@ -81,6 +81,13 @@ func (q Quotation) DisplayStatus(today string) string {
 // a real YYYY-MM-DD date, customer_name non-empty (after snapshot
 // fill), and a given customer_id must exist.
 func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error) {
+	return s.addQuotation(ctx, q, nil)
+}
+
+// addQuotation is AddQuotation plus optional priced lines inserted in
+// the SAME transaction (EgyPrint item 3): quote, lines and activity
+// land together or not at all.
+func (s *Store) addQuotation(ctx context.Context, q Quotation, priced []pricedSizedLine) (Quotation, error) {
 	if q.Total < 0 {
 		return Quotation{}, validationErrorf("إجمالي عرض السعر ما ينفعش يكون بالسالب")
 	}
@@ -143,6 +150,15 @@ func (s *Store) AddQuotation(ctx context.Context, q Quotation) (Quotation, error
 		"SELECT number, created_at FROM quotations WHERE id = ?", id,
 	).Scan(&q.Number, &q.CreatedAt); err != nil {
 		return Quotation{}, fmt.Errorf("read quotation number: %w", err)
+	}
+	for _, line := range priced {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO quotation_lines (quotation_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			q.ID, line.label, line.qty, int64(line.unitPrice), int64(line.total),
+			line.pricingJSON, q.BranchID); err != nil {
+			return Quotation{}, fmt.Errorf("insert quotation line: %w", err)
+		}
 	}
 	if err := s.logCreateTx(ctx, tx, q.CreatedBy, "quotation.create", "quotation", publicID, q.BranchID); err != nil {
 		return Quotation{}, err
@@ -319,6 +335,18 @@ func (s *Store) DeleteQuotation(ctx context.Context, publicID string, userID int
 	if err := guardStorefrontQuotation(ctx, tx, publicID, sc); err != nil {
 		return err
 	}
+	// Lines first (FK, migration 044), only for the in-scope quote.
+	lineQuery := `DELETE FROM quotation_lines WHERE quotation_id IN
+		(SELECT id FROM quotations WHERE public_id = ?`
+	lineArgs := []any{publicID}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		lineQuery += " AND " + clause
+		lineArgs = append(lineArgs, cargs...)
+	}
+	lineQuery += ")"
+	if _, err := tx.ExecContext(ctx, lineQuery, lineArgs...); err != nil {
+		return fmt.Errorf("delete quotation lines: %w", err)
+	}
 	query := "DELETE FROM quotations WHERE public_id = ?"
 	args := []any{publicID}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
@@ -347,4 +375,69 @@ func (s *Store) DeleteQuotation(ctx context.Context, publicID string, userID int
 
 func logQuotationActivity(ctx context.Context, tx *sql.Tx, action, publicID string, userID int64, sc BranchScope) error {
 	return logActivity(ctx, tx, userID, action, "quotation", publicID, sc.BranchID)
+}
+
+// QuotationLine is one stored quotation line (migration 044).
+type QuotationLine struct {
+	ID          int64
+	QuotationID int64
+	Label       string
+	Qty         int
+	UnitPrice   money.Piaster // resolved rate (per piece/m²/linear-m)
+	LineTotal   money.Piaster
+	PricingJSON string
+	BranchID    int64
+}
+
+// AddQuotationWithLines stores a quotation whose total is computed
+// SERVER-side from its lines (unit/area/linear, price levels via the
+// linked customer) — q.Total is ignored. Lines and quotation land in
+// one transaction; any invalid line stores nothing.
+func (s *Store) AddQuotationWithLines(ctx context.Context, q Quotation, lines []SizedLineInput) (Quotation, error) {
+	if len(lines) == 0 {
+		return Quotation{}, validationErrorf("ضيف بند واحد على الأقل لعرض السعر")
+	}
+	if q.BranchID <= 0 {
+		q.BranchID = 1
+	}
+	level := s.CustomerPriceLevel(ctx, q.CustomerID)
+	priced := make([]pricedSizedLine, 0, len(lines))
+	var total money.Piaster
+	for _, in := range lines {
+		line, err := s.computeSizedLine(ctx, in, level, q.BranchID)
+		if err != nil {
+			return Quotation{}, err
+		}
+		if line.total > 0 && total > money.Piaster(1<<62)-line.total {
+			return Quotation{}, validationErrorf("إجمالي عرض السعر أكبر من الحد المسموح")
+		}
+		total += line.total
+		priced = append(priced, line)
+	}
+	q.Total = total
+	return s.addQuotation(ctx, q, priced)
+}
+
+// ListQuotationLines returns a quotation's lines in entry order
+// (empty for legacy total-only quotations).
+func (s *Store) ListQuotationLines(ctx context.Context, quotationID int64) ([]QuotationLine, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, quotation_id, label, qty, unit_price, line_total, pricing_json, branch_id
+		 FROM quotation_lines WHERE quotation_id = ? ORDER BY id`, quotationID)
+	if err != nil {
+		return nil, fmt.Errorf("list quotation lines: %w", err)
+	}
+	defer rows.Close()
+	var lines []QuotationLine
+	for rows.Next() {
+		var line QuotationLine
+		var unit, total int64
+		if err := rows.Scan(&line.ID, &line.QuotationID, &line.Label, &line.Qty,
+			&unit, &total, &line.PricingJSON, &line.BranchID); err != nil {
+			return nil, fmt.Errorf("scan quotation line: %w", err)
+		}
+		line.UnitPrice, line.LineTotal = money.Piaster(unit), money.Piaster(total)
+		lines = append(lines, line)
+	}
+	return lines, rows.Err()
 }

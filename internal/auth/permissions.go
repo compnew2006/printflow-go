@@ -101,7 +101,7 @@ var OperationSwitches = []Switch{
 	{"customers", "create", "إضافة عميل", true, ""},
 	{"customers", "delete", "حذف عميل", true, ""},
 	{"customers", "portal", "رابط بوابة العميل (إصدار / إلغاء)", true, ""}, // Task F1
-	{"customers", "edit", "تعديل عميل", false, "مفيش شاشة تعديل عميل لسه — المفتاح محفوظ وهيتفعّل معاها"},
+	{"customers", "edit", "تعديل عميل", true, ""},                          // EgyPrint item 3: price-level edit on the profile
 	{"suppliers", "create", "إضافة مورد", true, ""},
 	{"suppliers", "delete", "حذف مورد", false, "مفيش حذف مورد لسه — المفتاح محفوظ وهيتفعّل معاه"},
 	{"expenses", "create", "إضافة مصروف", true, ""},

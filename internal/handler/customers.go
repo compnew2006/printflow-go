@@ -48,6 +48,7 @@ type customerRow struct {
 	Name       string
 	Phone      string
 	Balance    string
+	PriceLevel string
 	ProfileURL string
 }
 
@@ -106,6 +107,12 @@ type customerProfilePage struct {
 	// Statement (Task F4): chronological invoices/payments with a
 	// running balance, in the viewer's branch scope.
 	Statement []customerStatementRow
+	// Price level (EgyPrint item 3): current level + edit form gated
+	// by customers.edit (now enforced by this endpoint).
+	PriceLevel      string
+	PriceLevelLabel string
+	CanEditLevel    bool
+	LevelAction     string
 }
 
 // customerStore builds the tenant store for the session, writing the
@@ -178,7 +185,7 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
 		_, err := st.AddCustomer(r.Context(), store.Customer{
-			Name: name, Phone: phone,
+			Name: name, Phone: phone, PriceLevel: strings.TrimSpace(r.FormValue("price_level")),
 			ActorID: user.ID, ActorBranchID: sessionBranchID(user),
 		})
 		if err != nil {
@@ -360,6 +367,7 @@ func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *sto
 			Name:       c.Name,
 			Phone:      c.Phone,
 			Balance:    c.Balance.String(),
+			PriceLevel: store.PriceLevelLabel(c.PriceLevel),
 			ProfileURL: "/customers/" + c.PublicID,
 		})
 	}
@@ -421,6 +429,10 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		balanceNote = " (الرصيد الافتتاحي + فواتير كل الفروع المقفولة ناقص دفعاتها)"
 	}
 	canPortal, portalTokens, portalOtherScopeLive := s.portalProfileSection(r, st, sqldb, cust)
+	canEditLevel, err := auth.HasPermission(sqldb, UserFromContext(r), "customers", "edit")
+	if err != nil {
+		canEditLevel = false
+	}
 	data := customerProfilePage{
 		CanPortal:            canPortal,
 		PortalTokens:         portalTokens,
@@ -434,6 +446,10 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		CreatedAt:            formatInvoiceDate(cust.CreatedAt),
 		DeleteAction:         "/customers/" + cust.PublicID + "/delete",
 		CSRFToken:            token,
+		PriceLevel:           cust.PriceLevel,
+		PriceLevelLabel:      store.PriceLevelLabel(cust.PriceLevel),
+		CanEditLevel:         canEditLevel,
+		LevelAction:          "/customers/" + cust.PublicID + "/price-level",
 	}
 	for _, inv := range invoices {
 		row := customerInvoiceRow{
@@ -468,4 +484,40 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = customerProfileTemplate.Execute(w, data)
+}
+
+// CustomerPriceLevelUpdate serves POST /customers/{publicID}/price-level
+// (customers.edit + CSRF): sets retail/trade/wholesale, PRG to profile.
+func (s *Server) CustomerPriceLevelUpdate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, ok := s.customerStore(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "customers", "edit", "مش مسموح لك تعدل مستوى سعر العميل") {
+			return
+		}
+		publicID := r.PathValue("publicID")
+		err := st.SetCustomerPriceLevel(r.Context(), publicID,
+			strings.TrimSpace(r.FormValue("price_level")), user.ID, sessionBranchID(user))
+		switch {
+		case err == nil:
+			http.Redirect(w, r, "/customers/"+publicID, http.StatusSeeOther)
+		case errors.Is(err, store.ErrCustomerNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, store.ErrValidation):
+			cust, ok := s.loadViewableCustomer(w, r, st, sqldb)
+			if !ok {
+				return
+			}
+			s.renderCustomerProfile(w, r, st, sqldb, cust, http.StatusUnprocessableEntity, err.Error())
+		default:
+			log.Printf("set customer price level: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+		}
+	})(w, r)
 }

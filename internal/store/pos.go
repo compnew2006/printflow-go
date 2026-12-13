@@ -45,8 +45,9 @@ const (
 
 // POS product kinds: per piece, or per m² with a dimension dialog.
 const (
-	POSProductUnit = "unit"
-	POSProductArea = "area"
+	POSProductUnit   = "unit"
+	POSProductArea   = "area"
+	POSProductLinear = "linear" // per linear metre (EgyPrint item 3)
 )
 
 // Grid item sources: a POS product, or an existing catalog row.
@@ -138,9 +139,14 @@ type POSProduct struct {
 	Name     string
 	Kind     string
 	Price    money.Piaster
-	BranchID int64
-	Active   bool
-	Source   string
+	// Optional per-level prices + minimum billable area (migration
+	// 044); nil/0 = retail fallback / no minimum.
+	PriceTrade     *money.Piaster
+	PriceWholesale *money.Piaster
+	MinAreaM2      float64
+	BranchID       int64
+	Active         bool
+	Source         string
 }
 
 // POSShift is one cashier shift. Expected*/Actual* are the close
@@ -215,6 +221,10 @@ type POSLineInput struct {
 	HeightM         float64
 	CustomLabel     string
 	CustomUnitPrice money.Piaster
+	// PriceLevel selects the catalog price level server-side (the
+	// form sends only the level name, never a price). "" = retail;
+	// a customer linked to the cart invoice overrides it.
+	PriceLevel string
 }
 
 // POSCartLine is one cart (draft invoice) line for display.
@@ -417,8 +427,16 @@ func (s *Store) CreatePOSProduct(ctx context.Context, p POSProduct, actorID int6
 	if p.Kind == "" {
 		p.Kind = POSProductUnit
 	}
-	if p.Kind != POSProductUnit && p.Kind != POSProductArea {
-		return POSProduct{}, validationErrorf("نوع المنتج لازم يكون بالقطعة أو بالمتر المربع")
+	if p.Kind != POSProductUnit && p.Kind != POSProductArea && p.Kind != POSProductLinear {
+		return POSProduct{}, validationErrorf("نوع المنتج لازم يكون بالقطعة أو بالمتر المربع أو بالمتر الطولي")
+	}
+	for _, lp := range []*money.Piaster{p.PriceTrade, p.PriceWholesale} {
+		if lp != nil && *lp < 0 {
+			return POSProduct{}, validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
+		}
+	}
+	if p.MinAreaM2 < 0 {
+		return POSProduct{}, validationErrorf("الحد الأدنى للمساحة ما ينفعش يكون بالسالب")
 	}
 	if p.Price < 0 {
 		return POSProduct{}, validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
@@ -434,8 +452,10 @@ func (s *Store) CreatePOSProduct(ctx context.Context, p POSProduct, actorID int6
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO pos_products (public_id, name, kind, price, branch_id) VALUES (?, ?, ?, ?, ?)`,
-		publicID, p.Name, p.Kind, int64(p.Price), p.BranchID)
+		`INSERT INTO pos_products (public_id, name, kind, price, price_trade, price_wholesale, min_area_x10000, branch_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		publicID, p.Name, p.Kind, int64(p.Price), levelArg(p.PriceTrade), levelArg(p.PriceWholesale),
+		int64(p.MinAreaM2*10_000+0.5), p.BranchID)
 	if err != nil {
 		return POSProduct{}, posUniqueOrWrap(err, "منتج بنفس الاسم موجود في الفرع ده", "insert pos product")
 	}
@@ -459,7 +479,7 @@ func (s *Store) ListPOSProducts(ctx context.Context, sc BranchScope, q string) (
 	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 	var out []POSProduct
 
-	query := `SELECT id, public_id, name, kind, price, branch_id FROM pos_products WHERE active = 1`
+	query := `SELECT id, public_id, name, kind, price, price_trade, price_wholesale, min_area_x10000, branch_id FROM pos_products WHERE active = 1`
 	args := []any{}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
 		query += " AND " + clause
@@ -475,12 +495,15 @@ func (s *Store) ListPOSProducts(ctx context.Context, sc BranchScope, q string) (
 	}
 	for rows.Next() {
 		var p POSProduct
-		var price int64
-		if err := rows.Scan(&p.ID, &p.PublicID, &p.Name, &p.Kind, &price, &p.BranchID); err != nil {
+		var price, minArea int64
+		var trade, wholesale sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.PublicID, &p.Name, &p.Kind, &price, &trade, &wholesale, &minArea, &p.BranchID); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan pos product: %w", err)
 		}
 		p.Price, p.Active, p.Source = money.Piaster(price), true, POSSourceProduct
+		p.PriceTrade, p.PriceWholesale = levelPtr(trade), levelPtr(wholesale)
+		p.MinAreaM2 = float64(minArea) / 10_000
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -500,12 +523,13 @@ func (s *Store) ListPOSProducts(ctx context.Context, sc BranchScope, q string) (
 		}
 		out = append(out, POSProduct{
 			ID: paper.ID, PublicID: paper.PublicID, Name: name, Kind: POSProductUnit,
-			Price: paper.PricePerSheet, Active: true, Source: POSSourcePaper,
+			Price: paper.PricePerSheet, PriceTrade: paper.PriceTrade,
+			PriceWholesale: paper.PriceWholesale, Active: true, Source: POSSourcePaper,
 		})
 	}
 
 	finRows, err := s.db.QueryContext(ctx,
-		`SELECT id, public_id, label, basis, rate FROM finishing_services ORDER BY id`)
+		`SELECT id, public_id, label, basis, rate, price_trade, price_wholesale FROM finishing_services ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list catalog finishing for pos: %w", err)
 	}
@@ -513,7 +537,8 @@ func (s *Store) ListPOSProducts(ctx context.Context, sc BranchScope, q string) (
 	for finRows.Next() {
 		var id, rate int64
 		var publicID, label, basis string
-		if err := finRows.Scan(&id, &publicID, &label, &basis, &rate); err != nil {
+		var trade, wholesale sql.NullInt64
+		if err := finRows.Scan(&id, &publicID, &label, &basis, &rate, &trade, &wholesale); err != nil {
 			return nil, fmt.Errorf("scan catalog finishing: %w", err)
 		}
 		if q != "" && !strings.Contains(label, q) {
@@ -521,7 +546,9 @@ func (s *Store) ListPOSProducts(ctx context.Context, sc BranchScope, q string) (
 		}
 		out = append(out, POSProduct{
 			ID: id, PublicID: publicID, Name: label + " (" + finishingBasisLabel(basis) + ")",
-			Kind: POSProductUnit, Price: money.Piaster(rate), Active: true, Source: POSSourceFinishing,
+			Kind: POSProductUnit, Price: money.Piaster(rate),
+			PriceTrade: levelPtr(trade), PriceWholesale: levelPtr(wholesale),
+			Active: true, Source: POSSourceFinishing,
 		})
 	}
 	return out, finRows.Err()
@@ -870,6 +897,9 @@ func (s *Store) POSAddLine(ctx context.Context, shiftPublicID string, sc BranchS
 
 // posResolveLine turns a line request into (label, qty, unit price,
 // pricing_json) with the price always from the DB except custom lines.
+// Catalog prices resolve at the price level (EgyPrint item 3): the
+// cart invoice's linked customer wins, else the requested level,
+// else retail — the form never carries a catalog price.
 func (s *Store) posResolveLine(ctx context.Context, sh POSShift, in POSLineInput) (string, int, money.Piaster, string, error) {
 	if strings.TrimSpace(in.ProductPublicID) == "" {
 		label := strings.TrimSpace(in.CustomLabel)
@@ -881,66 +911,55 @@ func (s *Store) posResolveLine(ctx context.Context, sh POSShift, in POSLineInput
 		}
 		return label, in.Qty, in.CustomUnitPrice, `{"pos":"custom"}`, nil
 	}
-	switch in.Source {
-	case POSSourceProduct:
-		var name, kind string
-		var price, branchID int64
-		err := s.db.QueryRowContext(ctx,
-			`SELECT name, kind, price, branch_id FROM pos_products WHERE public_id = ? AND active = 1`,
-			in.ProductPublicID).Scan(&name, &kind, &price, &branchID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && branchID != sh.BranchID) {
-			return "", 0, 0, "", ErrPOSNotFound
+	if !ValidPriceLevel(in.PriceLevel) {
+		return "", 0, 0, "", validationErrorf("مستوى السعر مش معروف")
+	}
+	level := in.PriceLevel
+	if sh.DraftInvoiceID > 0 {
+		var customerID sql.NullInt64
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT customer_id FROM invoices WHERE id = ?`, sh.DraftInvoiceID,
+		).Scan(&customerID); err == nil && customerID.Int64 > 0 {
+			level = s.CustomerPriceLevel(ctx, customerID.Int64)
 		}
+	}
+	if level == "" {
+		level = PriceLevelRetail
+	}
+	resolved, err := s.ResolveCatalogPrice(ctx, in.Source, in.ProductPublicID, level, sh.BranchID)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	switch resolved.Kind {
+	case POSProductArea:
+		if !(in.WidthM > 0) || !(in.HeightM > 0) {
+			return "", 0, 0, "", validationErrorf("اكتب العرض والطول بالمتر للمنتج ده")
+		}
+		total, err := pricing.AreaCost(in.WidthM*100, in.HeightM*100, resolved.Price, in.Qty, resolved.MinAreaM2)
 		if err != nil {
-			return "", 0, 0, "", fmt.Errorf("pos product lookup: %w", err)
+			return "", 0, 0, "", validationErrorf("المقاس أو السعر أكبر من الحد المسموح")
 		}
-		if kind == POSProductArea {
-			if !(in.WidthM > 0) || !(in.HeightM > 0) {
-				return "", 0, 0, "", validationErrorf("اكتب العرض والطول بالمتر للمنتج ده")
-			}
-			total, err := pricing.OutdoorCost(in.WidthM, in.HeightM, money.Piaster(price), in.Qty)
-			if err != nil {
-				return "", 0, 0, "", validationErrorf("المقاس أو السعر أكبر من الحد المسموح")
-			}
-			label := fmt.Sprintf("%s (%g×%g م × %d)", name, in.WidthM, in.HeightM, in.Qty)
-			record := fmt.Sprintf(`{"pos":"area","width_m":%g,"height_m":%g,"qty":%d,"price_per_sqm_piasters":%d}`,
-				in.WidthM, in.HeightM, in.Qty, price)
-			// One line of the computed total; real qty in the label
-			// + pricing_json (the Task 16 storage convention).
-			return label, 1, total, record, nil
+		label := fmt.Sprintf("%s (%g×%g م × %d)", resolved.Name, in.WidthM, in.HeightM, in.Qty)
+		record := fmt.Sprintf(`{"pos":"area","width_m":%g,"height_m":%g,"qty":%d,"price_per_sqm_piasters":%d,"price_level":%q,"min_area_m2":%g}`,
+			in.WidthM, in.HeightM, in.Qty, int64(resolved.Price), level, resolved.MinAreaM2)
+		// One line of the computed total; real qty in the label
+		// + pricing_json (the Task 16 storage convention).
+		return label, 1, total, record, nil
+	case POSProductLinear:
+		if !(in.WidthM > 0) {
+			return "", 0, 0, "", validationErrorf("اكتب الطول بالمتر للمنتج ده")
 		}
-		return name, in.Qty, money.Piaster(price), `{"pos":"product"}`, nil
-	case POSSourcePaper:
-		var kind string
-		var gsm, widthMM, heightMM int
-		var price int64
-		err := s.db.QueryRowContext(ctx,
-			`SELECT kind, gsm, width_mm, height_mm, price_per_sheet FROM papers WHERE public_id = ?`,
-			in.ProductPublicID).Scan(&kind, &gsm, &widthMM, &heightMM, &price)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", 0, 0, "", ErrPOSNotFound
-		}
+		total, err := pricing.LinearCost(in.WidthM*100, resolved.Price, in.Qty)
 		if err != nil {
-			return "", 0, 0, "", fmt.Errorf("pos paper lookup: %w", err)
+			return "", 0, 0, "", validationErrorf("المقاس أو السعر أكبر من الحد المسموح")
 		}
-		return fmt.Sprintf("ورق %s %d جرام (%d×%d مم)", kind, gsm, widthMM, heightMM),
-			in.Qty, money.Piaster(price), `{"pos":"paper"}`, nil
-	case POSSourceFinishing:
-		var label, basis string
-		var rate int64
-		err := s.db.QueryRowContext(ctx,
-			`SELECT label, basis, rate FROM finishing_services WHERE public_id = ?`,
-			in.ProductPublicID).Scan(&label, &basis, &rate)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", 0, 0, "", ErrPOSNotFound
-		}
-		if err != nil {
-			return "", 0, 0, "", fmt.Errorf("pos finishing lookup: %w", err)
-		}
-		return label + " (" + finishingBasisLabel(basis) + ")", in.Qty, money.Piaster(rate),
-			`{"pos":"finishing"}`, nil
+		label := fmt.Sprintf("%s (%g م طولي × %d)", resolved.Name, in.WidthM, in.Qty)
+		record := fmt.Sprintf(`{"pos":"linear","length_m":%g,"qty":%d,"price_per_linear_m_piasters":%d,"price_level":%q}`,
+			in.WidthM, in.Qty, int64(resolved.Price), level)
+		return label, 1, total, record, nil
 	default:
-		return "", 0, 0, "", validationErrorf("مصدر المنتج مش معروف")
+		record := fmt.Sprintf(`{"pos":%q,"price_level":%q}`, in.Source, level)
+		return resolved.Name, in.Qty, resolved.Price, record, nil
 	}
 }
 

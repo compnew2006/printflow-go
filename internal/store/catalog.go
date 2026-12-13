@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -20,7 +21,10 @@ type Paper struct {
 	WidthMM       int
 	HeightMM      int
 	PricePerSheet money.Piaster
-	StockSheets   int
+	// Optional per-level prices (migration 044); nil = retail fallback.
+	PriceTrade     *money.Piaster
+	PriceWholesale *money.Piaster
+	StockSheets    int
 }
 
 // AddPaper inserts one catalog paper. A duplicate (kind, gsm, width,
@@ -36,9 +40,10 @@ func (s *Store) AddPaper(ctx context.Context, p Paper) error {
 		return fmt.Errorf("generate paper public id: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO papers (public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO papers (public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		publicID, p.Kind, p.GSM, p.WidthMM, p.HeightMM, int64(p.PricePerSheet), p.StockSheets,
+		levelArg(p.PriceTrade), levelArg(p.PriceWholesale),
 	); err != nil {
 		return fmt.Errorf("insert paper: %w", err)
 	}
@@ -48,7 +53,7 @@ func (s *Store) AddPaper(ctx context.Context, p Paper) error {
 // ListPapers returns the tenant's whole paper catalog in id order.
 func (s *Store) ListPapers(ctx context.Context) ([]Paper, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets
+		`SELECT id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale
 		 FROM papers ORDER BY id`,
 	)
 	if err != nil {
@@ -59,10 +64,12 @@ func (s *Store) ListPapers(ctx context.Context) ([]Paper, error) {
 	for rows.Next() {
 		var p Paper
 		var price int64
-		if err := rows.Scan(&p.ID, &p.PublicID, &p.Kind, &p.GSM, &p.WidthMM, &p.HeightMM, &price, &p.StockSheets); err != nil {
+		var trade, wholesale sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.PublicID, &p.Kind, &p.GSM, &p.WidthMM, &p.HeightMM, &price, &p.StockSheets, &trade, &wholesale); err != nil {
 			return nil, fmt.Errorf("scan paper: %w", err)
 		}
 		p.PricePerSheet = money.Piaster(price)
+		p.PriceTrade, p.PriceWholesale = levelPtr(trade), levelPtr(wholesale)
 		papers = append(papers, p)
 	}
 	if err := rows.Err(); err != nil {

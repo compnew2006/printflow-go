@@ -23,11 +23,11 @@
 
 <table>
 <thead>
-<tr><th>الاسم</th><th>الموبايل</th><th>الرصيد (جنيه)</th></tr>
+<tr><th>الاسم</th><th>الموبايل</th><th>مستوى السعر</th><th>الرصيد (جنيه)</th></tr>
 </thead>
 <tbody>
-{{range .Customers}}<tr><td><a href="{{.ProfileURL}}">{{.Name}}</a></td><td>{{.Phone}}</td><td>{{.Balance}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش عملاء مطابقين للبحث ده</td></tr>
+{{range .Customers}}<tr><td><a href="{{.ProfileURL}}">{{.Name}}</a></td><td>{{.Phone}}</td><td>{{.PriceLevel}}</td><td>{{.Balance}}</td></tr>
+{{else}}<tr><td colspan="4">مفيش عملاء مطابقين للبحث ده</td></tr>
 {{end}}</tbody>
 </table>
 
@@ -44,6 +44,13 @@
 </label>
 <label>الموبايل (اختياري)
 <input type="tel" name="phone" value="{{.FormPhone}}">
+</label>
+<label>مستوى السعر
+<select name="price_level">
+<option value="retail">قطاعي</option>
+<option value="trade">تجاري</option>
+<option value="wholesale">جملة</option>
+</select>
 </label>
 <button type="submit">ضيف العميل</button>
 </form>

@@ -56,7 +56,7 @@
 {{range .Products}}
 <section class="pos-card">
 <h3>{{.Name}}</h3>
-<p class="price">{{.Price}} جنيه{{if .Area}} / متر مربع{{end}}</p>
+<p class="price">{{.Price}} جنيه{{if .Area}} / متر مربع{{end}}{{if .Linear}} / متر طولي{{end}}{{if .Levels}} ({{.Levels}}){{end}}</p>
 {{if $.CanSell}}
 <form method="post" action="/pos/shifts/{{$.ShiftID}}/lines">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -72,7 +72,18 @@
 <input type="text" name="height_m" inputmode="decimal" required>
 </label>
 </details>
+{{end}}{{if .Linear}}
+<label>الطول بالمتر
+<input type="text" name="width_m" inputmode="decimal" required>
+</label>
 {{end}}
+<label>مستوى السعر
+<select name="price_level">
+<option value="retail">قطاعي</option>
+<option value="trade">تجاري</option>
+<option value="wholesale">جملة</option>
+</select>
+</label>
 <label>الكمية
 <input type="number" name="qty" value="1" min="1" required>
 </label>
@@ -267,10 +278,20 @@
 <select name="kind">
 <option value="unit">بالقطعة</option>
 <option value="area">بالمتر المربع (مقاس عند البيع)</option>
+<option value="linear">بالمتر الطولي (طول عند البيع)</option>
 </select>
 </label>
-<label>السعر بالجنيه (للقطعة، أو للمتر المربع)
+<label>السعر بالجنيه — قطاعي (للقطعة، أو للمتر)
 <input type="text" name="price" inputmode="decimal" required>
+</label>
+<label>سعر التجاري بالجنيه (اختياري — فاضي = القطاعي)
+<input type="text" name="price_trade" inputmode="decimal">
+</label>
+<label>سعر الجملة بالجنيه (اختياري — فاضي = القطاعي)
+<input type="text" name="price_wholesale" inputmode="decimal">
+</label>
+<label>حد أدنى للمساحة المحسوبة م² (اختياري، لمنتجات المساحة)
+<input type="text" name="min_area_m2" inputmode="decimal">
 </label>
 <button type="submit">ضيف المنتج</button>
 </form>

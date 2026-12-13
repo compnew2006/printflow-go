@@ -22,6 +22,7 @@
   <span>مطبوعات ورقية وخدمات</span>
   <span>دفاتر NCR</span>
   <span>كتب ونوتات</span>
+  <span>تسعير بالمقاس</span>
 </nav>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -161,6 +162,49 @@
 </label>
 <label>نسبة الربح %
 <input type="number" name="profit_pct" min="0" value="20" required>
+</label>
+</div>
+<button type="submit">ضيف للمسودة</button>
+</form>
+
+<h2>تسعير بالمقاس (مساحة / متر طولي)</h2>
+<p>بالمساحة: الكمية × (الطول × العرض بالمتر المربع) × سعر المتر. بالمتر الطولي: الكمية × الطول بالمتر × سعر المتر الطولي. لو اخترت منتج من الكتالوج، السعر بييجي من الكتالوج بمستوى سعر العميل الحالي ({{.CustomerLevel}}) والسعر المكتوب بيتلغي.</p>
+<form method="post" action="/work-orders/new/lines">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="sized">
+<label>اسم الشغلانة
+<input type="text" name="label" required>
+</label>
+<div class="row">
+<label>طريقة التسعير
+<select name="mode">
+<option value="area">بالمساحة (متر مربع)</option>
+<option value="linear">بالمتر الطولي</option>
+</select>
+</label>
+<label>الكمية
+<input type="number" name="qty" min="1" required>
+</label>
+<label>الطول (سم)
+<input type="text" name="length_cm" inputmode="decimal" required>
+</label>
+<label>العرض (سم) — للمساحة بس
+<input type="text" name="width_cm" inputmode="decimal">
+</label>
+<label>منتج من الكتالوج (اختياري)
+<select name="product">
+<option value="">— سعر يدوي —</option>
+{{range .SizedProducts}}<option value="{{.Source}}|{{.PublicID}}">{{.Name}} — {{.Price}} جنيه</option>
+{{end}}</select>
+</label>
+<label>سعر المتر (جنيه) — لو مفيش منتج
+<input type="text" name="unit_price" inputmode="decimal">
+</label>
+<label>حد أدنى للمساحة المحسوبة (م²، اختياري)
+<input type="text" name="min_area_m2" inputmode="decimal">
+</label>
+<label>نسبة الربح %
+<input type="number" name="profit_pct" min="0" value="0" required>
 </label>
 </div>
 <button type="submit">ضيف للمسودة</button>
