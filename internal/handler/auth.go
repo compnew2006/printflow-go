@@ -122,6 +122,18 @@ type Server struct {
 	// delete takes it too, so a vanishing file cannot error an
 	// in-flight DirSize walk.
 	uploadMu sync.Mutex
+
+	// StorefrontRateLimit caps public storefront submissions per
+	// IP+tenant slug per hour (EgyPrint item 2); zero or negative
+	// means defaultStorefrontRateLimit. Tests shrink it instead of
+	// submitting ten requests.
+	StorefrontRateLimit int
+
+	// storefrontHits is the sliding-window submit log behind
+	// storefrontRateLimited, keyed slug|IP. Pruned on every call;
+	// created lazily so a struct-literal Server works.
+	storefrontMu   sync.Mutex
+	storefrontHits map[string][]time.Time
 }
 
 // New returns a Server backed by db (legacy single-DB mode: the login

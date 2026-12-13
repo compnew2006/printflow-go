@@ -75,6 +75,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | Shipments & delivery | Shipments with an event log through to delivery |
 | Barcode/QR scan & labour time | Floor-stage scanning and labour-time measurement, with 60-second scan de-duplication |
 | Live portal status | The customer's order status updates live in their portal over SSE, scoped to their token only |
+| Storefront custom requests | Public per-tenant shop page (`/shop/{slug}`, no account): custom-print request with optional design file lands in a staff inbox; staff price it (quotation + draft invoice + work order), the customer approves price and proof in their portal, then it converts to a finalised invoice — payment at the shop or by bank transfer, no online gateway |
 
 > **Honestly:** barcode/QR codes are currently printed as **text**; rendering the code image itself is documented follow-up work.
 

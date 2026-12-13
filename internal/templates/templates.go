@@ -183,3 +183,17 @@ var ScanHTML string
 //
 //go:embed pos.html
 var POSHTML string
+
+// ShopHTML is the public storefront page (EgyPrint item 2): tenant
+// name + custom-print request form, Arabic RTL, no account, no
+// prices — staff price the request and the customer approves price
+// and proof in the portal.
+//
+//go:embed shop.html
+var ShopHTML string
+
+// StorefrontRequestsHTML is the staff storefront inbox (EgyPrint
+// item 2): price / reject / convert actions per request.
+//
+//go:embed storefront_requests.html
+var StorefrontRequestsHTML string

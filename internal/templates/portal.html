@@ -12,6 +12,30 @@
 <h1>أهلًا {{.CustomerName}}</h1>
 <p>دي صفحتك عند المطبعة: عروض الأسعار والفواتير وحالة شغلك. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
 
+<h2>طلباتك من المتجر</h2>
+<table>
+<thead>
+<tr><th>الشغل</th><th>الكمية</th><th>محتاجه يوم</th><th>الحالة</th><th>السعر وقرارك</th></tr>
+</thead>
+<tbody>
+{{range .StorefrontRequests}}<tr>
+<td>{{.WorkType}}{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}</td>
+<td>{{.Qty}}</td>
+<td>{{.NeededBy}}</td>
+<td>{{.StatusLabel}}</td>
+<td>{{if .QuotationTotal}}الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}}){{end}}
+{{if .CanApprovePrice}}
+<form method="post" action="{{.ApproveURL}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">اعتمد السعر</button>
+</form>
+{{else if .PriceApproved}}<br>اعتمدت السعر{{end}}
+{{if .PayNote}}<br>{{.PayNote}}{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="5">مفيش طلبات متجر لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+
 <h2>عروض الأسعار</h2>
 <table>
 <thead>

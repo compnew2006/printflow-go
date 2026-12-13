@@ -125,14 +125,31 @@ type portalShipmentRow struct {
 	StatusLabel   string
 }
 
+type portalStorefrontRow struct {
+	WorkType            string
+	Description         string
+	Dimensions          string
+	Qty                 int
+	NeededBy            string
+	StatusLabel         string
+	QuotationNumber     string
+	QuotationTotal      string
+	QuotationValidUntil string
+	CanApprovePrice     bool
+	PriceApproved       bool
+	ApproveURL          string
+	PayNote             string
+}
+
 type portalPage struct {
-	CustomerName string
-	Quotes       []portalQuoteRow
-	Proofs       []portalProofRow
-	Invoices     []portalInvoiceRow
-	Jobs         []portalJobRow
-	Shipments    []portalShipmentRow
-	CSRFToken    string
+	CustomerName       string
+	StorefrontRequests []portalStorefrontRow
+	Quotes             []portalQuoteRow
+	Proofs             []portalProofRow
+	Invoices           []portalInvoiceRow
+	Jobs               []portalJobRow
+	Shipments          []portalShipmentRow
+	CSRFToken          string
 }
 
 type portalInvoiceLineRow struct {
@@ -291,6 +308,12 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 		portalNotFound(w)
 		return
 	}
+	storefrontRequests, err := st.PortalStorefrontRequests(r.Context(), cust.ID, tok.BranchID)
+	if err != nil {
+		log.Printf("portal storefront requests: %v", err)
+		portalNotFound(w)
+		return
+	}
 	shipments, err := st.PortalShipments(r.Context(), cust.ID, tok.BranchID)
 	if err != nil {
 		log.Printf("portal shipments: %v", err)
@@ -299,6 +322,31 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 	}
 	today := time.Now().Format("2006-01-02")
 	page := portalPage{CustomerName: cust.Name, CSRFToken: s.portalCSRFToken(w, r)}
+	for _, req := range storefrontRequests {
+		row := portalStorefrontRow{
+			WorkType: req.WorkType, Description: req.Description,
+			Dimensions: req.Dimensions, Qty: req.Qty, NeededBy: req.NeededBy,
+			StatusLabel:         storefrontStatusLabel(req.Status),
+			QuotationNumber:     req.QuotationNumber,
+			QuotationValidUntil: req.QuotationValidUntil,
+			CanApprovePrice: req.Status == store.StorefrontStatusPriced &&
+				req.PriceApprovedAt == "",
+			PriceApproved: req.PriceApprovedAt != "",
+			ApproveURL: "/p/" + r.PathValue("token") + "/storefront/" +
+				req.PublicID + "/approve-price",
+		}
+		if req.QuotationID > 0 {
+			row.QuotationTotal = req.QuotationTotal.String()
+		}
+		switch {
+		case req.Status == store.StorefrontStatusConverted:
+			row.PayNote = "الدفع في المحل أو تحويل بنكي — تواصل مع المطبعة لإتمام الدفع."
+		case req.Status == store.StorefrontStatusPriced &&
+			req.PriceApprovedAt != "" && req.LatestProofStatus == store.ProofStatusApproved:
+			row.PayNote = "اعتمدت السعر والبروفة — المطبعة هتحوّل طلبك لفاتورة وأمر شغل، والدفع في المحل أو تحويل بنكي."
+		}
+		page.StorefrontRequests = append(page.StorefrontRequests, row)
+	}
 	for _, proof := range proofs {
 		page.Proofs = append(page.Proofs, portalProofRow{
 			Version: proof.Version, StatusLabel: proofStatusLabel(proof.Status),
