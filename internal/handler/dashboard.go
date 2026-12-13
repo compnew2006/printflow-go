@@ -32,8 +32,8 @@ type kpiCard struct {
 }
 
 // dashboardTile is one navigation tile: an Arabic label linking to
-// the module's path (all modules are built; /products is the one
-// tile whose page is still pending).
+// the module's path (all modules are built; الخامات والمخزون points
+// at the paper catalog, /catalog/papers).
 type dashboardTile struct {
 	Label string
 	Href  string
@@ -52,7 +52,7 @@ var dashboardTiles = []dashboardTile{
 	{"الموردون", "/suppliers"},
 	{"المصروفات", "/expenses"},
 	{"تكاليف شغل خارجي", "/costs"},
-	{"الخامات والمخزون", "/products"},
+	{"الخامات والمخزون", "/catalog/papers"},
 	{"الأصول الثابتة", "/assets"},
 	{"الموظفون والمرتبات", "/employees"},
 	{"سجل النشاط", "/activity"},
