@@ -91,6 +91,16 @@ type reportAssigneeRow struct {
 	OrderCount int
 }
 
+type reportJobRow struct {
+	Number         string
+	Customer       string
+	Revenue        string
+	MaterialCost   string
+	OtherCost      string
+	Profit         string
+	ConsumedSheets int64
+}
+
 type reportsPage struct {
 	Error      string
 	From       string
@@ -117,6 +127,14 @@ type reportsPage struct {
 	ExpensesNoWalletCount int
 	ExpensesNoWalletTotal string
 	ShowNoWalletNote      bool
+	// Job profitability (EgyPrint item 4): per finalised job in the
+	// same period/scope, revenue ex-VAT - material - other costs.
+	Jobs             []reportJobRow
+	JobsRevenue      string
+	JobsMaterial     string
+	JobsOther        string
+	JobsProfit       string
+	JobsUnknownLines int
 }
 
 func (s *Server) reportsStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
@@ -181,6 +199,25 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page := buildReportsPage(current, previous, prevFrom, prevTo, sc)
+		jobs, jobTotals, err := st.JobProfitability(r.Context(), sc, from, to)
+		if err != nil {
+			log.Printf("job profitability: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		for _, j := range jobs {
+			page.Jobs = append(page.Jobs, reportJobRow{
+				Number: j.Number, Customer: j.CustomerName,
+				Revenue: j.Revenue.String(), MaterialCost: j.MaterialCost.String(),
+				OtherCost: j.OtherCost.String(), Profit: j.Profit.String(),
+				ConsumedSheets: j.ConsumedSheets,
+			})
+		}
+		page.JobsRevenue = jobTotals.Revenue.String()
+		page.JobsMaterial = jobTotals.MaterialCost.String()
+		page.JobsOther = jobTotals.OtherCost.String()
+		page.JobsProfit = jobTotals.Profit.String()
+		page.JobsUnknownLines = jobTotals.OtherUnknownLines
 		// Export link visibility only — fail closed (hide) on error;
 		// the export endpoint enforces reports.export itself.
 		if canExport, err := auth.HasPermission(sqldb, user, "reports", "export"); err == nil && canExport {
