@@ -1,14 +1,12 @@
-<div dir="rtl">
-
 # PrintFlow Go
 
-**نظام إدارة مطابع متعدد المستأجرين، بواجهة عربية كاملة — من التسعير لحد التسليم، في بيناري واحد.**
+**[English](README.md) · [العربية](README.ar.md)**
 
-*PrintFlow Go — a multi-tenant print-shop management system in Go + SQLite, Arabic RTL first, one static binary.*
+### A multi-tenant print-shop management system — from pricing to delivery, in one static binary.
 
-كل مطبعة تدخل على بياناتها هي بس، وكل فرع يشوف شغله هو بس، والورشة تنقّل الشغل من غير ما تشوف الأسعار، والعميل يتابع طلبه لحظة بلحظة من رابط خاص بيه.
+Arabic RTL first. Go + SQLite. Every shop sees only its own data, every branch only its own work, the workshop moves jobs without ever seeing prices, and the customer follows their order live from a private link.
 
-⭐ **لو المشروع عجبك أو فادك، اديله نجمة على GitHub** — ده بيساعد مطابع ومطوّرين تانيين يوصلوا له.
+⭐ *Found it useful? Star the repo — it helps other print shops and developers find it.*
 
 [![Go 1.27.5](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![SQLite per tenant](https://img.shields.io/badge/SQLite-per--tenant-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org)
@@ -17,213 +15,211 @@
 ![Platforms: Windows | macOS | Linux](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-455A64)
 [![GitHub stars](https://img.shields.io/github/stars/compnew2006/printflow-go?style=flat&label=Stars)](https://github.com/compnew2006/printflow-go/stargazers)
 
-![لوحة تحكم PrintFlow Go — بيانات تجريبية](docs/assets/dashboard.png)
+![PrintFlow Go dashboard — demo seed data](docs/assets/dashboard.png)
 
-> الواجهة عربية (RTL) باللهجة المصرية، والعملة جنيه مصري، وضريبة القيمة المضافة 14%. النشر الحالي **محلي فقط (localhost)** — لسه مفيش نشر إنتاجي، والترخيص **تجاري مغلق (Proprietary)** للتقييم فقط (شوف قسم [الترخيص](#الترخيص)).
+> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. Current deployment is **local only (localhost)** — there is no production deployment yet — and the licence is **proprietary, evaluation only** (see [Licence](#licence)).
 
 ---
 
-## إيه ده؟ ولمين؟
+## What is it, and who is it for?
 
-PrintFlow Go بيدير دورة شغل المطبعة كلها في مكان واحد: تسعير 11 نوع شغل (أوفست، ديجيتال، ليزر، سلك سكرين، كرتون، DTF وغيرها)، أوامر شغل بمراحل إنتاج حية، فواتير وعروض أسعار، عملاء وموردين وخزينة ومصروفات، مخزون ورق وخامات، موظفين وعدادات ماكينات، تقارير، وبوابة عميل يتابع فيها طلبه لحظة بلحظة.
+PrintFlow Go runs the whole print-shop workflow in one place: pricing for 11 kinds of work (offset, digital, laser, silkscreen, carton, DTF and more), work orders with live production stages, invoices and quotations, customers, suppliers, treasury and expenses, paper and materials stock, employees and machine counters, reports, and a customer portal where each customer follows their own order in real time.
 
-هو إعادة تنفيذ لنظام **OneClick Print / PrintFlow** (الديمو الأصلي: https://printflow.oneclick.work/demo) بعد فحص شامل له — فحص وظيفي من 11 صفحة وفحص أمني من 8 صفحات — مع إصلاح كل عيب وثغرة كشفها الفحص، لا نقلها كما هي (شوف [ليه اتبنى من جديد؟](#ليه-اتبنى-من-جديد)).
+It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (original demo: https://printflow.oneclick.work/demo) after a full audit of it — an 11-page functional audit and an 8-page security audit — fixing every defect and vulnerability the audit found instead of carrying them over (see [Why rebuilt?](#why-rebuilt)).
 
-**مين يستفيد منه؟**
-
-| الدور | بياخد إيه |
+| Role | What they get |
 |---|---|
-| صاحب المطبعة / الإدارة | التسعير والربح والمدفوعات والتقارير في مكان واحد، وكل فرع معزول عن الباقي إلا بصلاحية صريحة |
-| الورشة | مراحل الشغل والماكينات وتنقيل الشغل لقدّام — **من غير أي أسعار** |
-| المصمم | مرحلة التصميم لوحدها، ويحوّلها للطباعة — من غير أسعار برضه |
-| العميل | رابط خاص يشوف فيه عروضه وفواتيره وحالة طلبه هو بس، بتتحدث لحظيًا |
-| مشغّل النظام (سوبر أدمن) | مطابع (مستأجرين) كتير على نفس البيناري، كل واحدة بقاعدة بيانات SQLite منفصلة وحدود استخدام خاصة بيها |
+| Shop owner / management | Pricing, profit, payments and reports in one place; each branch isolated unless explicitly granted cross-branch access |
+| Workshop | Job stages, machines, moving work forward — **with no prices anywhere** |
+| Designer | The design stage alone, handing off to printing — also with no prices |
+| Customer | A private link showing only their own quotes, invoices and live order status |
+| System operator (super-admin) | Many shops (tenants) on one binary, each with its own separate SQLite database file and its own usage limits |
 
 ---
 
-## الوحدات والمزايا
+## Modules and features
 
-### الـ 15 وحدة الأساسية
+### The 15 core modules
 
-| # | الوحدة | بتعمل إيه | أرقام حقيقية |
+| # | Module | What it does | Real numbers |
 |---|---|---|---|
-| 1 | لوحة التحكم | مؤشرات حقيقية من البيانات: مبيعات اليوم، أوامر الشهر، مستحقات العملاء، تنبيهات نقص المخزون | — |
-| 2 | أوامر الشغل والتسعير | أمر شغل واحد بـ 11 تبويب تسعير، وخط تسعير واحد على السيرفر: تكلفة ← ربح ← خصم ← ضريبة 14% | 11 تبويب (2 مؤكدين بالأرقام + 9 «تسعير مبدئي») |
-| 3 | التتبع والمراحل | آلة حالات واحدة للشغل كله، وتحديث حي عبر SSE في كل الشاشات | 6 مراحل: جديد، تصميم، طباعة، تشطيب، جاهز للتسليم، تم التسليم |
-| 4 | عروض الأسعار | حالة محسوبة من التاريخ (المنتهي ما يتحسبش مفتوح) وتحويل لفاتورة بصلاحية | — |
-| 5 | الخزينة | محافظ وحركات، والرصيد محسوب من الحركات مش مخزَّن، وحركة فوق الرصيد بتترفض ذرّيًا | — |
-| 6 | العملاء | بحث حقيقي على السيرفر، ملف عميل آمن من IDOR، ديون وكشوف حساب وأعمار ديون ومدفوعات جزئية | معرّفات عامة عشوائية في الروابط |
-| 7 | الموردون | مستحقات وأوامر شراء باستلام جزئي | — |
-| 8 | المصروفات | بنطاق الفرع، وتكاليف شغل خارجي | — |
-| 9 | تكاليف الشغل الخارجي | تكلفة الشغل اللي بيتنفذ برّه المطبعة | — |
-| 10 | الخامات والمخزون | كتالوج ورق وخامات (كوشيه، برستول، دوبلكس، كرافت… بأوزان ومقاسات)، وحاسبة قطع/فرخ واقتراح تلقائي، وخصم مخزون الزنكة | قيد فريد: الورق نفسه ما يتسعّرش بسعرين |
-| 11 | الأصول الثابتة | تسجيل أصول المطبعة وقيمتها | — |
-| 12 | الموظفون والمرتبات | موظفون ومرتبات وإعدادات دوام، وعدادات ماكينات بحارس عدم الرجوع وبنطاق الفرع | استيراد الحضور من Excel لسه stub (شوف الحدود المعروفة) |
-| 13 | سجل النشاط | سجل ذرّي مع كل إنشاء، قابل للتصدير | — |
-| 14 | التقارير | مقارنة فترات متساوية الأيام، مطابقة محافظ، أفضل عملاء وخدمات، تقرير ضريبة قيمة مضافة، تصدير CSV محمي من حقن الصيغ | ضريبة 14% بتاريخ إقفال الفاتورة |
-| 15 | المستخدمون والصلاحيات | كتالوج صلاحيات منفذ على السيرفر، والرفض الصريح بيكسب | 16 شاشة + 39 عملية، منها 4 مفاتيح غير منفذة بعد وموسومة بصدق |
+| 1 | Dashboard | Live KPIs from the data: today's sales, this month's orders, customer receivables, low-stock alerts | — |
+| 2 | Work orders & pricing | One work order, 11 pricing tabs, one server-side pricing pipeline: cost → profit → discount → 14% VAT | 11 tabs (2 verified to the piaster + 9 marked "preliminary pricing") |
+| 3 | Tracking & stages | One state machine for all work, live updates over SSE on every screen | 6 stages: new, design, printing, finishing, ready for delivery, delivered |
+| 4 | Quotations | Status computed from dates (expired quotes never count as open), convert to invoice behind a permission | — |
+| 5 | Treasury | Wallets and movements; balance computed from movements, never stored; an over-balance movement is rejected atomically | — |
+| 6 | Customers | Real server-side search, IDOR-safe customer profile, debts, statements, aging, partial payments | Random public IDs in URLs |
+| 7 | Suppliers | Payables and purchase orders with partial receiving | — |
+| 8 | Expenses | Branch-scoped, plus external-work costs | — |
+| 9 | External-work costs | Cost of work produced outside the shop | — |
+| 10 | Materials & stock | Paper/materials catalogue (coated, bristol, duplex, kraft… weights and sizes), sheet/waste calculator with auto-suggestion, plate stock deduction | Unique constraint: the same paper can never carry two prices |
+| 11 | Fixed assets | Register of shop assets and their value | — |
+| 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub (see Known limits) |
+| 13 | Activity log | Atomic log written with every creation, exportable | — |
+| 14 | Reports | Equal-length period comparison, wallet reconciliation, top customers/services, VAT report, formula-injection-safe CSV export | 14% VAT by invoice finalise date |
+| 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 16 screens + 39 operations, 4 switches not yet enforced and honestly labelled |
 
-### مزايا المرحلة 10
+### Stage 10 features
 
-| الميزة | بتعمل إيه |
+| Feature | What it does |
 |---|---|
-| بوابة العميل | رابط خاص لكل عميل (توكن عشوائي بيتخزن مجزّأ، صلاحية 30 يوم، قابل للإلغاء وإعادة الإصدار): عروضه وفواتيره وطلباته هو بس |
-| اعتماد البروفات | العميل يوافق أو يرفض بملحوظة، بإصدارات؛ الموافقة تنقّل الشغل من التصميم للطباعة وتعيد حساب تاريخ التسليم |
-| إشعارات واتساب | عبر بوابة GOWA الخاصة بالمالك (لا مزود جديد ولا أسرار في الكود): عند «جاهز للتسليم» وعند إصدار الفاتورة، ومتابعات للعروض الصامتة والفواتير غير المدفوعة |
-| مدفوعات جزئية وتقادم | دفعات على الفواتير، أعمار ديون، وكشوف حساب متطابقة مع الأرصدة |
-| أوامر شراء | طلبات شراء باستلام جزئي من الموردين |
-| نسخ احتياطي واستعادة وتصدير | نسخة كاملة للمستأجر (قواعد + ملفات) وتصدير CSV/JSON، ببوابات صلاحية على كل قسم |
-| تقرير الضريبة | ضريبة قيمة مضافة بفترة تاريخ إقفال الفاتورة |
-| شحنات وتسليم | شحنات بسجل أحداث لحد التسليم |
-| مسح باركود/QR وزمن شغل | مسح لمراحل الأرضية وقياس زمن الشغل، مع منع تكرار المسح خلال 60 ثانية |
-| حالة لحظية في البوابة | حالة طلب العميل بتتحدث في بوابته لحظيًا عبر SSE بنطاق توكنه بس |
+| Customer portal | Private link per customer (random token stored hashed, 30-day expiry, revocable and re-issuable): only their own quotes, invoices and orders |
+| Proof approval | Customer approves or rejects with a note, versioned; approval moves the job from design to printing and recomputes the delivery date |
+| WhatsApp notifications | Through the owner's own GOWA gateway (no new provider, no secrets in code): on "ready for delivery" and on invoice issue, plus follow-ups for quiet quotes and unpaid invoices |
+| Partial payments & aging | Payments against invoices, debt aging, statements reconciled with balances |
+| Purchase orders | Supplier orders with partial receiving |
+| Backup, restore & export | Full tenant backup (databases + files) and CSV/JSON export, permission-gated per section |
+| VAT report | Value-added tax by invoice finalise-date period |
+| Shipments & delivery | Shipments with an event log through to delivery |
+| Barcode/QR scan & labour time | Floor-stage scanning and labour-time measurement, with 60-second scan de-duplication |
+| Live portal status | The customer's order status updates live in their portal over SSE, scoped to their token only |
 
-> **بصراحة:** أكواد الباركود/QR بتتطبع **نصًا** دلوقتي؛ صورة الكود نفسها عمل لاحق موثق.
+> **Honestly:** barcode/QR codes are currently printed as **text**; rendering the code image itself is documented follow-up work.
 
 ---
 
-## ليه اتبنى من جديد؟
+## Why rebuilt?
 
-فحص الديمو الأصلي كشف مشاكل ما تنفعش في نظام إنتاج، وكلها متصلحة هنا ومختبَرة:
+Auditing the original demo found problems that cannot ship in a production system. All of them are fixed here and covered by tests:
 
-| المشكلة في الأصل | الوضع في PrintFlow Go |
+| Problem in the original | PrintFlow Go |
 |---|---|
-| **من غير دخول أصلًا** — أي رابط مباشر يفتح بيانات العملاء والخزينة، والخروج شكلي | جلسة سيرفر على كل صفحة من غير استثناء، والخروج بيبطل الجلسة فعلًا |
-| **IDOR** — أرقام متسلسلة (`customer_profile.php?id=1…15`) تكشف عملاء تانيين | معرّفات عامة عشوائية في الروابط، والعزل على طبقة البيانات مش الواجهة |
-| **تشطيبات الأوفست ما بتتضافش للإجمالي** — 1,010 بدل 1,450 جنيه [عيب حرج مؤكد] | إصلاح إلزامي في محرك التسعير، مثبت باختبار قبول بالأرقام |
-| إضافة للفاتورة من غير تحقق (اسم فاضي + كمية 0 = سطر وهمي)، وكمية وربح سالبين مقبولين | تحقق من السيرفر على كل إدخال، والربح السالب مرفوض (الحد الأدنى 0%) |
-| بحث العملاء ما بيفلترش، وقائمة ماكينات العدادات فاضية | بحث حقيقي على السيرفر، وعدادات مربوطة بكتالوج الماكينات |
-| مقارنة تقارير بفترات مش متساوية، وعروض منتهية بتتحسب «مفتوحة» | مقارنة فترات متساوية الأيام، وحالة العرض محسوبة من تاريخه |
-| لا CSP ولا HSTS ولا حماية CSRF، وصلاحيات واجهة بس ما بتتحفظش | هيدرات أمان كاملة، CSRF على كل POST مغيّر، وصلاحيات منفذة على السيرفر |
-| أسعار ورق مكررة متضاربة في المخزون | قيد فريد في الكتالوج: الورق نفسه ما يتسعّرش بسعرين |
+| **No login at all** — any direct URL opened customer and treasury data; logout was cosmetic | Server session on every page without exception; logout really revokes the session |
+| **IDOR** — sequential IDs (`customer_profile.php?id=1…15`) exposed other customers | Random public IDs in URLs; isolation at the data layer, not the UI |
+| **Offset finishing never added to the total** — 1,010 instead of 1,450 EGP [confirmed critical defect] | Mandatory fix in the pricing engine, proven by an acceptance test with exact numbers |
+| Add-to-invoice with no validation (empty name + quantity 0 = phantom line); negative quantity and profit accepted | Server-side validation on every input; negative profit rejected (floor 0%) |
+| Customer search did not filter; machine-counter dropdown was empty | Real server-side search; counters wired to the machine catalogue |
+| Report comparison over unequal periods; expired quotes counted as "open" | Equal-length period comparison; quote status computed from its date |
+| No CSP, HSTS or CSRF protection; permissions were UI-only and never saved | Full security headers, CSRF on every mutating POST, permissions enforced on the server |
+| Duplicate stock paper with conflicting prices | Unique catalogue constraint: the same paper can never carry two prices |
 
 ---
 
-## التشغيل في خطوتين
+## Run it in two steps
 
-**المتطلبات:** Go 1.27.5 للبناء من المصدر. النشر الحالي محلي فقط (localhost) — مفيش نشر على خادم في النسخة دي.
+**Requirements:** Go 1.27.5 to build from source. Current deployment is local only (localhost) — there is no server deployment in this version.
 
-### الخطوة 1: ابنِ وشغّل
+### Step 1: build and run
 
 ```bash
 git clone https://github.com/compnew2006/printflow-go.git
 cd printflow-go
 
-# SESSION_SECRET إجباري — من البيئة بس، وما يتكتبش أبدًا في أي ملف
-export SESSION_SECRET='سر-طويل-عشوائي'
-# أول تشغيل بس: بينشئ السوبر أدمن "admin" مع تغيير إجباري عند أول دخول
-export PRINTFLOW_ADMIN_PASSWORD='كلمة-مرور-أولية'
-# اختياري: PORT (الافتراضي 8080)، DATA_DIR (الافتراضي ./data)
+# SESSION_SECRET is required — from the environment only, never written to any file
+export SESSION_SECRET='a-long-random-secret'
+# First run only: creates the super-admin "admin" with a forced password change
+export PRINTFLOW_ADMIN_PASSWORD='an-initial-password'
+# Optional: PORT (default 8080), DATA_DIR (default ./data)
 
 go run ./cmd/server
 # PrintFlow Go listening on [::]:8080
 ```
 
-أو بيناري واحد ثابت (ويندوز وماك ولينكس — Go خالص من غير CGO):
+Or one static binary (Windows, macOS and Linux — pure Go, no CGO):
 
 ```bash
 CGO_ENABLED=0 go build -o printflow ./cmd/server
-SESSION_SECRET='سر-طويل-عشوائي' PRINTFLOW_ADMIN_PASSWORD='كلمة-مرور-أولية' ./printflow
+SESSION_SECRET='a-long-random-secret' PRINTFLOW_ADMIN_PASSWORD='an-initial-password' ./printflow
 ```
 
-### الخطوة 2: أول أدمن وأول مستأجر (وبذرة تجريبية لو عايز)
+### Step 2: first admin, first tenant (and demo seed if you want it)
 
-1. ادخل بـ `admin` وكلمة المرور الأولية، وغيّرها لما يطلب منك (التغيير إجباري عند أول دخول). `PRINTFLOW_ADMIN_PASSWORD` بيتم تجاهله في أي تشغيل بعد كده وما بيظهرش في السجلات.
-2. من صفحة إدارة المستأجرين أنشئ أول مطبعة (مستأجر) باسم مختصر (slug) — الدخول بعد كده بيكون بحقل الـ slug ده في نموذج الدخول. ادخل بحساب أدمن المستأجر وغيّر كلمته.
-3. **بذرة تجريبية اختيارية** بمجاميع الفحص الأصلي (15 عميل، ديون 60,270 جنيه، 5 محافظ، 16 أمر…): بتتزرع في مستأجر موجود أصلًا بالاسم ده (slug مش معروف بيفشل وما بينشئش حاجة) **قبل أول دخول له**، وبترفض قاعدة فيها بيانات تشغيلية، وإعادة تشغيلها بعد نجاحها ما بتعملش حاجة:
+1. Sign in as `admin` with the initial password and change it when asked (forced on first login). `PRINTFLOW_ADMIN_PASSWORD` is ignored on every later run and never appears in logs.
+2. From the tenant-admin page create the first shop (tenant) with a short slug — sign-in then uses that slug field on the login form. Sign in as the tenant admin and change its password.
+3. **Optional demo seed** with the original audit totals (15 customers, 60,270 EGP debts, 5 wallets, 16 orders…): it seeds into a tenant that already exists under that slug (an unknown slug fails and creates nothing), **before that tenant's first login**; it refuses a database with operational data, and re-running it after success is a no-op:
 
 ```bash
 PF_TENANT_SLUG=demo ./printflow -seed-demo
 ```
 
-**إشعارات واتساب** (اختيارية): اضبط `PRINTFLOW_WHATSAPP_GATEWAY_URL` وبيانات البوابة في البيئة؛ من غيرها الإشعارات معطلة بهدوء.
+**WhatsApp notifications** (optional): set `PRINTFLOW_WHATSAPP_GATEWAY_URL` and the gateway credentials in the environment; without them notifications are quietly disabled.
 
-| متغير البيئة | إجباري؟ | بيعمل إيه |
+| Environment variable | Required? | What it does |
 |---|---|---|
-| `SESSION_SECRET` | أيوه | سر توقيع الجلسات — من البيئة بس، أبدًا في ملف |
-| `PRINTFLOW_ADMIN_PASSWORD` | أول تشغيل بس | كلمة مرور السوبر أدمن `admin` الأولية، مع تغيير إجباري |
-| `PORT` | لا (8080) | منفذ الاستماع |
-| `DATA_DIR` | لا (`./data`) | مجلد قواعد البيانات والملفات المرفوعة |
-| `PF_TENANT_SLUG` | مع `-seed-demo` بس | اسم المستأجر اللي هتتزرع فيه البذرة التجريبية |
+| `SESSION_SECRET` | Yes | Session signing secret — environment only, never in a file |
+| `PRINTFLOW_ADMIN_PASSWORD` | First run only | Initial password for super-admin `admin`, forced change |
+| `PORT` | No (8080) | Listen port |
+| `DATA_DIR` | No (`./data`) | Databases and uploaded-files directory |
+| `PF_TENANT_SLUG` | With `-seed-demo` only | Slug of the tenant to seed with demo data |
 
 ---
 
-## مثال بالأرقام (اختبارات قبول)
+## Worked example (acceptance tests)
 
-دي مش أرقام تسويقية — دي اختبارات قبول شغالة في الكود، ولو أي رقم اتغير الاختبار بيقع:
+These are not marketing numbers — they are acceptance tests in the code; change any number and a test fails:
 
-- **أوفست — 1,000 فلاير A4:** كوشيه 150ج 70×100 بـ 6 جنيه، 8 قطع/فرخ، SM102، لون واحد، هالك 5 ← سحبات 125، فروخ 130، ورق 780، زنكة+طباعة 230، تكلفة **1,010**، ربح 20% ← 1,212، خصم 10% ← 121.20، ضريبة 14% ← 152.71، الإجمالي **1,243.51**.
-- **التصحيح الحرج:** تشطيبات الأوفست (قص + سولفان = 440) بترفع التكلفة لـ **1,450** وبعد الربح لـ **1,740** — كده بيتعرف إن إصلاح العيب الأصلي موجود، لأن الأصل كان بيقف عند 1,010.
-- **ديجيتال — 500 فلاير:** 250 فرخ، **2,750** قبل التشطيب، **4,250** بعده (8.50/قطعة).
+- **Offset — 1,000 A4 flyers:** coated 150g 70×100 at 6 EGP, 8 pieces/sheet, SM102, one colour, waste 5 → pulls 125, sheets 130, paper 780, plates+printing 230, cost **1,010**, profit 20% → 1,212, discount 10% → 121.20, VAT 14% → 152.71, grand total **1,243.51**.
+- **The critical fix:** offset finishing (cutting + lamination = 440) raises cost to **1,450** and, after profit, to **1,740** — that is how you know the original defect is fixed, because the original stopped at 1,010.
+- **Digital — 500 flyers:** 250 sheets, **2,750** before finishing, **4,250** after (8.50/piece).
 
 ---
 
-## إزاي بيشتغل من جوه؟
+## How it works inside
 
-- **ملف SQLite منفصل لكل مستأجر + ملف `system.db`** للمستأجرين والخطط والسوبر أدمن. العزل على طبقة البيانات (مقبض قاعدة المستأجر بيُختار من الجلسة)، مش مجرد إخفاء في الواجهة. النموذج المشترك بعمود `tenant_id` مرفوض بالتصميم، وحذف مستأجر خارج النطاق (إيقاف بس).
-- **الفروع:** كل أمر شغل وفاتورة وحركة خزينة وصف مخزون شايل `branch_id`. مستخدم الفرع يشوف فرعه بس، إلا بصلاحية `branches.cross`. العملاء والموردون مشتركون على مستوى المستأجر، والأرصدة بنطاق الفرع حيث يهم.
-- **سجل أمر شغل واحد وآلة حالات واحدة** من 6 مراحل. الورشة والمصمم بينقّلوا الشغل لقدّام من غير أسعار، والإدارة لوحدها تشوف التسعير والربح والمدفوعات، والرجوع لمرحلة سابقة بإيدها بس. الوصول لـ«جاهز للتسليم» بيرفع علم للإدارة.
-- **تحديث حي عبر SSE** (مش WebSocket: اتجاه واحد، مكتبة قياسية، إعادة اتصال تلقائية): أي انتقال مرحلة بيظهر فورًا في شاشات التتبع والورشة والمصمم والإدارة وبوابة العميل، من غير إعادة تحميل (مع بديل استطلاع كل 15 ثانية).
-- **الفلوس بالقرش `int64`** — float ممنوع تمامًا في الفلوس، والتقريب half-up، وكل إجمالي بيُعاد حسابه ويتتحقق على السيرفر؛ مفيش منطق تسعير في المتصفح.
-- **السلة = مسودة فاتورة محفوظة في قاعدة البيانات**، مش حالة متصفح. وإقفال الفاتورة بيقفل التعديل.
-- **التقنية:** Go 1.27.5 — `net/http` (أنماط 1.22+) + `html/template` من المكتبة القياسية. من غير إطار ويب (لا Gin/Echo)، من غير ORM، وSQL مكتوب يدويًا مع prepared statements دايمًا. الاعتمادان الخارجيان الوحيدان: `modernc.org/sqlite` و`golang.org/x/crypto` (bcrypt). SQLite بـ WAL + `foreign_keys=ON` + `busy_timeout=5000` + `_txlock=immediate`، وGo خالص من غير CGO فينتج بيناري واحد ثابت.
-- **الواجهة:** صفحات مولّدة من السيرفر (escaping تلقائي، و`template.HTML` ممنوع مع بيانات مستخدم)، CSS واحد مكتوب يدويًا ومضمّن، عربي RTL، من غير خطوط أو أصول خارجية، من غير إطار JS — عدا عميل `EventSource` صغير للتحديثات اللحظية. ومفيش شاشة «جارٍ التجهيز»: السيرفر بيرد فورًا أو بيرجع خطأ واضح.
-- **الأمان:** جلسة سيرفر + bcrypt (cost 12) على كل صفحة، تغيير إجباري لكلمة المرور عند أول دخول، وقفل بعد 5 محاولات فاشلة. CSRF على كل POST مغيّر، كوكيز HttpOnly + Secure (على HTTPS) + SameSite=Lax. هيدرات HSTS وCSP (`default-src 'self'; frame-ancestors 'none'; object-src 'none'`) و`X-Frame-Options: DENY` وnosniff، و`robots.txt` بيمنع الزحف افتراضيًا. رفع ملفات بقائمة بيضاء وفحص magic bytes وتعقيم SVG ورفض أي مرجع خارجي فيه، وتخزين خارج جذر الويب بأسماء عشوائية، وتنزيل بالمعرّف العام بس. صفحات خطأ عربية (403/404/500) من غير تسريب وجود: الغريب وغير الموجود بيرجعوا نفس الرد. ومفيش أسرار في الكود أبدًا — متغيرات بيئة بس.
-- **النسخ الاحتياطي** = نسخ مجلد `DATA_DIR` كله بعد إيقاف كل الكتّاب، أو لقطة متسقة تشمل القواعد والملفات معًا — مش نسخ ملفات SQLite/WAL واحد واحد أثناء الكتابة.
-- **أفضل ممارسة تغلب سلوك الأصل** عند التعارض، والفرق بيتسجل.
+- **One separate SQLite file per tenant + one `system.db`** for tenants, plans and the super-admin. Isolation is at the data layer (the tenant database handle is selected from the session), not mere UI hiding. The shared-database `tenant_id` model is rejected by design, and tenant deletion is out of scope (suspension only).
+- **Branches:** every work order, invoice, treasury movement and stock row carries `branch_id`. A branch user sees only their branch unless they hold the `branches.cross` permission. Customers and suppliers are tenant-shared; balances are branch-scoped where it matters.
+- **One work-order record, one 6-stage state machine.** Workshop and designer move work forward with no prices; management alone sees pricing, profit and payments, and only management can move a job back a stage. Reaching "ready for delivery" raises a flag for management.
+- **Live updates over SSE** (not WebSocket: one-way, standard library, auto-reconnect): any stage transition appears instantly on tracking, workshop, designer, management and customer-portal screens, with no reload (15-second polling fallback).
+- **Money is `int64` piasters** — floats are banned for money, rounding is half-up, and every total is recomputed and validated on the server; there is no pricing logic in the browser.
+- **The cart is a draft invoice saved in the database**, not browser state. Finalising an invoice locks it against edits.
+- **Tech:** Go 1.27.5 — `net/http` (1.22+ patterns) + `html/template` from the standard library. No web framework (no Gin/Echo), no ORM, hand-written SQL with prepared statements always. The only two external dependencies are `modernc.org/sqlite` and `golang.org/x/crypto` (bcrypt). SQLite with WAL + `foreign_keys=ON` + `busy_timeout=5000` + `_txlock=immediate`, pure Go with no CGO, so it builds to one static binary.
+- **UI:** server-rendered pages (auto-escaping; `template.HTML` banned with user data), one hand-written embedded CSS, Arabic RTL, no external fonts or assets, no JS framework — except a tiny `EventSource` client for live updates. And no "preparing" screen: the server answers immediately or returns a clear error.
+- **Security:** server session + bcrypt (cost 12) on every page, forced password change on first login, lockout after 5 failed attempts. CSRF on every mutating POST; cookies HttpOnly + Secure (on HTTPS) + SameSite=Lax. HSTS, CSP (`default-src 'self'; frame-ancestors 'none'; object-src 'none'`), `X-Frame-Options: DENY`, nosniff, and `robots.txt` denies crawling by default. Uploads are allowlisted with magic-byte checks, SVG sanitising and rejection of any external reference, stored outside the web root under random names, downloaded by public ID only. Arabic error pages (403/404/500) leak no existence: a stranger's record and a missing one return the same response. No secrets in code, ever — environment variables only.
+- **Backup** means copying the whole `DATA_DIR` after stopping all writers, or a consistent snapshot including databases and files together — never copying SQLite/WAL files one by one while writing.
+- **Best practice beats original behaviour** where they conflict, and the difference is recorded.
 
-### بنية المشروع
+### Project layout
 
 ```
-cmd/server/            نقطة الدخول: الإعداد، فتح system.db، توجيه المسارات، بذرة الأدمن والديمو
+cmd/server/            entry point: config, system.db, routing, admin/demo seeding
 internal/
-  auth/                bcrypt، جلسات، CSRF، كتالوج الصلاحيات
-  barcode/             أكواد المسح وزمن الشغل
-  config/              إعدادات من متغيرات البيئة (PORT، DATA_DIR، SESSION_SECRET)
-  db/                  فتح SQLite + WAL + ترحيلات (system/ و tenant/)
-  export/              نسخ احتياطي واستعادة وتصدير CSV/JSON
-  handler/             معالجات HTTP لكل الشاشات والبوابة والرفع والتصدير
-  limits/              تنفيذ حدود المستأجر الثمانية
-  live/                مركز SSE للتحديثات اللحظية
-  middleware/          هيدرات الأمان + مصادقة + تفويض
-  money/               فلوس بالقرش + تقريب half-up
-  notify/              إشعارات واتساب والمتابعات
-  portal/              بوابة العميل وروابط التوكن والبروفات
-  pricing/             خط التسعير وحاسبات التبويبات الأحد عشر
-  seed/                إنشاء أول سوبر أدمن + البذرة التجريبية
-  storage/             حساب التخزين من البايتات الحقيقية على القرص
-  store/               استعلامات بنطاق الفرع والمستأجر
-  templates/           قوالب HTML مضمّنة + CSS واحد
-  tenant/              إنشاء المستأجر وسجل قواعده وحله من الجلسة
-  upload/              قائمة بيضاء + magic bytes + تعقيم SVG + تخزين آمن
-  workshop/            آلة المراحل الست ومنطق الانتقالات
+  auth/                bcrypt, sessions, CSRF, permission catalogue
+  barcode/             scan codes and labour time
+  config/              environment config (PORT, DATA_DIR, SESSION_SECRET)
+  db/                  SQLite open + WAL + migrations (system/ and tenant/)
+  export/              backup, restore, CSV/JSON export
+  handler/             HTTP handlers for every screen, portal, upload, export
+  limits/              the eight per-tenant limits, enforced
+  live/                SSE hub for live updates
+  middleware/          security headers + authentication + authorization
+  money/               piaster money + half-up rounding
+  notify/              WhatsApp notifications and follow-ups
+  portal/              customer portal, token links, proofs
+  pricing/             pricing pipeline and the eleven tab calculators
+  seed/                first super-admin + demo seed
+  storage/             storage accounting from real bytes on disk
+  store/               branch- and tenant-scoped queries
+  templates/           embedded HTML templates + one CSS
+  tenant/              tenant provisioning, registry, session resolution
+  upload/              allowlist + magic bytes + SVG sanitising + safe storage
+  workshop/            the six-stage machine and transition rules
 docs/
-  superpowers/         التصميم والخطة المعتمدان
-  stage4-parity.md     مطابقة صيغ التسعير التسعة + جولة الـ 15 صفحة
-  user-scenarios-checklist.md   قائمة سيناريوهات المستخدم الـ 47
-HANDOFF.md             ذاكرة المشروع الكاملة: القرارات والتقدم وكل الـ PRs
+  superpowers/         approved design and plan
+  stage4-parity.md     nine pricing formulas + 15-page tour
+  user-scenarios-checklist.md   the 47 user scenarios
+HANDOFF.md             full project memory: decisions, progress, every PR
 ```
 
 ---
 
-## حدود كل مستأجر
+## Per-tenant limits
 
-**8 حدود لكل مستأجر**، قابلة للتعديل من السوبر أدمن وبتتنفذ على السيرفر برسائل عربية واضحة، وكل حد له اختبار:
+**Eight limits per tenant**, adjustable by the super-admin, enforced on the server with clear Arabic messages, each covered by a test:
 
-| الحد | الافتراضي |
+| Limit | Default |
 |---|---|
-| مستخدمون | 5 |
-| عملاء | 500 |
-| أوامر شغل / شهر | 500 |
-| فواتير / شهر | 500 |
-| فروع | 3 |
-| موظفون | 10 |
-| تخزين الرفع | 1 GiB (بايتات حقيقية على القرص، **بتنقص عند الحذف**) |
-| حجم الملف الواحد | 20 MiB |
+| Users | 5 |
+| Customers | 500 |
+| Work orders / month | 500 |
+| Invoices / month | 500 |
+| Branches | 3 |
+| Employees | 10 |
+| Upload storage | 1 GiB (real bytes on disk, **decreases on delete**) |
+| Single file size | 20 MiB |
 
 ---
 
-## الاختبارات
+## Tests
 
 ```bash
 CGO_ENABLED=0 go test ./...
@@ -231,79 +227,77 @@ CGO_ENABLED=0 go vet ./...
 gofmt -l internal cmd
 ```
 
-وفوق اختبارات الوحدات، فيه **47 سيناريو مستخدم حقيقي** (`cmd/server/scenario_*_test.go`، قائمتها في [`docs/user-scenarios-checklist.md`](docs/user-scenarios-checklist.md)) بتقود البيناري الفعلي زي متصفح: إنشاء مستأجر وحدود، عزل فروع، ورشة ومصمم وإدارة، أرقام التسعير المرجعية، بوابة عميل وبروفات، نسخ احتياطي، وأمان (عزل مستأجرين، IDOR، CSRF، XSS مخزّن، حقن SQL). شغّلها زي ما في رأس ملف القائمة (تسلسليًا، بمهلة سخية — bcrypt cost 12 وبناء سيرفر لكل سيناريو).
+Beyond unit tests there are **47 real user scenarios** (`cmd/server/scenario_*_test.go`, listed in [`docs/user-scenarios-checklist.md`](docs/user-scenarios-checklist.md)) that drive the actual binary like a browser: tenant creation and limits, branch isolation, workshop/designer/management, reference pricing numbers, customer portal and proofs, backup, and security (tenant isolation, IDOR, CSRF, stored XSS, SQL injection). Run them as the checklist header says (serially, generous timeout — bcrypt cost 12 and a server build per scenario).
 
-التطوير بـ TDD (اختبار فاشل أولًا)، و`gofmt` + `go vet` نضاف قبل كل commit، وفرع + PR لكل خاصية، ومراجع جديد بعد كل مهمة.
-
----
-
-## حالة المشروع — بصراحة
-
-المراحل **0–8 و10 مكتملة** على `main` (الهيكل والمصادقة، تعدد المستأجرين، التسعير، أوامر الشغل والفواتير، العملاء والخزينة، التتبع والتحديث الحي، التقارير والصلاحيات، الرفع والتصدير، ثم مزايا المرحلة 10: بوابة عميل، بروفات، إشعارات، مدفوعات، أوامر شراء، نسخ احتياطي، ضريبة، شحنات، مسح، حالة لحظية في البوابة)، والمرحلة 9 (البذرة التجريبية والتصليب وقائمة المقارنة والانحدار) مدموجة، وباقي منها مقارنة المتصفح الكاملة على 15 صفحة مع الأصل وإعادة الاختبار الأمني. وكل خاصية دخلت بفرع وPR مستقلين (PRs لحد **#117** مدموجة) مع مراجعة واختبارات، وتقييمات خارجية متتالية من غير موانع في نطاقها.
-
-**حدود معروفة بصراحة:**
-
-- تبويبات التسعير التسعة غير الأوفست والديجيتال موسومة **«تسعير مبدئي»** — أساسها مبني ومختبَر، لكن صيغها الدقيقة لسه ما اتطابقتش مع الديمو الأصلي بند بند، ومفيش صيغة مخترعة فيها. **المطابقة متوقفة حاليًا لأن التجربة المجانية للديمو الأصلي انتهت في 13 ديسمبر**، فمفيش مصدر أصل نقارن بيه لحد ما يتوفر تاني. تفاصيل الصيغ الحالية وحالات الاختبار الجاهزة للمقارنة في [`docs/stage4-parity.md`](docs/stage4-parity.md).
-- استيراد الحضور من Excel لسه **stub** موسوم بصدق في كتالوج الصلاحيات (بيتحقق وما بيخزّنش).
-- أكواد الباركود/QR بتتطبع **نصًا**؛ صورة الكود نفسها عمل لاحق موثق.
-- **النشر محلي فقط** في النسخة دي؛ لسه مفيش نشر إنتاجي.
-- 4 مفاتيح صلاحيات موسومة في الكتالوج بأنها **غير منفذة بعد**: تعديل عميل، حذف مورد، حذف مصروف (لا شاشات لها بعد)، واستيراد الحضور.
-- مقارنة المتصفح الكاملة على 15 صفحة مع الديمو الأصلي وإعادة الاختبار الأمني لسه معلقتين (باقي المرحلة 9).
+Development is TDD (failing test first), `gofmt` + `go vet` clean before every commit, one branch + PR per feature, a fresh reviewer after every task.
 
 ---
 
-## أسئلة شائعة
+## Project status — honestly
 
-**ينفع أشغّله في الإنتاج دلوقتي؟**
-لا — بصراحة. النشر الحالي محلي فقط (localhost)، والترخيص للتقييم بس، ولسه فيه باقي مرحلة 9 (مقارنة متصفح 15 صفحة + إعادة اختبار أمني) وتسعير 9 تبويبات مبدئي. الإنتاج والتجاري محتاجين ترخيص تجاري مكتوب من المالك الأول.
+Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. Every feature landed as its own branch and PR (PRs up to **#118**), with review and tests, and repeated external evaluations with no blockers in their scope.
 
-**الترخيص إيه بالضبط؟**
-تجاري مغلق (Proprietary)، مش MIT ولا أي ترخيص مفتوح. مسموح تطلع على الكود وتنزّل النسخ الرسمية وتشغّلها **للتقييم فقط**. الإنتاج أو التجاري أو الاستضافة للغير أو إعادة التوزيع محتاجة ترخيص تجاري مكتوب. النص الكامل في [`LICENSE`](LICENSE).
+**Known limits, honestly:**
 
-**بيانات كل مطبعة معزولة فعلًا؟**
-أيوه، على طبقة البيانات مش الواجهة: كل مستأجر له ملف SQLite منفصل تمامًا، ومقبض القاعدة بيُختار من الجلسة. وجوه المستأجر، كل فرع معزول عن الباقي إلا بصلاحية `branches.cross` صريحة، والروابط بمعرّفات عامة عشوائية ضد IDOR. وفيه سيناريوهات اختبار مخصوصة لعزل المستأجرين والفروع.
-
-**إشعارات الواتساب بتشتغل إزاي؟**
-عبر بوابة GOWA الخاصة بالمالك، مش مزود جديد، ومفيش أسرار في الكود: اضبط `PRINTFLOW_WHATSAPP_GATEWAY_URL` وبيانات البوابة في البيئة. الإشعارات بتطلع عند «جاهز للتسليم» وعند إصدار الفاتورة، مع متابعات للعروض الصامتة والفواتير غير المدفوعة. من غير ضبط البوابة، الإشعارات معطلة بهدوء وباقي النظام شغال عادي.
-
-**تبويبات التسعير التسعة وضعها إيه؟**
-موسومة «تسعير مبدئي» في الواجهة نفسها. الأوفست والديجيتال مؤكدين بأرقام قبول من الأصل (شوف [المثال بالأرقام](#مثال-بالأرقام-اختبارات-قبول))، والتسعة التانيين أساسهم مبني ومختبَر لكن صيغهم الدقيقة لسه ما اتطابقتش بند بند مع الديمو الأصلي — والمطابقة متوقفة لأن تجربة الديمو الأصلي المجانية انتهت في 13 ديسمبر. مفيش صيغة مخترعة، وحالات المقارنة الجاهزة موثقة في [`docs/stage4-parity.md`](docs/stage4-parity.md).
-
-**أشغّله فين؟ ويندوز ولا لينكس؟**
-البيناري واحد ثابت من Go خالص من غير CGO، فبيتبني ويشتغل على Windows وmacOS وLinux. بس النشر المدعوم حاليًا محلي فقط (localhost) — مفيش نشر خادم إنتاجي في النسخة دي.
-
-**الورشة هتشوف الأسعار؟**
-لا. الورشة والمصمم بيشوفوا المراحل والماكينات وبينقّلوا الشغل لقدّام من غير أي أسعار؛ التسعير والربح والمدفوعات للإدارة بس، والرجوع لمرحلة سابقة بإيد الإدارة بس.
+- The nine pricing tabs other than offset and digital are labelled **"preliminary pricing"** in the UI itself — their basis is built and tested, but their exact formulas have not yet been matched line by line against the original demo, and no formula in them is invented. **Parity work is currently blocked because the original demo's free trial expired on 13 December**, so there is no original source to compare against until one is available again. Current formulas and ready-made comparison cases are in [`docs/stage4-parity.md`](docs/stage4-parity.md).
+- Excel attendance import is still a **stub**, honestly labelled in the permission catalogue (it validates and stores nothing).
+- Barcode/QR codes print as **text**; rendering the code image is documented follow-up work.
+- **Local-only deployment** in this version; no production deployment yet.
+- 4 permission switches are labelled in the catalogue as **not yet enforced**: edit customer, delete supplier, delete expense (no screens for them yet), and attendance import.
+- The full 15-page browser comparison against the original demo and the security re-test are still pending (the rest of Stage 9).
 
 ---
 
-## التوثيق
+## FAQ
 
-- [`HANDOFF.md`](HANDOFF.md) — ذاكرة المشروع: كل القرارات والتقدم والـ PRs والتقييمات (بتتحدث بعد كل مرحلة).
-- [`docs/superpowers/specs/2026-12-11-printflow-go-design.md`](docs/superpowers/specs/2026-12-11-printflow-go-design.md) — التصميم المعتمد.
-- [`docs/superpowers/plans/2026-12-11-printflow-go.md`](docs/superpowers/plans/2026-12-11-printflow-go.md) — خطة التنفيذ (59 مهمة).
-- [`docs/superpowers/plans/2026-12-11-printflow-go-checklist.md`](docs/superpowers/plans/2026-12-11-printflow-go-checklist.md) — قائمة تنفيذ الخطة.
-- [`docs/user-scenarios-checklist.md`](docs/user-scenarios-checklist.md) — سيناريوهات المستخدم الـ 47 وإزاي بتتشغل.
-- [`docs/stage4-parity.md`](docs/stage4-parity.md) — صيغ التسعير التسعة الحالية وحالات مطابقة جاهزة + جولة الـ 15 صفحة.
-- تقارير فحص الديمو الأصلي (برّه الريبو): تقرير وظيفي 11 صفحة + تقرير أمني 8 صفحات.
+**Can I run it in production today?**
+No — honestly. Deployment is local only (localhost), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
+
+**What exactly is the licence?**
+Proprietary and closed — not MIT or any open-source licence. You may view the source and download and run official releases **for evaluation only**. Production, commercial or hosted use, or redistribution, needs a written commercial licence. Full text in [`LICENSE`](LICENSE).
+
+**Is each shop's data really isolated?**
+Yes, at the data layer, not the UI: each tenant has a completely separate SQLite file, and the database handle is selected from the session. Inside a tenant, each branch is isolated from the others unless explicitly granted `branches.cross`, and URLs use random public IDs against IDOR. Dedicated test scenarios cover tenant and branch isolation.
+
+**How do WhatsApp notifications work?**
+Through the owner's own GOWA gateway, not a new provider, with no secrets in code: set `PRINTFLOW_WHATSAPP_GATEWAY_URL` and the gateway credentials in the environment. Notifications fire on "ready for delivery" and on invoice issue, with follow-ups for quiet quotes and unpaid invoices. Without the gateway configured, notifications are quietly disabled and the rest of the system runs normally.
+
+**What is the state of the nine pricing tabs?**
+They are labelled "preliminary pricing" in the UI itself. Offset and digital are verified against acceptance numbers from the original (see [Worked example](#worked-example-acceptance-tests)); the other nine have a built, tested basis but their exact formulas have not yet been matched line by line against the original demo — and parity is blocked because the original demo's free trial expired on 13 December. No formula is invented, and ready-made comparison cases are documented in [`docs/stage4-parity.md`](docs/stage4-parity.md).
+
+**Where does it run — Windows or Linux?**
+One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. But supported deployment today is local only (localhost) — there is no production server deployment in this version.
+
+**Will the workshop see prices?**
+No. Workshop and designer see stages and machines and move work forward with no prices anywhere; pricing, profit and payments are management-only, and only management can move a job back a stage.
 
 ---
 
-## المساهمة
+## Documentation
 
-فرع + PR لكل خاصية أو إصلاح ضد `main`، مع TDD (اختبار فاشل أولًا) ومراجعة جديدة قبل الدمج، ووصف PR يوضح: ماذا، لماذا، الاختبارات ونتائجها. لا كلمة مرور أو سر في أي ملف أو commit أبدًا — الأسرار في متغيرات بيئة بس. وبعد كل دمج بيُتحقق إن `main` بيبني فعلًا.
-
-ملحوظة ترخيص: المساهمة ما بتغيّرش طبيعة الترخيص المغلق للمشروع — شوف القسم اللي جاي قبل ما تبعت كود.
+- [`HANDOFF.md`](HANDOFF.md) — project memory: every decision, progress, PRs and evaluations (updated after each stage).
+- [`docs/superpowers/specs/2026-12-11-printflow-go-design.md`](docs/superpowers/specs/2026-12-11-printflow-go-design.md) — approved design.
+- [`docs/superpowers/plans/2026-12-11-printflow-go.md`](docs/superpowers/plans/2026-12-11-printflow-go.md) — implementation plan (59 tasks).
+- [`docs/superpowers/plans/2026-12-11-printflow-go-checklist.md`](docs/superpowers/plans/2026-12-11-printflow-go-checklist.md) — plan execution checklist.
+- [`docs/user-scenarios-checklist.md`](docs/user-scenarios-checklist.md) — the 47 user scenarios and how to run them.
+- [`docs/stage4-parity.md`](docs/stage4-parity.md) — current nine pricing formulas, ready parity cases, and the 15-page tour.
+- Original-demo audit reports (outside the repo): 11-page functional report + 8-page security report.
 
 ---
 
-## الترخيص
+## Contributing
 
-**ترخيص تجاري مغلق (Proprietary)** — © 2026 نعماني مصطفى محمد، كل الحقوق محفوظة. النص الكامل في ملف [`LICENSE`](LICENSE). باختصار:
+One branch + PR per feature or fix against `main`, with TDD (failing test first) and a fresh review before merge, and a PR description covering what, why, and tests with results. Never put a password or secret in any file or commit — secrets live in environment variables only. After every merge, `main` is verified to actually build.
 
-- مسموح: الاطلاع على الكود وتنزيل النسخ الرسمية وتشغيلها **للتقييم فقط**.
-- مش مسموح من غير ترخيص تجاري مكتوب من المالك: الاستخدام في الإنتاج أو تجاريًا أو كخدمة مستضافة للغير، والنسخ أو التعديل، وإعادة التوزيع أو الترخيص من الباطن أو البيع أو التأجير.
-- المكونات الخارجية (زي `modernc.org/sqlite` و`golang.org/x/crypto`) مش ملك صاحب المشروع وتفضل تحت تراخيصها الأصلية.
-- للترخيص التجاري تواصل مع المالك: [@compnew2006](https://github.com/compnew2006).
+Licence note: contributing does not change the project's closed licence — read the next section before sending code.
 
-</div>
+---
+
+## Licence
+
+**Proprietary commercial licence** — © 2026 Noiemany Mostafa Mohamed, all rights reserved. Full text in [`LICENSE`](LICENSE). In short:
+
+- Allowed: viewing the source, and downloading and running official releases **for evaluation only**.
+- Not allowed without a written commercial licence from the owner: production or commercial use, hosting as a service for others, copying or modification, redistribution, sublicensing, sale or rental.
+- Third-party components (such as `modernc.org/sqlite` and `golang.org/x/crypto`) are not owned by the project owner and remain under their own licences.
+- For a commercial licence, contact the owner: [@compnew2006](https://github.com/compnew2006).
