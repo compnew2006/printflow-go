@@ -70,7 +70,7 @@ func TestPOSCustomerPickerAndPricePreview(t *testing.T) {
 		t.Fatalf("trade preview missing; body: %s", body)
 	}
 	if !strings.Contains(body, `<option value="trade" selected>تجاري</option>`) {
-		t.Fatalf("card level select not preselected to preview level; body: %s", body)
+		t.Fatalf("preview level select not preselected; body: %s", body)
 	}
 
 	// Customer search (cq) feeds the picker options.
@@ -133,7 +133,7 @@ func TestPOSCustomerPickerAndPricePreview(t *testing.T) {
 }
 
 // A walk-in (visitor) sale has no linked customer to carry the
-// price level, so the level picked on the card must survive the
+// price level, so the preview level must survive the
 // add-line redirect — otherwise the grid falls back to retail and
 // the next line silently prices retail. Same for the 422
 // re-render and the custom-line form.
@@ -164,8 +164,18 @@ func TestPOSVisitorLevelSurvivesAddLine(t *testing.T) {
 
 	_, body = getPage(t, ts, "/pos?shift="+shiftID+"&level=trade", emp)
 	csrf = extractCSRFToken(t, body)
-	if !strings.Contains(body, `<input type="hidden" name="price_level" value="trade">`) {
-		t.Fatalf("custom-line form does not carry the visitor level; body: %s", body)
+	if n := strings.Count(body, `<input type="hidden" name="price_level" value="trade">`); n < 2 {
+		t.Fatalf("hidden price_level=trade appears %d times, want card + custom-line forms; body: %s", n, body)
+	}
+	// The card must not offer its own level select: changing it
+	// there left the displayed price at the old level until add +
+	// reload (Instinct #143 follow-up). The page-level preview
+	// selector is the one place to change it, and the card says so.
+	if strings.Contains(body, `<select name="price_level">`) {
+		t.Fatalf("product card still has its own price_level select (stale displayed price); body: %s", body)
+	}
+	if !strings.Contains(body, "مستوى السعر: تجاري — غيّره من «معاينة الأسعار» فوق") {
+		t.Fatalf("card does not state the level and where to change it; body: %s", body)
 	}
 	status, loc = posPost(t, ts, linesPath, urlValues(
 		"csrf_token", csrf, "source", "product", "product", prod.PublicID,

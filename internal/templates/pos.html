@@ -123,13 +123,8 @@
 </label>
 {{end}}
 {{if $.CartCustomerID}}<p>مستوى السعر: {{$.LevelLabel}} (مستوى العميل)</p>
-{{else}}<label>مستوى السعر
-<select name="price_level">
-<option value="retail"{{if eq $.Level "retail"}} selected{{end}}>قطاعي</option>
-<option value="trade"{{if eq $.Level "trade"}} selected{{end}}>تجاري</option>
-<option value="wholesale"{{if eq $.Level "wholesale"}} selected{{end}}>جملة</option>
-</select>
-</label>{{end}}
+{{else}}<input type="hidden" name="price_level" value="{{$.Level}}">
+<p>مستوى السعر: {{$.LevelLabel}} — غيّره من «معاينة الأسعار» فوق</p>{{end}}
 <label>الكمية
 <input type="number" name="qty" value="1" min="1" required>
 </label>
