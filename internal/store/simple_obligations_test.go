@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -143,7 +144,7 @@ func TestRecurringObligationReminderAndPayAdvances(t *testing.T) {
 	}
 	// Pay: advances exactly one month from the due date (not today)
 	// and records a normal expense row for the amount.
-	paid, err := st.PayObligation(ctx, sc, ob.PublicID, 1)
+	paid, err := st.PayObligation(ctx, sc, ob.PublicID, "2026-12-15", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,8 +171,70 @@ func TestRecurringObligationReminderAndPayAdvances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paid2, err := st.PayObligation(ctx, sc, ob2.PublicID, 1)
+	paid2, err := st.PayObligation(ctx, sc, ob2.PublicID, "2027-01-31", 1)
 	if err != nil || paid2.NextDue != "2027-02-28" {
 		t.Fatalf("month-end advance = %+v, %v; want 2027-02-28", paid2, err)
+	}
+}
+
+// Review blocker (PR #142): paying must produce an expense the
+// obligation's own branch can see (a wallet-less expense is
+// tenant-level / cross-branch only), must write the activity log,
+// and a double-click / replay of the same due period must not pay
+// twice (expected-due guard).
+func TestPayObligationBranchVisibleLoggedAndIdempotent(t *testing.T) {
+	db := openTenantDB(t)
+	st := store.NewStore(db, limits.Limits{})
+	ctx := context.Background()
+	if _, err := db.Exec(`INSERT INTO users (id, public_id, login, password_hash, name, role) VALUES (1,'u1','u1','x','U','admin')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO branches (id, public_id, name) VALUES (2,'branch2','فرع تاني')`); err != nil {
+		t.Fatal(err)
+	}
+	sc := store.BranchScope{BranchID: 1}
+	ob, err := st.CreateObligation(ctx, store.Obligation{
+		Label: "إيجار المحل", Amount: money.Piaster(500000), Period: "monthly",
+		NextDue: "2026-12-15", RemindDays: 7, BranchID: 1, CreatedBy: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paid, err := st.PayObligation(ctx, sc, ob.PublicID, "2026-12-15", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paid.NextDue != "2027-01-15" {
+		t.Fatalf("next due = %q, want 2027-01-15", paid.NextDue)
+	}
+	// Visible in its own branch's expense list, invisible in another.
+	rows, total, sum, err := st.ListExpenses(ctx, sc, 20, 0)
+	if err != nil || total != 1 || len(rows) != 1 || sum != 500000 {
+		t.Fatalf("branch-1 expenses = %d rows total %d sum %d, %v; want the obligation expense", len(rows), total, sum, err)
+	}
+	if _, total2, _, err := st.ListExpenses(ctx, store.BranchScope{BranchID: 2}, 20, 0); err != nil || total2 != 0 {
+		t.Fatalf("branch-2 expenses total = %d, %v; want 0", total2, err)
+	}
+	// Activity log: the payment and the expense it created, branch 1.
+	var payLogs, expenseLogs int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM activity_log WHERE action='obligation.pay' AND entity='recurring_obligation' AND entity_public_id=? AND branch_id=1 AND user_id=1`, ob.PublicID).Scan(&payLogs); err != nil || payLogs != 1 {
+		t.Fatalf("obligation.pay activity rows = %d, %v; want 1", payLogs, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM activity_log WHERE action='expense.create' AND entity='expense' AND branch_id=1 AND user_id=1`).Scan(&expenseLogs); err != nil || expenseLogs != 1 {
+		t.Fatalf("expense.create activity rows = %d, %v; want 1", expenseLogs, err)
+	}
+	// Double-click / replay of the same period: refused, nothing moves.
+	if _, err := st.PayObligation(ctx, sc, ob.PublicID, "2026-12-15", 1); err == nil {
+		t.Fatal("replay of the same due period accepted (double pay)")
+	} else if !errors.Is(err, store.ErrObligationAlreadyPaid) {
+		t.Fatalf("replay err = %v, want ErrObligationAlreadyPaid", err)
+	}
+	var expenses int
+	var nextDue string
+	if err := db.QueryRow(`SELECT COUNT(*) FROM expenses`).Scan(&expenses); err != nil || expenses != 1 {
+		t.Fatalf("expenses after replay = %d, %v; want 1", expenses, err)
+	}
+	if err := db.QueryRow(`SELECT next_due FROM recurring_obligations WHERE public_id=?`, ob.PublicID).Scan(&nextDue); err != nil || nextDue != "2027-01-15" {
+		t.Fatalf("next_due after replay = %q, %v; want 2027-01-15", nextDue, err)
 	}
 }

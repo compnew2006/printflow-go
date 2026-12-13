@@ -405,17 +405,18 @@ func pricingJSONCost(pricingJSON string) (int64, bool) {
 	return *record.CostPiasters, true
 }
 
-// summaryExpenses fills the expense fields. Branch scope joins
-// through the wallet (an expense inherits its wallet's branch);
-// wallet-less expenses join the total only cross-branch and are
-// always reported as their own subset.
+// summaryExpenses fills the expense fields. Branch scope uses the
+// effective branch COALESCE(wallet branch, expenses.branch_id)
+// (MT7 + migration 048, same rule as ListExpenses); tenant-level
+// expenses (no wallet, no branch) join the total only cross-branch
+// and are always reported as their own subset.
 func (s *Store) summaryExpenses(ctx context.Context, sc BranchScope, from, to string, sum *MonthlySummary) error {
 	query := `SELECT COUNT(*), COALESCE(SUM(e.amount), 0)
 		FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id
 		WHERE date(e.spent_at, 'localtime') BETWEEN ? AND ?`
 	args := []any{from, to}
 	if !sc.CrossBranch {
-		query += " AND w.branch_id = ?"
+		query += " AND COALESCE(w.branch_id, e.branch_id) = ?"
 		args = append(args, sc.BranchID)
 	}
 	var total int64
@@ -427,7 +428,7 @@ func (s *Store) summaryExpenses(ctx context.Context, sc BranchScope, from, to st
 	var noWallet int64
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM expenses
-		 WHERE wallet_id IS NULL AND date(spent_at, 'localtime') BETWEEN ? AND ?`,
+		 WHERE wallet_id IS NULL AND branch_id IS NULL AND date(spent_at, 'localtime') BETWEEN ? AND ?`,
 		from, to).Scan(&sum.ExpensesNoWalletCount, &noWallet); err != nil {
 		return fmt.Errorf("report wallet-less expenses: %w", err)
 	}

@@ -36,7 +36,7 @@
 {{range .Rows}}<tr>
 <td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.PeriodLabel}}</td><td>{{.NextDue}}</td>
 <td>{{if .Overdue}}متأخر{{else if .DueSoon}}قرب يستحق{{else}}لسه بدري{{end}}</td>
-<td><form method="post" action="/obligations/{{.PublicID}}/pay"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">ادفع</button></form></td>
+<td><form method="post" action="/obligations/{{.PublicID}}/pay"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="expected_due" value="{{.NextDue}}"><button type="submit">ادفع</button></form></td>
 <td><form method="post" action="/obligations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">احذف</button></form></td>
 </tr>{{end}}
 </tbody>

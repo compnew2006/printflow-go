@@ -103,15 +103,29 @@ func TestObligationsPageCreatePayAndReminder(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ = getCustomers(t, ts, "/obligations", cookie)
+	if !strings.Contains(body, `name="expected_due" value="`+due+`"`) {
+		t.Fatalf("pay form missing expected_due guard for %s: %s", due, body)
+	}
 	csrf = extractCSRFToken(t, body)
 	status, _, _ = postCustomerForm(t, ts, "/obligations/"+pub+"/pay",
-		url.Values{"csrf_token": {csrf}}, cookie)
+		url.Values{"csrf_token": {csrf}, "expected_due": {due}}, cookie)
 	if status != http.StatusSeeOther {
 		t.Fatalf("pay = %d", status)
 	}
 	var expenses int
 	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM expenses WHERE amount = 500000`).Scan(&expenses); err != nil || expenses != 1 {
 		t.Fatalf("expense rows = %d, %v; want 1", expenses, err)
+	}
+	// Double-click / replay of the same period: 422, no second expense.
+	_, body, _ = getCustomers(t, ts, "/obligations", cookie)
+	csrf = extractCSRFToken(t, body)
+	status, body, _ = postCustomerForm(t, ts, "/obligations/"+pub+"/pay",
+		url.Values{"csrf_token": {csrf}, "expected_due": {due}}, cookie)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "اتدفع خلاص") {
+		t.Fatalf("replay pay = %d, want 422 already-paid: %s", status, body)
+	}
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM expenses WHERE amount = 500000`).Scan(&expenses); err != nil || expenses != 1 {
+		t.Fatalf("expense rows after replay = %d, %v; want 1", expenses, err)
 	}
 }
 
@@ -147,5 +161,79 @@ func TestInstallationCalendarPage(t *testing.T) {
 	_, body, _ = getCustomers(t, ts, "/installation-calendar?month="+month, cookie)
 	if !strings.Contains(body, date) {
 		t.Fatalf("calendar missing scheduled date %s: %s", date, body)
+	}
+}
+
+// Review blocker (PR #142): the setup checklist and the obligations
+// banner are permission-gated. A workshop user (no expenses.view, no
+// customers/treasury/users/…) sees neither the banner nor checklist
+// steps linking to screens they cannot open.
+func TestDashboardChecklistAndBannerPermissionGated(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newSimpleServer(t, sqldb)
+	due := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	if _, err := sqldb.Exec(`INSERT INTO recurring_obligations (public_id,label,amount,period,next_due,remind_days,branch_id,created_by) VALUES ('ob-ws','إيجار',500000,'monthly',?,7,1,1)`, due); err != nil {
+		t.Fatal(err)
+	}
+	seedRoleUser(t, sqldb, "0123456789abcdef01234591", "ws-simple", "workshop")
+	cookie := loginAs(t, ts, "ws-simple")
+	_, body, _ := getCustomers(t, ts, "/", cookie)
+	for _, banned := range []string{"التزامات قربت تستحق", "قائمة تجهيز المطبعة", "ضيف محفظة خزينة", "ضيف مستخدم تاني معاك", "سجّل التزام متكرر", "ضيف أول عميل"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("workshop dashboard leaks %q", banned)
+		}
+	}
+}
+
+// The banner is expenses.view + branch-scoped: an employee in
+// branch 1 is not reminded about branch 2's obligation, and is
+// reminded about branch 1's.
+func TestDashboardBannerBranchScopedForExpensesViewer(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newSimpleServer(t, sqldb)
+	if _, err := sqldb.Exec(`INSERT INTO branches (id, public_id, name) VALUES (2,'branch2x','فرع تاني')`); err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	if _, err := sqldb.Exec(`INSERT INTO recurring_obligations (public_id,label,amount,period,next_due,remind_days,branch_id,created_by) VALUES ('ob-b2','إيجار فرع تاني',500000,'monthly',?,7,2,1)`, due); err != nil {
+		t.Fatal(err)
+	}
+	seedRoleUser(t, sqldb, "0123456789abcdef01234592", "emp-simple", "employee")
+	cookie := loginAs(t, ts, "emp-simple")
+	_, body, _ := getCustomers(t, ts, "/", cookie)
+	if strings.Contains(body, "التزامات قربت تستحق") {
+		t.Fatalf("branch-1 employee reminded about branch-2 obligation: %s", body)
+	}
+	if _, err := sqldb.Exec(`INSERT INTO recurring_obligations (public_id,label,amount,period,next_due,remind_days,branch_id,created_by) VALUES ('ob-b1','إيجار',500000,'monthly',?,7,1,1)`, due); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = getCustomers(t, ts, "/", cookie)
+	if !strings.Contains(body, "التزامات قربت تستحق: 1") {
+		t.Fatalf("branch-1 employee missing own-branch banner (count 1): %s", body)
+	}
+}
+
+// Simple mode suppresses advanced links everywhere on the dashboard,
+// including the checklist (treasury/users steps), not just the tiles.
+func TestSimpleModeSuppressesAdvancedChecklistLinks(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newSimpleServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body, _ := getCustomers(t, ts, "/", cookie)
+	csrf := extractCSRFToken(t, body)
+	status, _, _ := postCustomerForm(t, ts, "/preferences", url.Values{
+		"csrf_token": {csrf}, "simple_mode": {"1"},
+	}, cookie)
+	if status != http.StatusSeeOther {
+		t.Fatalf("POST /preferences = %d", status)
+	}
+	_, body, _ = getCustomers(t, ts, "/", cookie)
+	for _, banned := range []string{`href="/treasury"`, `href="/users"`, "ضيف محفظة خزينة", "ضيف مستخدم تاني معاك"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("simple mode still shows advanced link/step %q", banned)
+		}
+	}
+	if !strings.Contains(body, "قائمة تجهيز المطبعة") {
+		t.Fatalf("simple mode dropped the whole checklist: %s", body)
 	}
 }

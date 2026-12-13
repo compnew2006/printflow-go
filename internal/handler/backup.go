@@ -1031,6 +1031,8 @@ func (s *Server) ExportInvoicesCSV(w http.ResponseWriter, r *http.Request) {
 //     (the tracking board's role views)
 //   - shipments/shipment_events: shipments.view (Task F8)
 //   - floor_scans: workshop.view (audit note: workshop.scan is the write/action switch management lacks by default, so the export rides the view gate)
+//   - recurring_obligations: expenses.view (screen switch, already
+//     required; orders.installation_date rides the orders gates)
 //   - activity_log: activity.export (it is an export of the log;
 //     activity.view itself is a screen switch, already required)
 //

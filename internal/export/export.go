@@ -14,8 +14,14 @@
 // filtered to the caller's branch unless the caller holds
 // branches.cross (store.BranchScope); customers and suppliers are
 // tenant-shared by design (MT7, no branch_id) and export whole;
-// expenses inherit their wallet's branch (wallet-less expenses are
-// cross-branch only, exactly like the reports/expenses pages).
+// expenses use their effective branch COALESCE(wallet branch,
+// expenses.branch_id) (migration 048 — an obligation payment is
+// attributed to the obligation's branch; a wallet-less NULL-branch
+// expense is cross-branch only, exactly like the reports/expenses
+// pages). Recurring obligations and orders.installation_date are
+// business records and export branch-scoped; user_prefs (per-user
+// simple-mode/hide-amounts display toggles) is not a business
+// record and is declared in OmittedFields instead.
 //
 // customers.balance is the OPENING balance only (invoices/payments
 // never update it), so it exports under the honest name
@@ -67,6 +73,7 @@ var OmittedFields = []string{
 	"proofs.file_path (random on-disk name; files travel in the backup ZIP, not the export)",
 	"notifications.recipient (customer phone already in customers; not duplicated)",
 	"notifications.error (gateway diagnostics, may name internal endpoints)",
+	"user_prefs (whole table: per-user display preferences — simple_mode/hide_amounts toggles, not business records)",
 	"schema_migrations (schema bookkeeping; the backup manifest carries the version)",
 	"sqlite_sequence (internal AUTOINCREMENT bookkeeping)",
 }
@@ -105,9 +112,10 @@ var tableSpecs = []tableSpec{
 	{"suppliers", []string{"id", "public_id", "name", "phone", "balance", "created_at"}, ""},
 	{"wallets", []string{"id", "public_id", "name", "kind", "opening_balance", "branch_id", "created_at"}, "branch"},
 	{"movements", []string{"id", "wallet_id", "kind", "amount", "label", "branch_id", "created_at", "created_by"}, "branch"},
-	{"expenses", []string{"id", "public_id", "label", "amount", "vat_amount", "wallet_id", "spent_at", "created_by", "created_at"}, "expense"},
+	{"expenses", []string{"id", "public_id", "label", "amount", "vat_amount", "wallet_id", "branch_id", "spent_at", "created_by", "created_at"}, "expense"},
+	{"recurring_obligations", []string{"id", "public_id", "label", "amount", "period", "next_due", "remind_days", "branch_id", "created_by", "created_at"}, "branch"},
 	{"stages", []string{"id", "name", "colour", "position"}, ""},
-	{"orders", []string{"id", "public_id", "invoice_id", "stage_id", "assignee_id", "due_date", "branch_id", "ready_for_delivery", "turnaround_days", "created_at"}, "branch"},
+	{"orders", []string{"id", "public_id", "invoice_id", "stage_id", "assignee_id", "due_date", "installation_date", "branch_id", "ready_for_delivery", "turnaround_days", "created_at"}, "branch"},
 	{"employees", []string{"id", "public_id", "name", "salary", "work_start", "work_end", "friday_off", "overtime_x1_5", "grace_minutes", "branch_id", "user_id", "created_at"}, "branch"},
 	{"machine_counters", []string{"id", "public_id", "machine_id", "recorded_at", "counter_value", "waste_sheets", "recorded_by", "branch_id"}, "branch"},
 	{"quotations", []string{"id", "public_id", "number", "customer_id", "customer_name", "total", "valid_until", "status", "branch_id", "created_by", "created_at"}, "branch"},
@@ -191,9 +199,10 @@ func exportTable(ctx context.Context, tx *sql.Tx, spec tableSpec, sc store.Branc
 			query += " WHERE t.branch_id = ?"
 			args = append(args, sc.BranchID)
 		case "expense":
-			// Expenses inherit the wallet's branch; wallet-less
-			// expenses are cross-branch only (reports rule).
-			query += " JOIN wallets w ON w.id = t.wallet_id WHERE w.branch_id = ?"
+			// Effective branch COALESCE(wallet branch, branch_id)
+			// (migration 048); tenant-level expenses (both NULL)
+			// are cross-branch only (reports rule).
+			query += " LEFT JOIN wallets w ON w.id = t.wallet_id WHERE COALESCE(w.branch_id, t.branch_id) = ?"
 			args = append(args, sc.BranchID)
 		case "po_line":
 			query += " JOIN purchase_orders po ON po.id = t.po_id WHERE po.branch_id = ?"

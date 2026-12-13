@@ -248,3 +248,51 @@ func TestExportProofReadinessBranchScope(t *testing.T) {
 		t.Fatalf("cross-branch export missing a proof readiness: %s", buf.String())
 	}
 }
+
+// Review blocker (PR #142): the business export carries the new
+// records — recurring_obligations (branch-scoped) and
+// orders.installation_date — and declares user_prefs omitted
+// (per-user display prefs are not business records).
+func TestAllJSONExportsObligationsInstallationDateAndDeclaresUserPrefsOmitted(t *testing.T) {
+	sqldb := seedExportDB(t)
+	stmts := []string{
+		`INSERT INTO recurring_obligations (public_id,label,amount,period,next_due,remind_days,branch_id,created_by) VALUES ('obligationexport00000001','إيجار المحل',500000,'monthly','2027-01-15',7,1,1)`,
+		`INSERT INTO recurring_obligations (public_id,label,amount,period,next_due,remind_days,branch_id,created_by) VALUES ('obligationexport00000002','إيجار فرع تاني',600000,'monthly','2027-01-15',7,2,1)`,
+		`INSERT INTO orders (id, public_id, stage_id, branch_id, installation_date) SELECT 1,'orderexport0000000000011',id,1,'2027-02-20' FROM stages ORDER BY id LIMIT 1`,
+		`INSERT INTO user_prefs (user_id, simple_mode, hide_amounts) VALUES (1,1,1)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := export.AllJSON(context.Background(), sqldb, store.BranchScope{BranchID: 1}, "aa", &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	var doc struct {
+		OmittedFields []string                    `json:"omitted_fields"`
+		Tables        map[string][]map[string]any `json:"tables"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	obligations := doc.Tables["recurring_obligations"]
+	if len(obligations) != 1 || obligations[0]["label"] != "إيجار المحل" || obligations[0]["next_due"] != "2027-01-15" {
+		t.Fatalf("branch-1 recurring_obligations = %v, want only branch 1 rent", obligations)
+	}
+	if strings.Contains(out, "إيجار فرع تاني") {
+		t.Fatal("branch-1 export leaked branch-2 obligation")
+	}
+	orders := doc.Tables["orders"]
+	if len(orders) != 1 || orders[0]["installation_date"] != "2027-02-20" {
+		t.Fatalf("orders = %v, want installation_date 2027-02-20", orders)
+	}
+	if _, ok := doc.Tables["user_prefs"]; ok {
+		t.Fatal("user_prefs table exported")
+	}
+	if !strings.Contains(strings.Join(doc.OmittedFields, "\n"), "user_prefs") {
+		t.Fatalf("omitted_fields does not declare user_prefs: %v", doc.OmittedFields)
+	}
+}

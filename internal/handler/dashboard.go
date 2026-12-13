@@ -202,6 +202,17 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmo
 // obligations reminder count. A prefs/checklist/obligations query
 // failure degrades to defaults/empty, never a 500 — the dashboard
 // must always open.
+//
+// Permission gating (PR #142 review): a checklist step is shown
+// only when the user holds the permission that gates its target
+// screen (ChecklistItem.Screen/Operation), and in simple mode the
+// advanced steps (treasury/users — the same advancedTiles set the
+// tiles hide) are suppressed too, so simple mode never re-links an
+// advanced screen through the checklist. The obligations banner
+// shows only with expenses.view (the permission that gates
+// /obligations) and counts only obligations inside the caller's
+// branch scope. Permission-check errors fail closed (step/banner
+// hidden), matching auth.HasPermission.
 func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrfToken string, sc store.BranchScope) {
 	ctx := context.Background()
 	st := store.NewStore(sqldb, limits.Limits{})
@@ -209,23 +220,38 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 	if err != nil {
 		log.Printf("dashboard prefs: %v", err)
 	}
-	checklist, err := st.SetupChecklist(ctx)
+	allChecklist, err := st.SetupChecklist(ctx)
 	if err != nil {
 		log.Printf("dashboard checklist: %v", err)
 	}
+	var checklist []store.ChecklistItem
 	checklistDone := 0
-	for _, item := range checklist {
+	for _, item := range allChecklist {
+		if prefs.SimpleMode && advancedTiles[item.Href] {
+			continue
+		}
+		if ok, err := auth.HasPermission(sqldb, user, item.Screen, item.Operation); err != nil || !ok {
+			if err != nil {
+				log.Printf("dashboard checklist permission %s.%s: %v", item.Screen, item.Operation, err)
+			}
+			continue
+		}
+		checklist = append(checklist, item)
 		if item.Done {
 			checklistDone++
 		}
 	}
 	dueObligations := 0
-	if obligations, err := st.ListObligations(ctx, sc, time.Now()); err != nil {
-		log.Printf("dashboard obligations: %v", err)
-	} else {
-		for _, o := range obligations {
-			if o.DueSoon || o.Overdue {
-				dueObligations++
+	if ok, err := auth.HasPermission(sqldb, user, "expenses", "view"); err != nil {
+		log.Printf("dashboard obligations permission: %v", err)
+	} else if ok {
+		if obligations, err := st.ListObligations(ctx, sc, time.Now()); err != nil {
+			log.Printf("dashboard obligations: %v", err)
+		} else {
+			for _, o := range obligations {
+				if o.DueSoon || o.Overdue {
+					dueObligations++
+				}
 			}
 		}
 	}

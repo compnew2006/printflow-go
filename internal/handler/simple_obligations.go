@@ -192,7 +192,12 @@ func (s *Server) ObligationCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // ObligationPay serves POST /obligations/{publicID}/pay (CSRF +
-// expenses.create): records the expense and advances one period.
+// expenses.create): records the branch-visible expense, writes the
+// activity log, and advances one period. The form carries
+// expected_due (the next_due it was rendered with) as the
+// idempotency/due guard: a double-click/replay of the same period
+// is refused 422 with the store's Arabic already-paid error and
+// records nothing.
 func (s *Server) ObligationPay(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkCustomerCSRF(w, r) {
@@ -202,9 +207,13 @@ func (s *Server) ObligationPay(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		_, err := st.PayObligation(r.Context(), sc, r.PathValue("publicID"), UserFromContext(r).ID)
+		_, err := st.PayObligation(r.Context(), sc, r.PathValue("publicID"), r.FormValue("expected_due"), UserFromContext(r).ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "الالتزام مش موجود", http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, store.ErrObligationAlreadyPaid) || errors.Is(err, store.ErrValidation) {
+			s.renderObligations(w, r, st, sc, http.StatusUnprocessableEntity, obligationsPage{Error: err.Error()})
 			return
 		}
 		if err != nil {

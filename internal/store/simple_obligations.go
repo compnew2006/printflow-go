@@ -59,11 +59,17 @@ func (s *Store) SetUserPrefs(ctx context.Context, userID int64, p UserPrefs) err
 	return nil
 }
 
-// ChecklistItem is one derived setup step.
+// ChecklistItem is one derived setup step. Screen/Operation name
+// the catalogue permission that gates the step's target screen: the
+// dashboard shows a step only to a user who may open that screen
+// (PR #142 review — a workshop user must not be handed checklist
+// links, or setup state, for treasury/users/expenses).
 type ChecklistItem struct {
-	Label string
-	Href  string
-	Done  bool
+	Label     string
+	Href      string
+	Done      bool
+	Screen    string
+	Operation string
 }
 
 // SetupChecklist derives setup progress from existing data: a step
@@ -72,15 +78,15 @@ type ChecklistItem struct {
 // shop-level state, not a branch one).
 func (s *Store) SetupChecklist(ctx context.Context) ([]ChecklistItem, error) {
 	steps := []struct {
-		label, href, query string
+		label, href, screen, operation, query string
 	}{
-		{"ضيف أول عميل", "/customers", `SELECT COUNT(*) FROM customers`},
-		{"ضيف خامة (ورق) في الكتالوج", "/catalog/papers", `SELECT COUNT(*) FROM papers`},
-		{"ضيف منتج لنقطة البيع", "/pos", `SELECT COUNT(*) FROM pos_products`},
-		{"ضيف محفظة خزينة", "/treasury", `SELECT COUNT(*) FROM wallets`},
-		{"ضيف مستخدم تاني معاك", "/users", `SELECT COUNT(*) - 1 FROM users`},
-		{"اعمل أول أمر شغل", "/work-orders/new", `SELECT COUNT(*) FROM orders`},
-		{"سجّل التزام متكرر (إيجار/اشتراك)", "/obligations", `SELECT COUNT(*) FROM recurring_obligations`},
+		{"ضيف أول عميل", "/customers", "customers", "view", `SELECT COUNT(*) FROM customers`},
+		{"ضيف خامة (ورق) في الكتالوج", "/catalog/papers", "inventory", "view", `SELECT COUNT(*) FROM papers`},
+		{"ضيف منتج لنقطة البيع", "/pos", "pos", "view", `SELECT COUNT(*) FROM pos_products`},
+		{"ضيف محفظة خزينة", "/treasury", "treasury", "view", `SELECT COUNT(*) FROM wallets`},
+		{"ضيف مستخدم تاني معاك", "/users", "users", "view", `SELECT COUNT(*) - 1 FROM users`},
+		{"اعمل أول أمر شغل", "/work-orders/new", "work_orders", "view", `SELECT COUNT(*) FROM orders`},
+		{"سجّل التزام متكرر (إيجار/اشتراك)", "/obligations", "expenses", "view", `SELECT COUNT(*) FROM recurring_obligations`},
 	}
 	items := make([]ChecklistItem, 0, len(steps))
 	for _, step := range steps {
@@ -88,7 +94,7 @@ func (s *Store) SetupChecklist(ctx context.Context) ([]ChecklistItem, error) {
 		if err := s.db.QueryRowContext(ctx, step.query).Scan(&n); err != nil {
 			return nil, fmt.Errorf("setup checklist %q: %w", step.label, err)
 		}
-		items = append(items, ChecklistItem{Label: step.label, Href: step.href, Done: n > 0})
+		items = append(items, ChecklistItem{Label: step.label, Href: step.href, Done: n > 0, Screen: step.screen, Operation: step.operation})
 	}
 	return items, nil
 }
@@ -307,12 +313,36 @@ func addMonthsClamped(d time.Time, months int) time.Time {
 	return time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
 }
 
+// ErrObligationAlreadyPaid refuses a payment replay: the due
+// period the caller meant to pay (expectedDue, carried by the pay
+// form) is no longer the obligation's next_due — a double-click,
+// a second tab, or a refreshed POST already paid it. Arabic, shown
+// to the user as-is (422).
+var ErrObligationAlreadyPaid = errors.New("الالتزام ده اتدفع خلاص للفترة دي — الاستحقاق الجاي اتقدّم، حدّث الصفحة وشوف التاريخ الجديد")
+
 // PayObligation records one period's payment: a normal expense row
-// for the amount (labelled with the obligation) and next_due
-// advanced exactly one period from the previous due date — paying
-// late does not skip or shift the schedule. Both writes commit
-// together. Out-of-scope is reported like unknown.
-func (s *Store) PayObligation(ctx context.Context, sc BranchScope, publicID string, actorID int64) (Obligation, error) {
+// for the amount (labelled with the obligation, attributed to the
+// obligation's branch via expenses.branch_id, migration 048, so the
+// branch that paid sees it in its own expense list/reports/export
+// even though no wallet movement is recorded) and next_due advanced
+// exactly one period from the previous due date — paying late does
+// not skip or shift the schedule. The expense, the advance, and the
+// activity rows (expense.create + obligation.pay) commit together
+// or not at all. Out-of-scope is reported like unknown.
+//
+// expectedDue is the next_due the pay form was rendered with — the
+// idempotency/due guard: if it no longer matches the stored
+// next_due, this exact period was already paid and the replay is
+// refused with ErrObligationAlreadyPaid, recording nothing. The
+// advance UPDATE is additionally guarded on next_due = expectedDue
+// so two concurrent pays of one period cannot both commit (the
+// loser rolls its expense back). Paying the NEXT period afterwards
+// is a fresh form with the new expectedDue and works normally.
+func (s *Store) PayObligation(ctx context.Context, sc BranchScope, publicID, expectedDue string, actorID int64) (Obligation, error) {
+	expectedDue = strings.TrimSpace(expectedDue)
+	if _, err := time.Parse("2006-01-02", expectedDue); err != nil {
+		return Obligation{}, validationErrorf("تاريخ الاستحقاق اللي بتدفعه مش واضح — حدّث الصفحة وحاول تاني")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Obligation{}, fmt.Errorf("begin pay obligation: %w", err)
@@ -335,6 +365,9 @@ func (s *Store) PayObligation(ctx context.Context, sc BranchScope, publicID stri
 	}
 	o.PublicID = publicID
 	o.Amount = money.Piaster(amount)
+	if o.NextDue != expectedDue {
+		return Obligation{}, ErrObligationAlreadyPaid
+	}
 	due, err := time.Parse("2006-01-02", o.NextDue)
 	if err != nil {
 		return Obligation{}, fmt.Errorf("obligation due date: %w", err)
@@ -346,14 +379,29 @@ func (s *Store) PayObligation(ctx context.Context, sc BranchScope, publicID stri
 		return Obligation{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO expenses (public_id, label, amount, created_by)
-		VALUES (?, ?, ?, ?)`,
-		expenseID, "التزام متكرر: "+o.Label, amount, actorID); err != nil {
+		INSERT INTO expenses (public_id, label, amount, branch_id, created_by)
+		VALUES (?, ?, ?, ?, ?)`,
+		expenseID, "التزام متكرر: "+o.Label, amount, o.BranchID, actorID); err != nil {
 		return Obligation{}, fmt.Errorf("record obligation expense: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE recurring_obligations SET next_due = ? WHERE id = ?`, next, o.ID); err != nil {
+	res, err := tx.ExecContext(ctx,
+		`UPDATE recurring_obligations SET next_due = ? WHERE id = ? AND next_due = ?`,
+		next, o.ID, expectedDue)
+	if err != nil {
 		return Obligation{}, fmt.Errorf("advance obligation: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Obligation{}, fmt.Errorf("advance obligation rows affected: %w", err)
+	} else if n == 0 {
+		// A concurrent pay of the same period won; roll the
+		// expense back with the rest of this transaction.
+		return Obligation{}, ErrObligationAlreadyPaid
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "expense.create", "expense", expenseID, o.BranchID); err != nil {
+		return Obligation{}, err
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "obligation.pay", "recurring_obligation", publicID, o.BranchID); err != nil {
+		return Obligation{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Obligation{}, fmt.Errorf("commit pay obligation: %w", err)
