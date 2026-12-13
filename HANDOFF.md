@@ -28,8 +28,8 @@
 **الملفات المرجعية (اقرأها قبل أي شغل):**
 - التصميم: `docs/superpowers/specs/2026-12-11-printflow-go-design.md` (449 سطر)
 - الخطة: `docs/superpowers/plans/2026-12-11-printflow-go.md` (2192 سطر، 59 مهمة)
-- تقرير دلتا تعدد المستأجرين: `.superpowers/sdd/2026-12-11-printflow-go/delta-report.md`
-- سجل التقدم (الأدق عن حالة كل مهمة): `.superpowers/sdd/2026-12-11-printflow-go/progress.md`
+- تقرير دلتا تعدد المستأجرين: `.superpowers/sdd/2026-12-11-printflow-go/delta-report.md` (مرجع محلي خارج الريبو — `.superpowers/sdd/` متجاهَل في git، مش موجود في شجرة الـ commits ولا في clone جديد)
+- سجل التقدم (الأدق عن حالة كل مهمة): `.superpowers/sdd/2026-12-11-printflow-go/progress.md` (مرجع محلي خارج الريبو زي اللي فوقه — على جهاز الشغل الأصلي بس)
 - تقارير الفحص الأصلية (برّه الريبو): `~/workspace/your_files/printflow-audit-report/printflow-audit-report.pdf` (11 صفحة، وظيفي) و`~/workspace/your_files/printflow-security-report/printflow-security-report.pdf` (8 صفحات، أمني)
 
 ## 2. القواعد الثابتة (الدستور) — لا تُكسر
@@ -343,8 +343,8 @@ printflow-go/
 ├── HANDOFF.md                  # هذا الملف — ذاكرة المشروع
 ├── docs/superpowers/specs/2026-12-11-printflow-go-design.md
 ├── docs/superpowers/plans/2026-12-11-printflow-go.md   # 59 مهمة
-├── .superpowers/sdd/2026-12-11-printflow-go/
-│   ├── progress.md             # سجل التقدم — اقرأه دائمًا قبل المتابعة
+├── .superpowers/sdd/2026-12-11-printflow-go/   # محلي خارج الريبو (متجاهَل في git — مش في شجرة الـ commits)
+│   ├── progress.md             # سجل التقدم — اقرأه دائمًا قبل المتابعة (لو موجود على جهازك)
 │   ├── delta-report.md
 │   ├── task-*-brief.md / task-*-report.md
 │   └── review-*.diff / review-*-report.md
@@ -352,7 +352,7 @@ printflow-go/
 ├── internal/config/config.go   # PORT (8080) / DATA_DIR (./data) / SESSION_SECRET (إجباري)
 ├── internal/db/db.go           # Open + WAL + migration runner
 ├── internal/db/migrations/system/001_system.sql … 002_sessions.sql
-├── internal/db/migrations/tenant/001_init.sql … 040_proof_readiness.sql   # (028 أصول، 029 رفع، 030 بوابة F1، 031 بروفات F2، 032 إشعارات F3، 033 مدفوعات F4، 034 أوامر شراء F5، 035 ضريبة مصروف F7، 036 شحنات F8، 037 مسحات F9، 038 خصم فاتورة D5، 039 كاشير POS، 040 جاهزية طباعة البروفة)
+├── internal/db/migrations/tenant/001_init.sql … 048_expense_branch.sql   # (028 أصول، 029 رفع، 030 بوابة F1، 031 بروفات F2، 032 إشعارات F3، 033 مدفوعات F4، 034 أوامر شراء F5، 035 ضريبة مصروف F7، 036 شحنات F8، 037 مسحات F9، 038 خصم فاتورة D5، 039 كاشير POS، 040 جاهزية طباعة البروفة، 041 طلبات متجر، 042 مبلغ رسم فاتورة، 043 توكنات طلب متجر، 044 تسعير مقاس + مستويات، 045 BOM منتج، 046 تجميد وصفة BOM، 047 وضع بسيط + التزامات، 048 فرع مصروف الالتزام)
 ├── internal/auth/auth.go / csrf.go / permissions.go   # bcrypt + جلسات + CSRF + كتالوج صلاحيات 18+44=62 (Task 32 + إضافات المرحلة 10 + POS #120 + متجر #125)
 ├── internal/handler/           # auth/admin_tenants/workshop + workorder/invoices/customers/suppliers/expenses/treasury/tracking/employees/counters/quotations/reports/activity/users/events/dashboard/assets/costs/uploads (Task 35) + export (Task 36) + portal/proofs/followups/payments/purchase_orders/backup/tax_report/shipments/barcode (المرحلة 10 F1–F10)
 ├── internal/middleware/        # middleware.go: SecurityHeaders + RequireAuth/RequirePermission (Resolver)؛ hardening.go (Task 38): صفحة خطأ عامة + Recover + Robots
