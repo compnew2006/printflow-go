@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -196,5 +197,171 @@ func TestWorkOrderDiscountValidationAndInvoiceForm(t *testing.T) {
 		if !strings.Contains(invBody, want) {
 			t.Fatalf("cleared-discount invoice missing %q; body: %s", want, invBody)
 		}
+	}
+}
+
+// discountInputTag extracts the rendered discount_pct <input> tag so
+// tests can pin its attributes (e.g. no required: clearing the field
+// must reach the server, which treats empty as 0).
+func discountInputTag(t *testing.T, body string) string {
+	t.Helper()
+	m := regexp.MustCompile(`<input[^>]*name="discount_pct"[^>]*>`).FindString(body)
+	if m == "" {
+		t.Fatalf("no discount_pct input in body: %s", body)
+	}
+	return m
+}
+
+func discountActivityActions(t *testing.T, sqldb *sql.DB) []string {
+	t.Helper()
+	rows, err := sqldb.Query(
+		`SELECT action FROM activity_log
+		 WHERE entity = 'invoice' AND action LIKE 'invoice.discount%'
+		 ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var actions []string
+	for rows.Next() {
+		var action string
+		if err := rows.Scan(&action); err != nil {
+			t.Fatal(err)
+		}
+		actions = append(actions, action)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return actions
+}
+
+// A successful discount set writes exactly one activity entry per
+// change (actor, invoice, old->new percent in the action code —
+// activity_log has no details column) on BOTH the work-order and
+// invoice paths; invalid and finalised attempts log nothing. The
+// discount inputs carry no required attribute, so clearing the field
+// (empty = 0 server-side) is reachable in the UI.
+func TestDiscountActivityLog(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newDiscountServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	if tag := discountInputTag(t, body); strings.Contains(tag, "required") {
+		t.Fatalf("work-order discount input is required, clearing unreachable: %s", tag)
+	}
+	form := url.Values{
+		"csrf_token": {extractCSRFToken(t, body)},
+		"tab":        {"services"},
+		"label":      {"شغل"},
+		"qty":        {"1"},
+		"unit_price": {"100.00"},
+		"profit_pct": {"0"},
+	}
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add line status = %d; body: %s", resp.StatusCode, respBody)
+	}
+	csrf := extractCSRFToken(t, string(respBody))
+
+	// Work-order path: 0 -> 10 logs one entry.
+	if status, body := postDiscountForm(t, ts, "/work-orders/new/discount", csrf, "10", cookie); status != http.StatusOK {
+		t.Fatalf("set 10%% status = %d; body: %s", status, body)
+	}
+	var publicID string
+	var adminID int64
+	if err := sqldb.QueryRow("SELECT public_id FROM invoices WHERE status = 'draft'").Scan(&publicID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.QueryRow("SELECT id FROM users WHERE login = 'admin'").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	var userID, branchID int64
+	var entityPublicID string
+	if err := sqldb.QueryRow(
+		`SELECT user_id, entity_public_id, branch_id FROM activity_log
+		 WHERE action = 'invoice.discount:0->10'`,
+	).Scan(&userID, &entityPublicID, &branchID); err != nil {
+		t.Fatalf("discount activity entry missing: %v (actions: %v)", err, discountActivityActions(t, sqldb))
+	}
+	if userID != adminID || entityPublicID != publicID || branchID != 1 {
+		t.Fatalf("activity = user %d entity %q branch %d, want %d %q 1",
+			userID, entityPublicID, branchID, adminID, publicID)
+	}
+
+	// Invalid percent: 422, no new entry.
+	if status, _ := postDiscountForm(t, ts, "/work-orders/new/discount", csrf, "101", cookie); status != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid discount status = %d, want 422", status)
+	}
+	if got := discountActivityActions(t, sqldb); len(got) != 1 {
+		t.Fatalf("after invalid attempt actions = %v, want 1 entry", got)
+	}
+
+	// Invoice path, empty clears: 10 -> 0 logs a second entry.
+	status, invBody := getInvoice(t, ts, publicID, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("invoice page status = %d; body: %s", status, invBody)
+	}
+	if tag := discountInputTag(t, invBody); strings.Contains(tag, "required") {
+		t.Fatalf("invoice discount input is required, clearing unreachable: %s", tag)
+	}
+	csrf = extractCSRFToken(t, invBody)
+	if status, body := postDiscountForm(t, ts, "/invoices/"+publicID+"/discount", csrf, "", cookie); status != http.StatusSeeOther {
+		t.Fatalf("clear discount status = %d; body: %s", status, body)
+	}
+	if got := discountActivityActions(t, sqldb); len(got) != 2 || got[1] != "invoice.discount:10->0" {
+		t.Fatalf("actions = %v, want [invoice.discount:0->10 invoice.discount:10->0]", got)
+	}
+
+	// Finalised: discount attempt is refused and logs nothing.
+	resp = postForm(t, ts.URL+"/invoices/"+publicID+"/finalise",
+		url.Values{"csrf_token": {csrf}}, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("finalise status = %d, want 303", resp.StatusCode)
+	}
+	if status, _ := postDiscountForm(t, ts, "/invoices/"+publicID+"/discount", csrf, "5", cookie); status != http.StatusUnprocessableEntity {
+		t.Fatalf("finalised discount status = %d, want 422", status)
+	}
+	if got := discountActivityActions(t, sqldb); len(got) != 2 {
+		t.Fatalf("after finalised attempt actions = %v, want still 2 entries", got)
+	}
+}
+
+// A draft viewer without invoices.create sees no discount form on
+// either page (the POST would 403); the pages themselves still render.
+func TestDiscountFormHiddenWithoutInvoicesCreate(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newDiscountServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	if status, body := getWorkOrder(t, ts, cookie); status != http.StatusOK ||
+		!strings.Contains(body, `name="discount_pct"`) {
+		t.Fatalf("work-order page before deny: status %d, discount field %v",
+			status, strings.Contains(body, `name="discount_pct"`))
+	}
+	var publicID string
+	var adminID int64
+	if err := sqldb.QueryRow("SELECT public_id FROM invoices WHERE status = 'draft'").Scan(&publicID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.QueryRow("SELECT id FROM users WHERE login = 'admin'").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec(
+		`INSERT INTO permissions (user_id, screen, operation, allowed)
+		 VALUES (?, 'invoices', 'create', 0)`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := getInvoice(t, ts, publicID, cookie); status != http.StatusOK ||
+		strings.Contains(body, `name="discount_pct"`) {
+		t.Fatalf("invoice page without invoices.create: status %d, discount field present %v; body: %s",
+			status, strings.Contains(body, `name="discount_pct"`), body)
+	}
+	if status, body := getWorkOrder(t, ts, cookie); status != http.StatusOK ||
+		strings.Contains(body, `name="discount_pct"`) {
+		t.Fatalf("work-order page without invoices.create: status %d, discount field present %v; body: %s",
+			status, strings.Contains(body, `name="discount_pct"`), body)
 	}
 }

@@ -21,8 +21,8 @@ import (
 // and public ids only.
 //
 // Failure policy: EVERY audited business mutation writes its log row
-// inside the same store transaction (LogTx — finalise, deletes,
-// convert, stage transition, and the creates: customer, asset,
+// inside the same store transaction (LogTx — finalise, discount
+// set, deletes, convert, stage transition, and the creates: customer, asset,
 // employee, expense, quotation, wallet, treasury movement, counter
 // reading). A log insert failure fails the whole transaction, so an
 // action is never silently unaudited and never half-committed.

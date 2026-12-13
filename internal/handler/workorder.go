@@ -118,6 +118,10 @@ type woPage struct {
 	Subtotal    string
 	VAT         string
 	Grand       string
+	// CanSetDiscount renders the discount form only for an
+	// invoices.create holder (the POST's own gate — a work_orders.view
+	// viewer without it never sees a form that would 403).
+	CanSetDiscount bool
 }
 
 // WorkOrderNew serves GET /work-orders/new (work_orders.view — the
@@ -315,6 +319,11 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		return
 	}
 	page.CSRFToken = token
+	// Fail closed like the reports export link: a permission lookup
+	// error hides the form, the POST re-checks anyway.
+	if canCreate, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "create"); err == nil && canCreate {
+		page.CanSetDiscount = true
+	}
 	if page.Papers, err = st.ListPapers(r.Context()); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -1194,7 +1203,9 @@ func parseDiscountPct(r *http.Request) (int, string) {
 // pipeline always supported. Same gates as adding a line (auth,
 // CSRF, invoices.create — editing draft totals is pricing authority);
 // validation runs before any draft creation, so a refused percent
-// neither changes the draft nor burns an invoices/month slot.
+// neither changes the draft nor burns an invoices/month slot. A
+// successful set writes its activity entry in the store
+// transaction (actor, invoice, old->new percent).
 func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -1238,7 +1249,7 @@ func (s *Server) WorkOrderSetDiscount(w http.ResponseWriter, r *http.Request) {
 			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
 			return
 		}
-		if err := st.SetInvoiceDiscount(r.Context(), draftID, pct); err != nil {
+		if err := st.SetInvoiceDiscount(r.Context(), draftID, pct, user.ID); err != nil {
 			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
 				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
 				return

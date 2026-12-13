@@ -380,13 +380,14 @@
 {{else}}
 <p>المسودة فاضية لسه — ضيف شغلانة من فوق.</p>
 {{end}}
-<form method="post" action="/work-orders/new/discount">
+{{if .CanSetDiscount}}<form method="post" action="/work-orders/new/discount">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>نسبة الخصم %
-<input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}" required>
+<input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}">
 </label>
 <button type="submit">سجل الخصم</button>
 </form>
+{{end}}
 </main>
 </body>
 </html>
