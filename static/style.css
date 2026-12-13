@@ -1,621 +1,1060 @@
-/* PrintFlow Go — the one hand-written stylesheet (Task 9).
-   No external fonts or assets: system font stack only, so the
-   Content-Security-Policy (default-src 'self') is satisfied.
-   Page-specific rules are scoped by a body class (auth-page,
-   admin-page, order-page, reports-page, activity-page,
-   assets-page, costs-page, and the eleven FIX-CSP-STYLES pages
-   at the end of this file) because the pages migrated off inline
-   <style> blocks — which CSP blocks — when SecurityHeaders was
-   wired around the mux. */
+/* PrintFlow Go — the one hand-written stylesheet.
+   Polish PR 1 (tokens + base + buttons/forms): design tokens as CSS
+   custom properties, then base/components/page shells built only on
+   those tokens. No external fonts or assets — system Arabic font
+   stack only — so the Content-Security-Policy (default-src 'self')
+   is satisfied; nothing is loaded from outside.
+   Page-specific rules stay scoped by a body class (auth-page,
+   admin-page, order-page, reports-page, …) because the pages
+   migrated off inline <style> blocks, which CSP blocks.
+   Every pre-existing class name keeps working; .btn-*, .card,
+   .badge and .alert-* are new foundation classes for later PRs.
+   There is no dark mode in the product, so none is added here. */
+
+/* ---- 1. Design tokens ------------------------------------------- */
+
+:root {
+  /* Colour: green accent family, neutrals tinted toward it. */
+  --color-bg: #f3f5f2;
+  --color-surface: #fff;
+  --color-surface-muted: #eef2ee;
+  --color-text: #1c2420;
+  --color-text-muted: #4e5d55; /* ≥4.5:1 on bg and surface */
+  --color-border: #d7ded8;
+  --color-border-strong: #aebdb2;
+
+  --color-accent: #166534;
+  --color-accent-hover: #14532d;
+  --color-accent-active: #0f4023;
+  --color-accent-soft: #e6f4ea;
+  --color-accent-text: #14532d;
+  --color-on-accent: #fff;
+  --color-focus: #15803d;
+
+  /* Semantic: text / background / border triples. */
+  --color-success-text: #14532d;
+  --color-success-bg: #e6f4ea;
+  --color-success-border: #a9d3b5;
+  --color-warning-text: #7a4d00;
+  --color-warning-bg: #fff4d6;
+  --color-warning-border: #e3c878;
+  --color-danger: #b00020;
+  --color-danger-hover: #8f001a;
+  --color-danger-text: #8f001a;
+  --color-danger-bg: #fdecea;
+  --color-danger-border: #f0b8c0;
+  --color-info-text: #175d8a;
+  --color-info-bg: #e8f1f8;
+  --color-info-border: #aecfe6;
+
+  /* Spacing: 4px base scale. */
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Radius. */
+  --radius-sm: .375rem;
+  --radius-md: .625rem;
+  --radius-lg: .875rem;
+  --radius-pill: 999px;
+
+  /* Shadows: always offset + soft blur, tinted green-black. */
+  --shadow-sm: 0 1px 2px rgb(20 40 28 / .06), 0 1px 3px rgb(20 40 28 / .08);
+  --shadow-md: 0 2px 6px rgb(20 40 28 / .08), 0 8px 20px rgb(20 40 28 / .08);
+  --shadow-focus: 0 0 0 3px rgb(21 128 61 / .28);
+  --shadow-focus-danger: 0 0 0 3px rgb(176 0 32 / .22);
+
+  /* Type: system Arabic stack only, no webfont (CSP + offline). */
+  --font-sans: system-ui, "Segoe UI", Tahoma, "Noto Kufi Arabic",
+    "Noto Sans Arabic", Arial, sans-serif;
+  --text-xs: .8125rem;
+  --text-sm: .875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --leading-body: 1.65; /* Arabic needs the extra leading */
+  --leading-heading: 1.35;
+
+  /* Motion: one ease, short durations; killed under reduced-motion. */
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+
+  /* Minimum touch target for every control. */
+  --touch-min: 2.75rem; /* 44px */
+}
+
+/* ---- 2. Base ----------------------------------------------------- */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scrollbar-color: var(--color-border-strong) var(--color-bg);
+}
 
 body {
-  font-family: system-ui, sans-serif;
-  background: #f4f4f4;
-  color: #1a1a1a;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  background: var(--color-bg);
+  color: var(--color-text);
   margin: 0;
+  caret-color: var(--color-accent);
 }
 
-.error {
-  color: #b00020;
-  background: #fdecea;
-  padding: .5rem;
-  border-radius: 4px;
+h1, h2, h3 {
+  line-height: var(--leading-heading);
+  font-weight: 700;
+  text-wrap: balance;
 }
+
+h1 { font-size: var(--text-xl); margin: 0 0 var(--space-4); }
+h2 { font-size: var(--text-lg); margin: var(--space-6) 0 var(--space-3); }
+h3 { font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
+p { margin: 0 0 var(--space-3); }
+ul, ol { margin: 0 0 var(--space-3); padding-inline-start: var(--space-6); }
+li { margin-bottom: var(--space-1); }
+hr { border: 0; border-top: 1px solid var(--color-border); margin: var(--space-6) 0; }
+img, svg { max-width: 100%; }
+small { font-size: var(--text-sm); }
+
+a {
+  color: var(--color-accent-text);
+  text-underline-offset: .18em;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+a:hover { color: var(--color-accent-active); }
+a:visited { color: var(--color-accent-text); }
+
+/* Keyboard focus is always visible, on every interactive element. */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-active);
+}
+
+::-webkit-scrollbar { width: .625rem; height: .625rem; }
+::-webkit-scrollbar-track { background: var(--color-bg); }
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--color-bg);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--color-text-muted); }
+
+/* Numbers line up in columns everywhere money/counts are shown. */
+td, .kpi-value, .totals, .price, input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- 3. Buttons -------------------------------------------------- */
+/* A bare <button> is the primary action (every existing submit);
+   .btn-secondary/.btn-danger/.btn-ghost opt out explicitly. */
+
+button, .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-5);
+  font: inherit;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+button:hover, .btn:hover, .btn-primary:hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+button:active, .btn:active {
+  background: var(--color-accent-active);
+  border-color: var(--color-accent-active);
+  transform: translateY(1px);
+}
+
+.btn-secondary {
+  color: var(--color-accent-text);
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+}
+
+.btn-secondary:hover {
+  color: var(--color-accent-active);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.btn-secondary:active { background: var(--color-accent-soft); }
+
+.btn-danger {
+  color: #fff;
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.btn-danger:hover, .btn-danger:active {
+  background: var(--color-danger-hover);
+  border-color: var(--color-danger-hover);
+}
+
+.btn-ghost {
+  color: var(--color-accent-text);
+  background: transparent;
+  border-color: transparent;
+}
+
+.btn-ghost:hover { background: var(--color-accent-soft); border-color: transparent; }
+.btn-ghost:active { background: var(--color-accent-soft); border-color: transparent; }
+
+button:disabled, .btn:disabled, .btn[aria-disabled="true"] {
+  opacity: .55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* ---- 4. Forms ---------------------------------------------------- */
+
+label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+input, select, textarea {
+  font: inherit;
+  font-size: var(--text-base); /* ≥16px: no iOS focus zoom */
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  min-height: var(--touch-min);
+  transition: border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+input:hover, select:hover, textarea:hover { border-color: var(--color-text-muted); }
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-focus);
+}
+
+/* Error state: server adds aria-invalid (or .input-error). */
+input[aria-invalid="true"], select[aria-invalid="true"],
+textarea[aria-invalid="true"], .input-error {
+  border-color: var(--color-danger);
+}
+
+input[aria-invalid="true"]:focus, select[aria-invalid="true"]:focus,
+textarea[aria-invalid="true"]:focus, .input-error:focus {
+  border-color: var(--color-danger);
+  box-shadow: var(--shadow-focus-danger);
+}
+
+.field-error {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-danger-text);
+}
+
+input:disabled, select:disabled, textarea:disabled {
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+input[type="checkbox"], input[type="radio"] {
+  width: 1.125rem;
+  height: 1.125rem;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--color-accent);
+  vertical-align: -.15em;
+  cursor: pointer;
+}
+
+input[type="file"] { padding: var(--space-2) var(--space-3); }
+textarea { min-height: 6rem; resize: vertical; }
+
+fieldset {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin: 0 0 var(--space-4);
+}
+
+legend { font-weight: 700; padding: 0 var(--space-2); }
+
+summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+/* ---- 5. Tables --------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--space-2) 0 var(--space-4);
+  font-size: var(--text-sm);
+}
+
+th, td {
+  padding: var(--space-2) var(--space-3);
+  text-align: start;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--color-border);
+}
+
+th {
+  font-weight: 700;
+  color: var(--color-text-muted);
+  background: var(--color-surface-muted);
+  white-space: nowrap;
+}
+
+tbody tr { transition: background-color var(--duration-fast) var(--ease-out); }
+tbody tr:hover { background: var(--color-surface-muted); }
+
+/* ---- 6. Cards, badges, alerts ------------------------------------ */
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-5);
+}
+
+/* Stage badges (FIX-BADGE-CSP): CSP blocks inline style attributes,
+   so badge colours are classes here, never inline. Seeded stage
+   colours (migration 022) map one class each; a tenant-custom
+   colour falls back to --neutral. Colours are pinned by tests —
+   do not retune them here. */
+.stage {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.stage-badge--grey { background: #6b7280; }
+.stage-badge--purple { background: #8b5cf6; }
+.stage-badge--blue { background: #2563eb; }
+.stage-badge--amber { background: #d97706; color: #3a2400; }
+.stage-badge--green { background: #059669; }
+.stage-badge--dark { background: #374151; }
+.stage-badge--neutral { background: #6b7280; }
+
+/* Generic soft badge for later PRs. */
+.badge {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.badge--success { background: var(--color-success-bg); border-color: var(--color-success-border); color: var(--color-success-text); }
+.badge--warning { background: var(--color-warning-bg); border-color: var(--color-warning-border); color: var(--color-warning-text); }
+.badge--danger { background: var(--color-danger-bg); border-color: var(--color-danger-border); color: var(--color-danger-text); }
+.badge--info { background: var(--color-info-bg); border-color: var(--color-info-border); color: var(--color-info-text); }
+
+/* Alerts: one shape, semantic tints, full border (never a side bar).
+   .error/.warning/.notice are the existing server-rendered classes;
+   .alert-* are the same system for later PRs. */
+.error, .warning, .notice, .alert,
+.alert--danger, .alert--warning, .alert--success, .alert--info {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid;
+  border-radius: var(--radius-md);
+  margin: 0 0 var(--space-4);
+}
+
+.error, .alert--danger {
+  color: var(--color-danger-text);
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+}
+
+.warning, .alert--warning {
+  color: var(--color-warning-text);
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+
+.notice, .alert--success {
+  color: var(--color-success-text);
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+}
+
+.alert--info {
+  color: var(--color-info-text);
+  background: var(--color-info-bg);
+  border-color: var(--color-info-border);
+}
+
+.note, .empty { color: var(--color-text-muted); font-size: var(--text-sm); }
 
 /* Warning-only PDF print-readiness summary on proofs (staff page +
    customer portal, before the approve buttons). Plain text with
    newlines preserved; amber, not red — it never blocks approval. */
 .readiness {
   white-space: pre-line;
-  background: #fff8e1;
-  border: 1px solid #e0c36a;
-  border-radius: 4px;
-  padding: .5rem;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
   margin: 0;
   min-width: 16rem;
+  font-size: var(--text-sm);
 }
 
-/* Dashboard shell (layout.html + dashboard.html) */
+/* Quotations delete-confirm checkbox: inline next to its label,
+   not the block/full-width default input shape. */
+.confirm-check { display: inline; width: auto; }
+
+/* ---- 7. Topbar / nav + dashboard shell --------------------------- */
 
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  background: #fff;
-  padding: .75rem 1rem;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .1);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  background: var(--color-surface);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
 }
 
-.topbar .brand { font-weight: bold; }
-.topbar .greeting { margin-inline-start: auto; }
-.topbar button { padding: .4rem .9rem; font-size: 1rem; cursor: pointer; }
+.topbar .brand {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--color-accent-text);
+  letter-spacing: .01em;
+}
+
+.topbar .greeting { margin-inline-start: auto; color: var(--color-text-muted); }
+.topbar form { margin: 0; }
+
+/* Logout is a secondary action, not the page's primary. */
+.topbar button {
+  color: var(--color-accent-text);
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+  padding: var(--space-2) var(--space-4);
+}
+
+.topbar button:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
 
 .page {
   max-width: 64rem;
   margin: 0 auto;
-  padding: 1rem;
+  padding: var(--space-6) var(--space-4) var(--space-10);
 }
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 1rem;
-  margin-bottom: 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
 }
 
 .kpi-card {
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  padding: 1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-4) var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: .5rem;
+  gap: var(--space-1);
 }
 
-.kpi-label { color: #555; }
-.kpi-value { font-size: 1.8rem; font-weight: bold; }
+.kpi-label { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: 600; }
+.kpi-value { font-size: var(--text-2xl); font-weight: 700; line-height: 1.25; }
 
 .tile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-4);
 }
 
 .tile {
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  padding: 1.25rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-5) var(--space-4);
   color: inherit;
   text-decoration: none;
-  font-size: 1.05rem;
+  font-size: var(--text-base);
+  font-weight: 600;
   text-align: center;
+  transition: border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
 }
 
-.tile:hover, .tile:focus { outline: 2px solid #1a73e8; }
+.tile:visited { color: inherit; }
 
-/* Login + change-password (auth-page) */
+.tile:hover {
+  color: var(--color-accent-active);
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.tile:active { transform: translateY(0); }
+
+/* Hidden fields must never take the visible input shape below. */
+input[type="hidden"] { display: none !important; }
+input[type="color"] { padding: var(--space-1); min-width: 3.5rem; }
+
+/* Checkbox labels (simple-mode / hide-amounts prefs, sheet-cut):
+   whole label is the touch target. */
+label.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-min);
+  margin-inline-end: var(--space-4);
+  cursor: pointer;
+  font-size: var(--text-base);
+  font-weight: 400;
+}
+
+/* ---- 8. Page shells ---------------------------------------------- */
+/* One shell for every standalone page: tinted backdrop, surface
+   card, capped measure. Widths preserve each page's old cap.
+   portal/followups/proofs/purchase-order(s)/scan/shipments/
+   work-ticket/portal-link previously had a body class but no
+   rules at all — they now get the same base shell. */
+
+body.admin-page, body.order-page, body.reports-page,
+body.activity-page, body.assets-page, body.costs-page,
+body.counters-page, body.customer-profile-page, body.customers-page,
+body.employees-page, body.expenses-page, body.quotations-page,
+body.suppliers-page, body.tracking-page, body.treasury-page,
+body.users-page, body.workorder-page, body.invoice-print-page,
+body.diecut-page, body.catalog-page, body.pos-page,
+body.sheetcut-page, body.portal-page, body.portal-link-page,
+body.followups-page, body.proofs-page, body.purchase-orders-page,
+body.purchase-order-page, body.scan-page, body.shipments-page,
+body.work-ticket-page {
+  padding: var(--space-4);
+}
+
+body.admin-page main, body.order-page main, body.reports-page main,
+body.activity-page main, body.assets-page main, body.costs-page main,
+body.counters-page main, body.customer-profile-page main,
+body.customers-page main, body.employees-page main,
+body.expenses-page main, body.quotations-page main,
+body.suppliers-page main, body.tracking-page main,
+body.treasury-page main, body.users-page main,
+body.workorder-page main, body.invoice-print-page main,
+body.diecut-page main, body.catalog-page main, body.pos-page main,
+body.sheetcut-page main, body.portal-page main,
+body.portal-link-page main, body.followups-page main,
+body.proofs-page main, body.purchase-orders-page main,
+body.purchase-order-page main, body.scan-page main,
+body.shipments-page main, body.work-ticket-page main {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-6);
+  margin: 0 auto;
+}
+
+/* Per-page measure (unchanged from before the polish). */
+body.admin-page main { max-width: 56rem; }
+body.order-page main { max-width: 40rem; }
+body.reports-page main, body.activity-page main,
+body.assets-page main, body.costs-page main,
+body.counters-page main, body.employees-page main,
+body.quotations-page main, body.tracking-page main,
+body.users-page main, body.pos-page main,
+body.purchase-orders-page main { max-width: 72rem; }
+body.customer-profile-page main, body.customers-page main,
+body.expenses-page main, body.suppliers-page main,
+body.treasury-page main, body.workorder-page main,
+body.diecut-page main, body.catalog-page main,
+body.sheetcut-page main, body.portal-page main,
+body.followups-page main, body.proofs-page main,
+body.purchase-order-page main, body.shipments-page main { max-width: 64rem; }
+body.invoice-print-page main, body.work-ticket-page main { max-width: 48rem; }
+body.portal-link-page main, body.scan-page main { max-width: 40rem; }
+
+/* Default form shape inside a page card: stacked label + field.
+   Filter/search rows and inline table forms opt out below. */
+main label { display: block; margin-bottom: var(--space-3); }
+
+main input, main select, main textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-1);
+}
+
+main input[type="checkbox"], main input[type="radio"] {
+  display: inline-block;
+  width: 1.125rem;
+  margin-top: 0;
+}
+
+main label.check { display: inline-flex; margin-bottom: var(--space-2); }
+main label.check input[type="checkbox"] { margin-inline-end: 0; }
+
+/* ---- 9. Auth (login + change-password) --------------------------- */
 
 body.auth-page {
   display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
   align-items: center;
   justify-content: center;
+  padding: var(--space-4);
 }
 
 body.auth-page main {
-  background: #fff;
-  padding: 2rem;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  width: min(90vw, 22rem);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: var(--space-8);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  width: min(100%, 22rem);
 }
 
-body.auth-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.auth-page label { display: block; margin-bottom: 1rem; }
-
-body.auth-page input {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  margin-top: .25rem;
-  padding: .5rem;
-  font-size: 1rem;
-}
-
-body.auth-page button {
-  width: 100%;
-  padding: .6rem;
-  font-size: 1rem;
-  cursor: pointer;
-}
-
-body.auth-page .note { color: #555; font-size: .9rem; }
-body.auth-page .logout { margin-top: 1rem; }
+body.auth-page h1 { font-size: var(--text-xl); }
+body.auth-page button[type="submit"] { width: 100%; margin-top: var(--space-2); }
+body.auth-page .note { margin-top: var(--space-4); }
+body.auth-page .logout { margin-top: var(--space-4); text-align: center; }
 
 body.auth-page .logout button {
+  min-height: var(--touch-min);
   background: none;
   border: none;
-  color: #555;
+  color: var(--color-text-muted);
   text-decoration: underline;
+  text-underline-offset: .18em;
   width: auto;
-  padding: 0;
-  font-size: .9rem;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 400;
 }
 
-/* Tenant admin (admin-page) */
+body.auth-page .logout button:hover { color: var(--color-accent-active); background: none; }
 
-body.admin-page { padding: 1rem; }
-body.admin-page main { max-width: 56rem; margin: 0 auto; }
+/* ---- 10. Tenant admin -------------------------------------------- */
 
 body.admin-page section {
-  background: #fff;
-  padding: 1rem 1.5rem;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  margin-bottom: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-6);
+  margin-bottom: var(--space-4);
 }
 
-body.admin-page h1 { font-size: 1.4rem; }
-body.admin-page h2 { font-size: 1.1rem; margin-top: 0; }
-body.admin-page label { display: block; margin-bottom: .75rem; }
-
-body.admin-page input, body.admin-page select {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  margin-top: .25rem;
-  padding: .5rem;
-  font-size: 1rem;
+body.admin-page h2 { margin-top: 0; }
+body.admin-page .limits label {
+  display: inline-block;
+  width: 48%;
+  vertical-align: top;
+  margin-inline-end: 1%;
 }
-
-body.admin-page button { padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
-body.admin-page .limits label { display: inline-block; width: 48%; margin-left: 1%; }
-body.admin-page .tenant { border-top: 1px solid #ddd; padding-top: 1rem; margin-top: 1rem; }
+body.admin-page .tenant {
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-4);
+  margin-top: var(--space-4);
+}
 body.admin-page .tenant:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
 
-/* Workshop + management order views (order-page) */
+/* ---- 11. Workshop + management order views ----------------------- */
 
-body.order-page { padding: 1rem; }
-
-body.order-page main {
-  background: #fff;
-  padding: 1.5rem;
-  border-radius: 8px;
-  max-width: 40rem;
-  margin: 0 auto;
+body.order-page dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-4);
 }
-
-body.order-page h1 { font-size: 1.3rem; margin-top: 0; }
-body.order-page dl { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; }
-body.order-page dt { font-weight: bold; }
+body.order-page dt { font-weight: 700; color: var(--color-text-muted); }
 body.order-page dd { margin: 0; }
 
 body.order-page .stages {
   list-style: none;
   padding: 0;
   display: flex;
-  gap: .5rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 body.order-page .stages li {
-  padding: .4rem .7rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  margin: 0;
 }
 
 body.order-page .stages li.current {
-  background: #1a73e8;
-  color: #fff;
-  border-color: #1a73e8;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-color: var(--color-accent);
 }
 
-/* Reports (reports-page) — all styling external, bars are SVG rects
-   with a width attribute, so no inline style/script (CSP). */
+/* ---- 12. Reports / activity / assets / costs --------------------- */
+/* Filter rows: labels sit inline, fields keep a usable width. */
 
-body.reports-page { padding: 1rem; }
-
-body.reports-page main {
-  background: #fff;
-  padding: 1.5rem;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  max-width: 72rem;
-  margin: 0 auto;
+body.reports-page form label, body.activity-page form label,
+body.costs-page form label {
+  display: inline-block;
+  vertical-align: top;
+  margin-inline-end: var(--space-4);
 }
 
-body.reports-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.reports-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.reports-page form input, body.activity-page form input,
+body.activity-page form select, body.costs-page form input {
+  width: auto;
+  min-width: 10rem;
+}
 
-body.reports-page form label { display: inline-block; margin-inline-end: 1rem; }
-
-body.reports-page input {
+body.reports-page .bar {
   display: block;
-  margin-top: .25rem;
-  padding: .5rem;
-  font-size: 1rem;
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-sm);
+}
+body.reports-page .bar-current rect { fill: var(--color-accent); }
+body.reports-page .bar-previous rect { fill: var(--color-border-strong); }
+
+body.activity-page nav { margin-top: var(--space-4); }
+body.activity-page nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  margin-inline-end: var(--space-4);
+  font-weight: 600;
 }
 
-body.reports-page button { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+/* ---- 13. Quotations / tracking filters + forms ------------------- */
 
-body.reports-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-
-body.reports-page th, body.reports-page td {
-  border-bottom: 1px solid #ddd;
-  padding: .4rem;
-  text-align: right;
+body.quotations-page .filters, body.tracking-page .filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
-body.reports-page .note { color: #555; font-size: .9rem; }
-body.reports-page .bar { display: block; background: #eee; }
-body.reports-page .bar-current rect { fill: #1a73e8; }
-body.reports-page .bar-previous rect { fill: #9aa0a6; }
-
-/* Activity log (activity-page) — same shell as reports. */
-
-body.activity-page { padding: 1rem; }
-
-body.activity-page main {
-  background: #fff;
-  padding: 1.5rem;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  max-width: 72rem;
-  margin: 0 auto;
+body.quotations-page .filters a, body.tracking-page .filters a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  text-decoration: none;
 }
 
-body.activity-page h1 { margin-top: 0; font-size: 1.4rem; }
-
-body.activity-page form label { display: inline-block; margin-inline-end: 1rem; margin-bottom: .5rem; }
-
-body.activity-page input, body.activity-page select {
-  display: block;
-  margin-top: .25rem;
-  padding: .5rem;
-  font-size: 1rem;
+body.quotations-page .filters a:hover, body.tracking-page .filters a:hover {
+  background: var(--color-accent-soft);
 }
 
-body.activity-page button { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-
-body.activity-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-
-body.activity-page th, body.activity-page td {
-  border-bottom: 1px solid #ddd;
-  padding: .4rem;
-  text-align: right;
+body.quotations-page .filters a.active, body.tracking-page .filters a.active {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
-body.activity-page .note { color: #555; font-size: .9rem; }
-body.activity-page nav { margin-top: 1rem; }
-body.activity-page nav a { margin-inline-end: 1rem; }
-
-/* Fixed assets + external-work costs (assets-page / costs-page) —
-   same shell as reports, all styling external (CSP). */
-
-body.assets-page, body.costs-page { padding: 1rem; }
-
-body.assets-page main, body.costs-page main {
-  background: #fff;
-  padding: 1.5rem;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .1);
-  max-width: 72rem;
-  margin: 0 auto;
-}
-
-body.assets-page h1, body.costs-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.assets-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-
-body.assets-page label { display: block; margin-bottom: .8rem; }
-body.costs-page form label { display: inline-block; margin-inline-end: 1rem; }
-
-body.assets-page input, body.costs-page input {
-  display: block;
-  margin-top: .25rem;
-  padding: .5rem;
-  font-size: 1rem;
-}
-
-body.assets-page button, body.costs-page button {
-  padding: .6rem 1.2rem;
-  font-size: 1rem;
-  cursor: pointer;
-}
-
-body.assets-page .error, body.costs-page .error {
-  color: #b00020;
-  background: #fdecea;
-  padding: .5rem;
-  border-radius: 4px;
-}
-
-body.assets-page table, body.costs-page table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-top: .5rem;
-}
-
-body.assets-page th, body.assets-page td,
-body.costs-page th, body.costs-page td {
-  border-bottom: 1px solid #ddd;
-  padding: .4rem;
-  text-align: right;
-}
-
-body.assets-page .empty, body.costs-page .empty { color: #555; }
-body.costs-page .note { color: #555; font-size: .9rem; }
-
-/* Stage badges (FIX-BADGE-CSP): CSP default-src 'self' blocks inline
-   style attributes, so badge colours are classes here, never inline.
-   Seeded stage colours (migration 022) map one class each; a
-   tenant-custom colour falls back to --neutral. The base .stage
-   shape also lives here (it was in tracking.html's inline <style>,
-   which CSP blocks too). */
-
-.stage { display: inline-block; padding: .1rem .5rem; border-radius: 999px; color: #fff; }
-.stage-badge--grey { background: #6b7280; }
-.stage-badge--purple { background: #8b5cf6; }
-.stage-badge--blue { background: #2563eb; }
-.stage-badge--amber { background: #d97706; }
-.stage-badge--green { background: #059669; }
-.stage-badge--dark { background: #374151; }
-.stage-badge--neutral { background: #6b7280; }
-
-/* Quotations delete-confirm checkbox: inline next to its label,
-   not the block/full-width default input shape. */
-.confirm-check { display: inline; width: auto; }
-
-/* FIX-CSP-STYLES: the pages below carried inline <style> blocks,
-   which CSP (default-src 'self', no unsafe-inline) blocks, so they
-   rendered unstyled in a real browser. Their rules moved here
-   verbatim, scoped by a per-page body class (reports/activity
-   pattern); only the selectors changed. */
-
-/* counters.html (counters-page) */
-
-body.counters-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.counters-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
-body.counters-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.counters-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.counters-page label { display: block; margin-bottom: .8rem; }
-body.counters-page input, body.counters-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.counters-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.counters-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.counters-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.counters-page th, body.counters-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-
-/* customer_profile.html (customer-profile-page) */
-
-body.customer-profile-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.customer-profile-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.customer-profile-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.customer-profile-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.customer-profile-page label { display: block; margin-bottom: .8rem; }
-body.customer-profile-page input[type="checkbox"] { display: inline; width: auto; }
-body.customer-profile-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.customer-profile-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.customer-profile-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.customer-profile-page th, body.customer-profile-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-
-/* customers.html (customers-page) */
-
-body.customers-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.customers-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.customers-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.customers-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.customers-page label { display: block; margin-bottom: .8rem; }
-body.customers-page input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.customers-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.customers-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.customers-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.customers-page th, body.customers-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-
-/* employees.html (employees-page) */
-
-body.employees-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.employees-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
-body.employees-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.employees-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.employees-page label { display: block; margin-bottom: .8rem; }
-body.employees-page input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.employees-page input[type="checkbox"] { display: inline-block; width: auto; }
-body.employees-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.employees-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.employees-page .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
-body.employees-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.employees-page th, body.employees-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-
-/* expenses.html (expenses-page) */
-
-body.expenses-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.expenses-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.expenses-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.expenses-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.expenses-page label { display: block; margin-bottom: .8rem; }
-body.expenses-page input, body.expenses-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.expenses-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.expenses-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.expenses-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.expenses-page th, body.expenses-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-
-/* quotations.html (quotations-page) */
-
-body.quotations-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.quotations-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
-body.quotations-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.quotations-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.quotations-page label { display: block; margin-bottom: .8rem; }
-body.quotations-page input, body.quotations-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.quotations-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.quotations-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.quotations-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.quotations-page th, body.quotations-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-body.quotations-page .filters a { margin-inline-end: 1rem; }
-body.quotations-page .filters a.active { font-weight: bold; }
-body.quotations-page td form { display: inline-block; margin-inline-end: .5rem; }
-body.quotations-page td button { padding: .3rem .7rem; cursor: pointer; }
+body.quotations-page td form { display: inline-block; margin-inline-end: var(--space-2); }
+body.quotations-page td button { padding: var(--space-1) var(--space-3); }
 
 /* Scoping raised the input rule above the global .confirm-check
-   (body.quotations-page input beats .confirm-check), so restate
-   it scoped to keep the delete-confirm checkbox inline. */
+   (main input beats .confirm-check), so restate it scoped to keep
+   the delete-confirm checkbox inline. */
 body.quotations-page .confirm-check { display: inline; width: auto; }
 
-/* suppliers.html (suppliers-page) */
+body.tracking-page th, body.tracking-page td { vertical-align: top; }
+body.tracking-page .late { color: var(--color-danger-text); font-weight: 700; }
+body.tracking-page form.stage-form { display: flex; gap: var(--space-2); }
+body.tracking-page form.stage-form select { flex: 1; width: auto; margin-top: 0; }
+body.tracking-page form.settings {
+  display: flex;
+  gap: var(--space-2);
+  align-items: end;
+  margin-bottom: var(--space-2);
+  flex-wrap: wrap;
+}
+body.tracking-page form.settings label { flex: 1 1 10rem; margin-bottom: 0; }
 
-body.suppliers-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.suppliers-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.suppliers-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.suppliers-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.suppliers-page label { display: block; margin-bottom: .8rem; }
-body.suppliers-page input { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.suppliers-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.suppliers-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.suppliers-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.suppliers-page th, body.suppliers-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+/* ---- 14. Users ---------------------------------------------------- */
 
-/* tracking.html (tracking-page) */
+body.users-page .switches label {
+  display: inline-block;
+  width: 48%;
+  vertical-align: top;
+  margin-bottom: var(--space-2);
+}
+body.users-page .key {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  direction: ltr;
+  unicode-bidi: embed;
+}
 
-body.tracking-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.tracking-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
-body.tracking-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.tracking-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.tracking-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.tracking-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.tracking-page th, body.tracking-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; vertical-align: top; }
-body.tracking-page .stage { display: inline-block; padding: .1rem .5rem; border-radius: 999px; color: #fff; }
-body.tracking-page .late { color: #b00020; font-weight: bold; }
-body.tracking-page .filters a { margin-inline-end: 1rem; }
-body.tracking-page form.stage-form { display: flex; gap: .4rem; }
-body.tracking-page form.stage-form select { flex: 1; }
-body.tracking-page form.settings { display: flex; gap: .4rem; align-items: end; margin-bottom: .5rem; flex-wrap: wrap; }
-body.tracking-page form.settings label { display: block; font-size: .85rem; }
-body.tracking-page form.settings input { display: block; margin-top: .2rem; padding: .4rem; }
-body.tracking-page button[type="submit"] { padding: .45rem .9rem; cursor: pointer; }
+/* ---- 15. Work order ---------------------------------------------- */
 
-/* treasury.html (treasury-page) */
+body.workorder-page .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
 
-body.treasury-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.treasury-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.treasury-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.treasury-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.treasury-page label { display: block; margin-bottom: .8rem; }
-body.treasury-page input, body.treasury-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.treasury-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.treasury-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.treasury-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.treasury-page th, body.treasury-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+body.workorder-page .tabs span, body.workorder-page .tabs button {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
 
-/* users.html (users-page) */
+body.workorder-page .tabs button:hover { border-color: var(--color-accent); }
+body.workorder-page .tabs button:disabled {
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+  opacity: 1;
+}
 
-body.users-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.users-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
-body.users-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.users-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.users-page h3 { font-size: 1rem; margin-top: 1rem; }
-body.users-page label { display: block; margin-bottom: .8rem; }
-body.users-page input, body.users-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.users-page input[type="checkbox"] { display: inline-block; width: auto; }
-body.users-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.users-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.users-page .note { color: #555; font-size: .9rem; }
-body.users-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.users-page th, body.users-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-body.users-page .switches label { display: inline-block; width: 48%; vertical-align: top; margin-bottom: .4rem; }
-body.users-page .key { color: #555; font-size: .85rem; direction: ltr; unicode-bidi: embed; }
+body.workorder-page .row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0 var(--space-4);
+}
 
-/* workorder.html (workorder-page) */
+body.workorder-page .totals, body.pos-page .totals {
+  margin-top: var(--space-3);
+  line-height: 1.9;
+}
 
-body.workorder-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.workorder-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.workorder-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.workorder-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.workorder-page .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
-body.workorder-page .tabs span, body.workorder-page .tabs button { padding: .4rem .7rem; border: 1px solid #ccc; border-radius: 999px; background: #eef4ff; }
-body.workorder-page .tabs button:disabled { background: #eee; color: #777; cursor: not-allowed; }
-body.workorder-page label { display: block; margin-bottom: .8rem; }
-body.workorder-page input, body.workorder-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.workorder-page input[type="checkbox"] { display: inline; width: auto; }
-body.workorder-page .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0 1rem; }
-body.workorder-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.workorder-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.workorder-page .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
-body.workorder-page .warning { color: #7a4d00; background: #fff4d6; padding: .5rem; border-radius: 4px; }
-body.workorder-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.workorder-page th, body.workorder-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
-body.workorder-page .totals { margin-top: .8rem; line-height: 1.9; }
-
-/* invoice_print.html (invoice-print-page, Task 36): the customer
-   print copy — clean on screen, cleaner on paper. Scoped like every
-   page; @media print drops the screen chrome (background, shadow,
-   padding) and @page sets the paper margin. */
-
-body.invoice-print-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.invoice-print-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 48rem; margin: 0 auto; }
-body.invoice-print-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.invoice-print-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.invoice-print-page th, body.invoice-print-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; }
+/* ---- 16. Invoice print copy -------------------------------------- */
+/* Clean on screen, cleaner on paper: @media print drops the screen
+   chrome and @page sets the paper margin. */
 
 @media print {
   body.invoice-print-page { background: #fff; padding: 0; }
-  body.invoice-print-page main { box-shadow: none; border-radius: 0; max-width: none; padding: 0; }
-  body.invoice-print-page th, body.invoice-print-page td { border-bottom: 1px solid #999; }
+  body.invoice-print-page main {
+    box-shadow: none;
+    border: none;
+    border-radius: 0;
+    max-width: none;
+    padding: 0;
+  }
+  body.invoice-print-page th, body.invoice-print-page td {
+    border-bottom: 1px solid #999;
+    background: none;
+  }
+  .topbar { display: none; }
 }
 
 @page { margin: 1.5cm; }
 
-/* diecut.html (diecut-page) + catalog.html (catalog-page) — Task 35 */
+/* ---- 17. Die-cut / catalog --------------------------------------- */
 
-body.diecut-page, body.catalog-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.diecut-page main, body.catalog-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.diecut-page h1, body.catalog-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.diecut-page h2, body.catalog-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.diecut-page .error, body.catalog-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.diecut-page .note, body.catalog-page .note { color: #555; font-size: .9rem; }
-body.diecut-page table, body.catalog-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.diecut-page th, body.diecut-page td, body.catalog-page th, body.catalog-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; vertical-align: top; }
-body.diecut-page label, body.catalog-page label { display: block; margin-bottom: .8rem; }
-body.diecut-page input[type="file"], body.catalog-page input[type="file"] { display: block; margin-top: .25rem; font-size: 1rem; }
-body.diecut-page input[type="checkbox"], body.catalog-page input[type="checkbox"] { display: inline-block; width: auto; }
-body.diecut-page button[type="submit"], body.catalog-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.catalog-page .paper { border-top: 1px solid #eee; padding-bottom: 1rem; }
+body.catalog-page .paper {
+  border-top: 1px solid var(--color-border);
+  padding-bottom: var(--space-4);
+}
+body.diecut-page th, body.diecut-page td,
+body.catalog-page th, body.catalog-page td { vertical-align: top; }
+.upload-form, .delete-form { margin: var(--space-2) 0; }
+.delete-form { display: inline-block; }
 
-/* pos.html (pos-page) — EgyPrint item 1 cashier */
+/* ---- 18. POS cashier --------------------------------------------- */
 
-body.pos-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.pos-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 72rem; margin: 0 auto; }
-body.pos-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.pos-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.pos-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.pos-page .notice { color: #14532d; background: #e6f4ea; padding: .5rem; border-radius: 4px; }
-body.pos-page label { display: block; margin-bottom: .8rem; }
-body.pos-page input, body.pos-page select { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.pos-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-body.pos-page table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
-body.pos-page th, body.pos-page td { border-bottom: 1px solid #ddd; padding: .4rem; text-align: right; vertical-align: top; }
-body.pos-page .pos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .8rem; }
-body.pos-page .pos-card { border: 1px solid #ddd; border-radius: 8px; padding: .8rem; }
-body.pos-page .pos-card h3 { margin: 0 0 .3rem; font-size: 1rem; }
-body.pos-page .pos-card .price { color: #14532d; font-weight: bold; margin: 0 0 .6rem; }
-body.pos-page .dim-dialog { margin-bottom: .8rem; }
-body.pos-page .dim-dialog summary { cursor: pointer; padding: .4rem 0; }
-body.pos-page .totals { margin-top: .8rem; line-height: 1.9; }
+body.pos-page th, body.pos-page td { vertical-align: top; }
+body.pos-page .search-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: end;
+  margin-bottom: var(--space-4);
+}
+body.pos-page .search-form label { flex: 1 1 14rem; margin-bottom: 0; }
+body.pos-page .pos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+}
+body.pos-page .pos-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--color-surface);
+}
+body.pos-page .pos-card h3 { margin: 0 0 var(--space-1); }
+body.pos-page .pos-card .price {
+  color: var(--color-accent-text);
+  font-weight: 700;
+  margin: 0 0 var(--space-3);
+}
+body.pos-page .dim-dialog { margin-bottom: var(--space-3); }
+body.pos-page .dim-dialog summary { padding: var(--space-1) 0; }
 
-/* sheetcut.html (sheetcut-page) — EgyPrint item 5 sheet-cut calculator */
+/* ---- 19. Sheet-cut calculator ------------------------------------ */
 
-body.sheetcut-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
-body.sheetcut-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
-body.sheetcut-page h1 { margin-top: 0; font-size: 1.4rem; }
-body.sheetcut-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-body.sheetcut-page h3 { font-size: 1rem; margin-top: 1rem; }
-body.sheetcut-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
-body.sheetcut-page .note { color: #555; font-size: .9rem; }
-body.sheetcut-page label { display: block; margin-bottom: .8rem; }
-body.sheetcut-page input[type="number"] { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
-body.sheetcut-page label.check input[type="checkbox"] { display: inline-block; width: auto; margin-inline-end: .4rem; }
-body.sheetcut-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
 body.sheetcut-page .result ul { line-height: 1.9; }
-body.sheetcut-page .sheet-cut-layout { display: block; width: 100%; max-width: 36rem; height: auto; border: 1px solid #999; background: #fafafa; }
-body.sheetcut-page .sheet-cut-sheet { fill: #f0f0f0; stroke: #999; stroke-width: .3; }
-body.sheetcut-page .sheet-cut-piece { fill: #bcd7f5; stroke: #2f5d8a; stroke-width: .2; }
+body.sheetcut-page .sheet-cut-layout {
+  display: block;
+  width: 100%;
+  max-width: 36rem;
+  height: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+}
+body.sheetcut-page .sheet-cut-sheet { fill: var(--color-surface-muted); stroke: var(--color-border-strong); stroke-width: .3; }
+body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent); stroke-width: .2; }
+
+/* ---- 20. Small screens (390px base) ------------------------------ */
+
+@media (max-width: 40rem) {
+  h1 { font-size: var(--text-lg); }
+
+  body.admin-page, body.order-page, body.reports-page,
+  body.activity-page, body.assets-page, body.costs-page,
+  body.counters-page, body.customer-profile-page, body.customers-page,
+  body.employees-page, body.expenses-page, body.quotations-page,
+  body.suppliers-page, body.tracking-page, body.treasury-page,
+  body.users-page, body.workorder-page, body.invoice-print-page,
+  body.diecut-page, body.catalog-page, body.pos-page,
+  body.sheetcut-page, body.portal-page, body.portal-link-page,
+  body.followups-page, body.proofs-page, body.purchase-orders-page,
+  body.purchase-order-page, body.scan-page, body.shipments-page,
+  body.work-ticket-page {
+    padding: var(--space-2);
+  }
+
+  body.admin-page main, body.order-page main, body.reports-page main,
+  body.activity-page main, body.assets-page main, body.costs-page main,
+  body.counters-page main, body.customer-profile-page main,
+  body.customers-page main, body.employees-page main,
+  body.expenses-page main, body.quotations-page main,
+  body.suppliers-page main, body.tracking-page main,
+  body.treasury-page main, body.users-page main,
+  body.workorder-page main, body.invoice-print-page main,
+  body.diecut-page main, body.catalog-page main, body.pos-page main,
+  body.sheetcut-page main, body.portal-page main,
+  body.portal-link-page main, body.followups-page main,
+  body.proofs-page main, body.purchase-orders-page main,
+  body.purchase-order-page main, body.scan-page main,
+  body.shipments-page main, body.work-ticket-page main {
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+  }
+
+  .page { padding: var(--space-4) var(--space-3) var(--space-8); }
+  .topbar { padding: var(--space-2) var(--space-3); }
+  .topbar .greeting { order: 3; flex-basis: 100%; margin-inline-start: 0; }
+
+  /* Wide tables scroll inside their card instead of pushing the
+     whole page sideways (no wrapper element exists in templates). */
+  table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+  .kpi-value { font-size: var(--text-xl); }
+  .tile-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+  .tile { padding: var(--space-4) var(--space-3); }
+
+  body.admin-page .limits label, body.users-page .switches label { width: 100%; }
+  body.admin-page section { padding: var(--space-4); }
+  body.auth-page main { padding: var(--space-6) var(--space-5); }
+
+  body.reports-page form label, body.activity-page form label,
+  body.costs-page form label { display: block; margin-inline-end: 0; }
+  body.reports-page form input, body.activity-page form input,
+  body.activity-page form select, body.costs-page form input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .readiness { min-width: 0; }
+}
