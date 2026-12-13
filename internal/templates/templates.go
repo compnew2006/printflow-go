@@ -205,3 +205,11 @@ var StorefrontRequestsHTML string
 //
 //go:embed storefront_request.html
 var StorefrontRequestHTML string
+
+// SheetCutHTML is the sheet-cut calculator page (EgyPrint item 5):
+// sheet/piece/kerf/qty/price form, result figures and the
+// server-rendered SVG cutting layout — no JavaScript, no inline
+// style (body.sheetcut-page in /static/style.css).
+//
+//go:embed sheetcut.html
+var SheetCutHTML string

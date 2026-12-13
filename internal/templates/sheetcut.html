@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حاسبة تقطيع الفرخ — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="sheetcut-page">
+<main>
+<h1>حاسبة تقطيع الفرخ</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="note">كل المقاسات بالسنتيمتر، وسمك القص (الكيرف) بالمليمتر وبيتخصم بين القطع بس، مش من حواف الفرخ.</p>
+
+<form method="post" action="/sheet-cut-calculator">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>عرض الفرخ (سم)
+<input type="number" name="sheet_w" min="0" step="any" value="{{.FormSheetW}}" required>
+</label>
+<label>طول الفرخ (سم)
+<input type="number" name="sheet_h" min="0" step="any" value="{{.FormSheetH}}" required>
+</label>
+<label>عرض القطعة (سم)
+<input type="number" name="piece_w" min="0" step="any" value="{{.FormPieceW}}" required>
+</label>
+<label>طول القطعة (سم)
+<input type="number" name="piece_h" min="0" step="any" value="{{.FormPieceH}}" required>
+</label>
+<label>سمك القص / الكيرف (مم)
+<input type="number" name="kerf_mm" min="0" step="any" value="{{.FormKerfMM}}">
+</label>
+<label>الكمية المطلوبة (قطعة)
+<input type="number" name="qty" min="1" step="1" value="{{.FormQty}}" required>
+</label>
+<label>سعر الفرخ (جنيه)
+<input type="number" name="sheet_price" min="0" step="any" value="{{.FormSheetPrice}}" required>
+</label>
+<label class="check"><input type="checkbox" name="allow_rotation" value="1"{{if .FormAllowRotation}} checked{{end}}> جرّب تدوير القطعة 90 درجة لو هيطلع عدد أكبر</label>
+<button type="submit">احسب</button>
+</form>
+
+{{if .HasResult}}
+<section class="result">
+<h2>النتيجة</h2>
+<ul>
+<li>{{.Result.PiecesPerSheet}} قطعة في الفرخ ({{.Result.Cols}} × {{.Result.Rows}}{{if .Result.Rotated}} — القطعة مدوّرة 90 درجة{{end}})</li>
+<li>عدد الأفرخ المطلوبة: {{.Result.SheetsNeeded}}</li>
+<li>الهالك: {{.WastePct}}%</li>
+<li>إجمالي تكلفة الأفرخ: {{.TotalCost}} جنيه</li>
+<li>تكلفة القطعة: {{.CostPerPiece}} جنيه</li>
+</ul>
+<h3>شكل التقطيع على الفرخ</h3>
+{{.LayoutSVG}}
+</section>
+{{end}}
+</main>
+</body>
+</html>

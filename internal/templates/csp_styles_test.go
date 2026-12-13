@@ -40,6 +40,7 @@ func TestNoInlineStylesInEmbeddedTemplates(t *testing.T) {
 		"costs.html":            CostsHTML,
 		"diecut.html":           DieCutHTML,
 		"catalog.html":          CatalogHTML,
+		"sheetcut.html":         SheetCutHTML,
 	}
 	for name, html := range all {
 		if strings.Contains(html, "<style") {
@@ -77,6 +78,7 @@ func TestMigratedPagesHaveBodyClassAndScopedCSS(t *testing.T) {
 		{"invoice_print.html", InvoicePrintHTML, "invoice-print-page"},
 		{"diecut.html", DieCutHTML, "diecut-page"},
 		{"catalog.html", CatalogHTML, "catalog-page"},
+		{"sheetcut.html", SheetCutHTML, "sheetcut-page"},
 	}
 	for _, p := range pages {
 		if !strings.Contains(p.html, `<body class="`+p.class+`">`) {

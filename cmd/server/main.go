@@ -316,6 +316,11 @@ func main() {
 	mux.HandleFunc("GET /work-orders/{publicID}/die-cut", srv.DieCutFilesPage)
 	mux.HandleFunc("POST /work-orders/{publicID}/die-cut", srv.DieCutUpload)
 	mux.HandleFunc("GET /catalog/papers", srv.CatalogPapersPage)
+	// Sheet-cut calculator (EgyPrint item 5): stateless layout/cost
+	// calculation + server-rendered SVG; gated inside the handlers
+	// by the existing catalog screen permission (inventory.view).
+	mux.HandleFunc("GET /sheet-cut-calculator", srv.SheetCutCalculatorPage)
+	mux.HandleFunc("POST /sheet-cut-calculator", srv.SheetCutCalculator)
 	mux.HandleFunc("POST /catalog/papers/{publicID}/photo", srv.PaperPhotoUpload)
 	mux.HandleFunc("GET /uploads/{publicID}", srv.UploadDownload)
 	mux.HandleFunc("POST /uploads/{publicID}/delete", srv.UploadDelete)

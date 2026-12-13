@@ -601,3 +601,21 @@ body.pos-page .pos-card .price { color: #14532d; font-weight: bold; margin: 0 0 
 body.pos-page .dim-dialog { margin-bottom: .8rem; }
 body.pos-page .dim-dialog summary { cursor: pointer; padding: .4rem 0; }
 body.pos-page .totals { margin-top: .8rem; line-height: 1.9; }
+
+/* sheetcut.html (sheetcut-page) — EgyPrint item 5 sheet-cut calculator */
+
+body.sheetcut-page { font-family: system-ui, sans-serif; background: #f4f4f4; margin: 0; padding: 1rem; }
+body.sheetcut-page main { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); max-width: 64rem; margin: 0 auto; }
+body.sheetcut-page h1 { margin-top: 0; font-size: 1.4rem; }
+body.sheetcut-page h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+body.sheetcut-page h3 { font-size: 1rem; margin-top: 1rem; }
+body.sheetcut-page .error { color: #b00020; background: #fdecea; padding: .5rem; border-radius: 4px; }
+body.sheetcut-page .note { color: #555; font-size: .9rem; }
+body.sheetcut-page label { display: block; margin-bottom: .8rem; }
+body.sheetcut-page input[type="number"] { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; font-size: 1rem; }
+body.sheetcut-page label.check input[type="checkbox"] { display: inline-block; width: auto; margin-inline-end: .4rem; }
+body.sheetcut-page button[type="submit"] { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+body.sheetcut-page .result ul { line-height: 1.9; }
+body.sheetcut-page .sheet-cut-layout { display: block; width: 100%; max-width: 36rem; height: auto; border: 1px solid #999; background: #fafafa; }
+body.sheetcut-page .sheet-cut-sheet { fill: #f0f0f0; stroke: #999; stroke-width: .3; }
+body.sheetcut-page .sheet-cut-piece { fill: #bcd7f5; stroke: #2f5d8a; stroke-width: .2; }
