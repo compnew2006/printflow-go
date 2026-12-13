@@ -85,6 +85,18 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 
 > **Honestly:** barcode/QR codes are currently printed as **text**; rendering the code image itself is documented follow-up work.
 
+### EgyPrint items 2–6 (all merged)
+
+| Item | What it does |
+|---|---|
+| 2 — Storefront + custom requests (#125) | See "Storefront custom requests" above |
+| 3 — Area/linear pricing + price levels (#132) | Price by size (length × width cm × price/m², or per linear metre, optional minimum area) on invoice drafts and real quotation lines; retail/trade/wholesale price levels on the customer and the catalogue (empty level price falls back to retail), applied server-side when a line is added and in the POS grid |
+| 4 — Product BOM + job profitability (#134, follow-ups #139/#141) | A product's bill of materials over the existing paper stock (fixed per invoice line / per unit / per m² / per linear metre, plus waste %); stock is deducted at invoice finalise and at ready/delivered, never below zero and never twice; the recipe is frozen at finalise, and job profitability in Reports nets revenue against consumed material and other costs (POS refunds deducted by their ex-VAT share) |
+| 5 — Sheet-cut calculator (#138) | `/sheet-cut-calculator`, no storage: sheet/piece size, kerf between pieces, quantity, sheet price, optional 90° rotation → pieces per sheet, sheets needed, waste %, total and per-piece cost, with a server-drawn SVG layout |
+| 6 — Simple mode + obligations (#142) | Per-user simple mode (hides advanced accounting/admin tiles and links — display only, permissions unchanged) and hide-amounts masking on the dashboard and obligations page; a setup checklist derived from existing data; an installation calendar on work orders; recurring obligations (weekly/monthly/quarterly/yearly with advance warning) whose payment records a normal branch-attributed expense and advances the due date one period, double-pay guarded |
+
+Fixes merged along the way: POS refund UI (#126), exact payment-fee rounding (#127), work-order fee display (#131), POS customer linking + live price preview (#137), BOM fixed-per-line naming + refund-aware profitability (#139), BOM edit/disable + recipe freeze (#141), POS visitor-level redirect (#143), externally-finalised POS cart reads empty + customer repick (#144).
+
 ---
 
 ## Why rebuilt?
@@ -247,7 +259,7 @@ Development is TDD (failing test first), `gofmt` + `go vet` clean before every c
 
 ## Project status — honestly
 
-Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. After Stage 10, the POS cashier (EgyPrint item 1) merged in PR **#120**, warning-only PDF print-readiness merged in PR **#122**, and the public storefront with custom requests (EgyPrint item 2) merged in PR **#125**. Every feature landed as its own branch and PR (PRs up to **#137** merged into `main`, currently at `7fede08`), with review and tests, and repeated external evaluations with no blockers in their scope. EgyPrint item 3 (area/linear pricing + price levels) merged in PR **#132**; item 4 (product BOM + job profitability) merged in PR **#134**; item 5 (sheet-cut calculator) merged in PR **#138**; item 6 (simple mode, hide-amounts, setup checklist, installation calendar, recurring obligations) is in progress on its own branch.
+Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. After Stage 10, the POS cashier (EgyPrint item 1) merged in PR **#120**, warning-only PDF print-readiness merged in PR **#122**, and the public storefront with custom requests (EgyPrint item 2) merged in PR **#125**. Every feature landed as its own branch and PR (PRs up to **#144** merged into `main`, currently at `5837b60`), with review and tests, and repeated external evaluations with no blockers in their scope. **The EgyPrint set is complete: all six items are merged** — item 1 POS cashier (#120), item 2 storefront + custom requests (#125), item 3 area/linear pricing + price levels (#132), item 4 product BOM + job profitability (#134), item 5 sheet-cut calculator (#138), item 6 simple mode, hide-amounts, setup checklist, installation calendar and recurring obligations (#142) — plus warning-only PDF print-readiness (#122) and the follow-up fixes #126/#127/#131/#137/#139/#141/#143/#144.
 
 **Known limits, honestly:**
 
@@ -257,6 +269,7 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 - **No production deployment or official release binary yet** in this version; intended use is local evaluation by authorised users, and the server binds `":PORT"` (all interfaces), not loopback only.
 - 3 permission switches are labelled in the catalogue as **not yet enforced**: delete supplier, delete expense (no screens for them yet), and attendance import. (Edit customer is enforced since item 3 — it gates price-level changes.)
 - The full 15-page browser comparison against the original demo and the security re-test are still pending (the rest of Stage 9).
+- **Full accounting is deferred:** there is no double-entry general ledger, chart of accounts, or journal entries. Money is tracked operationally — invoices, payments, treasury wallets/movements, expenses, obligations and reports — which is not a substitute for statutory accounting. A ledger module is a future, separately-decided project, not part of the EgyPrint set.
 
 ---
 
