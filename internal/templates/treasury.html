@@ -12,7 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>إجمالي أرصدة المحافظ: <strong>{{.TotalBalance}} جنيه</strong></p>
+<p class="summary">إجمالي أرصدة المحافظ: <strong>{{.TotalBalance}} جنيه</strong></p>
 
 <table>
 <thead>
@@ -20,7 +20,7 @@
 </thead>
 <tbody>
 {{range .Wallets}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Balance}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش محافظ لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش محافظ لسه</td></tr>
 {{end}}</tbody>
 </table>
 
@@ -73,13 +73,15 @@
 </thead>
 <tbody>
 {{range .Movements}}<tr><td>{{.WalletName}}</td><td>{{.Kind}}</td><td>{{.Amount}}</td><td>{{.Label}}</td><td>{{.CreatedAt}}</td></tr>
-{{else}}<tr><td colspan="5">مفيش حركات لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="5">مفيش حركات لسه</td></tr>
 {{end}}</tbody>
 </table>
 
-<p>العدد: {{.Total}} — صفحة {{.Page}}</p>
+<p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
+<nav class="pagination" aria-label="صفحات القائمة">
 {{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
 {{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+</nav>
 </main>
 </body>
 </html>

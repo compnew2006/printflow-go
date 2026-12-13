@@ -12,7 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>إجمالي اللي علينا للموردين: <strong>{{.TotalOwed}} جنيه</strong></p>
+<p class="summary">إجمالي اللي علينا للموردين: <strong>{{.TotalOwed}} جنيه</strong></p>
 
 <table>
 <thead>
@@ -20,13 +20,15 @@
 </thead>
 <tbody>
 {{range .Suppliers}}<tr><td>{{.Name}}</td><td>{{.Phone}}</td><td>{{.Balance}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش موردين لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش موردين لسه</td></tr>
 {{end}}</tbody>
 </table>
 
-<p>العدد: {{.Total}} — صفحة {{.Page}}</p>
+<p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
+<nav class="pagination" aria-label="صفحات القائمة">
 {{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
 {{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+</nav>
 
 <h2>مورد جديد</h2>
 <form method="post" action="/suppliers">

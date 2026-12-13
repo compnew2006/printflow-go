@@ -9,7 +9,7 @@
 <body class="followups-page">
 <main>
 <h1>المتابعات</h1>
-<p>عروض أسعار هادية من 7 أيام وفواتير مستحقة لسه ما اتبعتلهاش تذكير — مرتبة بالقيمة، الأكبر الأول. قيمة الفاتورة هي المتبقي عليها بعد الدفعات، والمدفوعة بالكامل مش بتظهر.</p>
+<p class="lede">عروض أسعار هادية من 7 أيام وفواتير مستحقة لسه ما اتبعتلهاش تذكير — مرتبة بالقيمة، الأكبر الأول. قيمة الفاتورة هي المتبقي عليها بعد الدفعات، والمدفوعة بالكامل مش بتظهر.</p>
 
 <h2>أعمار الديون</h2>
 <p>المتبقي على الفواتير المقفولة حسب عمرها من تاريخ القفل (جنيه):</p>
@@ -32,7 +32,7 @@
 <tbody>
 {{range .Rows}}<tr data-public-id="{{.PublicID}}"><td>{{.KindLabel}}</td><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Phone}}</td><td>{{.Value}}</td><td>{{.AgeDays}}</td>
 <td><form method="post" action="/follow-ups/chase"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="public_id" value="{{.PublicID}}"><button type="submit">ابعت تذكير واتساب</button></form></td></tr>
-{{else}}<tr><td colspan="7">مفيش متابعات مستحقة دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش متابعات مستحقة دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 </main>

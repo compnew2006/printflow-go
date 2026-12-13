@@ -18,8 +18,8 @@
 <tr><th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الفرع</th><th>الموظف المرتبط</th><th>الحالة</th></tr>
 </thead>
 <tbody>
-{{range .Users}}<tr><td>{{.Name}}</td><td>{{.Login}}</td><td>{{.RoleLabel}} ({{.Role}})</td><td>{{.BranchName}}</td><td>{{if .EmployeeName}}{{.EmployeeName}}{{else}}—{{end}}</td><td>{{if .MustChange}}لازم يغيّر كلمة المرور{{else}}شغال{{end}}</td></tr>
-{{else}}<tr><td colspan="6">مفيش مستخدمين لسه</td></tr>
+{{range .Users}}<tr><td>{{.Name}}</td><td>{{.Login}}</td><td>{{.RoleLabel}} ({{.Role}})</td><td>{{.BranchName}}</td><td>{{if .EmployeeName}}{{.EmployeeName}}{{else}}—{{end}}</td><td>{{if .MustChange}}<span class="badge badge--warning">لازم يغيّر كلمة المرور</span>{{else}}<span class="badge badge--success">شغال</span>{{end}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش مستخدمين لسه</td></tr>
 {{end}}</tbody>
 </table>
 
@@ -81,18 +81,18 @@
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <h4>مفاتيح الشاشات (16)</h4>
 <div class="switches">
-{{range .ScreenSwitches}}<label><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
+{{range .ScreenSwitches}}<label class="check"><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
 {{end}}</div>
 <h4>مفاتيح العمليات (30)</h4>
 <div class="switches">
-{{range .OperationSwitches}}<label><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
+{{range .OperationSwitches}}<label class="check"><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
 {{end}}</div>
 <button type="submit">احفظ الصلاحيات</button>
 </form>
 {{else}}
 <div class="switches">
-{{range .ScreenSwitches}}<label><input type="checkbox" disabled{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span></label>
-{{end}}{{range .OperationSwitches}}<label><input type="checkbox" disabled{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span></label>
+{{range .ScreenSwitches}}<label class="check"><input type="checkbox" disabled{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span></label>
+{{end}}{{range .OperationSwitches}}<label class="check"><input type="checkbox" disabled{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span></label>
 {{end}}</div>
 {{end}}
 </section>

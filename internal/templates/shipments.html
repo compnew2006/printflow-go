@@ -24,7 +24,7 @@
 {{range .Shipments}}<tr>
 <td>{{.MethodLabel}}</td>
 <td>{{if .TrackingNo}}{{.TrackingNo}}{{else}}—{{end}}</td>
-<td>{{.StatusLabel}}</td>
+<td><span class="badge">{{.StatusLabel}}</span></td>
 <td>{{if .HandedTo}}{{.HandedTo}}{{else}}—{{end}}</td>
 <td>{{.CreatedAt}}</td>
 <td>
@@ -38,14 +38,14 @@
 <label>رقم التتبع
 <input type="text" name="tracking_no" value="{{.TrackingNo}}" maxlength="120">
 </label>
-<button type="submit">صحّح</button>
+<button class="btn-secondary" type="submit">صحّح</button>
 </form>
 {{if .Events}}<ul>
 {{range .Events}}<li>{{.CreatedAt}}: {{.Text}}</li>
 {{end}}</ul>{{end}}
 </td>
 </tr>
-{{else}}<tr><td colspan="6">مفيش طرود لسه لأمر الشغل ده</td></tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش طرود لسه لأمر الشغل ده</td></tr>
 {{end}}</tbody>
 </table>
 
@@ -67,7 +67,7 @@
 <button type="submit">أضف الطرد</button>
 </form>
 
-<p><a href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
+<p class="back-row"><a class="back-link" href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
 </main>
 </body>
 </html>

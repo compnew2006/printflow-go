@@ -12,7 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>إجمالي المصروفات: <strong>{{.TotalSpent}} جنيه</strong></p>
+<p class="summary">إجمالي المصروفات: <strong>{{.TotalSpent}} جنيه</strong></p>
 
 <table>
 <thead>
@@ -20,13 +20,15 @@
 </thead>
 <tbody>
 {{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.VAT}}</td><td>{{.SpentAt}}</td></tr>
-{{else}}<tr><td colspan="4">مفيش مصروفات لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش مصروفات لسه</td></tr>
 {{end}}</tbody>
 </table>
 
-<p>العدد: {{.Total}} — صفحة {{.Page}}</p>
+<p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
+<nav class="pagination" aria-label="صفحات القائمة">
 {{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
 {{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+</nav>
 
 <h2>مصروف جديد</h2>
 <form method="post" action="/expenses">

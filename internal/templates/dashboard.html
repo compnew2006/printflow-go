@@ -4,13 +4,13 @@
 {{range .KPIs}}<div class="kpi-card"><span class="kpi-label">{{.Label}}</span><span class="kpi-value">{{.Value}}</span></div>
 {{end}}</section>
 {{if .DueObligations}}<p class="error">التزامات قربت تستحق: {{.DueObligations}} — <a href="/obligations">شوف الالتزامات المتكررة</a></p>{{end}}
-<form method="post" action="/preferences">
+<form class="prefs-bar" method="post" action="/preferences">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label class="check"><input type="checkbox" name="simple_mode" value="1"{{if .SimpleMode}} checked{{end}}> الوضع البسيط (إخفاء شاشات المحاسبة المتقدمة)</label>
 <label class="check"><input type="checkbox" name="hide_amounts" value="1"{{if .HideAmounts}} checked{{end}}> إخفاء المبالغ</label>
 <button type="submit">احفظ</button>
 </form>
-{{if .Checklist}}<section aria-label="قائمة تجهيز المطبعة">
+{{if .Checklist}}<section class="checklist" aria-label="قائمة تجهيز المطبعة">
 <h2>قائمة تجهيز المطبعة ({{.ChecklistDone}}/{{len .Checklist}})</h2>
 <ul>
 {{range .Checklist}}<li>{{if .Done}}✓{{else}}○{{end}} <a href="{{.Href}}">{{.Label}}</a></li>

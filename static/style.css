@@ -9,6 +9,9 @@
    migrated off inline <style> blocks, which CSP blocks.
    Every pre-existing class name keeps working; .btn-*, .card,
    .badge and .alert-* are new foundation classes for later PRs.
+   Polish PR 2 (dashboard + lists): KPI strip, tiles, table
+   density/zebra/sticky header, filter bars, pagination/back
+   links, empty states and status badges on the list pages.
    There is no dark mode in the product, so none is added here. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
@@ -130,6 +133,7 @@ small { font-size: var(--text-sm); }
 
 a {
   color: var(--color-accent-text);
+  overflow-wrap: anywhere; /* long URLs/IDs never push a card sideways */
   text-underline-offset: .18em;
   transition: color var(--duration-fast) var(--ease-out);
 }
@@ -242,6 +246,12 @@ button:active, .btn:active {
 }
 
 .btn-ghost:hover { background: var(--color-accent-soft); border-color: transparent; }
+
+/* Compact table action; the 44px touch height is not negotiable. */
+.btn-sm {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
 .btn-ghost:active { background: var(--color-accent-soft); border-color: transparent; }
 
 button:disabled, .btn:disabled, .btn[aria-disabled="true"] {
@@ -345,9 +355,11 @@ summary {
 
 table {
   width: 100%;
+  max-width: 100%;
   border-collapse: collapse;
   margin: var(--space-2) 0 var(--space-4);
   font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 th, td {
@@ -357,15 +369,52 @@ th, td {
   border-bottom: 1px solid var(--color-border);
 }
 
+/* break-word, not anywhere: anywhere shrinks a column's
+   min-content and crushes the table instead of letting it
+   scroll inside its card on small screens. */
+td { overflow-wrap: break-word; }
+
 th {
+  padding-block: var(--space-3);
   font-weight: 700;
   color: var(--color-text-muted);
   background: var(--color-surface-muted);
   white-space: nowrap;
 }
 
+/* Long lists keep their column names while the page scrolls.
+   The inset shadow redraws the header rule that border-collapse
+   would otherwise leave behind on a sticky cell. */
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-shadow: inset 0 -1px 0 var(--color-border-strong);
+}
+
 tbody tr { transition: background-color var(--duration-fast) var(--ease-out); }
-tbody tr:hover { background: var(--color-surface-muted); }
+tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+}
+tbody tr:hover {
+  background: color-mix(in srgb, var(--color-accent-soft) 65%, var(--color-surface));
+}
+
+/* The one "nothing here" row a list renders instead of data. */
+tbody tr.empty-row td {
+  min-width: min(70vw, 24rem); /* a lone empty row still spans the card */
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+}
+tbody tr.empty-row:hover { background: var(--color-surface); }
+
+/* Row links and in-cell forms stay compact but tappable. */
+td a { font-weight: 600; padding-block: var(--space-2); overflow-wrap: break-word; }
+td .btn { padding-block: var(--space-1); }
+td form { margin: 0; }
+td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
 
 /* ---- 6. Cards, badges, alerts ------------------------------------ */
 
@@ -453,7 +502,19 @@ tbody tr:hover { background: var(--color-surface-muted); }
   border-color: var(--color-info-border);
 }
 
-.note, .empty { color: var(--color-text-muted); font-size: var(--text-sm); }
+.note { color: var(--color-text-muted); font-size: var(--text-sm); }
+
+/* Empty state: a quiet dashed box, not a stray line of gray text. */
+.empty {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  padding: var(--space-5) var(--space-4);
+  margin: 0 0 var(--space-4);
+}
 
 /* Warning-only PDF print-readiness summary on proofs (staff page +
    customer portal, before the approve buttons). Plain text with
@@ -485,19 +546,31 @@ tbody tr:hover { background: var(--color-surface-muted); }
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
   background: var(--color-surface);
-  padding: var(--space-2) var(--space-4);
+  /* Inline padding tracks the .page measure on wide screens. */
+  padding-block: var(--space-2);
+  padding-inline: max(var(--space-4), calc((100% - 64rem) / 2 + var(--space-4)));
   border-bottom: 1px solid var(--color-border);
   box-shadow: var(--shadow-sm);
 }
 
 .topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
   font-size: var(--text-lg);
   font-weight: 700;
   color: var(--color-accent-text);
   letter-spacing: .01em;
+  text-decoration: none;
 }
 
-.topbar .greeting { margin-inline-start: auto; color: var(--color-text-muted); }
+.topbar .brand:hover { color: var(--color-accent-active); }
+
+.topbar .greeting {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
 .topbar form { margin: 0; }
 
 /* Logout is a secondary action, not the page's primary. */
@@ -519,11 +592,13 @@ tbody tr:hover { background: var(--color-surface-muted); }
   padding: var(--space-6) var(--space-4) var(--space-10);
 }
 
+/* KPI strip: a row of plain figures the owner scans, deliberately
+   not hero metrics — modest value size, no accent decoration. */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--space-4);
-  margin-bottom: var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
 .kpi-card {
@@ -531,26 +606,32 @@ tbody tr:hover { background: var(--color-surface-muted); }
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .kpi-label { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: 600; }
-.kpi-value { font-size: var(--text-2xl); font-weight: 700; line-height: 1.25; }
+.kpi-value {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
 
 .tile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-3);
 }
 
 .tile {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--touch-min);
+  min-height: 4rem;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -570,6 +651,7 @@ tbody tr:hover { background: var(--color-surface-muted); }
 
 .tile:hover {
   color: var(--color-accent-active);
+  background: var(--color-accent-soft);
   border-color: var(--color-accent);
   box-shadow: var(--shadow-md);
   transform: translateY(-1px);
@@ -611,7 +693,8 @@ body.diecut-page, body.catalog-page, body.pos-page,
 body.sheetcut-page, body.portal-page, body.portal-link-page,
 body.followups-page, body.proofs-page, body.purchase-orders-page,
 body.purchase-order-page, body.scan-page, body.shipments-page,
-body.work-ticket-page {
+body.work-ticket-page, body.obligations-page,
+body.installation-calendar-page {
   padding: var(--space-4);
 }
 
@@ -628,7 +711,8 @@ body.sheetcut-page main, body.portal-page main,
 body.portal-link-page main, body.followups-page main,
 body.proofs-page main, body.purchase-orders-page main,
 body.purchase-order-page main, body.scan-page main,
-body.shipments-page main, body.work-ticket-page main {
+body.shipments-page main, body.work-ticket-page main,
+body.obligations-page main, body.installation-calendar-page main {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -652,7 +736,9 @@ body.treasury-page main, body.workorder-page main,
 body.diecut-page main, body.catalog-page main,
 body.sheetcut-page main, body.portal-page main,
 body.followups-page main, body.proofs-page main,
-body.purchase-order-page main, body.shipments-page main { max-width: 64rem; }
+body.purchase-order-page main, body.shipments-page main,
+body.obligations-page main,
+body.installation-calendar-page main { max-width: 64rem; }
 body.invoice-print-page main, body.work-ticket-page main { max-width: 48rem; }
 body.portal-link-page main, body.scan-page main { max-width: 40rem; }
 
@@ -796,25 +882,19 @@ body.reports-page .bar {
 body.reports-page .bar-current rect { fill: var(--color-accent); }
 body.reports-page .bar-previous rect { fill: var(--color-border-strong); }
 
-body.activity-page nav { margin-top: var(--space-4); }
-body.activity-page nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--touch-min);
-  margin-inline-end: var(--space-4);
-  font-weight: 600;
-}
 
 /* ---- 13. Quotations / tracking filters + forms ------------------- */
 
-body.quotations-page .filters, body.tracking-page .filters {
+body.quotations-page .filters, body.tracking-page .filters,
+body.catalog-page .filters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
   margin-bottom: var(--space-4);
 }
 
-body.quotations-page .filters a, body.tracking-page .filters a {
+body.quotations-page .filters a, body.tracking-page .filters a,
+body.catalog-page .filters a {
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-min);
@@ -824,7 +904,8 @@ body.quotations-page .filters a, body.tracking-page .filters a {
   text-decoration: none;
 }
 
-body.quotations-page .filters a:hover, body.tracking-page .filters a:hover {
+body.quotations-page .filters a:hover, body.tracking-page .filters a:hover,
+body.catalog-page .filters a:hover {
   background: var(--color-accent-soft);
 }
 
@@ -856,12 +937,27 @@ body.tracking-page form.settings label { flex: 1 1 10rem; margin-bottom: 0; }
 
 /* ---- 14. Users ---------------------------------------------------- */
 
-body.users-page .switches label {
+/* Permission switches: label.check cards; the whole card is the
+   target and a checked switch reads at a glance. Content is mixed
+   text/spans, so the card is block-shaped, not label.check's flex. */
+body.users-page .switches label.check {
   display: inline-block;
-  width: 48%;
+  width: calc(50% - var(--space-2));
+  min-height: var(--touch-min);
   vertical-align: top;
-  margin-bottom: var(--space-2);
+  margin: 0 var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
+body.users-page .switches label.check:has(> input:checked) {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+body.users-page .switches label.check:has(> input:disabled) { cursor: default; }
 body.users-page .key {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
@@ -929,6 +1025,7 @@ body.workorder-page .totals, body.pos-page .totals {
     background: none;
   }
   .topbar { display: none; }
+  thead th { position: static; box-shadow: none; }
 }
 
 @page { margin: 1.5cm; }
@@ -937,8 +1034,16 @@ body.workorder-page .totals, body.pos-page .totals {
 
 body.catalog-page .paper {
   border-top: 1px solid var(--color-border);
-  padding-bottom: var(--space-4);
+  padding-block: var(--space-2) var(--space-4);
 }
+body.catalog-page .paper h2 { margin-top: var(--space-4); }
+body.catalog-page .upload-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+}
+body.catalog-page .upload-form label { flex: 1 1 min(100%, 16rem); margin-bottom: 0; }
 body.diecut-page th, body.diecut-page td,
 body.catalog-page th, body.catalog-page td { vertical-align: top; }
 .upload-form, .delete-form { margin: var(--space-2) 0; }
@@ -1005,7 +1110,8 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   body.sheetcut-page, body.portal-page, body.portal-link-page,
   body.followups-page, body.proofs-page, body.purchase-orders-page,
   body.purchase-order-page, body.scan-page, body.shipments-page,
-  body.work-ticket-page {
+  body.work-ticket-page, body.obligations-page,
+  body.installation-calendar-page {
     padding: var(--space-2);
   }
 
@@ -1022,13 +1128,14 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   body.portal-link-page main, body.followups-page main,
   body.proofs-page main, body.purchase-orders-page main,
   body.purchase-order-page main, body.scan-page main,
-  body.shipments-page main, body.work-ticket-page main {
+  body.shipments-page main, body.work-ticket-page main,
+  body.obligations-page main, body.installation-calendar-page main {
     padding: var(--space-4);
     border-radius: var(--radius-md);
   }
 
   .page { padding: var(--space-4) var(--space-3) var(--space-8); }
-  .topbar { padding: var(--space-2) var(--space-3); }
+  .topbar { padding-inline: var(--space-3); }
   .topbar .greeting { order: 3; flex-basis: 100%; margin-inline-start: 0; }
 
   /* Wide tables scroll inside their card instead of pushing the
@@ -1040,11 +1147,12 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   }
 
   .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
-  .kpi-value { font-size: var(--text-xl); }
+  .kpi-value { font-size: var(--text-lg); }
   .tile-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
   .tile { padding: var(--space-4) var(--space-3); }
 
-  body.admin-page .limits label, body.users-page .switches label { width: 100%; }
+  body.admin-page .limits label { width: 100%; }
+  body.users-page .switches label.check { width: 100%; margin-inline-end: 0; }
   body.admin-page section { padding: var(--space-4); }
   body.auth-page main { padding: var(--space-6) var(--space-5); }
 
@@ -1057,4 +1165,157 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   }
 
   .readiness { min-width: 0; }
+}
+
+/* ---- 21. Dashboard + list components (polish PR 2) --------------- */
+/* Hierarchy on the dashboard and the list pages: a ruled page
+   title, section headings with more air above than below, one
+   summary line under the title, filter/search bars, 44px
+   pagination and back links. Scoped to the PR 2 pages; later PRs
+   widen the selector lists as their pages join. */
+
+.page > h1,
+body.customers-page main > h1, body.suppliers-page main > h1,
+body.expenses-page main > h1, body.treasury-page main > h1,
+body.catalog-page main > h1, body.employees-page main > h1,
+body.assets-page main > h1, body.costs-page main > h1,
+body.counters-page main > h1, body.quotations-page main > h1,
+body.purchase-orders-page main > h1, body.shipments-page main > h1,
+body.activity-page main > h1, body.followups-page main > h1,
+body.obligations-page main > h1,
+body.installation-calendar-page main > h1, body.users-page main > h1,
+body.admin-page main > h1 {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: var(--space-5);
+}
+
+.page h2,
+body.customers-page main h2, body.suppliers-page main h2,
+body.expenses-page main h2, body.treasury-page main h2,
+body.catalog-page main h2, body.employees-page main h2,
+body.assets-page main h2, body.costs-page main h2,
+body.counters-page main h2, body.quotations-page main h2,
+body.purchase-orders-page main h2, body.shipments-page main h2,
+body.activity-page main h2, body.followups-page main h2,
+body.obligations-page main h2,
+body.installation-calendar-page main h2, body.users-page main h2,
+body.admin-page main h2 {
+  margin-top: var(--space-8);
+}
+
+/* Section cards keep their heading tight to the card top. */
+body.admin-page section h2, body.users-page section h2 { margin-top: 0; }
+body.catalog-page .paper h2 { margin-top: var(--space-4); }
+
+/* The totals/count line under a list title. */
+.summary {
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.summary strong {
+  color: var(--color-accent-text);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Explanatory intro paragraph (follow-ups). */
+.lede { color: var(--color-text-muted); max-width: 72ch; }
+
+/* Search/filter bar: fields share a row and wrap on 390px; the
+   submit button sits on the fields' baseline, not below them. */
+.filter-bar, .inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+  margin-bottom: var(--space-5);
+}
+.filter-bar label, .inline-form label {
+  flex: 1 1 min(100%, 10rem);
+  min-width: 0;
+  margin-bottom: 0;
+}
+.filter-bar button, .inline-form button { flex: 0 0 auto; }
+
+/* Pagination and back/month links: secondary-button pills with a
+   full 44px target, wrapping instead of overflowing. */
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+}
+.pagination a, .back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+.pagination a:hover, .back-link:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent-active);
+}
+.back-row { margin-bottom: var(--space-4); }
+
+/* Dashboard preferences: one quiet bar, not loose controls. */
+.prefs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-6);
+}
+.prefs-bar label.check { margin: 0; }
+
+/* Dashboard setup checklist: ruled rows, 44px links. */
+.checklist { margin-bottom: var(--space-6); }
+.checklist ul { list-style: none; padding: 0; margin: 0; }
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+  margin: 0;
+}
+.checklist li:last-child { border-bottom: none; }
+.checklist a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  font-weight: 600;
+}
+
+/* In-row date + save (installation calendar). */
+.row-form { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.row-form input { flex: 1 1 9rem; width: auto; margin-top: 0; }
+
+/* Per-user permission sections read as their own cards. */
+body.users-page section {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-6);
+  margin-bottom: var(--space-4);
+}
+body.users-page h4 { margin: var(--space-5) 0 var(--space-2); }
+
+@media (max-width: 40rem) {
+  body.users-page section { padding: var(--space-4); }
+  .prefs-bar button { width: 100%; }
 }

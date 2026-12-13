@@ -12,9 +12,9 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>إجمالي ديون العملاء: <strong>{{.TotalDebt}} جنيه</strong></p>
+<p class="summary">إجمالي ديون العملاء: <strong>{{.TotalDebt}} جنيه</strong></p>
 
-<form method="get" action="/customers">
+<form class="filter-bar" method="get" action="/customers">
 <label>بحث بالاسم أو رقم الموبايل
 <input type="search" name="q" value="{{.Query}}">
 </label>
@@ -27,13 +27,15 @@
 </thead>
 <tbody>
 {{range .Customers}}<tr><td><a href="{{.ProfileURL}}">{{.Name}}</a></td><td>{{.Phone}}</td><td>{{.PriceLevel}}</td><td>{{.Balance}}</td></tr>
-{{else}}<tr><td colspan="4">مفيش عملاء مطابقين للبحث ده</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش عملاء مطابقين للبحث ده</td></tr>
 {{end}}</tbody>
 </table>
 
-<p>العدد: {{.Total}} — صفحة {{.Page}}</p>
+<p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
+<nav class="pagination" aria-label="صفحات القائمة">
 {{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
 {{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+</nav>
 
 <h2>عميل جديد</h2>
 <form method="post" action="/customers">
