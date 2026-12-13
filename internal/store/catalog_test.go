@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"printflow-go/internal/store"
@@ -126,8 +127,8 @@ func TestTransferStockRefusesInsufficient(t *testing.T) {
 	}
 
 	// A source branch with no stock row at all is also insufficient.
-	if err := s.TransferStock(ctx, paperID, 2, 1, 1); err == nil {
-		t.Fatal("transfer from empty branch accepted")
+	if err := s.TransferStock(ctx, paperID, 2, 1, 3); err == nil || !strings.Contains(err.Error(), "لتحويل 3 ورقات") {
+		t.Fatalf("transfer from empty branch err = %v, want Arabic count form «3 ورقات»", err)
 	}
 	if got := stockQty(t, tenantDB, paperID, 1); got != 10 {
 		t.Fatalf("branch 1 qty = %d, want unchanged 10", got)

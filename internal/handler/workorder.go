@@ -1091,7 +1091,7 @@ func priceDigitalLine(r *http.Request, label string, qty, profitPct int, finishi
 	}
 	return pricedLine{
 		label: label, afterProfit: afterProfit, pricingJSON: marshalRecord(record),
-		suggestion: fmt.Sprintf("التركيب: %s في الفرخ، والشغلانة محتاجة %d فرخ", arabicCountLabel(breakdown.PiecesPerSheet, "نسخة", "نسختان", "نسخ"), breakdown.Sheets),
+		suggestion: fmt.Sprintf("التركيب: %s في الفرخ، والشغلانة محتاجة %s", arabicCountLabel(breakdown.PiecesPerSheet, "نسخة", "نسختان", "نسخ"), arabicCountLabel(breakdown.Sheets, "فرخ", "فرخان", "أفرخ")),
 	}, ""
 }
 

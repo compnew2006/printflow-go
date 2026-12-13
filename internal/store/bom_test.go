@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,8 +301,12 @@ func TestBOMInsufficientStockBlocksFinaliseAtomically(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Finalise(ctx, draft.ID, 1); !errors.Is(err, store.ErrValidation) {
+	_, err = s.Finalise(ctx, draft.ID, 1)
+	if !errors.Is(err, store.ErrValidation) {
 		t.Fatalf("Finalise err = %v, want validation (insufficient stock)", err)
+	}
+	if !strings.Contains(err.Error(), "محتاج 6 أفرخ") {
+		t.Fatalf("Finalise err = %v, want Arabic count form «6 أفرخ»", err)
 	}
 	inv, err := s.InvoiceByPublicID(ctx, draft.PublicID)
 	if err != nil {

@@ -52,6 +52,7 @@ type scanPage struct {
 	Duplicate     bool
 	OrderPublicID string
 	LabourMinutes int
+	LabourLabel   string
 	CSRFToken     string
 }
 
@@ -130,6 +131,7 @@ func (s *Server) ScanCreate(w http.ResponseWriter, r *http.Request) {
 			Duplicate:     scan.Duplicate,
 			OrderPublicID: scan.OrderPublicID,
 			LabourMinutes: scan.LabourMinutes,
+			LabourLabel:   arabicCountLabel(scan.LabourMinutes, "دقيقة", "دقيقتان", "دقائق"),
 		})
 	})(w, r)
 }

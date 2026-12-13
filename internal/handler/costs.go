@@ -43,6 +43,7 @@ type costsPage struct {
 	Costs        []costRow
 	Total        string
 	UnknownCount int
+	UnknownLabel string
 }
 
 // CostsList serves GET /costs (external_costs.view).
@@ -90,6 +91,7 @@ func (s *Server) CostsList(w http.ResponseWriter, r *http.Request) {
 				Date:   formatInvoiceDate(c.Date),
 			})
 		}
+		page.UnknownLabel = arabicCountLabel(page.UnknownCount, "بند", "بندان", "بنود")
 		s.renderCosts(w, http.StatusOK, page)
 	})(w, r)
 }

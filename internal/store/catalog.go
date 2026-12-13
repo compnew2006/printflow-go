@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"printflow-go/internal/money"
+	"printflow-go/internal/pricing"
 )
 
 // Paper is one catalog paper identity: a kind at a weight and sheet
@@ -110,7 +111,7 @@ func (s *Store) TransferStock(ctx context.Context, paperID, fromBranchID, toBran
 		return fmt.Errorf("debit branch stock rows affected: %w", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("رصيد الفرع المصدر غير كافٍ لتحويل %d ورقة", qty)
+		return fmt.Errorf("رصيد الفرع المصدر غير كافٍ لتحويل %s", pricing.ArabicCountLabel(qty, "ورقة", "ورقتان", "ورقات"))
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)

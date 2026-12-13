@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"printflow-go/internal/money"
+	"printflow-go/internal/pricing"
 )
 
 // Product BOM + job profitability (EgyPrint item 4).
@@ -637,8 +638,8 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64, freeze bool)
 				_ = tx.QueryRowContext(ctx,
 					`SELECT COALESCE((SELECT qty FROM branch_stock WHERE paper_id = ? AND branch_id = ?), 0)`,
 					b.paperID, branchID).Scan(&have)
-				return validationErrorf("مخزون %s في الفرع مش كافي لشغلانة %s: محتاج %d فرخ والموجود %d — استلم أو حوّل مخزون الأول",
-					b.paperLabel, b.productName, sheets, have)
+				return validationErrorf("مخزون %s في الفرع مش كافي لشغلانة %s: محتاج %s والموجود %d — استلم أو حوّل مخزون الأول",
+					b.paperLabel, b.productName, pricing.ArabicCountLabel(int(sheets), "فرخ", "فرخان", "أفرخ"), have)
 			}
 			publicID, err := newPublicID()
 			if err != nil {

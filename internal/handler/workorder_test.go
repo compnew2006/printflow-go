@@ -316,7 +316,7 @@ func TestWorkOrderDigitalLine(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST digital status = %d, want 200; body: %s", resp.StatusCode, respBody)
 	}
-	for _, want := range []string{"100.00", "120.00", "كروت شخصية", "التركيب: 30 نسخة في الفرخ"} {
+	for _, want := range []string{"100.00", "120.00", "كروت شخصية", "التركيب: 30 نسخة في الفرخ، والشغلانة محتاجة 4 أفرخ"} {
 		if !strings.Contains(string(respBody), want) {
 			t.Fatalf("digital response missing %q; body: %s", want, respBody)
 		}

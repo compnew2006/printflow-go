@@ -45,6 +45,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"printflow-go/internal/pricing"
 )
 
 // Report is the outcome of Check. Summary is the Arabic multi-line
@@ -264,7 +266,7 @@ func check(data []byte, version string) Report {
 		}
 	}
 	if rgbImages > 0 {
-		warn = append(warn, fmt.Sprintf("يبدو إن فيه %d صورة ظاهرة بألوان RGB جوه الملف — حوّلها CMYK قبل الطباعة عشان اللون ما يتغيّرش.", rgbImages))
+		warn = append(warn, fmt.Sprintf("يبدو إن فيه %s ظاهرة بألوان RGB جوه الملف — حوّلها CMYK قبل الطباعة عشان اللون ما يتغيّرش.", pricing.ArabicCountLabel(rgbImages, "صورة", "صورتان", "صور")))
 	}
 	if hasEncrypt {
 		warn = append(warn, "يبدو إن الملف محمي أو مشفر (فيه إشارة /Encrypt ظاهرة) — ممكن يرفض يفتح في برامج الطباعة، اتأكد إنه بيفتح من غير كلمة سر.")
@@ -350,7 +352,7 @@ func (r Report) render(boxes map[string][]box, colors map[string]int, images []i
 		parts := make([]string, 0, len(images))
 		for i, im := range images {
 			if i == 5 {
-				parts = append(parts, fmt.Sprintf("و%d صورة كمان", len(images)-5))
+				parts = append(parts, "و"+pricing.ArabicCountLabel(len(images)-5, "صورة", "صورتان", "صور")+" كمان")
 				break
 			}
 			if im.width > 0 && im.height > 0 {
