@@ -45,7 +45,7 @@
 <section class="result">
 <h2>النتيجة</h2>
 <ul>
-<li>{{.Result.PiecesPerSheet}} قطعة في الفرخ ({{.Result.Cols}} أعمدة × {{.Result.Rows}} صف{{if .Result.Rotated}} — القطعة مدوّرة 90 درجة{{end}})</li>
+<li>{{.Result.PiecesPerSheet}} قطعة في الفرخ ({{.ColsLabel}} × {{.RowsLabel}}{{if .Result.Rotated}} — القطعة مدوّرة 90 درجة{{end}})</li>
 <li>عدد الأفرخ المطلوبة: {{.Result.SheetsNeeded}}</li>
 <li>الهالك: {{.WastePct}}%</li>
 <li>إجمالي تكلفة الأفرخ: {{.TotalCost}} جنيه</li>
