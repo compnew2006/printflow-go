@@ -236,7 +236,15 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		CSRF:          csrf,
 		Level:         store.PriceLevelRetail,
 	}
-	if level := strings.TrimSpace(r.URL.Query().Get("level")); store.ValidPriceLevel(level) && level != "" {
+	// ?level= preview pick; on a refused add-line POST (422
+	// re-render, no query) the posted card level stands in, so a
+	// walk-in sale does not fall back to retail. A linked cart
+	// customer still wins over both below.
+	level := strings.TrimSpace(r.URL.Query().Get("level"))
+	if level == "" {
+		level = strings.TrimSpace(r.FormValue("price_level"))
+	}
+	if store.ValidPriceLevel(level) && level != "" {
 		page.Level = level
 	}
 	if errMsg == "" {
@@ -482,6 +490,13 @@ func posRedirect(w http.ResponseWriter, r *http.Request, shiftID, msg string) {
 	target := "/pos?msg=" + msg
 	if shiftID != "" {
 		target += "&shift=" + shiftID
+	}
+	// Carry the walk-in card level across the PRG redirect: with no
+	// linked customer nothing else remembers it, and dropping it
+	// repriced the grid (and the next line) at retail. Whitelist
+	// values only; a linked customer wins on render anyway.
+	if level := strings.TrimSpace(r.FormValue("price_level")); level != "" && store.ValidPriceLevel(level) {
+		target += "&level=" + level
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

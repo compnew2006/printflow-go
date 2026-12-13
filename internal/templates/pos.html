@@ -145,6 +145,7 @@
 <h2>بند مخصص</h2>
 <form method="post" action="/pos/shifts/{{.ShiftID}}/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<input type="hidden" name="price_level" value="{{.Level}}">
 <label>اسم البند
 <input type="text" name="custom_label" required>
 </label>
