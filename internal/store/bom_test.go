@@ -421,3 +421,250 @@ func TestBOMMissingDimensionsBlocks(t *testing.T) {
 		t.Fatalf("stock = %d, want 100 unchanged", got)
 	}
 }
+
+// Fixed basis is per invoice LINE, not per job: the same product on
+// two lines charges the fixed qty twice; line qty does not multiply it.
+func TestBOMFixedBasisPerInvoiceLine(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	paper := seedBOMPaper(t, db, s, 100)
+	product, err := s.CreatePOSProduct(ctx, store.POSProduct{Name: "كارت", Kind: store.POSProductUnit, Price: 1000, BranchID: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustBOM(t, s, product, store.POSProduct{}, paper.PublicID, store.BOMBasisFixed, 2, 0)
+	if got := store.BOMBasisLabel(store.BOMBasisFixed); got != "ثابت لكل بند فاتورة" {
+		t.Fatalf("fixed label = %q, want per-line label", got)
+	}
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, qty := range []int{5, 1} {
+		if err := s.AddSizedLine(ctx, draft.ID, store.SizedLineInput{
+			Qty: qty, Mode: store.SizedModeUnit,
+			ProductSource: store.POSSourceProduct, ProductPublicID: product.PublicID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Finalise(ctx, draft.ID, 1); err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	if got := stockQty(t, db, paper.ID, 1); got != 96 {
+		t.Fatalf("stock = %d, want 96 (fixed 2 x 2 lines, qty ignored)", got)
+	}
+}
+
+// POS refunds deduct from job profitability at their ex-VAT share:
+// gross 20000, VAT 14% -> paid 22800, revenue ex-VAT 20000. A half
+// refund (11400 paid back) deducts 10000; profit = 20000-10000 = 10000
+// (no material/other cost recorded). Refunding the rest deducts the
+// full revenue exactly, never more.
+func TestJobProfitabilityDeductsPOSRefunds(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLine(ctx, draft.ID, store.LineInput{Label: "شغلانة", Qty: 1, UnitPrice: 20000}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := s.Finalise(ctx, draft.ID, 1)
+	if err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	var terminalID int64
+	if err := db.QueryRow(`SELECT id FROM pos_terminals WHERE branch_id = 1 LIMIT 1`).Scan(&terminalID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO pos_shifts (public_id, terminal_id, branch_id) VALUES ('shift-refund-test', ?, 1)`, terminalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shiftID, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+		VALUES ('sale-refund-test', ?, ?, 'cash', 'sale', 22800, 1)`, shiftID, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saleID, _ := res.LastInsertId()
+	if _, err := db.Exec(`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, refund_of_id, branch_id)
+		VALUES ('refund-half-test', ?, ?, 'cash', 'refund', 11400, ?, 1)`, shiftID, inv.ID, saleID); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().Format("2006-01-02")
+	jobs, totals, err := s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, today, today)
+	if err != nil {
+		t.Fatalf("JobProfitability: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].Revenue != 20000 || jobs[0].Refunds != 10000 || jobs[0].Profit != 10000 {
+		t.Fatalf("jobs = %+v, want revenue 20000 refunds 10000 profit 10000", jobs)
+	}
+	if totals.Refunds != 10000 || totals.Profit != 10000 {
+		t.Fatalf("totals = %+v, want refunds/profit 10000", totals)
+	}
+	if _, err := db.Exec(`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, refund_of_id, branch_id)
+		VALUES ('refund-rest-test', ?, ?, 'cash', 'refund', 11400, ?, 1)`, shiftID, inv.ID, saleID); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _, err = s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, today, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs[0].Refunds != 20000 || jobs[0].Profit != 0 {
+		t.Fatalf("full refund job = %+v, want refunds 20000 profit 0", jobs[0])
+	}
+}
+
+// Recipe freeze: the BOM recipe is snapshotted at finalise. A BOM
+// line added after finalise does NOT deduct when the job reaches
+// ready, and editing a used line changes only future jobs.
+func TestBOMRecipeFrozenAtFinalise(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	paper := seedBOMPaper(t, db, s, 100)
+	product, err := s.CreatePOSProduct(ctx, store.POSProduct{Name: "كارت", Kind: store.POSProductUnit, Price: 1000, BranchID: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustBOM(t, s, product, store.POSProduct{}, paper.PublicID, store.BOMBasisFixed, 1, 0)
+	draft, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSizedLine(ctx, draft.ID, store.SizedLineInput{
+		Qty: 2, Mode: store.SizedModeUnit,
+		ProductSource: store.POSSourceProduct, ProductPublicID: product.PublicID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := s.Finalise(ctx, draft.ID, 1)
+	if err != nil {
+		t.Fatalf("Finalise: %v", err)
+	}
+	if got := stockQty(t, db, paper.ID, 1); got != 99 {
+		t.Fatalf("stock after finalise = %d, want 99", got)
+	}
+	// Recipe changes after finalise: new line + edit of the used line.
+	mustBOM(t, s, product, store.POSProduct{}, paper.PublicID, store.BOMBasisPerUnit, 5, 0)
+	lines, err := s.ListBOMLines(ctx, store.BranchScope{BranchID: 1})
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("lines = %+v, %v", lines, err)
+	}
+	var fixedLine store.BOMLine
+	for _, l := range lines {
+		if l.Basis == store.BOMBasisFixed {
+			fixedLine = l
+		}
+	}
+	if _, err := s.UpdateBOMLine(ctx, fixedLine.PublicID, store.BOMLineInput{
+		PaperPublicID: paper.PublicID, Basis: store.BOMBasisFixed, Qty: 3, WastePct: 0,
+	}, store.BranchScope{BranchID: 1}, 0); err != nil {
+		t.Fatalf("UpdateBOMLine used line: %v", err)
+	}
+	var orderPub string
+	if err := db.QueryRow(`SELECT public_id FROM orders WHERE invoice_id = ?`, inv.ID).Scan(&orderPub); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"تصميم", "طباعة", "تشطيب", "جاهز للتسليم", "تم التسليم"} {
+		if err := s.SetStage(ctx, orderPub, stage, 1); err != nil {
+			t.Fatalf("SetStage %s: %v", stage, err)
+		}
+	}
+	if got := stockQty(t, db, paper.ID, 1); got != 99 {
+		t.Fatalf("stock after ready = %d, want 99 (recipe frozen at finalise)", got)
+	}
+	// Next job uses the edited+added recipe: fixed 3 + per_unit 5x2=10.
+	draft2, err := s.CreateDraft(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSizedLine(ctx, draft2.ID, store.SizedLineInput{
+		Qty: 2, Mode: store.SizedModeUnit,
+		ProductSource: store.POSSourceProduct, ProductPublicID: product.PublicID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Finalise(ctx, draft2.ID, 1); err != nil {
+		t.Fatalf("Finalise 2: %v", err)
+	}
+	if got := stockQty(t, db, paper.ID, 1); got != 86 {
+		t.Fatalf("stock after second job = %d, want 86 (99-3-10)", got)
+	}
+}
+
+// Disable/enable a used BOM line: disabled lines are excluded from
+// future snapshots; past consumption is untouched; delete of a used
+// line stays refused (disable is the way).
+func TestBOMDisableUsedLine(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	paper := seedBOMPaper(t, db, s, 100)
+	product, err := s.CreatePOSProduct(ctx, store.POSProduct{Name: "كارت", Kind: store.POSProductUnit, Price: 1000, BranchID: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := s.CreateBOMLine(ctx, store.BOMLineInput{
+		ProductPublicID: product.PublicID, PaperPublicID: paper.PublicID,
+		Basis: store.BOMBasisPerUnit, Qty: 1,
+	}, store.BranchScope{BranchID: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sell := func() {
+		t.Helper()
+		draft, err := s.CreateDraft(ctx, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddSizedLine(ctx, draft.ID, store.SizedLineInput{
+			Qty: 4, Mode: store.SizedModeUnit,
+			ProductSource: store.POSSourceProduct, ProductPublicID: product.PublicID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Finalise(ctx, draft.ID, 1); err != nil {
+			t.Fatalf("Finalise: %v", err)
+		}
+	}
+	sell()
+	if got := stockQty(t, db, paper.ID, 1); got != 96 {
+		t.Fatalf("stock = %d, want 96", got)
+	}
+	if err := s.DeleteBOMLine(ctx, line.PublicID, store.BranchScope{BranchID: 1}, 0); err == nil {
+		t.Fatal("delete of used BOM line accepted, want refused")
+	}
+	if err := s.SetBOMLineActive(ctx, line.PublicID, false, store.BranchScope{BranchID: 2}, 0); err == nil {
+		t.Fatal("cross-branch disable accepted")
+	}
+	if err := s.SetBOMLineActive(ctx, line.PublicID, false, store.BranchScope{BranchID: 1}, 0); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	list, err := s.ListBOMLines(ctx, store.BranchScope{BranchID: 1})
+	if err != nil || len(list) != 1 || list[0].Active {
+		t.Fatalf("list after disable = %+v, %v; want one inactive", list, err)
+	}
+	sell()
+	if got := stockQty(t, db, paper.ID, 1); got != 96 {
+		t.Fatalf("stock after disabled sale = %d, want 96", got)
+	}
+	if err := s.SetBOMLineActive(ctx, line.PublicID, true, store.BranchScope{BranchID: 1}, 0); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	sell()
+	if got := stockQty(t, db, paper.ID, 1); got != 92 {
+		t.Fatalf("stock after re-enabled sale = %d, want 92", got)
+	}
+	// Edit validation: bad qty refused, line unchanged.
+	if _, err := s.UpdateBOMLine(ctx, line.PublicID, store.BOMLineInput{
+		PaperPublicID: paper.PublicID, Basis: store.BOMBasisPerUnit, Qty: 0,
+	}, store.BranchScope{BranchID: 1}, 0); err == nil {
+		t.Fatal("edit with qty 0 accepted")
+	}
+}

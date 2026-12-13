@@ -26,8 +26,13 @@ import (
 //
 // Consumption triggers (both, idempotent): finaliseTx (the job is
 // committed and its order created there — POS checkout included) and
-// SetStage entering جاهز للتسليم/تم التسليم (produced; catches a BOM
-// added after finalise). stock_consumptions UNIQUE(invoice_line_id,
+// SetStage entering جاهز للتسليم/تم التسليم (produced). The recipe
+// is FROZEN at finalise into bom_recipe_snapshots (migration 046)
+// and consumption reads only the snapshot: a BOM line added, edited
+// or disabled after finalise applies to the NEXT job, never to this
+// one at ready. Used lines can be edited/disabled for future jobs;
+// delete of a consumed/snapshotted line stays refused.
+// stock_consumptions UNIQUE(invoice_line_id,
 // bom_line_id) makes every repeat — second finalise attempt, rework
 // back-and-forward — a no-op. A BOM edited after consumption does
 // not re-deduct the difference (the ledger row is the snapshot);
@@ -44,6 +49,12 @@ import (
 // operator can fix by receiving/transferring stock. A per-m2/
 // per-linear BOM on a line without dimensions likewise blocks
 // instead of silently deducting zero.
+//
+// The fixed basis is per invoice LINE (labelled «ثابت لكل بند
+// فاتورة»): the same product on two lines of one invoice charges
+// the fixed qty twice, and the line qty does not multiply it. It
+// was labelled «ثابت للشغلانة» while always charging per line —
+// the rule is unchanged, the label now says what happens.
 //
 // Sheets = ceil(bomQty x basisMultiplier x (1+waste%)) in exact
 // integer arithmetic (qty_x10000, dimensions in mm, math/big for the
@@ -66,7 +77,7 @@ const (
 func BOMBasisLabel(basis string) string {
 	switch basis {
 	case BOMBasisFixed:
-		return "ثابت للشغلانة"
+		return "ثابت لكل بند فاتورة"
 	case BOMBasisPerUnit:
 		return "لكل وحدة"
 	case BOMBasisPerM2:
@@ -100,6 +111,7 @@ type BOMLine struct {
 	QtyX10000       int64 // sheets per basis unit x 10000
 	WastePct        int
 	BranchID        int64
+	Active          bool
 }
 
 // Qty is sheets per basis unit as a float for display/forms.
@@ -185,7 +197,7 @@ func (s *Store) CreateBOMLine(ctx context.Context, in BOMLineInput, sc BranchSco
 		ProductPublicID: in.ProductPublicID, ProductName: productName,
 		PaperID: paperID, PaperPublicID: in.PaperPublicID,
 		PaperLabel: fmt.Sprintf("%s %d جرام (%d×%d مم)", kind, gsm, widthMM, heightMM),
-		Basis:      in.Basis, QtyX10000: qtyX10000, WastePct: in.WastePct, BranchID: branchID,
+		Basis:      in.Basis, QtyX10000: qtyX10000, WastePct: in.WastePct, BranchID: branchID, Active: true,
 	}, nil
 }
 
@@ -194,7 +206,7 @@ func (s *Store) CreateBOMLine(ctx context.Context, in BOMLineInput, sc BranchSco
 func (s *Store) ListBOMLines(ctx context.Context, sc BranchScope) ([]BOMLine, error) {
 	query := `SELECT b.id, b.public_id, b.product_id, p.public_id, p.name,
 			b.paper_id, pa.public_id, pa.kind, pa.gsm, pa.width_mm, pa.height_mm,
-			b.basis, b.qty_x10000, b.waste_pct, b.branch_id
+			b.basis, b.qty_x10000, b.waste_pct, b.branch_id, b.active
 		FROM product_bom_lines b
 		JOIN pos_products p ON p.id = b.product_id
 		JOIN papers pa ON pa.id = b.paper_id`
@@ -211,14 +223,16 @@ func (s *Store) ListBOMLines(ctx context.Context, sc BranchScope) ([]BOMLine, er
 	var out []BOMLine
 	for rows.Next() {
 		var b BOMLine
+		var active int
 		var kind string
 		var gsm, widthMM, heightMM int
 		if err := rows.Scan(&b.ID, &b.PublicID, &b.ProductID, &b.ProductPublicID, &b.ProductName,
 			&b.PaperID, &b.PaperPublicID, &kind, &gsm, &widthMM, &heightMM,
-			&b.Basis, &b.QtyX10000, &b.WastePct, &b.BranchID); err != nil {
+			&b.Basis, &b.QtyX10000, &b.WastePct, &b.BranchID, &active); err != nil {
 			return nil, fmt.Errorf("scan bom line: %w", err)
 		}
 		b.PaperLabel = fmt.Sprintf("%s %d جرام (%d×%d مم)", kind, gsm, widthMM, heightMM)
+		b.Active = active == 1
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -248,12 +262,125 @@ func (s *Store) DeleteBOMLine(ctx context.Context, publicID string, sc BranchSco
 		return fmt.Errorf("bom consumption check: %w", err)
 	}
 	if consumed > 0 {
-		return validationErrorf("سطر الخامة ده اتخصم بيه مخزون قبل كده — ماينفعش يتحذف عشان سجل الاستهلاك يفضل سليم")
+		return validationErrorf("سطر الخامة ده اتخصم بيه مخزون قبل كده — ماينفعش يتحذف عشان سجل الاستهلاك يفضل سليم، عطّله بدل الحذف")
+	}
+	var snapshotted int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM bom_recipe_snapshots WHERE bom_line_id = ?`, id).Scan(&snapshotted); err != nil {
+		return fmt.Errorf("bom snapshot check: %w", err)
+	}
+	if snapshotted > 0 {
+		return validationErrorf("سطر الخامة ده داخل في وصفة شغلانة مقفولة — ماينفعش يتحذف، عطّله بدل الحذف")
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM product_bom_lines WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete bom line: %w", err)
 	}
 	if err := s.logCreateTx(ctx, tx, actorID, "bom.delete", "product_bom_line", publicID, branchID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// validateBOMValues is the shared create/edit value validation.
+func validateBOMValues(basis string, qty float64, wastePct int) (int64, error) {
+	if !validBOMBasis(basis) {
+		return 0, validationErrorf("طريقة الاستهلاك لازم تكون ثابت لكل بند فاتورة أو لكل وحدة أو لكل متر مربع أو لكل متر طولي")
+	}
+	if !(qty > 0) || qty > 1000 {
+		return 0, validationErrorf("كمية الخامة لازم تكون أكبر من صفر ولحد 1000 فرخ")
+	}
+	qtyX10000 := int64(math.Round(qty * 10_000))
+	if qtyX10000 <= 0 {
+		return 0, validationErrorf("كمية الخامة صغيرة قوي — أقل حاجة 0.0001 فرخ")
+	}
+	if wastePct < 0 || wastePct > 1000 {
+		return 0, validationErrorf("نسبة الهالك لازم تكون من 0 لـ 1000%%")
+	}
+	return qtyX10000, nil
+}
+
+// UpdateBOMLine edits a BOM line's paper/basis/qty/waste for FUTURE
+// jobs. Allowed on a used line: past jobs hold their frozen recipe
+// snapshot + consumption ledger, so nothing retroactive changes.
+func (s *Store) UpdateBOMLine(ctx context.Context, publicID string, in BOMLineInput, sc BranchScope, actorID int64) (BOMLine, error) {
+	qtyX10000, err := validateBOMValues(in.Basis, in.Qty, in.WastePct)
+	if err != nil {
+		return BOMLine{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return BOMLine{}, fmt.Errorf("begin update bom line: %w", err)
+	}
+	defer tx.Rollback()
+	var id, branchID int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, branch_id FROM product_bom_lines WHERE public_id = ?`, publicID).Scan(&id, &branchID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && branchID != sc.BranchID) {
+		return BOMLine{}, ErrPOSNotFound
+	}
+	if err != nil {
+		return BOMLine{}, fmt.Errorf("bom line lookup: %w", err)
+	}
+	var paperID int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT id FROM papers WHERE public_id = ?`, strings.TrimSpace(in.PaperPublicID)).Scan(&paperID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return BOMLine{}, validationErrorf("الخامة المختارة مش موجودة في الكتالوج")
+	}
+	if err != nil {
+		return BOMLine{}, fmt.Errorf("bom paper lookup: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE product_bom_lines SET paper_id = ?, basis = ?, qty_x10000 = ?, waste_pct = ? WHERE id = ?`,
+		paperID, in.Basis, qtyX10000, in.WastePct, id); err != nil {
+		return BOMLine{}, posUniqueOrWrap(err, "الخامة دي مربوطة بالمنتج ده بنفس طريقة الاستهلاك قبل كده", "update bom line")
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "bom.update", "product_bom_line", publicID, branchID); err != nil {
+		return BOMLine{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return BOMLine{}, fmt.Errorf("commit update bom line: %w", err)
+	}
+	lines, err := s.ListBOMLines(ctx, sc)
+	if err != nil {
+		return BOMLine{}, err
+	}
+	for _, l := range lines {
+		if l.PublicID == publicID {
+			return l, nil
+		}
+	}
+	return BOMLine{}, ErrPOSNotFound
+}
+
+// SetBOMLineActive disables/enables a BOM line for future jobs
+// (the alternative to deleting a used line, which stays refused).
+func (s *Store) SetBOMLineActive(ctx context.Context, publicID string, active bool, sc BranchScope, actorID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin bom active: %w", err)
+	}
+	defer tx.Rollback()
+	var id, branchID int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, branch_id FROM product_bom_lines WHERE public_id = ?`, publicID).Scan(&id, &branchID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && branchID != sc.BranchID) {
+		return ErrPOSNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("bom line lookup: %w", err)
+	}
+	activeInt := 0
+	action := "bom.disable"
+	if active {
+		activeInt = 1
+		action = "bom.enable"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE product_bom_lines SET active = ? WHERE id = ?`, activeInt, id); err != nil {
+		return fmt.Errorf("set bom active: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, action, "product_bom_line", publicID, branchID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -357,7 +484,10 @@ func bomSheets(basis string, qtyX10000 int64, wastePct int, lineQty, lengthMM, w
 // skipped — that is the idempotency. Any shortfall or missing
 // dimension returns a validation error and the caller rolls back:
 // no partial deduction, stock never negative.
-func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
+// freeze=true only from finaliseTx: snapshot the live active
+// recipe first, then consume it. freeze=false (produced stage)
+// consumes the frozen snapshot only.
+func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64, freeze bool) error {
 	var branchID int64
 	var status string
 	err := tx.QueryRowContext(ctx,
@@ -402,6 +532,28 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 	}
 	lines.Close()
 
+	if freeze {
+		for _, l := range invLines {
+			var rec bomLineRecord
+			if err := json.Unmarshal([]byte(l.pricingJSON), &rec); err != nil {
+				continue
+			}
+			if rec.ProductSource != POSSourceProduct || strings.TrimSpace(rec.ProductPublicID) == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR IGNORE INTO bom_recipe_snapshots
+				 (invoice_id, invoice_line_id, bom_line_id, product_id, paper_id, basis, qty_x10000, waste_pct, branch_id)
+				 SELECT ?, ?, b.id, b.product_id, b.paper_id, b.basis, b.qty_x10000, b.waste_pct, ?
+				 FROM product_bom_lines b
+				 JOIN pos_products p ON p.id = b.product_id
+				 WHERE p.public_id = ? AND b.active = 1`,
+				invoiceID, l.id, branchID, strings.TrimSpace(rec.ProductPublicID)); err != nil {
+				return fmt.Errorf("freeze bom recipe: %w", err)
+			}
+		}
+	}
+
 	for _, l := range invLines {
 		var rec bomLineRecord
 		if err := json.Unmarshal([]byte(l.pricingJSON), &rec); err != nil {
@@ -409,16 +561,6 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 		}
 		if rec.ProductSource != POSSourceProduct || strings.TrimSpace(rec.ProductPublicID) == "" {
 			continue // calculator/custom/paper/finishing line: no BOM
-		}
-		var productID int64
-		var productName string
-		err := tx.QueryRowContext(ctx,
-			`SELECT id, name FROM pos_products WHERE public_id = ?`, rec.ProductPublicID).Scan(&productID, &productName)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // product gone: nothing defined to deduct
-		}
-		if err != nil {
-			return fmt.Errorf("bom product lookup: %w", err)
 		}
 		lineQty := l.qty
 		if rec.Qty != nil && *rec.Qty > 0 {
@@ -430,24 +572,26 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 		lengthMM, widthMM := rec.dimsMM()
 
 		bomRows, err := tx.QueryContext(ctx,
-			`SELECT b.id, b.paper_id, b.basis, b.qty_x10000, b.waste_pct,
-			        pa.kind, pa.gsm, pa.price_per_sheet
-			 FROM product_bom_lines b JOIN papers pa ON pa.id = b.paper_id
-			 WHERE b.product_id = ? ORDER BY b.id`, productID)
+			`SELECT b.bom_line_id, b.paper_id, b.basis, b.qty_x10000, b.waste_pct,
+			        pa.kind, pa.gsm, pa.price_per_sheet, b.product_id, p.name
+			 FROM bom_recipe_snapshots b
+			 JOIN papers pa ON pa.id = b.paper_id
+			 JOIN pos_products p ON p.id = b.product_id
+			 WHERE b.invoice_line_id = ? ORDER BY b.id`, l.id)
 		if err != nil {
 			return fmt.Errorf("bom lines for product: %w", err)
 		}
 		type bomRow struct {
-			id, paperID, qtyX10000, unitCost int64
-			basis, paperLabel                string
-			wastePct                         int
+			id, paperID, qtyX10000, unitCost, productID int64
+			basis, paperLabel, productName              string
+			wastePct                                    int
 		}
 		var boms []bomRow
 		for bomRows.Next() {
 			var b bomRow
 			var kind string
 			var gsm int
-			if err := bomRows.Scan(&b.id, &b.paperID, &b.basis, &b.qtyX10000, &b.wastePct, &kind, &gsm, &b.unitCost); err != nil {
+			if err := bomRows.Scan(&b.id, &b.paperID, &b.basis, &b.qtyX10000, &b.wastePct, &kind, &gsm, &b.unitCost, &b.productID, &b.productName); err != nil {
 				bomRows.Close()
 				return fmt.Errorf("scan bom line: %w", err)
 			}
@@ -473,7 +617,7 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 			sheets, ok := bomSheets(b.basis, b.qtyX10000, b.wastePct, lineQty, lengthMM, widthMM)
 			if !ok {
 				return validationErrorf("خامة %s لمنتج %s بتتحسب %s بس بند الفاتورة مالوش مقاس — راجع مقاس البند أو طريقة استهلاك الخامة",
-					b.paperLabel, productName, BOMBasisLabel(b.basis))
+					b.paperLabel, b.productName, BOMBasisLabel(b.basis))
 			}
 			// Guarded debit (TransferStock pattern): the job's
 			// branch only, never below zero.
@@ -494,7 +638,7 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 					`SELECT COALESCE((SELECT qty FROM branch_stock WHERE paper_id = ? AND branch_id = ?), 0)`,
 					b.paperID, branchID).Scan(&have)
 				return validationErrorf("مخزون %s في الفرع مش كافي لشغلانة %s: محتاج %d فرخ والموجود %d — استلم أو حوّل مخزون الأول",
-					b.paperLabel, productName, sheets, have)
+					b.paperLabel, b.productName, sheets, have)
 			}
 			publicID, err := newPublicID()
 			if err != nil {
@@ -508,7 +652,7 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 				`INSERT INTO stock_consumptions
 				 (public_id, order_id, invoice_id, invoice_line_id, bom_line_id, product_id, paper_id, branch_id, basis, qty_sheets, unit_cost, total_cost)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				publicID, orderArg, invoiceID, l.id, b.id, productID, b.paperID, branchID,
+				publicID, orderArg, invoiceID, l.id, b.id, b.productID, b.paperID, branchID,
 				b.basis, sheets, b.unitCost, sheets*b.unitCost); err != nil {
 				return fmt.Errorf("insert stock consumption: %w", err)
 			}
@@ -528,12 +672,17 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 // usable cost are counted in OtherUnknownLines and contribute 0,
 // never invented).
 type JobProfit struct {
-	InvoiceID         int64
-	InvoicePublicID   string
-	Number            string
-	CustomerName      string
-	BranchID          int64
-	Revenue           money.Piaster
+	InvoiceID       int64
+	InvoicePublicID string
+	Number          string
+	CustomerName    string
+	BranchID        int64
+	Revenue         money.Piaster
+	// Refunds is POS refunds against this invoice at their ex-VAT
+	// share (refund paid back incl. VAT+fee, scaled by
+	// Revenue/Grand), deducted from profit. Material/other costs
+	// stay: a refund returns money, not consumed stock.
+	Refunds           money.Piaster
 	MaterialCost      money.Piaster
 	OtherCost         money.Piaster
 	Profit            money.Piaster
@@ -545,6 +694,7 @@ type JobProfit struct {
 type JobProfitTotals struct {
 	Jobs              int
 	Revenue           money.Piaster
+	Refunds           money.Piaster
 	MaterialCost      money.Piaster
 	OtherCost         money.Piaster
 	Profit            money.Piaster
@@ -570,7 +720,8 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		        i.branch_id, i.discount_pct, i.fee_amount,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0),
 		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_id = i.id), 0),
-		        COALESCE((SELECT SUM(qty_sheets) FROM stock_consumptions WHERE invoice_id = i.id), 0)
+		        COALESCE((SELECT SUM(qty_sheets) FROM stock_consumptions WHERE invoice_id = i.id), 0),
+		        COALESCE((SELECT SUM(amount) FROM pos_sales WHERE invoice_id = i.id AND kind = 'refund'), 0)
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 ORDER BY i.id DESC`,
@@ -583,14 +734,15 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	for rows.Next() {
 		var j JobProfit
 		var discountPct int
-		var fee, gross, material, sheets int64
+		var fee, gross, material, sheets, refunded int64
 		if err := rows.Scan(&j.InvoiceID, &j.InvoicePublicID, &j.Number, &j.CustomerName,
-			&j.BranchID, &discountPct, &fee, &gross, &material, &sheets); err != nil {
+			&j.BranchID, &discountPct, &fee, &gross, &material, &sheets, &refunded); err != nil {
 			rows.Close()
 			return nil, JobProfitTotals{}, fmt.Errorf("scan job profit: %w", err)
 		}
 		totals := TotalsWithFee(money.Piaster(gross), discountPct, money.Piaster(fee))
 		j.Revenue = totals.Net + totals.Fee
+		j.Refunds = refundExVAT(money.Piaster(refunded), j.Revenue, totals.Grand)
 		j.MaterialCost = money.Piaster(material)
 		j.ConsumedSheets = sheets
 		jobs = append(jobs, j)
@@ -694,9 +846,10 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 
 	var totals JobProfitTotals
 	for i := range jobs {
-		jobs[i].Profit = jobs[i].Revenue - jobs[i].MaterialCost - jobs[i].OtherCost
+		jobs[i].Profit = jobs[i].Revenue - jobs[i].Refunds - jobs[i].MaterialCost - jobs[i].OtherCost
 		totals.Jobs++
 		totals.Revenue += jobs[i].Revenue
+		totals.Refunds += jobs[i].Refunds
 		totals.MaterialCost += jobs[i].MaterialCost
 		totals.OtherCost += jobs[i].OtherCost
 		totals.Profit += jobs[i].Profit
@@ -704,4 +857,27 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		totals.OtherUnknownLines += jobs[i].OtherUnknownLines
 	}
 	return jobs, totals, nil
+}
+
+// refundExVAT scales a POS refund (money handed back, incl. VAT
+// and fee — the pos_sales amount basis) to the ex-VAT revenue
+// basis profitability uses: refund x revenue / grand, half-up,
+// capped at revenue (a full refund deducts exactly the revenue;
+// inconsistent rows can never deduct more than was earned).
+func refundExVAT(refund, revenue, grand money.Piaster) money.Piaster {
+	if refund <= 0 || revenue <= 0 {
+		return 0
+	}
+	if grand <= 0 || refund >= grand {
+		return revenue
+	}
+	num := big.NewInt(int64(refund))
+	num.Mul(num, big.NewInt(int64(revenue)))
+	den := big.NewInt(int64(grand))
+	num.Add(num, new(big.Int).Div(den, big.NewInt(2))) // half-up
+	out := money.Piaster(new(big.Int).Div(num, den).Int64())
+	if out > revenue {
+		return revenue
+	}
+	return out
 }

@@ -343,7 +343,7 @@
 </form>
 
 <h3>خامات المنتج (BOM) — خصم مخزون تلقائي</h3>
-<p>اربط كل منتج بالورق اللي بيستهلكه: عند قفل الفاتورة (أو وصول الشغلانة لجاهز للتسليم) النظام بيخصم من مخزون الفرع وبيسجل تكلفة الخامة لربحية الشغلانة. لو المخزون مش كافي، القفل بيترفض لحد ما تستلم أو تحوّل ورق — المخزون عمره ما ينزل بالسالب.</p>
+<p>اربط كل منتج بالورق اللي بيستهلكه: عند قفل الفاتورة (أو وصول الشغلانة لجاهز للتسليم) النظام بيخصم من مخزون الفرع وبيسجل تكلفة الخامة لربحية الشغلانة. لو المخزون مش كافي، القفل بيترفض لحد ما تستلم أو تحوّل ورق — المخزون عمره ما ينزل بالسالب. «ثابت لكل بند فاتورة» يعني الكمية بتتخصم مرة على كل بند في الفاتورة فيه المنتج ده (نفس المنتج على بندين = خصمين)، وكمية البند نفسها ما بتضربش فيها. وصفة الشغلانة بتتجمد وقت قفل فاتورتها: تعديل أو تعطيل أو إضافة خامة بعد القفل بيأثر على الشغلانات الجاية بس، مش على شغلانة مقفولة لسه ما وصلتش لجاهز. سطر اتخصم بيه قبل كده ما بيتحذفش — عطّله بدل الحذف.</p>
 <form method="post" action="/pos/bom">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>المنتج
@@ -361,7 +361,7 @@
 <option value="per_unit">لكل وحدة</option>
 <option value="per_m2">لكل متر مربع</option>
 <option value="per_linear">لكل متر طولي</option>
-<option value="fixed">ثابت للشغلانة</option>
+<option value="fixed">ثابت لكل بند فاتورة</option>
 </select>
 </label>
 <label>الكمية بالفرخ (زي 1 أو 0.5)
@@ -374,19 +374,38 @@
 </form>
 <table>
 <thead>
-<tr><th>المنتج</th><th>الخامة</th><th>الاستهلاك</th><th>الكمية بالفرخ</th><th>هالك %</th><th>حذف</th></tr>
+<tr><th>المنتج</th><th>الخامة</th><th>الاستهلاك</th><th>الكمية بالفرخ</th><th>هالك %</th><th>الحالة</th><th>تعديل / تعطيل / حذف</th></tr>
 </thead>
 <tbody>
-{{range .BOMLines}}<tr>
+{{range .BOMLines}}{{$row := .}}<tr>
 <td>{{.ProductName}}</td><td>{{.PaperLabel}}</td><td>{{.BasisLabel}}</td><td>{{.Qty}}</td><td>{{.WastePct}}</td>
+<td>{{if .Active}}شغالة{{else}}معطلة{{end}}</td>
 <td>
+<form method="post" action="/pos/bom/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<label>الخامة <select name="paper">{{range $.BOMPapers}}<option value="{{.PublicID}}"{{if eq .PublicID $row.PaperPublicID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>الاستهلاك <select name="basis">
+<option value="per_unit"{{if eq .Basis "per_unit"}} selected{{end}}>لكل وحدة</option>
+<option value="per_m2"{{if eq .Basis "per_m2"}} selected{{end}}>لكل متر مربع</option>
+<option value="per_linear"{{if eq .Basis "per_linear"}} selected{{end}}>لكل متر طولي</option>
+<option value="fixed"{{if eq .Basis "fixed"}} selected{{end}}>ثابت لكل بند فاتورة</option>
+</select></label>
+<label>الكمية <input type="text" name="qty" inputmode="decimal" value="{{.Qty}}" required></label>
+<label>هالك % <input type="number" name="waste_pct" min="0" max="1000" value="{{.WastePct}}"></label>
+<button type="submit">عدّل</button>
+</form>
+<form method="post" action="/pos/bom/{{.PublicID}}/toggle">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<input type="hidden" name="active" value="{{if .Active}}0{{else}}1{{end}}">
+<button type="submit">{{if .Active}}عطّل{{else}}فعّل{{end}}</button>
+</form>
 <form method="post" action="/pos/bom/{{.PublicID}}/delete">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <button type="submit">احذف</button>
 </form>
 </td>
 </tr>
-{{else}}<tr><td colspan="6">مفيش خامات مربوطة بمنتجات لسه</td></tr>
+{{else}}<tr><td colspan="7">مفيش خامات مربوطة بمنتجات لسه</td></tr>
 {{end}}</tbody>
 </table>
 {{end}}

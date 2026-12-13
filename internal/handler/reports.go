@@ -95,6 +95,7 @@ type reportJobRow struct {
 	Number         string
 	Customer       string
 	Revenue        string
+	Refunds        string
 	MaterialCost   string
 	OtherCost      string
 	Profit         string
@@ -131,6 +132,7 @@ type reportsPage struct {
 	// same period/scope, revenue ex-VAT - material - other costs.
 	Jobs             []reportJobRow
 	JobsRevenue      string
+	JobsRefunds      string
 	JobsMaterial     string
 	JobsOther        string
 	JobsProfit       string
@@ -208,12 +210,13 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 		for _, j := range jobs {
 			page.Jobs = append(page.Jobs, reportJobRow{
 				Number: j.Number, Customer: j.CustomerName,
-				Revenue: j.Revenue.String(), MaterialCost: j.MaterialCost.String(),
+				Revenue: j.Revenue.String(), Refunds: j.Refunds.String(), MaterialCost: j.MaterialCost.String(),
 				OtherCost: j.OtherCost.String(), Profit: j.Profit.String(),
 				ConsumedSheets: j.ConsumedSheets,
 			})
 		}
 		page.JobsRevenue = jobTotals.Revenue.String()
+		page.JobsRefunds = jobTotals.Refunds.String()
 		page.JobsMaterial = jobTotals.MaterialCost.String()
 		page.JobsOther = jobTotals.OtherCost.String()
 		page.JobsProfit = jobTotals.Profit.String()

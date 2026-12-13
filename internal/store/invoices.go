@@ -467,7 +467,7 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 	// EgyPrint item 4: BOM stock consumption in the same transaction
 	// (guarded debit, idempotent ledger — see bom.go). Insufficient
 	// branch stock refuses the whole finalise atomically.
-	if err := consumeBOMTx(ctx, tx, invoiceID); err != nil {
+	if err := consumeBOMTx(ctx, tx, invoiceID, true); err != nil {
 		return Invoice{}, err
 	}
 	return inv, nil

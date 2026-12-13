@@ -2,7 +2,7 @@
 //
 //	GET  /pos                                  grid + cart + shift (pos.view)
 //	POST /pos/terminals|methods|products       settings (pos.manage)
-//	POST /pos/bom, /pos/bom/{id}/delete        product BOM (pos.manage, item 4)
+//	POST /pos/bom, /pos/bom/{id}/delete|edit|toggle  product BOM (pos.manage)
 //	POST /pos/shifts/open                      open shift (pos.shift)
 //	POST /pos/shifts/{id}/lines|clear|checkout sell (pos.sell)
 //	POST /pos/shifts/{id}/customer             link cart customer (pos.sell)
@@ -98,12 +98,15 @@ type posClosedRow struct {
 }
 
 type posBOMRow struct {
-	PublicID    string
-	ProductName string
-	PaperLabel  string
-	BasisLabel  string
-	Qty         string
-	WastePct    int
+	PublicID      string
+	ProductName   string
+	PaperLabel    string
+	PaperPublicID string
+	Basis         string
+	BasisLabel    string
+	Qty           string
+	WastePct      int
+	Active        bool
 }
 
 type posPage struct {
@@ -445,7 +448,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			for _, line := range lines {
 				page.BOMLines = append(page.BOMLines, posBOMRow{
 					PublicID: line.PublicID, ProductName: line.ProductName,
-					PaperLabel: line.PaperLabel, BasisLabel: store.BOMBasisLabel(line.Basis),
+					PaperLabel: line.PaperLabel, PaperPublicID: line.PaperPublicID,
+					Basis: line.Basis, BasisLabel: store.BOMBasisLabel(line.Basis), Active: line.Active,
 					Qty:      strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.4f", line.Qty()), "0"), "."),
 					WastePct: line.WastePct,
 				})
@@ -580,6 +584,51 @@ func (s *Server) POSBOMCreate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) POSBOMDelete(w http.ResponseWriter, r *http.Request) {
 	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
 		return st.DeleteBOMLine(r.Context(), r.PathValue("bomID"),
+			store.BranchScope{BranchID: sessionBranchID(user)}, user.ID)
+	})
+}
+
+// bomFormValues parses the shared qty/waste fields of create/edit.
+func bomFormValues(r *http.Request) (float64, int, error) {
+	qty, ok := parsePositiveDecimal(strings.TrimSpace(r.FormValue("qty")))
+	if !ok {
+		return 0, 0, fmt.Errorf("%w: اكتب كمية الخامة بالفرخ زي 1 أو 0.5", store.ErrValidation)
+	}
+	waste := 0
+	if raw := strings.TrimSpace(r.FormValue("waste_pct")); raw != "" {
+		parsed, ok := parseIntField(raw)
+		if !ok {
+			return 0, 0, fmt.Errorf("%w: نسبة الهالك لازم تكون رقم صحيح", store.ErrValidation)
+		}
+		waste = parsed
+	}
+	return qty, waste, nil
+}
+
+// POSBOMUpdate serves POST /pos/bom/{bomID}/edit (pos.manage):
+// paper + basis + qty + waste for future jobs (used lines included;
+// frozen recipes of finalised jobs never change).
+func (s *Server) POSBOMUpdate(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		qty, waste, err := bomFormValues(r)
+		if err != nil {
+			return err
+		}
+		_, err = st.UpdateBOMLine(r.Context(), r.PathValue("bomID"), store.BOMLineInput{
+			PaperPublicID: strings.TrimSpace(r.FormValue("paper")),
+			Basis:         strings.TrimSpace(r.FormValue("basis")),
+			Qty:           qty, WastePct: waste,
+		}, store.BranchScope{BranchID: sessionBranchID(user)}, user.ID)
+		return err
+	})
+}
+
+// POSBOMToggle serves POST /pos/bom/{bomID}/toggle (pos.manage):
+// active=1 enables, anything else disables, for future jobs.
+func (s *Server) POSBOMToggle(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		return st.SetBOMLineActive(r.Context(), r.PathValue("bomID"),
+			r.FormValue("active") == "1",
 			store.BranchScope{BranchID: sessionBranchID(user)}, user.ID)
 	})
 }

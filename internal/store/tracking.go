@@ -388,7 +388,7 @@ func (s *Store) SetStage(ctx context.Context, publicID, stage string, byUser int
 	// consume any BOM not yet deducted at finalise (idempotent
 	// ledger, guarded debit; insufficient stock blocks the move).
 	if invoiceID.Valid && (stageID == readyStageID() || stageID == deliveredStageID()) {
-		if err := consumeBOMTx(ctx, tx, invoiceID.Int64); err != nil {
+		if err := consumeBOMTx(ctx, tx, invoiceID.Int64, false); err != nil {
 			return err
 		}
 	}
