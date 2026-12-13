@@ -174,7 +174,7 @@ func (sh POSShift) VarianceTransfer() money.Piaster { return sh.ActualTransfer -
 
 // POSSale is one pos_sales row: a sale (its finalised invoice, the
 // amount paid incl. fee, the fee part) or a refund against a sale.
-// Refunded is filled by ListPOSSales for sale rows.
+// Refunded is filled by ListPOSSales/ListPOSRefundableSales for sale rows.
 type POSSale struct {
 	ID            int64
 	PublicID      string
@@ -1233,25 +1233,14 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	}, change, nil
 }
 
-// ListPOSSales returns a shift's sales and refunds in order, sale
-// rows carrying how much was already refunded against them.
-func (s *Store) ListPOSSales(ctx context.Context, shiftPublicID string, sc BranchScope) ([]POSSale, error) {
-	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT ps.id, ps.public_id, ps.shift_id, ps.invoice_id, COALESCE(i.number, ''),
+// posSaleCols is the shared pos_sales projection (sale rows carry
+// how much was already refunded against them).
+const posSaleCols = `ps.id, ps.public_id, ps.shift_id, ps.invoice_id, COALESCE(i.number, ''),
 		        ps.method_kind, COALESCE(m.name, ''), ps.kind, ps.amount, ps.fee_amount,
 		        COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0),
-		        ps.branch_id, ps.created_by, ps.created_at
-		 FROM pos_sales ps
-		 JOIN invoices i ON i.id = ps.invoice_id
-		 LEFT JOIN pos_payment_methods m ON m.id = ps.payment_method_id
-		 WHERE ps.shift_id = ? ORDER BY ps.id`, sh.ID)
-	if err != nil {
-		return nil, fmt.Errorf("list pos sales: %w", err)
-	}
+		        ps.branch_id, ps.created_by, ps.created_at`
+
+func scanPOSSales(rows *sql.Rows) ([]POSSale, error) {
 	defer rows.Close()
 	var out []POSSale
 	for rows.Next() {
@@ -1267,6 +1256,59 @@ func (s *Store) ListPOSSales(ctx context.Context, shiftPublicID string, sc Branc
 		out = append(out, sale)
 	}
 	return out, rows.Err()
+}
+
+// ListPOSSales returns a shift's sales and refunds in order, sale
+// rows carrying how much was already refunded against them.
+func (s *Store) ListPOSSales(ctx context.Context, shiftPublicID string, sc BranchScope) ([]POSSale, error) {
+	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+posSaleCols+`
+		 FROM pos_sales ps
+		 JOIN invoices i ON i.id = ps.invoice_id
+		 LEFT JOIN pos_payment_methods m ON m.id = ps.payment_method_id
+		 WHERE ps.shift_id = ? ORDER BY ps.id`, sh.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list pos sales: %w", err)
+	}
+	return scanPOSSales(rows)
+}
+
+// ListPOSRefundableSales returns the sales a refund from the given
+// open shift may still draw on: every sale of the shift's branch —
+// this shift's and earlier shifts' alike — with an un-refunded
+// remainder, newest first, capped at limit. q optionally narrows by
+// invoice number. The branch is the shift's own (resolved under sc,
+// so a foreign shift is not found), matching POSRefund, which
+// refuses a sale from any other branch and records the refund
+// against the current shift.
+func (s *Store) ListPOSRefundableSales(ctx context.Context, shiftPublicID string, sc BranchScope, q string, limit int) ([]POSSale, error) {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	query := `SELECT ` + posSaleCols + `
+		 FROM pos_sales ps
+		 JOIN invoices i ON i.id = ps.invoice_id
+		 LEFT JOIN pos_payment_methods m ON m.id = ps.payment_method_id
+		 WHERE ps.branch_id = ? AND ps.kind = 'sale'
+		   AND ps.amount > COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0)`
+	args := []any{sh.BranchID}
+	if q = strings.TrimSpace(q); q != "" {
+		query += ` AND i.number LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(q)+"%")
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY ps.id DESC LIMIT ?", append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list pos refundable sales: %w", err)
+	}
+	return scanPOSSales(rows)
 }
 
 // POSRefund refunds amount (0 = the sale's un-refunded remainder)
