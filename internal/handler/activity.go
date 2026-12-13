@@ -36,6 +36,7 @@ var activityTemplate = template.Must(template.New("activity").Parse(templates.Ac
 // unknown codes show as stored.
 var activityActionLabels = map[string]string{
 	"invoice.finalise":         "قفّل فاتورة",
+	"invoice.customer":         "عدّل عميل فاتورة",
 	"customer.create":          "أضاف عميل",
 	"customer.delete":          "مسح عميل",
 	"wallet.create":            "أضاف محفظة",

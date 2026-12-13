@@ -143,10 +143,11 @@ type portalInvoiceLineRow struct {
 }
 
 type portalInvoicePage struct {
-	Number    string
-	Status    string
-	CreatedAt string
-	Lines     []portalInvoiceLineRow
+	Number       string
+	CustomerName string
+	Status       string
+	CreatedAt    string
+	Lines        []portalInvoiceLineRow
 	// Totals (D5): Gross before discount, Discount at DiscountPct,
 	// Subtotal = net after discount.
 	Gross       string
@@ -363,7 +364,7 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := portalInvoicePage{
-		Number: inv.Number, Status: "مقفولة",
+		Number: inv.Number, CustomerName: cust.Name, Status: "مقفولة",
 		CreatedAt: formatInvoiceDate(inv.CreatedAt),
 		Gross:     inv.Gross.String(), Discount: inv.Discount.String(),
 		DiscountPct: inv.DiscountPct,

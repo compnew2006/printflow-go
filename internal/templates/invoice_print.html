@@ -13,6 +13,7 @@
 {{if .Finalised}}<p>رقم الفاتورة: {{.Number}}</p>{{else}}<p>مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
 <p>الحالة: {{.Status}}</p>
 <p>تاريخ الإنشاء: {{.CreatedAt}}</p>
+<p>العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
 
 <table>
 <thead>

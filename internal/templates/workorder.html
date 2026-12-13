@@ -29,6 +29,20 @@
 {{if .Suggestion}}<p class="notice">{{.Suggestion}}</p>{{end}}
 {{if .Warning}}<p class="warning">{{.Warning}}</p>{{end}}
 
+{{if .CanEditDraft}}<h2>العميل</h2>
+<p>العميل الحالي: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل (زبون عابر){{end}}</p>
+<form method="post" action="/work-orders/new/customer">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اختار العميل
+<select name="customer_id">
+<option value=""{{if not .CustomerID}} selected{{end}}>— من غير عميل (زبون عابر) —</option>
+{{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.CustomerID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<button type="submit">سجل العميل</button>
+</form>
+{{end}}
+
 <h2>أوفست</h2>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -380,7 +394,7 @@
 {{else}}
 <p>المسودة فاضية لسه — ضيف شغلانة من فوق.</p>
 {{end}}
-{{if .CanSetDiscount}}<form method="post" action="/work-orders/new/discount">
+{{if .CanEditDraft}}<form method="post" action="/work-orders/new/discount">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>نسبة الخصم %
 <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}">
