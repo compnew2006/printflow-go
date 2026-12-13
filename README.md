@@ -59,7 +59,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub — it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap and does not read, parse or store its contents (see Known limits) |
 | 13 | Activity log | For audited business mutations, the activity row is written atomically in the same transaction as the change; a few audit rows are separate best-effort writes instead (login/logout, backup download/restore and export — a log failure there is server-logged and does not block the action) — and many, but not every, creates are audited (e.g. purchase-order and supplier creation currently write no activity row); exportable | — |
 | 14 | Reports | Equal-length period comparison, wallet reconciliation, top customers/services, VAT report, formula-injection-safe CSV export | 14% VAT by invoice finalise date |
-| 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 16 screens + 39 operations, 4 switches not yet enforced and honestly labelled |
+| 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 17 screens + 43 operations = 60 switches, 4 not yet enforced and honestly labelled |
 
 ### Stage 10 features
 
@@ -75,6 +75,12 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | Shipments & delivery | Shipments with an event log through to delivery |
 | Barcode/QR scan & labour time | Floor-stage scanning and labour-time measurement, with 60-second scan de-duplication |
 | Live portal status | The customer's order status updates in their portal, scoped to their token only: the first 4 job rows over SSE, any rows beyond those 4 by 15-second polling |
+
+### POS cashier
+
+| Feature | What it does |
+|---|---|
+| POS cashier (EgyPrint item 1, PR #120) | Terminals, cashier shifts with open/close reconciliation (expected vs actual per payment kind, plus variance), a product grid over the existing catalogue (papers + finishing services) alongside POS-only products, and refunds from shift orders. Checkout reuses the normal invoice/payment/treasury path — no parallel sales system. Payment methods (cash/card/transfer) may carry an optional fee %: the surcharge is that percentage of the VAT-inclusive sale total, **rounded half-up to the nearest piaster**, grossed up into an invoice line at checkout so the discount+VAT pass lands on it and the fee is not taxed a second time on top; the stored `fee_amount` is the actual surcharge paid, to the nearest achievable piaster |
 
 > **Honestly:** barcode/QR codes are currently printed as **text**; rendering the code image itself is documented follow-up work.
 
@@ -239,7 +245,7 @@ Development is TDD (failing test first), `gofmt` + `go vet` clean before every c
 
 ## Project status — honestly
 
-Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. Every feature landed as its own branch and PR (PRs up to **#119**), with review and tests, and repeated external evaluations with no blockers in their scope.
+Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. After Stage 10, the POS cashier (EgyPrint item 1) merged in PR **#120**. Every feature landed as its own branch and PR (PRs up to **#123** merged; #122, warning-only PDF print-readiness, is still open), with review and tests, and repeated external evaluations with no blockers in their scope.
 
 **Known limits, honestly:**
 
