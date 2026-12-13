@@ -45,6 +45,12 @@ import (
 // per-linear BOM on a line without dimensions likewise blocks
 // instead of silently deducting zero.
 //
+// The fixed basis is per invoice LINE (labelled «ثابت لكل بند
+// فاتورة»): the same product on two lines of one invoice charges
+// the fixed qty twice, and the line qty does not multiply it. It
+// was labelled «ثابت للشغلانة» while always charging per line —
+// the rule is unchanged, the label now says what happens.
+//
 // Sheets = ceil(bomQty x basisMultiplier x (1+waste%)) in exact
 // integer arithmetic (qty_x10000, dimensions in mm, math/big for the
 // product). Line qty/dimensions come from pricing_json (the Task 16
@@ -66,7 +72,7 @@ const (
 func BOMBasisLabel(basis string) string {
 	switch basis {
 	case BOMBasisFixed:
-		return "ثابت للشغلانة"
+		return "ثابت لكل بند فاتورة"
 	case BOMBasisPerUnit:
 		return "لكل وحدة"
 	case BOMBasisPerM2:
@@ -528,12 +534,17 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64) error {
 // usable cost are counted in OtherUnknownLines and contribute 0,
 // never invented).
 type JobProfit struct {
-	InvoiceID         int64
-	InvoicePublicID   string
-	Number            string
-	CustomerName      string
-	BranchID          int64
-	Revenue           money.Piaster
+	InvoiceID       int64
+	InvoicePublicID string
+	Number          string
+	CustomerName    string
+	BranchID        int64
+	Revenue         money.Piaster
+	// Refunds is POS refunds against this invoice at their ex-VAT
+	// share (refund paid back incl. VAT+fee, scaled by
+	// Revenue/Grand), deducted from profit. Material/other costs
+	// stay: a refund returns money, not consumed stock.
+	Refunds           money.Piaster
 	MaterialCost      money.Piaster
 	OtherCost         money.Piaster
 	Profit            money.Piaster
@@ -545,6 +556,7 @@ type JobProfit struct {
 type JobProfitTotals struct {
 	Jobs              int
 	Revenue           money.Piaster
+	Refunds           money.Piaster
 	MaterialCost      money.Piaster
 	OtherCost         money.Piaster
 	Profit            money.Piaster
@@ -570,7 +582,8 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		        i.branch_id, i.discount_pct, i.fee_amount,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0),
 		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_id = i.id), 0),
-		        COALESCE((SELECT SUM(qty_sheets) FROM stock_consumptions WHERE invoice_id = i.id), 0)
+		        COALESCE((SELECT SUM(qty_sheets) FROM stock_consumptions WHERE invoice_id = i.id), 0),
+		        COALESCE((SELECT SUM(amount) FROM pos_sales WHERE invoice_id = i.id AND kind = 'refund'), 0)
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 ORDER BY i.id DESC`,
@@ -583,14 +596,15 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	for rows.Next() {
 		var j JobProfit
 		var discountPct int
-		var fee, gross, material, sheets int64
+		var fee, gross, material, sheets, refunded int64
 		if err := rows.Scan(&j.InvoiceID, &j.InvoicePublicID, &j.Number, &j.CustomerName,
-			&j.BranchID, &discountPct, &fee, &gross, &material, &sheets); err != nil {
+			&j.BranchID, &discountPct, &fee, &gross, &material, &sheets, &refunded); err != nil {
 			rows.Close()
 			return nil, JobProfitTotals{}, fmt.Errorf("scan job profit: %w", err)
 		}
 		totals := TotalsWithFee(money.Piaster(gross), discountPct, money.Piaster(fee))
 		j.Revenue = totals.Net + totals.Fee
+		j.Refunds = refundExVAT(money.Piaster(refunded), j.Revenue, totals.Grand)
 		j.MaterialCost = money.Piaster(material)
 		j.ConsumedSheets = sheets
 		jobs = append(jobs, j)
@@ -694,9 +708,10 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 
 	var totals JobProfitTotals
 	for i := range jobs {
-		jobs[i].Profit = jobs[i].Revenue - jobs[i].MaterialCost - jobs[i].OtherCost
+		jobs[i].Profit = jobs[i].Revenue - jobs[i].Refunds - jobs[i].MaterialCost - jobs[i].OtherCost
 		totals.Jobs++
 		totals.Revenue += jobs[i].Revenue
+		totals.Refunds += jobs[i].Refunds
 		totals.MaterialCost += jobs[i].MaterialCost
 		totals.OtherCost += jobs[i].OtherCost
 		totals.Profit += jobs[i].Profit
@@ -704,4 +719,27 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		totals.OtherUnknownLines += jobs[i].OtherUnknownLines
 	}
 	return jobs, totals, nil
+}
+
+// refundExVAT scales a POS refund (money handed back, incl. VAT
+// and fee — the pos_sales amount basis) to the ex-VAT revenue
+// basis profitability uses: refund x revenue / grand, half-up,
+// capped at revenue (a full refund deducts exactly the revenue;
+// inconsistent rows can never deduct more than was earned).
+func refundExVAT(refund, revenue, grand money.Piaster) money.Piaster {
+	if refund <= 0 || revenue <= 0 {
+		return 0
+	}
+	if grand <= 0 || refund >= grand {
+		return revenue
+	}
+	num := big.NewInt(int64(refund))
+	num.Mul(num, big.NewInt(int64(revenue)))
+	den := big.NewInt(int64(grand))
+	num.Add(num, new(big.Int).Div(den, big.NewInt(2))) // half-up
+	out := money.Piaster(new(big.Int).Div(num, den).Int64())
+	if out > revenue {
+		return revenue
+	}
+	return out
 }
