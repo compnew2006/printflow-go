@@ -237,3 +237,47 @@ func TestSimpleModeSuppressesAdvancedChecklistLinks(t *testing.T) {
 		t.Fatalf("simple mode dropped the whole checklist: %s", body)
 	}
 }
+
+// A view-only user (expenses.view without expenses.create) must not
+// be shown add/pay/delete controls the server would refuse
+// (Instinct #142 note); a creator still sees them.
+func TestObligationsButtonsHiddenWithoutCreate(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234561", "viewer", "employee")
+	var viewerID int64
+	if err := sqldb.QueryRow(`SELECT id FROM users WHERE login = 'viewer'`).Scan(&viewerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqldb.Exec(
+		"INSERT INTO permissions (user_id, screen, operation, allowed) VALUES (?, 'expenses', 'create', 0)",
+		viewerID); err != nil {
+		t.Fatal(err)
+	}
+	ts := newSimpleServer(t, sqldb)
+	admin := loginSession(t, ts)
+	_, body, _ := getCustomers(t, ts, "/obligations", admin)
+	csrf := extractCSRFToken(t, body)
+	due := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
+	if status, _, _ := postCustomerForm(t, ts, "/obligations", url.Values{
+		"csrf_token": {csrf}, "label": {"إيجار"}, "amount": {"100"},
+		"period": {"monthly"}, "next_due": {due}, "remind_days": {"7"},
+	}, admin); status != http.StatusSeeOther {
+		t.Fatalf("admin create obligation = %d", status)
+	}
+	_, body, _ = getCustomers(t, ts, "/obligations", admin)
+	for _, want := range []string{"ضيف الالتزام", ">ادفع<", ">احذف<"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("creator obligations page missing %q", want)
+		}
+	}
+	viewer := loginAs(t, ts, "viewer")
+	status, body, _ := getCustomers(t, ts, "/obligations", viewer)
+	if status != http.StatusOK || !strings.Contains(body, "إيجار") {
+		t.Fatalf("viewer obligations = %d, want 200 with the row: %s", status, body)
+	}
+	for _, hidden := range []string{"ضيف الالتزام", ">ادفع<", ">احذف<", `action="/obligations"`} {
+		if strings.Contains(body, hidden) {
+			t.Fatalf("view-only obligations page still shows %q", hidden)
+		}
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"printflow-go/internal/auth"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -64,6 +65,10 @@ type obligationRow struct {
 }
 
 type obligationsPage struct {
+	// CanCreate gates the add/pay/delete controls: a view-only
+	// user (expenses.view without expenses.create) sees the list
+	// only — the server refuses those POSTs anyway.
+	CanCreate   bool
 	Error       string
 	CSRFToken   string
 	Rows        []obligationRow
@@ -87,6 +92,11 @@ func periodLabel(period string) string {
 
 func (s *Server) renderObligations(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, page obligationsPage) {
 	user := UserFromContext(r)
+	if _, sqldb, err := s.workOrderStore(r); err == nil {
+		if ok, err := auth.HasPermission(sqldb, user, "expenses", "create"); err == nil && ok {
+			page.CanCreate = true
+		}
+	}
 	prefs, _ := st.GetUserPrefs(r.Context(), user.ID)
 	list, err := st.ListObligations(r.Context(), sc, time.Now())
 	if err != nil {
