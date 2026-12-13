@@ -187,7 +187,7 @@ var POSHTML string
 // ShopHTML is the public storefront page (EgyPrint item 2): tenant
 // name + custom-print request form, Arabic RTL, no account, no
 // prices — staff price the request and the customer approves price
-// and proof in the portal.
+// and proof from the request-scoped link.
 //
 //go:embed shop.html
 var ShopHTML string
@@ -197,3 +197,11 @@ var ShopHTML string
 //
 //go:embed storefront_requests.html
 var StorefrontRequestsHTML string
+
+// StorefrontRequestHTML is the request-scoped page (migration 042):
+// exactly one storefront request — its quote, proof decision and pay
+// note — never customer history, and no customer name/phone (the
+// submitter proved no identity).
+//
+//go:embed storefront_request.html
+var StorefrontRequestHTML string

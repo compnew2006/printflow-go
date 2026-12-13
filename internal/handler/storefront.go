@@ -3,6 +3,10 @@
 // Public surface (no account):
 //   - GET  /shop/{slug}          tenant storefront + custom-request form
 //   - POST /shop/{slug}/request  submit a custom-print request
+//   - GET  /r/{token}            request-scoped page (this request only)
+//   - POST /r/{token}/approve-price
+//   - GET  /r/{token}/proofs/{publicID}          scoped proof download
+//   - POST /r/{token}/proofs/{publicID}/decide   scoped proof decision
 //
 // The tenant is named by the slug in the URL — the simplest scoping
 // consistent with the multi-tenancy model (one SQLite file per
@@ -13,19 +17,32 @@
 // display-only there and the one DB serves every shop URL.
 //
 // Anti-abuse on the public POST, in order: router-wide RequireCSRF
-// (double-submit pf_csrf cookie, re-checked inline) -> honeypot
-// field (filled = silently dropped behind a plain thanks page) ->
-// per-IP+slug rate limit (default 10 submissions/hour, in memory,
-// RemoteAddr only — X-Forwarded-For is never trusted) -> full
-// server-side validation (store.ValidateStorefrontInput) BEFORE any
-// file is stored -> the existing Task 34/35 upload pipeline for the
-// optional design file (allowlist + magic bytes + SVG sanitising +
-// per-file cap + tenant storage quota, receiveFile). A successful
-// submit finds/creates the customer by WhatsApp mobile and issues
-// them a fresh all-branches portal link (IssuePortalToken — issuing
-// supersedes their previous all-branches link, which the thanks
-// page says out loud), so price/proof approval reuses the F1/F2
-// portal with no account and no new credential type.
+// (double-submit pf_csrf cookie, re-checked inline; multipart body
+// pre-capped at ~11 MB for /shop/* in the middleware, before
+// parsing) -> honeypot field (filled = silently dropped behind a
+// plain thanks page) -> rate limits (in memory, sliding hour:
+// per-IP+tenant default 10, tenant-global default 100, per-phone
+// default 5 after validation; RemoteAddr only — X-Forwarded-For is
+// never trusted, so behind a reverse proxy every submitter shares
+// the proxy IP and the per-IP cap becomes a second tenant cap: the
+// tenant-global and per-phone caps still bound abuse there, and a
+// deployment that needs true per-IP limits must enforce them at the
+// proxy) -> full server-side validation
+// (store.ValidateStorefrontInput) BEFORE any file is stored -> the
+// existing Task 34/35 upload pipeline for the optional design file
+// (allowlist + magic bytes + SVG sanitising + per-file cap + tenant
+// storage quota, receiveFile) -> store caps in the create
+// transaction (pending requests tenant/per-customer, quarantined
+// pending customers).
+//
+// A successful submit finds/creates the customer by WhatsApp mobile
+// and issues a PURPOSE-SCOPED token for this one request (/r/{token},
+// migration 042): it sees/decides only this request's quote and
+// proof, never customer history, and never revokes the customer's
+// real portal link. A phone number typed into a public form proves
+// no identity, so it must never yield a portal credential — that
+// was the PR #125 P0. The real portal (/p/{token}) keeps its
+// storefront section for customers staff issued a link to.
 //
 // Staff surface (auth + CSRF + branch scope):
 //   - GET  /storefront-requests                        inbox (storefront.view)
@@ -35,9 +52,9 @@
 //   - GET  /storefront-requests/{publicID}/file        customer file download (storefront.view)
 //   - POST /p/{token}/storefront/{publicID}/approve-price  customer approves the price
 //
-// No online payment gateway: after conversion the portal shows a
-// pay-at-shop / bank-transfer note and staff record payment on the
-// invoice with the existing payments flow.
+// No online payment gateway: after conversion the scoped page (and
+// the portal) shows a pay-at-shop / bank-transfer note and staff
+// record payment on the invoice with the existing payments flow.
 package handler
 
 import (
@@ -52,7 +69,9 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
+	"printflow-go/internal/live"
 	"printflow-go/internal/middleware"
+	"printflow-go/internal/portal"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -60,11 +79,16 @@ import (
 var (
 	shopTemplate               = template.Must(template.New("shop").Parse(templates.ShopHTML))
 	storefrontRequestsTemplate = template.Must(template.New("storefront_requests").Parse(templates.StorefrontRequestsHTML))
+	storefrontRequestTemplate  = template.Must(template.New("storefront_request").Parse(templates.StorefrontRequestHTML))
 )
 
-// defaultStorefrontRateLimit is the public-submit budget per
-// IP+slug per hour when Server.StorefrontRateLimit is unset.
-const defaultStorefrontRateLimit = 10
+// Public-submit rate budgets per hour when the Server fields are
+// unset: per IP+tenant, tenant-global, and per normalised phone.
+const (
+	defaultStorefrontRateLimit       = 10
+	defaultStorefrontTenantRateLimit = 100
+	defaultStorefrontPhoneRateLimit  = 5
+)
 
 const storefrontRateWindow = time.Hour
 
@@ -76,7 +100,7 @@ type shopPage struct {
 	CSRFToken       string
 	Error           string
 	Done            bool
-	PortalURL       string
+	RequestURL      string
 	FormName        string
 	FormPhone       string
 	FormBranchID    int64
@@ -90,17 +114,21 @@ type shopPage struct {
 }
 
 // resolveShopTenant resolves the {slug} path value to that tenant's
-// upload context + display name. Every failure — unknown, suspended,
-// malformed slug, internal error — writes the one generic 404, so
-// the storefront is not a tenant-existence oracle beyond "this shop
-// URL works or it does not".
-func (s *Server) resolveShopTenant(w http.ResponseWriter, r *http.Request) (uploadContext, string, bool) {
+// upload context, display name and rate-limit tenant key. Every
+// failure — unknown, suspended, malformed slug, internal error —
+// writes the one generic 404, so the storefront is not a
+// tenant-existence oracle beyond "this shop URL works or it does
+// not". The tenant key is the slug in registry mode and the CONSTANT
+// "legacy" in legacy mode: legacy serves every slug from one DB, so
+// keying rate limits on the URL slug there would let a submitter
+// bypass the cap by varying the slug.
+func (s *Server) resolveShopTenant(w http.ResponseWriter, r *http.Request) (uploadContext, string, string, bool) {
 	slug := r.PathValue("slug")
 	if s.Reg == nil {
 		return uploadContext{
 			st: store.NewStore(s.DB, legacyLimits), sqldb: s.DB,
 			lim: legacyLimits, dir: s.UploadsDir,
-		}, "المطبعة", true
+		}, "المطبعة", "legacy", true
 	}
 	var tenantID int64
 	var name string
@@ -109,29 +137,29 @@ func (s *Server) resolveShopTenant(w http.ResponseWriter, r *http.Request) (uplo
 	).Scan(&tenantID, &name)
 	if err != nil {
 		middleware.WriteErrorPage(w, http.StatusNotFound)
-		return uploadContext{}, "", false
+		return uploadContext{}, "", "", false
 	}
 	tenantDB, err := s.Reg.DB(slug)
 	if err != nil {
 		log.Printf("shop tenant db %q: %v", slug, err)
 		middleware.WriteErrorPage(w, http.StatusNotFound)
-		return uploadContext{}, "", false
+		return uploadContext{}, "", "", false
 	}
 	lim, err := limits.For(s.Reg.SystemDB(), tenantID)
 	if err != nil {
 		log.Printf("shop tenant limits %q: %v", slug, err)
 		middleware.WriteErrorPage(w, http.StatusNotFound)
-		return uploadContext{}, "", false
+		return uploadContext{}, "", "", false
 	}
 	dir, err := s.Reg.UploadsDir(slug)
 	if err != nil {
 		log.Printf("shop uploads dir %q: %v", slug, err)
 		middleware.WriteErrorPage(w, http.StatusNotFound)
-		return uploadContext{}, "", false
+		return uploadContext{}, "", "", false
 	}
 	return uploadContext{
 		st: store.NewStore(tenantDB, lim), sqldb: tenantDB, lim: lim, dir: dir,
-	}, name, true
+	}, name, slug, true
 }
 
 func (s *Server) renderShop(w http.ResponseWriter, r *http.Request, uc uploadContext, shopName string, status int, page shopPage) {
@@ -157,51 +185,107 @@ func (s *Server) renderShop(w http.ResponseWriter, r *http.Request, uc uploadCon
 
 // ShopPage serves GET /shop/{slug}: the public storefront.
 func (s *Server) ShopPage(w http.ResponseWriter, r *http.Request) {
-	uc, shopName, ok := s.resolveShopTenant(w, r)
+	uc, shopName, _, ok := s.resolveShopTenant(w, r)
 	if !ok {
 		return
 	}
 	s.renderShop(w, r, uc, shopName, http.StatusOK, shopPage{})
 }
 
-// storefrontRateLimited records one public-submit attempt for
-// slug+IP and reports whether it exceeds the hourly budget. The map
-// is pruned on every call and keys are deleted when their window
-// empties, so it cannot grow without bound beyond live submitters.
-func (s *Server) storefrontRateLimited(r *http.Request, slug string) bool {
-	limit := s.StorefrontRateLimit
-	if limit <= 0 {
-		limit = defaultStorefrontRateLimit
-	}
+// storefrontRateLimited records one public-submit attempt against
+// the per-IP+tenant and tenant-global hourly budgets and reports
+// whether either is exceeded. tenantKey is the registry slug, or the
+// constant "legacy" in legacy mode (never the URL slug there — that
+// was a bypass). IP is RemoteAddr only: X-Forwarded-For is never
+// trusted (see the file header's reverse-proxy note).
+func (s *Server) storefrontRateLimited(r *http.Request, tenantKey string) bool {
 	ip := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
 	}
-	key := slug + "|" + ip
+	return s.storefrontHit([]storefrontBudget{
+		{key: "ip|" + tenantKey + "|" + ip, limit: s.StorefrontRateLimit, fallback: defaultStorefrontRateLimit},
+		{key: "tenant|" + tenantKey, limit: s.StorefrontTenantRateLimit, fallback: defaultStorefrontTenantRateLimit},
+	})
+}
+
+// storefrontPhoneRateLimited records one attempt against the
+// per-phone+tenant hourly budget. Called after validation, with the
+// normalised phone, so junk numbers never consume a victim's budget
+// and format variants (+20…) share one.
+func (s *Server) storefrontPhoneRateLimited(tenantKey, phone string) bool {
+	return s.storefrontHit([]storefrontBudget{
+		{key: "phone|" + tenantKey + "|" + phone, limit: s.StorefrontPhoneRateLimit, fallback: defaultStorefrontPhoneRateLimit},
+	})
+}
+
+type storefrontBudget struct {
+	key      string
+	limit    int
+	fallback int
+}
+
+// storefrontHit checks every budget first and records the attempt
+// in all of them only when none is exceeded, so a refused attempt
+// does not burn the other budgets. Keys whose window empties are
+// deleted; past a size threshold the whole map is swept, so one-off
+// submitters (rotating IPs/phones) cannot grow it without bound.
+func (s *Server) storefrontHit(budgets []storefrontBudget) bool {
 	now := time.Now()
+	cutoff := now.Add(-storefrontRateWindow)
 	s.storefrontMu.Lock()
 	defer s.storefrontMu.Unlock()
 	if s.storefrontHits == nil {
 		s.storefrontHits = make(map[string][]time.Time)
 	}
-	cutoff := now.Add(-storefrontRateWindow)
-	hits := s.storefrontHits[key][:0]
-	for _, at := range s.storefrontHits[key] {
-		if at.After(cutoff) {
-			hits = append(hits, at)
+	if len(s.storefrontHits) > 1024 {
+		for key, hits := range s.storefrontHits {
+			kept := hits[:0]
+			for _, at := range hits {
+				if at.After(cutoff) {
+					kept = append(kept, at)
+				}
+			}
+			if len(kept) == 0 {
+				delete(s.storefrontHits, key)
+			} else {
+				s.storefrontHits[key] = kept
+			}
 		}
 	}
-	if len(hits) >= limit {
-		s.storefrontHits[key] = hits
-		return true
+	kept := make([][]time.Time, len(budgets))
+	for i, b := range budgets {
+		limit := b.limit
+		if limit <= 0 {
+			limit = b.fallback
+		}
+		hits := s.storefrontHits[b.key][:0]
+		for _, at := range s.storefrontHits[b.key] {
+			if at.After(cutoff) {
+				hits = append(hits, at)
+			}
+		}
+		kept[i] = hits
+		if len(hits) >= limit {
+			for j, bb := range budgets {
+				if len(kept[j]) == 0 {
+					delete(s.storefrontHits, bb.key)
+				} else {
+					s.storefrontHits[bb.key] = kept[j]
+				}
+			}
+			return true
+		}
 	}
-	s.storefrontHits[key] = append(hits, now)
+	for i, b := range budgets {
+		s.storefrontHits[b.key] = append(kept[i], now)
+	}
 	return false
 }
 
 // ShopRequestCreate serves POST /shop/{slug}/request.
 func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
-	uc, shopName, ok := s.resolveShopTenant(w, r)
+	uc, shopName, tenantKey, ok := s.resolveShopTenant(w, r)
 	if !ok {
 		return
 	}
@@ -219,13 +303,13 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Honeypot: a human never sees or fills this field. Drop the
-	// submission silently behind the plain thanks page (no portal
+	// submission silently behind the plain thanks page (no request
 	// link — nothing was created).
 	if strings.TrimSpace(r.FormValue("website")) != "" {
 		s.renderShop(w, r, uc, shopName, http.StatusOK, shopPage{Done: true})
 		return
 	}
-	if s.storefrontRateLimited(r, r.PathValue("slug")) {
+	if s.storefrontRateLimited(r, tenantKey) {
 		s.renderShop(w, r, uc, shopName, http.StatusTooManyRequests, shopPage{
 			Error: "بعت طلبات كتير في وقت قصير — استنى شوية وحاول تاني، أو كلمنا واتساب",
 		})
@@ -256,9 +340,16 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 		Finish: form.FormFinish, NeededBy: form.FormNeededBy,
 	}
 	// Validate before any file bytes are stored.
-	if _, err := store.ValidateStorefrontInput(in); err != nil {
+	validated, err := store.ValidateStorefrontInput(in)
+	if err != nil {
 		form.Error = err.Error()
 		s.renderShop(w, r, uc, shopName, http.StatusUnprocessableEntity, form)
+		return
+	}
+	if s.storefrontPhoneRateLimited(tenantKey, validated.Phone) {
+		s.renderShop(w, r, uc, shopName, http.StatusTooManyRequests, shopPage{
+			Error: "بعت طلبات كتير بنفس الرقم في وقت قصير — استنى شوية وحاول تاني، أو كلمنا واتساب",
+		})
 		return
 	}
 	branches, err := uc.st.ListBranches(r.Context())
@@ -280,11 +371,10 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req store.StorefrontRequest
-	var cust store.Customer
+	var scopedRaw string
 	create := func() error {
 		var err error
-		req, cust, err = uc.st.CreateStorefrontRequest(r.Context(), in)
+		_, _, scopedRaw, err = uc.st.CreateStorefrontRequest(r.Context(), in)
 		return err
 	}
 	hasFile := false
@@ -299,14 +389,24 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 			s.renderShop(w, r, uc, shopName, http.StatusUnprocessableEntity, form)
 			return
 		}
+		var createErr error
 		_, refusal := s.receiveFile(r, uc, false, func(f receivedFile) error {
 			in.FileStoredName = f.StoredName
 			in.FileOriginalName = f.OriginalName
 			in.FileExt = f.Ext
 			in.FileSizeBytes = f.SizeBytes
-			return create()
+			createErr = create()
+			return createErr
 		})
 		if refusal != nil {
+			// A store refusal (validation / abuse cap / limit) is a
+			// 422 with its Arabic message, not the upload pipeline's
+			// generic 500; the file was already cleaned up.
+			if errors.Is(createErr, store.ErrValidation) || limits.IsLimitError(createErr) {
+				form.Error = createErr.Error()
+				s.renderShop(w, r, uc, shopName, http.StatusUnprocessableEntity, form)
+				return
+			}
 			form.Error = refusal.message
 			s.renderShop(w, r, uc, shopName, refusal.status, form)
 			return
@@ -323,17 +423,11 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fresh all-branches portal link for this customer (supersedes
-	// their previous all-branches link — the thanks page says so).
-	// A failure here never loses the request: staff follow up on
-	// WhatsApp and can re-issue from the customer profile.
-	portalURL := ""
-	if raw, _, err := uc.st.IssuePortalToken(r.Context(), cust.ID, 0, 0, req.BranchID); err != nil {
-		log.Printf("issue storefront portal token: %v", err)
-	} else {
-		portalURL = "/p/" + raw
-	}
-	s.renderShop(w, r, uc, shopName, http.StatusOK, shopPage{Done: true, PortalURL: portalURL})
+	// The scoped link for THIS request only (issued in the create
+	// transaction). No portal token is issued or revoked by a public
+	// submit — a typed phone number proves no identity.
+	s.renderShop(w, r, uc, shopName, http.StatusOK,
+		shopPage{Done: true, RequestURL: "/r/" + scopedRaw})
 }
 
 // --- Staff inbox ---
@@ -377,7 +471,15 @@ type storefrontInboxPage struct {
 	Requests          []storefrontRow
 	CSRFToken         string
 	DefaultValidUntil string
+	Page              int
+	TotalPages        int
+	PrevPage          int
+	NextPage          int
 }
+
+// storefrontInboxPageSize bounds one inbox render; the pending cap
+// (200) plus history would otherwise render unbounded rows.
+const storefrontInboxPageSize = 50
 
 func storefrontStatusLabel(status string) string {
 	switch status {
@@ -417,7 +519,12 @@ func (s *Server) storefrontStaffStore(w http.ResponseWriter, r *http.Request, op
 }
 
 func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, notice string) {
-	requests, err := st.ListStorefrontRequests(r.Context(), sc)
+	pageNum, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if pageNum < 1 {
+		pageNum = 1
+	}
+	requests, total, err := st.ListStorefrontRequests(r.Context(), sc,
+		storefrontInboxPageSize, (pageNum-1)*storefrontInboxPageSize)
 	if err != nil {
 		log.Printf("list storefront requests: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -434,9 +541,20 @@ func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	totalPages := (total + storefrontInboxPageSize - 1) / storefrontInboxPageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
 	page := storefrontInboxPage{
 		Error: errMsg, Notice: notice, CSRFToken: token,
 		DefaultValidUntil: time.Now().AddDate(0, 0, 14).Format("2006-01-02"),
+		Page:              pageNum, TotalPages: totalPages,
+	}
+	if pageNum > 1 {
+		page.PrevPage = pageNum - 1
+	}
+	if pageNum < totalPages {
+		page.NextPage = pageNum + 1
 	}
 	for _, req := range requests {
 		row := storefrontRow{
@@ -612,6 +730,284 @@ func (s *Server) PortalStorefrontApprovePrice(w http.ResponseWriter, r *http.Req
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 	default:
 		log.Printf("approve storefront price: %v", err)
+		portalNotFound(w)
+	}
+}
+
+// --- Request-scoped page (/r/{token}) ---
+
+// resolveStorefrontToken verifies the {token} path value as a
+// request-scoped token and returns the tenant store, the token row,
+// its ONE request, the uploads dir and the tenant slug. Every
+// failure — malformed, unknown, expired, revoked, wrong purpose,
+// internal — is the one generic portal 404, exactly like
+// resolvePortalTokenRaw. A portal token never resolves here (separate
+// table) and a scoped token never resolves there.
+func (s *Server) resolveStorefrontToken(w http.ResponseWriter, r *http.Request) (*store.Store, store.StorefrontToken, store.StorefrontRequest, string, string, bool) {
+	raw := r.PathValue("token")
+	if !portal.ValidFormat(raw) {
+		portalNotFound(w)
+		return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+	}
+	hash := portal.HashToken(raw)
+
+	var st *store.Store
+	uploadsDir := s.UploadsDir
+	tenantSlug := ""
+	if s.Reg == nil {
+		st = store.NewStore(s.DB, legacyLimits)
+	} else {
+		tenantDB, slug, err := s.Reg.StorefrontTokenDB(hash)
+		if err != nil {
+			log.Printf("storefront token tenant lookup: %v", err)
+			portalNotFound(w)
+			return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+		}
+		if tenantDB == nil {
+			portalNotFound(w)
+			return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+		}
+		var tenantID int64
+		if err := s.Reg.SystemDB().QueryRow(
+			"SELECT id FROM tenants WHERE slug = ?", slug,
+		).Scan(&tenantID); err != nil {
+			log.Printf("storefront token tenant id %q: %v", slug, err)
+			portalNotFound(w)
+			return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+		}
+		lim, err := limits.For(s.Reg.SystemDB(), tenantID)
+		if err != nil {
+			log.Printf("storefront token tenant limits %q: %v", slug, err)
+			portalNotFound(w)
+			return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+		}
+		st = store.NewStore(tenantDB, lim)
+		dir, err := s.Reg.UploadsDir(slug)
+		if err != nil {
+			log.Printf("storefront token uploads dir %q: %v", slug, err)
+			portalNotFound(w)
+			return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+		}
+		uploadsDir = dir
+		tenantSlug = slug
+	}
+
+	tok, req, err := st.StorefrontTokenByHash(r.Context(), hash)
+	if errors.Is(err, store.ErrStorefrontNotFound) {
+		portalNotFound(w)
+		return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+	}
+	if err != nil {
+		log.Printf("storefront token lookup: %v", err)
+		portalNotFound(w)
+		return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+	}
+	if !portal.VerifyPurpose(raw, tok.TokenHash, tok.Purpose,
+		store.StorefrontTokenPurpose, tok.ExpiresAt, tok.RevokedAt, time.Now()) {
+		portalNotFound(w)
+		return nil, store.StorefrontToken{}, store.StorefrontRequest{}, "", "", false
+	}
+	if err := st.TouchStorefrontToken(r.Context(), tok.ID); err != nil {
+		log.Printf("storefront token touch: %v", err)
+	}
+	return st, tok, req, uploadsDir, tenantSlug, true
+}
+
+type scopedProofRow struct {
+	Version      int
+	StatusLabel  string
+	CustomerNote string
+	Pending      bool
+	DownloadURL  string
+	DecideURL    string
+}
+
+type scopedRequestPage struct {
+	WorkType            string
+	Description         string
+	Dimensions          string
+	Qty                 int
+	Material            string
+	Finish              string
+	NeededBy            string
+	BranchName          string
+	StatusLabel         string
+	QuotationNumber     string
+	QuotationTotal      string
+	QuotationValidUntil string
+	CanApprovePrice     bool
+	PriceApproved       bool
+	ApproveURL          string
+	InvoiceNumber       string
+	PayNote             string
+	Proofs              []scopedProofRow
+	CSRFToken           string
+}
+
+// StorefrontRequestPage serves GET /r/{token}: exactly this one
+// request — status, quote + price approval, its order's proofs, pay
+// note. No customer name/phone, no history: the submitter proved no
+// identity, so the page must not confirm whose phone was typed.
+func (s *Server) StorefrontRequestPage(w http.ResponseWriter, r *http.Request) {
+	st, tok, req, _, _, ok := s.resolveStorefrontToken(w, r)
+	if !ok {
+		return
+	}
+	proofs, err := st.ScopedProofs(r.Context(), req.ID, tok.BranchID)
+	if err != nil {
+		log.Printf("scoped proofs: %v", err)
+		portalNotFound(w)
+		return
+	}
+	page := scopedRequestPage{
+		WorkType: req.WorkType, Description: req.Description,
+		Dimensions: req.Dimensions, Qty: req.Qty, Material: req.Material,
+		Finish: req.Finish, NeededBy: req.NeededBy, BranchName: req.BranchName,
+		StatusLabel:         storefrontStatusLabel(req.Status),
+		QuotationNumber:     req.QuotationNumber,
+		QuotationValidUntil: req.QuotationValidUntil,
+		CanApprovePrice: req.Status == store.StorefrontStatusPriced &&
+			req.PriceApprovedAt == "",
+		PriceApproved: req.PriceApprovedAt != "",
+		ApproveURL:    "/r/" + r.PathValue("token") + "/approve-price",
+		InvoiceNumber: req.InvoiceNumber,
+		CSRFToken:     s.portalCSRFToken(w, r),
+	}
+	if req.QuotationID > 0 {
+		page.QuotationTotal = req.QuotationTotal.String()
+	}
+	switch {
+	case req.Status == store.StorefrontStatusConverted:
+		page.PayNote = "الدفع في المحل أو تحويل بنكي — تواصل مع المطبعة لإتمام الدفع."
+	case req.Status == store.StorefrontStatusPriced &&
+		req.PriceApprovedAt != "" && req.LatestProofStatus == store.ProofStatusApproved:
+		page.PayNote = "اعتمدت السعر والبروفة — المطبعة هتحوّل طلبك لفاتورة وأمر شغل، والدفع في المحل أو تحويل بنكي."
+	}
+	for _, proof := range proofs {
+		page.Proofs = append(page.Proofs, scopedProofRow{
+			Version:      proof.Version,
+			StatusLabel:  proofStatusLabel(proof.Status),
+			CustomerNote: proof.CustomerNote,
+			Pending:      proof.Status == store.ProofStatusPending,
+			DownloadURL:  "/r/" + r.PathValue("token") + "/proofs/" + proof.PublicID,
+			DecideURL:    "/r/" + r.PathValue("token") + "/proofs/" + proof.PublicID + "/decide",
+		})
+	}
+	setPortalHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = storefrontRequestTemplate.Execute(w, page)
+}
+
+// scopedCSRF re-checks the double-submit token inline, like the
+// portal POSTs. ok=false means the response is already written.
+func (s *Server) scopedCSRF(w http.ResponseWriter, r *http.Request) bool {
+	expected, err := s.expectedCSRFToken(r)
+	if err != nil {
+		log.Printf("scoped csrf resolve: %v", err)
+		portalNotFound(w)
+		return false
+	}
+	if !auth.ValidateCSRF(expected, r.FormValue(auth.CSRFFormField)) {
+		renderForbidden403(w)
+		return false
+	}
+	return true
+}
+
+// StorefrontScopedApprovePrice serves POST /r/{token}/approve-price:
+// approve THIS request's quotation total. Wrong state is 409,
+// expired quote 422, dead token the generic 404.
+func (s *Server) StorefrontScopedApprovePrice(w http.ResponseWriter, r *http.Request) {
+	st, tok, req, _, _, ok := s.resolveStorefrontToken(w, r)
+	if !ok {
+		return
+	}
+	if !s.scopedCSRF(w, r) {
+		return
+	}
+	err := st.ApproveStorefrontPriceScoped(r.Context(), req.ID, tok.BranchID, time.Now())
+	switch {
+	case err == nil:
+		setPortalHeaders(w)
+		http.Redirect(w, r, "/r/"+r.PathValue("token"), http.StatusSeeOther)
+	case errors.Is(err, store.ErrStorefrontNotFound):
+		portalNotFound(w)
+	case errors.Is(err, store.ErrStorefrontState):
+		http.Error(w, "السعر ده مش مستني اعتماد دلوقتي", http.StatusConflict)
+	case errors.Is(err, store.ErrValidation):
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+	default:
+		log.Printf("scoped approve price: %v", err)
+		portalNotFound(w)
+	}
+}
+
+// StorefrontScopedProofDownload serves
+// GET /r/{token}/proofs/{publicID}: this request's order's proof
+// file only; anything else is the generic 404.
+func (s *Server) StorefrontScopedProofDownload(w http.ResponseWriter, r *http.Request) {
+	st, tok, req, dir, _, ok := s.resolveStorefrontToken(w, r)
+	if !ok {
+		return
+	}
+	proof, err := st.ScopedProofFile(r.Context(), req.ID, tok.BranchID, r.PathValue("publicID"))
+	if errors.Is(err, store.ErrProofNotFound) {
+		portalNotFound(w)
+		return
+	}
+	if err != nil {
+		log.Printf("scoped proof file: %v", err)
+		portalNotFound(w)
+		return
+	}
+	setPortalHeaders(w)
+	serveStoredFile(w, dir, proof.FilePath, proof.PublicID)
+}
+
+// StorefrontScopedProofDecide serves
+// POST /r/{token}/proofs/{publicID}/decide: decide this request's
+// order's proof only (PortalProofDecide's scoped twin).
+func (s *Server) StorefrontScopedProofDecide(w http.ResponseWriter, r *http.Request) {
+	st, tok, req, _, slug, ok := s.resolveStorefrontToken(w, r)
+	if !ok {
+		return
+	}
+	if !s.scopedCSRF(w, r) {
+		return
+	}
+	var approved bool
+	switch r.FormValue("decision") {
+	case "approve":
+		approved = true
+	case "reject":
+		approved = false
+	default:
+		http.Error(w, "اختار اعتماد أو رفض", http.StatusUnprocessableEntity)
+		return
+	}
+	proof, err := st.DecideProofScoped(r.Context(), req.ID, tok.BranchID,
+		r.PathValue("publicID"), approved, r.FormValue("note"), time.Now())
+	switch {
+	case err == nil:
+		if approved && proof.OrderPublicID != "" && proof.OrderStage != "" {
+			s.liveHub().Publish(slug, live.Event{
+				OrderPublicID: proof.OrderPublicID,
+				Stage:         proof.OrderStage,
+				At:            time.Now().UTC().Format(time.RFC3339),
+			})
+		}
+		setPortalHeaders(w)
+		http.Redirect(w, r, "/r/"+r.PathValue("token"), http.StatusSeeOther)
+	case errors.Is(err, store.ErrProofNotFound):
+		portalNotFound(w)
+	case errors.Is(err, store.ErrProofNoteRequired):
+		http.Error(w, store.ErrProofNoteRequired.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrValidation):
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrProofAlreadyDecided):
+		http.Error(w, store.ErrProofAlreadyDecided.Error(), http.StatusConflict)
+	default:
+		log.Printf("scoped decide proof: %v", err)
 		portalNotFound(w)
 	}
 }

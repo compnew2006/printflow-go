@@ -25,7 +25,7 @@ func TestStorefrontScenario(t *testing.T) {
 	ctx := context.Background()
 	sc := store.BranchScope{BranchID: 1}
 
-	req, cust, err := s.CreateStorefrontRequest(ctx, store.StorefrontInput{
+	req, cust, _, err := s.CreateStorefrontRequest(ctx, store.StorefrontInput{
 		Name: "سارة العميلة", Phone: "+20 101 234 5678", BranchID: 1,
 		WorkType: store.StorefrontWorkTypes[0], Description: "فلاير افتتاح محل",
 		Dimensions: "A5", Qty: 500, Material: "كوشيه 150", Finish: "سولفان مطفي",
@@ -39,7 +39,7 @@ func TestStorefrontScenario(t *testing.T) {
 	}
 
 	// Same WhatsApp number in local format reuses the customer.
-	_, cust2, err := s.CreateStorefrontRequest(ctx, store.StorefrontInput{
+	_, cust2, _, err := s.CreateStorefrontRequest(ctx, store.StorefrontInput{
 		Name: "سارة", Phone: "01012345678", BranchID: 1,
 		WorkType: store.StorefrontWorkTypes[1], Description: "كروت شخصية",
 		Qty: 100, NeededBy: "2099-01-12",
@@ -148,7 +148,7 @@ func TestStorefrontValidationAndBranchScope(t *testing.T) {
 	} {
 		in := base
 		mutate(&in)
-		if _, _, err := s.CreateStorefrontRequest(ctx, in); !errors.Is(err, store.ErrValidation) {
+		if _, _, _, err := s.CreateStorefrontRequest(ctx, in); !errors.Is(err, store.ErrValidation) {
 			t.Fatalf("input %+v err = %v, want validation", in, err)
 		}
 	}
@@ -164,17 +164,17 @@ func TestStorefrontValidationAndBranchScope(t *testing.T) {
 	}
 	in := base
 	in.BranchID = 2
-	if _, _, err := s.CreateStorefrontRequest(ctx, in); err != nil {
+	if _, _, _, err := s.CreateStorefrontRequest(ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.ListStorefrontRequests(ctx, store.BranchScope{BranchID: 1})
+	list, _, err := s.ListStorefrontRequests(ctx, store.BranchScope{BranchID: 1}, 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 0 {
 		t.Fatalf("branch 1 inbox leaked branch 2 request: %+v", list)
 	}
-	list, err = s.ListStorefrontRequests(ctx, store.BranchScope{CrossBranch: true})
+	list, _, err = s.ListStorefrontRequests(ctx, store.BranchScope{CrossBranch: true}, 50, 0)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("cross inbox = %+v err = %v", list, err)
 	}

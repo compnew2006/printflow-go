@@ -9,7 +9,7 @@
 <body class="quotations-page">
 <main>
 <h1>طلبات المتجر</h1>
-<p>طلبات الطباعة المخصصة اللي وصلت من صفحة المتجر العامة. سعّر الطلب، والعميل هيعتمد السعر والبروفة من صفحته قبل التحويل لفاتورة وأمر شغل.</p>
+<p>طلبات الطباعة المخصصة اللي وصلت من صفحة المتجر العامة. سعّر الطلب، والعميل هيعتمد السعر والبروفة من رابط طلبه الخاص قبل التحويل لفاتورة وأمر شغل.</p>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
@@ -56,6 +56,11 @@
 {{else}}<tr><td colspan="7">مفيش طلبات متجر لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+{{if gt .TotalPages 1}}<nav>
+{{if .PrevPage}}<a href="/storefront-requests?page={{.PrevPage}}">الصفحة اللي قبلها</a>{{end}}
+<span>صفحة {{.Page}} من {{.TotalPages}}</span>
+{{if .NextPage}}<a href="/storefront-requests?page={{.NextPage}}">الصفحة اللي بعدها</a>{{end}}
+</nav>{{end}}
 </main>
 </body>
 </html>

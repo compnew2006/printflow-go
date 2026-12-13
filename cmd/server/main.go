@@ -180,13 +180,19 @@ func main() {
 	mux.HandleFunc("GET /p/{token}/proofs/{publicID}", srv.PortalProofDownload)
 	// Storefront + custom request (EgyPrint item 2): public tenant
 	// shop page + no-account request form (slug-scoped, CSRF
-	// double-submit, honeypot, per-IP rate limit, Task 35 upload
-	// pipeline inside the handlers), the staff inbox
-	// (storefront.view/manage + CSRF + branch scope), and the
-	// customer's price approval in the portal. No online payment:
-	// pay at shop / bank transfer, recorded via invoice payments.
+	// double-submit, honeypot, rate limits, Task 35 upload pipeline
+	// inside the handlers), the request-scoped page a submit issues
+	// (/r/{token}: this request's quote/proof only, never the
+	// portal), the staff inbox (storefront.view/manage + CSRF +
+	// branch scope), and the customer's price approval in the real
+	// portal. No online payment: pay at shop / bank transfer,
+	// recorded via invoice payments.
 	mux.HandleFunc("GET /shop/{slug}", srv.ShopPage)
 	mux.HandleFunc("POST /shop/{slug}/request", srv.ShopRequestCreate)
+	mux.HandleFunc("GET /r/{token}", srv.StorefrontRequestPage)
+	mux.HandleFunc("POST /r/{token}/approve-price", srv.StorefrontScopedApprovePrice)
+	mux.HandleFunc("GET /r/{token}/proofs/{publicID}", srv.StorefrontScopedProofDownload)
+	mux.HandleFunc("POST /r/{token}/proofs/{publicID}/decide", srv.StorefrontScopedProofDecide)
 	mux.HandleFunc("GET /storefront-requests", srv.StorefrontInbox)
 	mux.HandleFunc("POST /storefront-requests/{publicID}/price", srv.StorefrontPrice)
 	mux.HandleFunc("POST /storefront-requests/{publicID}/reject", srv.StorefrontReject)

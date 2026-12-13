@@ -67,6 +67,14 @@ func (s *Server) RequireCSRF(next http.Handler) http.Handler {
 		}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			bodyCap := int64(32 << 20)
+			if strings.HasPrefix(r.URL.Path, "/shop/") {
+				// Public storefront submit (EgyPrint item 2): the
+				// design file caps at 10 MB (dieCutMaxBytes), so the
+				// whole multipart body caps at ~11 MB BEFORE parsing
+				// — an unauthenticated client cannot spill 32 MB of
+				// temp file per request through the public form.
+				bodyCap = 11 << 20
+			}
 			if r.URL.Path == "/admin/restore" {
 				// Task F6 restore: a tenant backup ZIP legitimately
 				// exceeds the 32 MB upload cap (storage quota alone

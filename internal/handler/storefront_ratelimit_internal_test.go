@@ -1,0 +1,26 @@
+package handler
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+// TestStorefrontRateLimiterPrunesKeys: expired keys are deleted from
+// the hit map, so one-off submitters cannot grow it without bound.
+func TestStorefrontRateLimiterPrunesKeys(t *testing.T) {
+	s := &Server{storefrontHits: make(map[string][]time.Time)}
+	old := time.Now().Add(-2 * storefrontRateWindow)
+	for i := 0; i < 2000; i++ {
+		s.storefrontHits["ip|legacy|10.0.0."+string(rune(i))] = []time.Time{old}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/shop/legacy/request", nil)
+	r.RemoteAddr = "192.0.2.1:1234"
+	if s.storefrontRateLimited(r, "legacy") {
+		t.Fatal("first submit rate-limited")
+	}
+	if len(s.storefrontHits) > 4 {
+		t.Fatalf("hit map not pruned: %d keys remain", len(s.storefrontHits))
+	}
+}

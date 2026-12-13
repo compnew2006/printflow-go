@@ -242,6 +242,12 @@ func (s *Store) AddLine(ctx context.Context, invoiceID int64, line LineInput) er
 		return fmt.Errorf("بيانات التسعير غير صالحة")
 	}
 
+	// A storefront-linked draft's lines are the approved quote:
+	// no generic line edits while the request is unconverted.
+	if err := guardStorefrontInvoice(ctx, s.db, invoiceID); err != nil {
+		return err
+	}
+
 	// Guarded single-statement insert (Task 15 review minor, closed in
 	// Task 17): the line — inheriting the invoice's branch — is inserted
 	// only while the invoice is still a draft, atomically under SQLite's
@@ -338,6 +344,12 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 		return Invoice{}, fmt.Errorf("begin finalise: %w", err)
 	}
 	defer tx.Rollback()
+	// A storefront-linked draft finalises only through
+	// ConvertStorefrontRequest (approvals + re-verification), never
+	// directly. finaliseTx stays unguarded for that caller and POS.
+	if err := guardStorefrontInvoice(ctx, tx, invoiceID); err != nil {
+		return Invoice{}, err
+	}
 	inv, err := s.finaliseTx(ctx, tx, invoiceID, userID)
 	if err != nil {
 		return Invoice{}, err
@@ -404,8 +416,19 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 		return Invoice{}, fmt.Errorf("finalised invoice %d has non-integer number %q", invoiceID, inv.Number)
 	}
 
-	if err := limits.CheckWorkOrdersMonth(tx, s.lim); err != nil {
-		return Invoice{}, err
+	// Work-orders/month cap: only when this finalise CREATES the
+	// order. A storefront conversion's order already exists (created
+	// and cap-checked at pricing) — counting it again would stick an
+	// approved request at the cap for the rest of the month.
+	var existingOrders int
+	if err := tx.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM orders WHERE invoice_id = ?", invoiceID).Scan(&existingOrders); err != nil {
+		return Invoice{}, fmt.Errorf("check existing order for invoice %d: %w", invoiceID, err)
+	}
+	if existingOrders == 0 {
+		if err := limits.CheckWorkOrdersMonth(tx, s.lim); err != nil {
+			return Invoice{}, err
+		}
 	}
 
 	if err := s.LogTx(ctx, tx, userID, "invoice.finalise", "invoice", inv.PublicID, inv.BranchID); err != nil {
@@ -447,6 +470,9 @@ func (s *Store) SetInvoiceDiscount(ctx context.Context, invoiceID int64, discoun
 		return fmt.Errorf("begin set invoice discount: %w", err)
 	}
 	defer tx.Rollback()
+	if err := guardStorefrontInvoice(ctx, tx, invoiceID); err != nil {
+		return err
+	}
 	var publicID, status string
 	var oldPct int
 	var branchID int64
@@ -515,6 +541,9 @@ func (s *Store) SetInvoiceCustomer(ctx context.Context, invoiceID, customerID, a
 		return fmt.Errorf("begin set invoice customer: %w", err)
 	}
 	defer tx.Rollback()
+	if err := guardStorefrontInvoice(ctx, tx, invoiceID); err != nil {
+		return err
+	}
 
 	var publicID, status string
 	var branchID int64

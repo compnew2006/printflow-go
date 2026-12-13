@@ -229,7 +229,7 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 		}
 		finalised, err := st.Finalise(r.Context(), inv.ID, user.ID)
 		if err != nil {
-			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) || limits.IsLimitError(err) {
+			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) || errors.Is(err, store.ErrStorefrontState) || limits.IsLimitError(err) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}
@@ -468,7 +468,7 @@ func (s *Server) InvoiceSetDiscount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := st.SetInvoiceDiscount(r.Context(), inv.ID, pct, UserFromContext(r).ID); err != nil {
-			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) {
+			if errors.Is(err, store.ErrDiscountOutOfRange) || errors.Is(err, store.ErrInvoiceDiscountLocked) || errors.Is(err, store.ErrStorefrontState) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}
@@ -518,7 +518,7 @@ func (s *Server) InvoiceSetCustomer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := st.SetInvoiceCustomer(r.Context(), inv.ID, customerID, user.ID); err != nil {
-			if errors.Is(err, store.ErrInvoiceCustomerNotFound) || errors.Is(err, store.ErrInvoiceCustomerLocked) {
+			if errors.Is(err, store.ErrInvoiceCustomerNotFound) || errors.Is(err, store.ErrInvoiceCustomerLocked) || errors.Is(err, store.ErrStorefrontState) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}

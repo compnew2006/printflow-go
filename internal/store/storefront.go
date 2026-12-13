@@ -11,17 +11,26 @@ import (
 
 	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
+	"printflow-go/internal/portal"
 )
 
-// Storefront custom requests (EgyPrint item 2; migration 041).
+// Storefront custom requests (EgyPrint item 2; migrations 041-042).
 //
 // This is deliberately NOT a second quoting/invoicing/proof system.
 // A public request is only an inbox row linked to the existing
 // machinery:
 //   - the submitter becomes (or already is) a normal tenant
-//     customer, found by normalised WhatsApp mobile, so the F1
-//     portal token, quotations, invoices and F2 proofs all work
-//     unchanged;
+//     customer, found by normalised WhatsApp mobile, so quotations,
+//     invoices and F2 proofs all work unchanged. BUT a phone number
+//     typed into a public form proves no identity: matching an
+//     existing customer by phone must never yield a credential for
+//     that customer. The submit therefore issues a purpose-scoped
+//     token (migration 042) bound to this one request — it sees and
+//     decides only this request's quote/proof, never customer
+//     history, and issuing it never revokes the customer's real
+//     portal link. A customer minted by the storefront is
+//     quarantined (customers.storefront_pending) and capped until
+//     staff price (accept) one of their requests;
 //   - staff pricing creates, in ONE transaction, a quotation
 //     (total = the VAT-inclusive grand, TotalsFor), a draft invoice
 //     with one server-priced line (qty 1 × the net total staff
@@ -30,9 +39,16 @@ import (
 //     stage تصميم (ensureOrderForInvoiceTx, then stage/due set), so
 //     the customer can approve price AND proof in the portal before
 //     anything is finalised;
-//   - conversion reuses finaliseTx (number, work-order limit,
-//     activity log) and flips the quotation to converted, in the
-//     same transaction as the request status.
+//   - conversion reuses finaliseTx (number, activity log) and flips
+//     the quotation to converted, in the same transaction as the
+//     request status, after re-verifying the linked invoice still
+//     matches the approved quote (customer, no discount, grand).
+//     The work-orders/month cap is checked at pricing, when the
+//     order is created — conversion never double-counts it. A
+//     storefront-linked invoice/quotation cannot be mutated through
+//     the generic invoice/quotation paths while the request is
+//     unconverted (ErrStorefrontState, see the guards in
+//     invoices.go/quotations.go).
 // The draft invoice's created_by is 0, never the pricing user: the
 // work-order page reuses a user's latest draft as their cart
 // (currentDraft), and a storefront draft must never hijack it.
@@ -47,6 +63,42 @@ const (
 	StorefrontStatusConverted = "converted"
 	StorefrontStatusRejected  = "rejected"
 )
+
+// StorefrontTokenPurpose is the only purpose a request-scoped token
+// may carry (migration 042 CHECK). It is deliberately distinct from
+// portal.Purpose: a scoped token can never verify as a portal token.
+const StorefrontTokenPurpose = "storefront_request"
+
+// Public-submit abuse caps, enforced in the create transaction so
+// concurrent submits cannot race past them. The handler's rate
+// limits bound speed; these bound the standing damage:
+//   - pending (status 'new') requests tenant-wide — the staff inbox
+//     cannot be flooded past this;
+//   - pending requests per customer — one phone cannot fill it;
+//   - quarantined storefront-created customers awaiting staff
+//     acceptance — public spam cannot eat the tenant customer limit.
+const (
+	MaxStorefrontPendingRequests    = 200
+	MaxStorefrontPendingPerCustomer = 10
+	MaxStorefrontPendingCustomers   = 50
+)
+
+// StorefrontToken is one request-scoped link row (migration 042).
+// BranchID is the request's branch, never 0. The raw token is never
+// on this struct; TokenHash is populated only by
+// StorefrontTokenByHash for the constant-time verify.
+type StorefrontToken struct {
+	ID         int64
+	PublicID   string
+	RequestID  int64
+	TokenHash  string
+	Purpose    string
+	BranchID   int64
+	ExpiresAt  string
+	RevokedAt  string
+	LastUsedAt string
+	CreatedAt  string
+}
 
 // StorefrontWorkTypes is the public form's work-type allowlist. The
 // store refuses anything else, so a forged form cannot invent types
@@ -224,47 +276,119 @@ func ValidateStorefrontInput(in StorefrontInput) (StorefrontInput, error) {
 	return in, nil
 }
 
-// CreateStorefrontRequest stores one public request: the customer is
-// found by normalised phone (existing customers keep their record
-// and name) or created through AddCustomer (customers limit
-// enforced), then the inbox row + its activity entry (user 0 — the
-// public submitter) commit together. Validation runs first, so a
-// refused submission creates neither customer nor request.
-func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput) (StorefrontRequest, Customer, error) {
+// CreateStorefrontRequest stores one public request and issues its
+// request-scoped token, all in ONE transaction (BEGIN IMMEDIATE, so
+// concurrent submits serialise): branch check, abuse caps, customer
+// dedupe by normalised phone (an existing customer keeps their
+// record and name; a new one is created quarantined —
+// storefront_pending — under the customers limit), the inbox row,
+// the scoped token (hash only, branch = request branch, 30-day TTL)
+// and both audit entries (storefront.create + storefront.token_issue,
+// user 0 — the public submitter; never the token or its hash) commit
+// or roll back together. Serialising dedupe inside the transaction
+// is what makes same-phone races create exactly one customer.
+//
+// The returned raw token is the ONLY credential a public submit ever
+// yields: scoped to this request, it cannot open the portal, see
+// customer history, or revoke the customer's real portal link.
+func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput) (StorefrontRequest, Customer, string, error) {
 	in, err := ValidateStorefrontInput(in)
 	if err != nil {
-		return StorefrontRequest{}, Customer{}, err
+		return StorefrontRequest{}, Customer{}, "", err
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("begin create storefront request: %w", err)
+	}
+	defer tx.Rollback()
+
 	var branchName string
-	err = s.db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		"SELECT name FROM branches WHERE id = ?", in.BranchID).Scan(&branchName)
 	if errors.Is(err, sql.ErrNoRows) {
-		return StorefrontRequest{}, Customer{}, validationErrorf("اختار فرع الاستلام من القايمة")
+		return StorefrontRequest{}, Customer{}, "", validationErrorf("اختار فرع الاستلام من القايمة")
 	}
 	if err != nil {
-		return StorefrontRequest{}, Customer{}, fmt.Errorf("look up storefront branch: %w", err)
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("look up storefront branch: %w", err)
 	}
 
-	cust, found, err := s.customerByPhone(ctx, in.Phone)
+	// Tenant pending-request cap, before any row is created.
+	var pending int
+	if err := tx.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM storefront_requests WHERE status = ?",
+		StorefrontStatusNew).Scan(&pending); err != nil {
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("count pending storefront requests: %w", err)
+	}
+	if pending >= MaxStorefrontPendingRequests {
+		return StorefrontRequest{}, Customer{}, "", validationErrorf(
+			"المطبعة عندها طلبات كتير مستنية المراجعة دلوقتي — كلمنا واتساب وهنساعدك على طول")
+	}
+
+	cust, found, err := customerByPhoneTx(ctx, tx, in.Phone)
 	if err != nil {
-		return StorefrontRequest{}, Customer{}, err
+		return StorefrontRequest{}, Customer{}, "", err
 	}
 	if !found {
-		cust, err = s.AddCustomer(ctx, Customer{Name: in.Name, Phone: in.Phone})
+		// Quarantine cap: unvetted storefront-created customers.
+		var pendingCustomers int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM customers WHERE storefront_pending = 1").Scan(&pendingCustomers); err != nil {
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("count pending storefront customers: %w", err)
+		}
+		if pendingCustomers >= MaxStorefrontPendingCustomers {
+			return StorefrontRequest{}, Customer{}, "", validationErrorf(
+				"المطبعة عندها طلبات كتير مستنية المراجعة دلوقتي — كلمنا واتساب وهنساعدك على طول")
+		}
+		if err := limits.CheckCustomers(tx, s.lim); err != nil {
+			return StorefrontRequest{}, Customer{}, "", err
+		}
+		custPublicID, err := newPublicID()
 		if err != nil {
-			return StorefrontRequest{}, Customer{}, err
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("generate customer public id: %w", err)
+		}
+		// Guarded insert mirrors AddCustomer's customers-limit race
+		// guard; storefront_pending marks the quarantine.
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO customers (public_id, name, phone, balance, storefront_pending)
+			 SELECT ?, ?, ?, 0, 1 WHERE (SELECT COUNT(*) FROM customers) < ?`,
+			custPublicID, in.Name, in.Phone, s.lim.MaxCustomers)
+		if err != nil {
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("insert storefront customer: %w", err)
+		}
+		if affected, err := res.RowsAffected(); err != nil || affected == 0 {
+			if err != nil {
+				return StorefrontRequest{}, Customer{}, "", fmt.Errorf("storefront customer insert rows: %w", err)
+			}
+			if err := limits.CheckCustomers(tx, s.lim); err != nil {
+				return StorefrontRequest{}, Customer{}, "", err
+			}
+			return StorefrontRequest{}, Customer{}, "", limits.NewLimitError(
+				"وصلت للحد الأقصى لعدد العملاء (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxCustomers)
+		}
+		custID, err := res.LastInsertId()
+		if err != nil {
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("storefront customer row id: %w", err)
+		}
+		cust = Customer{ID: custID, PublicID: custPublicID, Name: in.Name, Phone: in.Phone}
+	} else {
+		// Per-customer pending cap (existing customer only; a new
+		// customer has zero pending by construction).
+		var custPending int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM storefront_requests WHERE customer_id = ? AND status = ?",
+			cust.ID, StorefrontStatusNew).Scan(&custPending); err != nil {
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("count customer pending requests: %w", err)
+		}
+		if custPending >= MaxStorefrontPendingPerCustomer {
+			return StorefrontRequest{}, Customer{}, "", validationErrorf(
+				"عندك طلبات كتير مستنية التسعير — استنى لما نراجعها أو كلمنا واتساب")
 		}
 	}
 
 	publicID, err := newPublicID()
 	if err != nil {
-		return StorefrontRequest{}, Customer{}, fmt.Errorf("generate storefront public id: %w", err)
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("generate storefront public id: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return StorefrontRequest{}, Customer{}, fmt.Errorf("begin create storefront request: %w", err)
-	}
-	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO storefront_requests
 		   (public_id, customer_id, branch_id, work_type, description, dimensions,
@@ -276,17 +400,41 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 		in.FileOriginalName, in.FileExt, in.FileSizeBytes, StorefrontStatusNew,
 	)
 	if err != nil {
-		return StorefrontRequest{}, Customer{}, fmt.Errorf("insert storefront request: %w", err)
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("insert storefront request: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return StorefrontRequest{}, Customer{}, fmt.Errorf("storefront request row id: %w", err)
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("storefront request row id: %w", err)
+	}
+
+	// Purpose-scoped token for THIS request only. No portal token is
+	// issued, superseded or revoked here — ever.
+	raw, err := portal.NewToken()
+	if err != nil {
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("generate storefront token: %w", err)
+	}
+	tokenPublicID, err := newPublicID()
+	if err != nil {
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("generate storefront token public id: %w", err)
+	}
+	expiresAt := time.Now().UTC().Add(portal.TTL).Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO storefront_request_tokens
+		   (public_id, request_id, token_hash, purpose, branch_id, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		tokenPublicID, id, portal.HashToken(raw), StorefrontTokenPurpose,
+		in.BranchID, expiresAt,
+	); err != nil {
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("insert storefront token: %w", err)
 	}
 	if err := s.LogTx(ctx, tx, 0, "storefront.create", "storefront_request", publicID, in.BranchID); err != nil {
-		return StorefrontRequest{}, Customer{}, err
+		return StorefrontRequest{}, Customer{}, "", err
+	}
+	if err := s.LogTx(ctx, tx, 0, "storefront.token_issue", "storefront_request", publicID, in.BranchID); err != nil {
+		return StorefrontRequest{}, Customer{}, "", err
 	}
 	if err := tx.Commit(); err != nil {
-		return StorefrontRequest{}, Customer{}, fmt.Errorf("commit create storefront request: %w", err)
+		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("commit create storefront request: %w", err)
 	}
 	return StorefrontRequest{
 		ID: id, PublicID: publicID, CustomerID: cust.ID,
@@ -297,15 +445,18 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 		FileStoredName: in.FileStoredName, FileOriginalName: in.FileOriginalName,
 		FileExt: in.FileExt, FileSizeBytes: in.FileSizeBytes,
 		Status: StorefrontStatusNew,
-	}, cust, nil
+	}, cust, raw, nil
 }
 
-// customerByPhone finds the earliest customer whose stored phone
-// normalises to phone. Stored phones are free-form (staff may have
-// typed +20…), so candidates are narrowed by the last 9 digits and
-// compared normalised in Go — never a substring identity match.
-func (s *Store) customerByPhone(ctx context.Context, phone string) (Customer, bool, error) {
-	rows, err := s.db.QueryContext(ctx,
+// customerByPhoneTx finds the earliest customer whose stored phone
+// normalises to phone, inside the caller's transaction (the dedupe
+// race guard: BEGIN IMMEDIATE serialises same-phone submits, so the
+// loser finds the winner's customer instead of minting a second).
+// Stored phones are free-form (staff may have typed +20…), so
+// candidates are narrowed by the last 9 digits and compared
+// normalised in Go — never a substring identity match.
+func customerByPhoneTx(ctx context.Context, tx *sql.Tx, phone string) (Customer, bool, error) {
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, public_id, name, phone, balance, created_at FROM customers
 		  WHERE phone LIKE ? ORDER BY id LIMIT 50`, "%"+phone[2:])
 	if err != nil {
@@ -328,6 +479,59 @@ func (s *Store) customerByPhone(ctx context.Context, phone string) (Customer, bo
 		return Customer{}, false, fmt.Errorf("find customer by phone: %w", err)
 	}
 	return Customer{}, false, nil
+}
+
+// StorefrontTokenByHash resolves a presented scoped token's hash to
+// its row and its ONE request, whatever state the row is in (live,
+// expired, revoked) — portal.Verify with StorefrontTokenPurpose in
+// the handler decides, and every failure renders the same generic
+// 404. The request is joined with its branch pinned to the token's
+// branch: a token whose branch no longer matches its request (which
+// pricing prevents by moving both together) resolves to nothing.
+func (s *Store) StorefrontTokenByHash(ctx context.Context, tokenHash string) (StorefrontToken, StorefrontRequest, error) {
+	var tok StorefrontToken
+	var revokedAt, lastUsedAt sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, request_id, token_hash, purpose, branch_id,
+		        expires_at, revoked_at, last_used_at, created_at
+		   FROM storefront_request_tokens WHERE token_hash = ?`, tokenHash,
+	).Scan(&tok.ID, &tok.PublicID, &tok.RequestID, &tok.TokenHash, &tok.Purpose,
+		&tok.BranchID, &tok.ExpiresAt, &revokedAt, &lastUsedAt, &tok.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StorefrontToken{}, StorefrontRequest{}, ErrStorefrontNotFound
+	}
+	if err != nil {
+		return StorefrontToken{}, StorefrontRequest{}, fmt.Errorf("look up storefront token: %w", err)
+	}
+	tok.RevokedAt = revokedAt.String
+	tok.LastUsedAt = lastUsedAt.String
+	req, err := scanStorefrontRequest(s.db.QueryRowContext(ctx,
+		storefrontSelect+" WHERE r.id = ? AND r.branch_id = ?", tok.RequestID, tok.BranchID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return StorefrontToken{}, StorefrontRequest{}, ErrStorefrontNotFound
+	}
+	if err != nil {
+		return StorefrontToken{}, StorefrontRequest{}, fmt.Errorf("look up scoped storefront request: %w", err)
+	}
+	return tok, req, nil
+}
+
+// TouchStorefrontToken records a successful scoped-link visit, at
+// most once per portalTouchThrottle — the TouchPortalToken pattern,
+// same unauthenticated-write bound. Best-effort by contract.
+func (s *Store) TouchStorefrontToken(ctx context.Context, tokenID int64) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	throttle := fmt.Sprintf("-%d seconds", int64(portalTouchThrottle/time.Second))
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE storefront_request_tokens SET last_used_at = ?
+		  WHERE id = ?
+		    AND (julianday(last_used_at) IS NULL
+		         OR julianday(last_used_at) <= julianday(?, ?))`,
+		now, tokenID, now, throttle,
+	); err != nil {
+		return fmt.Errorf("touch storefront token: %w", err)
+	}
+	return nil
 }
 
 const storefrontSelect = `SELECT r.id, r.public_id, r.customer_id, c.name, c.phone,
@@ -384,19 +588,50 @@ func (s *Store) listStorefrontRequests(ctx context.Context, where string, args .
 }
 
 // ListStorefrontRequests is the staff inbox under sc, newest first.
-func (s *Store) ListStorefrontRequests(ctx context.Context, sc BranchScope) ([]StorefrontRequest, error) {
+func (s *Store) ListStorefrontRequests(ctx context.Context, sc BranchScope, limit, offset int) ([]StorefrontRequest, int, error) {
 	where := "1 = 1"
 	var args []any
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
 		where = "r." + clause
 		args = cargs
 	}
-	return s.listStorefrontRequests(ctx, where, args...)
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM storefront_requests r WHERE "+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count storefront requests: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		storefrontSelect+" WHERE "+where+" ORDER BY r.id DESC LIMIT ? OFFSET ?",
+		append(append([]any{}, args...), limit, offset)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list storefront requests: %w", err)
+	}
+	defer rows.Close()
+	var requests []StorefrontRequest
+	for rows.Next() {
+		r, err := scanStorefrontRequest(rows)
+		if err != nil {
+			return nil, 0, fmt.Errorf("scan storefront request: %w", err)
+		}
+		requests = append(requests, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list storefront requests: %w", err)
+	}
+	return requests, total, nil
 }
 
 // PortalStorefrontRequests lists the portal customer's own requests
-// under the token's branch scope (branchID 0 = every branch — the
-// scope storefront-issued tokens carry).
+// under the real portal token's branch scope (branchID 0 = every
+// branch, the branches.cross-issued portal scope). The scoped
+// storefront token never reaches this: it resolves to one request
+// via StorefrontTokenByHash.
 func (s *Store) PortalStorefrontRequests(ctx context.Context, customerID, branchID int64) ([]StorefrontRequest, error) {
 	clause, args := portalBranchClause("r", branchID)
 	return s.listStorefrontRequests(ctx, "r.customer_id = ?"+clause,
@@ -485,6 +720,13 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 		return StorefrontRequest{}, validationErrorf("اختار فرع التنفيذ من القايمة")
 	}
 	if err := limits.CheckInvoicesMonth(tx, s.lim); err != nil {
+		return StorefrontRequest{}, err
+	}
+	// Pricing creates the work order (below), so the
+	// work-orders/month cap is checked HERE — conversion reuses the
+	// existing order and must not double-count it (finaliseTx skips
+	// the check when the order already exists).
+	if err := limits.CheckWorkOrdersMonth(tx, s.lim); err != nil {
 		return StorefrontRequest{}, err
 	}
 
@@ -580,6 +822,20 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 		}
 		return StorefrontRequest{}, ErrStorefrontState
 	}
+	// The scoped token's branch follows the request's assigned
+	// branch, keeping token.branch_id = request.branch_id; and
+	// pricing is staff acceptance, so a quarantined storefront
+	// customer leaves quarantine.
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE storefront_request_tokens SET branch_id = ? WHERE request_id = ?",
+		branchID, req.ID); err != nil {
+		return StorefrontRequest{}, fmt.Errorf("move storefront token branch: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE customers SET storefront_pending = 0 WHERE id = ?",
+		req.CustomerID); err != nil {
+		return StorefrontRequest{}, fmt.Errorf("clear storefront customer quarantine: %w", err)
+	}
 	if err := s.logCreateTx(ctx, tx, actorID, "storefront.price", "storefront_request", publicID, branchID); err != nil {
 		return StorefrontRequest{}, err
 	}
@@ -630,30 +886,44 @@ func (s *Store) RejectStorefrontRequest(ctx context.Context, publicID string, sc
 }
 
 // ApproveStorefrontPrice records the portal customer's approval of
-// the quotation total. Scope is the token's customer + branch
-// (branchID 0 = every branch); foreign/out-of-branch/unknown is
-// ErrStorefrontNotFound, an unpriced or already-approved request is
-// ErrStorefrontState, and an expired quotation cannot be approved
+// the quotation total. Scope is the real portal token's customer +
+// branch (branchID 0 = every branch); foreign/out-of-branch/unknown
+// is ErrStorefrontNotFound, an unpriced or already-approved request
+// is ErrStorefrontState, and an expired quotation cannot be approved
 // (staff re-price is a new request — the price the customer saw is
 // never silently extended).
 func (s *Store) ApproveStorefrontPrice(ctx context.Context, customerID, branchID int64, publicID string, now time.Time) error {
+	clause, args := portalBranchClause("r", branchID)
+	return s.approveStorefrontPrice(ctx,
+		"r.public_id = ? AND r.customer_id = ?"+clause,
+		append([]any{publicID, customerID}, args...), now)
+}
+
+// ApproveStorefrontPriceScoped is ApproveStorefrontPrice for the
+// request-scoped token: scope is exactly that one request in exactly
+// its branch (branchID is the token's branch, never 0). There is no
+// parameter that can widen it to another request or customer.
+func (s *Store) ApproveStorefrontPriceScoped(ctx context.Context, requestID, branchID int64, now time.Time) error {
+	return s.approveStorefrontPrice(ctx,
+		"r.id = ? AND r.branch_id = ?", []any{requestID, branchID}, now)
+}
+
+func (s *Store) approveStorefrontPrice(ctx context.Context, where string, args []any, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin approve storefront price: %w", err)
 	}
 	defer tx.Rollback()
-	clause, args := portalBranchClause("r", branchID)
 	var id int64
-	var status, approvedAt, validUntil string
+	var publicID, status, approvedAt, validUntil string
 	var reqBranch int64
 	err = tx.QueryRowContext(ctx,
-		`SELECT r.id, r.status, COALESCE(r.price_approved_at, ''),
+		`SELECT r.id, r.public_id, r.status, COALESCE(r.price_approved_at, ''),
 		        COALESCE(q.valid_until, ''), r.branch_id
 		   FROM storefront_requests r
 		   LEFT JOIN quotations q ON q.id = r.quotation_id
-		  WHERE r.public_id = ? AND r.customer_id = ?`+clause,
-		append([]any{publicID, customerID}, args...)...,
-	).Scan(&id, &status, &approvedAt, &validUntil, &reqBranch)
+		  WHERE `+where, args...,
+	).Scan(&id, &publicID, &status, &approvedAt, &validUntil, &reqBranch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrStorefrontNotFound
 	}
@@ -693,10 +963,17 @@ func (s *Store) ApproveStorefrontPrice(ctx context.Context, customerID, branchID
 // work order/invoice: the customer must have approved the price
 // (price_approved_at) AND the latest proof version (the F2 rule —
 // a newer pending version after an approval blocks, exactly like
-// the work ticket). Conversion finalises the draft invoice via
-// finaliseTx (number, work-order limit, activity log; the order
-// already exists and keeps its stage), flips the quotation to
-// converted and the request to converted — one transaction.
+// the work ticket). Before finalising it RE-VERIFIES the linked
+// rows still match what the customer approved — invoice still a
+// draft for the request's customer with no discount, its recomputed
+// grand still the quotation total, quotation still saved for the
+// same customer — so a mutation that slipped past the generic-path
+// guards (or direct DB tampering) is a clean ErrStorefrontState,
+// never a silently wrong finalised invoice or a stuck 500.
+// Conversion finalises via finaliseTx (number, activity log; the
+// order already exists from pricing and keeps its stage), flips the
+// quotation to converted and the request to converted — one
+// transaction.
 func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, sc BranchScope, actorID int64) (StorefrontRequest, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -709,6 +986,33 @@ func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, s
 	}
 	if req.Status != StorefrontStatusPriced || req.PriceApprovedAt == "" ||
 		req.LatestProofStatus != ProofStatusApproved {
+		return StorefrontRequest{}, ErrStorefrontState
+	}
+	// Re-verify the linked invoice/quotation against the approval.
+	var invStatus, quoteStatus string
+	var invCustomer, quoteCustomer sql.NullInt64
+	var discountPct int
+	var lineSum, quoteTotal int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT i.status, i.customer_id, i.discount_pct,
+		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
+		                   WHERE invoice_id = i.id), 0),
+		        q.status, q.customer_id, q.total
+		   FROM invoices i, quotations q
+		  WHERE i.id = ? AND q.id = ?`, req.InvoiceID, req.QuotationID,
+	).Scan(&invStatus, &invCustomer, &discountPct, &lineSum,
+		&quoteStatus, &quoteCustomer, &quoteTotal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StorefrontRequest{}, ErrStorefrontState
+	}
+	if err != nil {
+		return StorefrontRequest{}, fmt.Errorf("re-verify storefront conversion: %w", err)
+	}
+	if invStatus != InvoiceStatusDraft || discountPct != 0 ||
+		!invCustomer.Valid || invCustomer.Int64 != req.CustomerID ||
+		quoteStatus != QuotationStatusSaved ||
+		!quoteCustomer.Valid || quoteCustomer.Int64 != req.CustomerID ||
+		TotalsFor(money.Piaster(lineSum), 0).Grand != money.Piaster(quoteTotal) {
 		return StorefrontRequest{}, ErrStorefrontState
 	}
 	inv, err := s.finaliseTx(ctx, tx, req.InvoiceID, actorID)
@@ -744,4 +1048,58 @@ func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, s
 	req.InvoiceNumber = inv.Number
 	req.InvoiceStatus = inv.Status
 	return req, nil
+}
+
+// storefrontGuardQuerier is the read surface the linked-mutation
+// guards need (satisfied by *sql.DB and *sql.Tx).
+type storefrontGuardQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// guardStorefrontInvoice refuses generic mutation of an invoice
+// linked to an unconverted storefront request: while priced, the
+// invoice is the customer's approved quote in draft form — direct
+// finalise/discount/customer/line edits would change what was
+// approved (or finalise without approvals). The storefront flow
+// itself never calls the guarded paths (conversion uses finaliseTx
+// directly after re-verification). After conversion the invoice is
+// finalised and the generic locks apply, so the guard passes.
+func guardStorefrontInvoice(ctx context.Context, q storefrontGuardQuerier, invoiceID int64) error {
+	var n int
+	if err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM storefront_requests
+		  WHERE invoice_id = ? AND status != ?`,
+		invoiceID, StorefrontStatusConverted).Scan(&n); err != nil {
+		return fmt.Errorf("check storefront-linked invoice: %w", err)
+	}
+	if n > 0 {
+		return ErrStorefrontState
+	}
+	return nil
+}
+
+// guardStorefrontQuotation is guardStorefrontInvoice for the linked
+// quotation: no direct convert/delete while the request is
+// unconverted (conversion flips it inside ConvertStorefrontRequest).
+func guardStorefrontQuotation(ctx context.Context, q storefrontGuardQuerier, quotationPublicID string, sc BranchScope) error {
+	// Branch-scoped like the mutation itself: an out-of-branch
+	// quotation reads as unlinked here and not-found there, so the
+	// guard is not an existence oracle across branches.
+	where := "q.public_id = ? AND r.status != ?"
+	args := []any{quotationPublicID, StorefrontStatusConverted}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		where += " AND q." + clause
+		args = append(args, cargs...)
+	}
+	var n int
+	if err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM storefront_requests r
+		   JOIN quotations q ON q.id = r.quotation_id
+		  WHERE `+where, args...).Scan(&n); err != nil {
+		return fmt.Errorf("check storefront-linked quotation: %w", err)
+	}
+	if n > 0 {
+		return ErrStorefrontState
+	}
+	return nil
 }

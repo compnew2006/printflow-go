@@ -70,7 +70,17 @@ func ValidFormat(token string) bool {
 // revoked, superseded, tampered and foreign tokens are
 // indistinguishable. An unparseable expiry fails closed.
 func Verify(presented, storedHash, purpose, expiresAt, revokedAt string, now time.Time) bool {
-	if !ValidFormat(presented) || purpose != Purpose || revokedAt != "" {
+	return VerifyPurpose(presented, storedHash, purpose, Purpose, expiresAt, revokedAt, now)
+}
+
+// VerifyPurpose is Verify for a token minted for wantPurpose (the
+// storefront request-scoped token, migration 042): the stored
+// purpose must equal wantPurpose exactly, so a token of one purpose
+// can never verify as another. Everything else — format,
+// constant-time hash compare, revocation, expiry, fail-closed
+// parsing — is identical to Verify.
+func VerifyPurpose(presented, storedHash, purpose, wantPurpose, expiresAt, revokedAt string, now time.Time) bool {
+	if !ValidFormat(presented) || purpose != wantPurpose || revokedAt != "" {
 		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(HashToken(presented)), []byte(storedHash)) != 1 {

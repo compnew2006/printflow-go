@@ -124,14 +124,26 @@ type Server struct {
 	uploadMu sync.Mutex
 
 	// StorefrontRateLimit caps public storefront submissions per
-	// IP+tenant slug per hour (EgyPrint item 2); zero or negative
-	// means defaultStorefrontRateLimit. Tests shrink it instead of
+	// IP+tenant per hour (EgyPrint item 2); zero or negative means
+	// defaultStorefrontRateLimit. Tests shrink it instead of
 	// submitting ten requests.
 	StorefrontRateLimit int
 
-	// storefrontHits is the sliding-window submit log behind
-	// storefrontRateLimited, keyed slug|IP. Pruned on every call;
-	// created lazily so a struct-literal Server works.
+	// StorefrontTenantRateLimit caps public storefront submissions
+	// per tenant per hour across all IPs/phones (distributed spam
+	// still bounds); zero or negative means the default.
+	StorefrontTenantRateLimit int
+
+	// StorefrontPhoneRateLimit caps public storefront submissions
+	// per normalised phone per tenant per hour (one victim's number
+	// cannot be flooded); zero or negative means the default.
+	StorefrontPhoneRateLimit int
+
+	// storefrontHits is the sliding-window submit log behind the
+	// storefront rate limits, keyed ip|tenant|IP, tenant|tenant and
+	// phone|tenant|phone. Expired keys are pruned (own keys every
+	// call, full sweep past a size threshold); created lazily so a
+	// struct-literal Server works.
 	storefrontMu   sync.Mutex
 	storefrontHits map[string][]time.Time
 }

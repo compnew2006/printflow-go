@@ -34,6 +34,10 @@ func newStorefrontServer(t *testing.T, sqldb *sql.DB) (*httptest.Server, *handle
 	mux.HandleFunc("POST /storefront-requests/{publicID}/reject", srv.StorefrontReject)
 	mux.HandleFunc("POST /storefront-requests/{publicID}/convert", srv.StorefrontConvert)
 	mux.HandleFunc("GET /storefront-requests/{publicID}/file", srv.StorefrontFileDownload)
+	mux.HandleFunc("GET /r/{token}", srv.StorefrontRequestPage)
+	mux.HandleFunc("POST /r/{token}/approve-price", srv.StorefrontScopedApprovePrice)
+	mux.HandleFunc("GET /r/{token}/proofs/{publicID}", srv.StorefrontScopedProofDownload)
+	mux.HandleFunc("POST /r/{token}/proofs/{publicID}/decide", srv.StorefrontScopedProofDecide)
 	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
 	mux.HandleFunc("POST /p/{token}/storefront/{publicID}/approve-price", srv.PortalStorefrontApprovePrice)
 	mux.HandleFunc("POST /p/{token}/proofs/{publicID}/decide", srv.PortalProofDecide)
@@ -118,9 +122,9 @@ func shopFields(csrf string) map[string]string {
 }
 
 // TestStorefrontHTTPSscenario drives the whole EgyPrint item-2 flow
-// over HTTP: public submit with a design file -> portal link issued
-// -> staff prices -> customer approves price and proof in the portal
-// -> staff converts -> invoice + pay-at-shop note in the portal.
+// over HTTP: public submit with a design file -> request-scoped link
+// issued -> staff prices -> customer approves price and proof on the
+// scoped page -> staff converts -> invoice + pay-at-shop note there.
 func TestStorefrontHTTPSscenario(t *testing.T) {
 	sqldb := openTestDB(t)
 	ts, _ := newStorefrontServer(t, sqldb)
@@ -140,16 +144,16 @@ func TestStorefrontHTTPSscenario(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, "وصلنا طلبك") {
 		t.Fatalf("POST shop request = %d; body: %s", status, body)
 	}
-	m := portalLinkRe.FindStringSubmatch(body)
+	m := scopedLinkRe.FindStringSubmatch(body)
 	if m == nil {
-		t.Fatalf("thanks page carries no portal link; body: %s", body)
+		t.Fatalf("thanks page carries no scoped request link; body: %s", body)
 	}
-	portalPath := "/p/" + m[1]
+	portalPath := "/r/" + m[1]
 
 	status, body, _ = getWithCookies(t, ts, portalPath, csrfCookie)
-	if status != http.StatusOK || !strings.Contains(body, "طلباتك من المتجر") ||
+	if status != http.StatusOK || !strings.Contains(body, "طلبك عند المطبعة") ||
 		!strings.Contains(body, "مستني التسعير") {
-		t.Fatalf("portal after submit = %d; body: %s", status, body)
+		t.Fatalf("scoped page after submit = %d; body: %s", status, body)
 	}
 
 	admin := loginAs(t, ts, "admin")
@@ -182,11 +186,11 @@ func TestStorefrontHTTPSscenario(t *testing.T) {
 	status, body, _ = getWithCookies(t, ts, portalPath, csrfCookie)
 	if status != http.StatusOK || !strings.Contains(body, "1140.00") ||
 		!strings.Contains(body, "اعتمد السعر") {
-		t.Fatalf("portal after pricing = %d; body: %s", status, body)
+		t.Fatalf("scoped page after pricing = %d; body: %s", status, body)
 	}
 	portalCSRF := extractCSRFToken(t, body)
 	status, body, _ = func() (int, string, []*http.Cookie) {
-		resp := postForm(t, ts.URL+portalPath+"/storefront/"+reqID[1]+"/approve-price",
+		resp := postForm(t, ts.URL+portalPath+"/approve-price",
 			url.Values{"csrf_token": {portalCSRF}}, []*http.Cookie{csrfCookie})
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
@@ -213,11 +217,11 @@ func TestStorefrontHTTPSscenario(t *testing.T) {
 		t.Fatalf("proof upload = %d; body: %s", status, body)
 	}
 
-	// Customer approves the proof in the portal.
+	// Customer approves the proof on the scoped page.
 	status, body, _ = getWithCookies(t, ts, portalPath, csrfCookie)
 	proofID := regexp.MustCompile(`/proofs/([0-9a-f]{24})/decide`).FindStringSubmatch(body)
 	if status != http.StatusOK || proofID == nil {
-		t.Fatalf("portal proof decide missing = %d; body: %s", status, body)
+		t.Fatalf("scoped proof decide missing = %d; body: %s", status, body)
 	}
 	resp := postForm(t, ts.URL+portalPath+"/proofs/"+proofID[1]+"/decide",
 		url.Values{"csrf_token": {extractCSRFToken(t, body)}, "decision": {"approve"}},
@@ -227,7 +231,7 @@ func TestStorefrontHTTPSscenario(t *testing.T) {
 		t.Fatalf("approve proof = %d", resp.StatusCode)
 	}
 
-	// Staff converts; the portal then shows the invoice + pay note.
+	// Staff converts; the scoped page then shows the invoice + pay note.
 	_, inbox, _ = getWithCookies(t, ts, "/storefront-requests", admin)
 	if !strings.Contains(inbox, "حوّل لفاتورة وأمر شغل") {
 		t.Fatalf("inbox offers no convert after approvals; body: %s", inbox)
@@ -241,7 +245,7 @@ func TestStorefrontHTTPSscenario(t *testing.T) {
 	status, body, _ = getWithCookies(t, ts, portalPath, csrfCookie)
 	if status != http.StatusOK || !strings.Contains(body, "الدفع في المحل أو تحويل بنكي") ||
 		!strings.Contains(body, "1140.00") {
-		t.Fatalf("portal after convert = %d; body: %s", status, body)
+		t.Fatalf("scoped page after convert = %d; body: %s", status, body)
 	}
 	var reqStatus, invStatus string
 	if err := sqldb.QueryRow(
@@ -333,6 +337,8 @@ func TestStorefrontRegistryTenantIsolation(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /shop/{slug}", srv.ShopPage)
 	mux.HandleFunc("POST /shop/{slug}/request", srv.ShopRequestCreate)
+	mux.HandleFunc("GET /r/{token}", srv.StorefrontRequestPage)
+	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
 	ts := httptest.NewServer(srv.RequireCSRF(mux))
 	t.Cleanup(ts.Close)
 
@@ -349,6 +355,20 @@ func TestStorefrontRegistryTenantIsolation(t *testing.T) {
 		shopFields(extractCSRFToken(t, body)), "", "", nil, csrfCookie)
 	if status != http.StatusOK {
 		t.Fatalf("POST /shop/aa/request = %d; body: %s", status, body)
+	}
+	// The scoped link resolves to tenant aa (token-hash scan), and
+	// does not open any portal.
+	m := scopedLinkRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("registry thanks page carries no scoped link; body: %s", body)
+	}
+	status, body, _ = getWithCookies(t, ts, "/r/"+m[1], csrfCookie)
+	if status != http.StatusOK || !strings.Contains(body, "طلبك عند المطبعة") {
+		t.Fatalf("registry scoped page = %d; body: %s", status, body)
+	}
+	status, _, _ = getWithCookies(t, ts, "/p/"+m[1], csrfCookie)
+	if status != http.StatusNotFound {
+		t.Fatalf("registry scoped token on /p/ = %d, want 404", status)
 	}
 	for slug, want := range map[string]int{"aa": 1, "bb": 0} {
 		tenantDB, err := reg.DB(slug)
@@ -372,7 +392,7 @@ func TestStorefrontStaffPermissionAndBranchScope(t *testing.T) {
 	sqldb := openTestDB(t)
 	ts, _ := newStorefrontServer(t, sqldb)
 	st := portalStore(sqldb)
-	if _, _, err := st.CreateStorefrontRequest(context.Background(), store.StorefrontInput{
+	if _, _, _, err := st.CreateStorefrontRequest(context.Background(), store.StorefrontInput{
 		Name: "عميل فرع واحد", Phone: "01012345678", BranchID: 1,
 		WorkType: store.StorefrontWorkTypes[0], Description: "فلاير",
 		Qty: 10, NeededBy: "2099-01-10",
