@@ -58,6 +58,7 @@ type sheetCutPage struct {
 
 	HasResult    bool
 	Result       pricing.SheetCutResult
+	PiecesLabel  string // e.g. "4 قطع" — Arabic count form
 	ColsLabel    string // e.g. "4 أعمدة" — Arabic count form
 	RowsLabel    string // e.g. "12 صف" — Arabic count form
 	WastePct     string // e.g. "3.3"
@@ -155,6 +156,7 @@ func (s *Server) SheetCutCalculator(w http.ResponseWriter, r *http.Request) {
 		}
 		page.HasResult = true
 		page.Result = res
+		page.PiecesLabel = arabicCountLabel(res.PiecesPerSheet, "قطعة", "قطعتان", "قطع")
 		page.ColsLabel = arabicCountLabel(res.Cols, "عمود", "عمودان", "أعمدة")
 		page.RowsLabel = arabicCountLabel(res.Rows, "صف", "صفان", "صفوف")
 		page.WastePct = fmt.Sprintf("%d.%d", res.WastePctTenths/10, res.WastePctTenths%10)

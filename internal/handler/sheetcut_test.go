@@ -197,12 +197,13 @@ func TestSheetCutCalculatorArabicCountForms(t *testing.T) {
 	csrf := extractCSRFToken(t, body)
 
 	// 10x10 pieces, no kerf, no rotation: sheet dims pick cols/rows.
-	for _, tc := range []struct{ sheetW, sheetH, want string }{
-		{"10", "10", "1 عمود × 1 صف"},
-		{"20", "20", "2 عمودان × 2 صفان"},
-		{"30", "50", "3 أعمدة × 5 صفوف"},
-		{"100", "100", "10 أعمدة × 10 صفوف"},
-		{"110", "120", "11 عمود × 12 صف"},
+	for _, tc := range []struct{ sheetW, sheetH, want, wantPieces string }{
+		{"10", "10", "1 عمود × 1 صف", "1 قطعة في الفرخ"},
+		{"20", "10", "2 عمودان × 1 صف", "2 قطعتان في الفرخ"},
+		{"20", "20", "2 عمودان × 2 صفان", "4 قطع في الفرخ"},
+		{"30", "50", "3 أعمدة × 5 صفوف", "15 قطعة في الفرخ"},
+		{"100", "100", "10 أعمدة × 10 صفوف", "100 قطعة في الفرخ"},
+		{"110", "120", "11 عمود × 12 صف", "132 قطعة في الفرخ"},
 	} {
 		form := sheetCutExactForm(csrf)
 		form.Set("sheet_w", tc.sheetW)
@@ -217,6 +218,9 @@ func TestSheetCutCalculatorArabicCountForms(t *testing.T) {
 		}
 		if !strings.Contains(body, tc.want) {
 			t.Fatalf("sheet %sx%s: result missing %q; body: %s", tc.sheetW, tc.sheetH, tc.want, body)
+		}
+		if !strings.Contains(body, tc.wantPieces) {
+			t.Fatalf("sheet %sx%s: result missing %q; body: %s", tc.sheetW, tc.sheetH, tc.wantPieces, body)
 		}
 	}
 }
