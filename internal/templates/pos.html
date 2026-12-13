@@ -42,10 +42,55 @@
 <h2>وردية {{.TerminalName}} — عهدة افتتاحية {{.OpeningFloat}} جنيه</h2>
 <p>المتوقع دلوقتي: كاش <strong>{{.ExpectedCash}}</strong> · كارت <strong>{{.ExpectedCard}}</strong> · تحويل <strong>{{.ExpectedTr}}</strong> جنيه</p>
 
+{{if .CanSell}}
+<h2>عميل السلة</h2>
+{{if .CartCustomerID}}<p>العميل الحالي: <strong>{{.CartCustomerName}}</strong> — مستوى السعر {{.LevelLabel}}، والأسعار تحت بمستواه. البنود اللي في السلة خلاص بسعرها زي ما هي، الجديد بس هو اللي بيتحسب بمستوى العميل.</p>
+{{else}}<p>السلة من غير عميل (زبون عابر) — الأسعار قطاعي إلا لو اخترت مستوى معاينة تحت.</p>{{end}}
+<form method="get" action="/pos" class="search-form">
+<input type="hidden" name="shift" value="{{.ShiftID}}">
+<input type="hidden" name="q" value="{{.Query}}">
+<input type="hidden" name="rq" value="{{.RefundQuery}}">
+<input type="hidden" name="level" value="{{.Level}}">
+<label>ابحث عن عميل بالاسم أو التليفون
+<input type="search" name="cq" value="{{.CustomerQuery}}">
+</label>
+<button type="submit">ابحث</button>
+</form>
+<form method="post" action="/pos/shifts/{{.ShiftID}}/customer">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>العميل
+<select name="customer_id">
+<option value=""{{if not .CartCustomerID}} selected{{end}}>من غير عميل (زبون عابر)</option>
+{{range .Customers}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}} ({{.LevelLabel}})</option>
+{{end}}</select>
+</label>
+<button type="submit">اربط العميل بالسلة</button>
+</form>
+{{end}}
+
+{{if not .CartCustomerID}}
+<form method="get" action="/pos" class="search-form">
+<input type="hidden" name="shift" value="{{.ShiftID}}">
+<input type="hidden" name="q" value="{{.Query}}">
+<input type="hidden" name="rq" value="{{.RefundQuery}}">
+<input type="hidden" name="cq" value="{{.CustomerQuery}}">
+<label>معاينة الأسعار بمستوى
+<select name="level">
+<option value="retail"{{if eq .Level "retail"}} selected{{end}}>قطاعي</option>
+<option value="trade"{{if eq .Level "trade"}} selected{{end}}>تجاري</option>
+<option value="wholesale"{{if eq .Level "wholesale"}} selected{{end}}>جملة</option>
+</select>
+</label>
+<button type="submit">شوف الأسعار</button>
+</form>
+{{end}}
+
 <h2>المنتجات</h2>
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
 <input type="hidden" name="rq" value="{{.RefundQuery}}">
+<input type="hidden" name="level" value="{{.Level}}">
+<input type="hidden" name="cq" value="{{.CustomerQuery}}">
 <label>ابحث عن منتج
 <input type="search" name="q" value="{{.Query}}">
 </label>
@@ -56,7 +101,7 @@
 {{range .Products}}
 <section class="pos-card">
 <h3>{{.Name}}</h3>
-<p class="price">{{.Price}} جنيه{{if .Area}} / متر مربع{{end}}{{if .Linear}} / متر طولي{{end}}{{if .Levels}} ({{.Levels}}){{end}}</p>
+<p class="price">سعر البيع: {{.EffectivePrice}} جنيه ({{$.LevelLabel}}){{if .Area}} / متر مربع{{end}}{{if .Linear}} / متر طولي{{end}}{{if ne .EffectivePrice .Price}} — القطاعي {{.Price}}{{end}}{{if .Levels}} ({{.Levels}}){{end}}</p>
 {{if $.CanSell}}
 <form method="post" action="/pos/shifts/{{$.ShiftID}}/lines">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -77,13 +122,14 @@
 <input type="text" name="width_m" inputmode="decimal" required>
 </label>
 {{end}}
-<label>مستوى السعر
+{{if $.CartCustomerID}}<p>مستوى السعر: {{$.LevelLabel}} (مستوى العميل)</p>
+{{else}}<label>مستوى السعر
 <select name="price_level">
-<option value="retail">قطاعي</option>
-<option value="trade">تجاري</option>
-<option value="wholesale">جملة</option>
+<option value="retail"{{if eq $.Level "retail"}} selected{{end}}>قطاعي</option>
+<option value="trade"{{if eq $.Level "trade"}} selected{{end}}>تجاري</option>
+<option value="wholesale"{{if eq $.Level "wholesale"}} selected{{end}}>جملة</option>
 </select>
-</label>
+</label>{{end}}
 <label>الكمية
 <input type="number" name="qty" value="1" min="1" required>
 </label>

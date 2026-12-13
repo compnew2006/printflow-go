@@ -228,6 +228,7 @@ func main() {
 	mux.HandleFunc("POST /pos/bom/{bomID}/delete", srv.POSBOMDelete)
 	mux.HandleFunc("POST /pos/shifts/open", srv.POSShiftOpen)
 	mux.HandleFunc("POST /pos/shifts/{shiftID}/lines", srv.POSLineAdd)
+	mux.HandleFunc("POST /pos/shifts/{shiftID}/customer", srv.POSCartCustomerSet)
 	mux.HandleFunc("POST /pos/shifts/{shiftID}/clear", srv.POSCartClear)
 	mux.HandleFunc("POST /pos/shifts/{shiftID}/checkout", srv.POSCheckout)
 	mux.HandleFunc("POST /pos/shifts/{shiftID}/refund", srv.POSRefund)

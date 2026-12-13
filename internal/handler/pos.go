@@ -5,6 +5,7 @@
 //	POST /pos/bom, /pos/bom/{id}/delete        product BOM (pos.manage, item 4)
 //	POST /pos/shifts/open                      open shift (pos.shift)
 //	POST /pos/shifts/{id}/lines|clear|checkout sell (pos.sell)
+//	POST /pos/shifts/{id}/customer             link cart customer (pos.sell)
 //	POST /pos/shifts/{id}/refund               refund (pos.refund)
 //	POST /pos/shifts/{id}/close                close + reconcile (pos.shift)
 //
@@ -43,10 +44,22 @@ type posProductRow struct {
 	PublicID string
 	Source   string
 	Name     string
-	Price    string
-	Area     bool
-	Linear   bool
-	Levels   string // "تجاري X · جملة Y" when set, else ""
+	Price    string // retail
+	// EffectivePrice is the server-computed selling price at the
+	// page's effective level (linked cart customer's level, else
+	// the ?level= preview, else retail) — shown before adding.
+	EffectivePrice string
+	Area           bool
+	Linear         bool
+	Levels         string // "تجاري X · جملة Y" when set, else ""
+}
+
+// posCustomerOption is one row of the cart customer picker.
+type posCustomerOption struct {
+	ID         int64
+	Name       string
+	LevelLabel string
+	Selected   bool
 }
 
 type posMethodRow struct {
@@ -114,17 +127,24 @@ type posPage struct {
 	ShiftID      string
 	TerminalName string
 	OpeningFloat string
-	Products     []posProductRow
-	Cart         []store.POSCartLine
-	CartGross    string
-	CartVAT      string
-	CartGrand    string
-	Sales        []posSaleRow
-	Refundable   []posSaleRow
-	ExpectedCash string
-	ExpectedCard string
-	ExpectedTr   string
-
+	// Effective price level for the grid preview + its label; a
+	// linked cart customer wins over the ?level= preview pick.
+	Level            string
+	LevelLabel       string
+	CustomerQuery    string
+	CartCustomerID   int64
+	CartCustomerName string
+	Customers        []posCustomerOption
+	Products         []posProductRow
+	Cart             []store.POSCartLine
+	CartGross        string
+	CartVAT          string
+	CartGrand        string
+	Sales            []posSaleRow
+	Refundable       []posSaleRow
+	ExpectedCash     string
+	ExpectedCard     string
+	ExpectedTr       string
 	// BOM (EgyPrint item 4), CanManage only: session-branch POS
 	// products + tenant papers as form options, existing lines.
 	BOMProducts []posProductRow
@@ -181,6 +201,10 @@ func posNotice(code, invoice, change string) string {
 		return "اتحفظ"
 	case "cleared":
 		return "السلة اتمسحت"
+	case "customer":
+		return "العميل اتربط بالسلة — الأسعار اللي جاية بمستوى سعره"
+	case "walkin":
+		return "السلة بقت من غير عميل — الأسعار قطاعي"
 	default:
 		return ""
 	}
@@ -202,10 +226,15 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		return
 	}
 	page := posPage{
-		Error:       errMsg,
-		Query:       strings.TrimSpace(r.URL.Query().Get("q")),
-		RefundQuery: strings.TrimSpace(r.URL.Query().Get("rq")),
-		CSRF:        csrf,
+		Error:         errMsg,
+		Query:         strings.TrimSpace(r.URL.Query().Get("q")),
+		RefundQuery:   strings.TrimSpace(r.URL.Query().Get("rq")),
+		CustomerQuery: strings.TrimSpace(r.URL.Query().Get("cq")),
+		CSRF:          csrf,
+		Level:         store.PriceLevelRetail,
+	}
+	if level := strings.TrimSpace(r.URL.Query().Get("level")); store.ValidPriceLevel(level) && level != "" {
+		page.Level = level
 	}
 	if errMsg == "" {
 		page.Notice = posNotice(r.URL.Query().Get("msg"),
@@ -284,6 +313,41 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 				}
 			}
 		}
+		// Linked cart customer wins over the ?level= preview pick,
+		// exactly like line pricing (posResolveLine).
+		if cartCustomer, err := st.POSCartCustomer(r.Context(), current.PublicID, sc); err == nil && cartCustomer.ID > 0 {
+			page.CartCustomerID = cartCustomer.ID
+			page.CartCustomerName = cartCustomer.Name
+			page.Level = cartCustomer.PriceLevel
+		} else if err != nil {
+			log.Printf("pos cart customer: %v", err)
+		}
+		// Customer picker (pos.sell only — customer names stay
+		// behind the same gate as the POST): customers search,
+		// current customer always offered even past the search page.
+		if page.CanSell {
+			found := page.CartCustomerID == 0
+			if customers, _, err := st.SearchCustomers(r.Context(), sc, page.CustomerQuery, 20, 0); err == nil {
+				for _, c := range customers {
+					if c.ID == page.CartCustomerID {
+						found = true
+					}
+					page.Customers = append(page.Customers, posCustomerOption{
+						ID: c.ID, Name: c.Name,
+						LevelLabel: store.PriceLevelLabel(c.PriceLevel),
+						Selected:   c.ID == page.CartCustomerID,
+					})
+				}
+			} else {
+				log.Printf("pos customer search: %v", err)
+			}
+			if !found {
+				page.Customers = append([]posCustomerOption{{
+					ID: page.CartCustomerID, Name: page.CartCustomerName,
+					LevelLabel: store.PriceLevelLabel(page.Level), Selected: true,
+				}}, page.Customers...)
+			}
+		}
 		products, err := st.ListPOSProducts(r.Context(), store.BranchScope{BranchID: current.BranchID}, page.Query)
 		if err != nil {
 			log.Printf("pos products: %v", err)
@@ -292,7 +356,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			row := posProductRow{
 				PublicID: p.PublicID, Source: p.Source, Name: p.Name,
 				Price: p.Price.String(), Area: p.Kind == store.POSProductArea,
-				Linear: p.Kind == store.POSProductLinear,
+				Linear:         p.Kind == store.POSProductLinear,
+				EffectivePrice: store.ResolveLevelPrice(p.Price, p.PriceTrade, p.PriceWholesale, page.Level).String(),
 			}
 			var levels []string
 			if p.PriceTrade != nil {
@@ -355,6 +420,7 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		}
 	}
 
+	page.LevelLabel = store.PriceLevelLabel(page.Level)
 	if page.CanManage {
 		if products, err := st.ListPOSProducts(r.Context(), sessionScope, ""); err == nil {
 			for _, prod := range products {
@@ -388,7 +454,6 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			log.Printf("pos bom lines: %v", err)
 		}
 	}
-
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := posTemplate.Execute(w, page); err != nil {
@@ -400,7 +465,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 // (validation / limit / not-found), 500 otherwise.
 func (s *Server) posError(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, err error) {
 	if errors.Is(err, store.ErrValidation) || errors.Is(err, store.ErrPOSNotFound) ||
-		errors.Is(err, store.ErrWalletNotFound) || limits.IsLimitError(err) {
+		errors.Is(err, store.ErrWalletNotFound) || errors.Is(err, store.ErrInvoiceCustomerNotFound) ||
+		errors.Is(err, store.ErrInvoiceCustomerLocked) || limits.IsLimitError(err) {
 		s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -608,6 +674,27 @@ func (s *Server) POSLineAdd(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			return "saved", st.POSAddLine(r.Context(), shiftID, sc, in, user.ID)
+		})
+}
+
+// POSCartCustomerSet serves POST /pos/shifts/{shiftID}/customer
+// (pos.sell): link the cart to the picked customer (empty = walk-in)
+// so grid preview + new lines price at that customer's level and
+// the finalised invoice carries the customer.
+func (s *Server) POSCartCustomerSet(w http.ResponseWriter, r *http.Request) {
+	s.posShiftAction(w, r, "sell", "مش مسموح لك تبيع من نقطة البيع",
+		func(st *store.Store, sc store.BranchScope, user *auth.User, shiftID string) (string, error) {
+			customerID, validationErr := parseCustomerPicker(r)
+			if validationErr != "" {
+				return "", fmt.Errorf("%w: %s", store.ErrValidation, validationErr)
+			}
+			if err := st.POSSetCartCustomer(r.Context(), shiftID, sc, customerID, user.ID); err != nil {
+				return "", err
+			}
+			if customerID == 0 {
+				return "walkin", nil
+			}
+			return "customer", nil
 		})
 }
 
