@@ -115,6 +115,20 @@
 {{end}}</tbody>
 </table>
 <p class="note">العدد ده بحساب المستخدم اللي الأوامر اتسندت له على الإطلاق في النطاق ده، مش فترة التقرير بس — ده رقم حساب مستخدم، مش رقم أداء موظفين.</p>
+
+<h2>ربحية الشغلانات</h2>
+<p class="note">كل شغلانة (فاتورة مقفولة) في الفترة: الإيراد بعد الخصم ومن غير ضريبة القيمة المضافة، ناقص تكلفة الخامة المخصومة من المخزون فعلًا (BOM)، ناقص تكاليف الشغلانة التانية المسجلة في التسعير (من غير جزء الورق عشان ما يتحسبش مرتين).</p>
+<table>
+<thead>
+<tr><th>فاتورة</th><th>العميل</th><th>الإيراد</th><th>تكلفة الخامة</th><th>أفرخ مخصومة</th><th>تكاليف تانية</th><th>الربح</th></tr>
+</thead>
+<tbody>
+{{range .Jobs}}<tr><td>{{.Number}}</td><td>{{.Customer}}</td><td>{{.Revenue}}</td><td>{{.MaterialCost}}</td><td>{{.ConsumedSheets}}</td><td>{{.OtherCost}}</td><td>{{.Profit}}</td></tr>
+{{else}}<tr><td colspan="7">مفيش شغلانات مقفولة في الفترة دي</td></tr>
+{{end}}<tr><td colspan="2"><strong>الإجمالي</strong></td><td><strong>{{.JobsRevenue}}</strong></td><td><strong>{{.JobsMaterial}}</strong></td><td></td><td><strong>{{.JobsOther}}</strong></td><td><strong>{{.JobsProfit}}</strong></td></tr>
+</tbody>
+</table>
+{{if .JobsUnknownLines}}<p class="note">فيه {{.JobsUnknownLines}} بند تكلفته التانية مش مسجلة في التسعير — داخلة بصفر في التكاليف التانية ومش متخمنة، فربح شغلاناتها ممكن يكون أعلى من الحقيقي.</p>{{end}}
 {{end}}
 </main>
 </body>

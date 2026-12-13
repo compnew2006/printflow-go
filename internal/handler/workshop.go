@@ -17,6 +17,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/live"
+	storemod "printflow-go/internal/store"
 	"printflow-go/internal/workshop"
 )
 
@@ -116,6 +117,12 @@ func (s *Server) TransitionHandler(store workshop.OrderStageStore) http.HandlerF
 			return
 		}
 		if err := store.SetStage(r.Context(), publicID, toStage, user.ID); err != nil {
+			// BOM guard (item 4): insufficient stock blocks the
+			// produced move with a user-facing 422, not a 500.
+			if errors.Is(err, storemod.ErrValidation) {
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

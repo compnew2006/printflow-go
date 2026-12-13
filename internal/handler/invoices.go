@@ -232,7 +232,7 @@ func (s *Server) InvoiceFinalise(w http.ResponseWriter, r *http.Request) {
 		}
 		finalised, err := st.Finalise(r.Context(), inv.ID, user.ID)
 		if err != nil {
-			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) || errors.Is(err, store.ErrStorefrontState) || limits.IsLimitError(err) {
+			if errors.Is(err, store.ErrInvoiceAlreadyFinalised) || errors.Is(err, store.ErrInvoiceEmpty) || errors.Is(err, store.ErrStorefrontState) || errors.Is(err, store.ErrValidation) || limits.IsLimitError(err) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}

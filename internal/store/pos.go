@@ -940,8 +940,10 @@ func (s *Store) posResolveLine(ctx context.Context, sh POSShift, in POSLineInput
 			return "", 0, 0, "", validationErrorf("المقاس أو السعر أكبر من الحد المسموح")
 		}
 		label := fmt.Sprintf("%s (%g×%g م × %d)", resolved.Name, in.WidthM, in.HeightM, in.Qty)
-		record := fmt.Sprintf(`{"pos":"area","width_m":%g,"height_m":%g,"qty":%d,"price_per_sqm_piasters":%d,"price_level":%q,"min_area_m2":%g}`,
-			in.WidthM, in.HeightM, in.Qty, int64(resolved.Price), level, resolved.MinAreaM2)
+		// product_source/product_public_id link the catalog row for
+		// BOM consumption (EgyPrint item 4), like sized lines.
+		record := fmt.Sprintf(`{"pos":"area","width_m":%g,"height_m":%g,"qty":%d,"price_per_sqm_piasters":%d,"price_level":%q,"min_area_m2":%g,"product_source":%q,"product_public_id":%q}`,
+			in.WidthM, in.HeightM, in.Qty, int64(resolved.Price), level, resolved.MinAreaM2, in.Source, in.ProductPublicID)
 		// One line of the computed total; real qty in the label
 		// + pricing_json (the Task 16 storage convention).
 		return label, 1, total, record, nil
@@ -954,11 +956,11 @@ func (s *Store) posResolveLine(ctx context.Context, sh POSShift, in POSLineInput
 			return "", 0, 0, "", validationErrorf("المقاس أو السعر أكبر من الحد المسموح")
 		}
 		label := fmt.Sprintf("%s (%g م طولي × %d)", resolved.Name, in.WidthM, in.Qty)
-		record := fmt.Sprintf(`{"pos":"linear","length_m":%g,"qty":%d,"price_per_linear_m_piasters":%d,"price_level":%q}`,
-			in.WidthM, in.Qty, int64(resolved.Price), level)
+		record := fmt.Sprintf(`{"pos":"linear","length_m":%g,"qty":%d,"price_per_linear_m_piasters":%d,"price_level":%q,"product_source":%q,"product_public_id":%q}`,
+			in.WidthM, in.Qty, int64(resolved.Price), level, in.Source, in.ProductPublicID)
 		return label, 1, total, record, nil
 	default:
-		record := fmt.Sprintf(`{"pos":%q,"price_level":%q}`, in.Source, level)
+		record := fmt.Sprintf(`{"pos":%q,"price_level":%q,"qty":%d,"product_source":%q,"product_public_id":%q}`, in.Source, level, in.Qty, in.Source, in.ProductPublicID)
 		return resolved.Name, in.Qty, resolved.Price, record, nil
 	}
 }
