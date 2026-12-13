@@ -16,10 +16,10 @@
 // stored lines/prices — a posted price is only ever read for a custom
 // line, never for a catalog/POS product. The method fee is basis
 // points (integer): the surcharge is that % of the VAT-inclusive
-// sale total, grossed up into an invoice line at checkout (so the
-// discount+VAT the line passes through land on the intended
-// surcharge, never taxing the fee a second time on top), and
-// pos_sales.fee_amount stores the actual surcharge paid.
+// sale total, rounded half-up to whole piasters exactly, stored on
+// the invoice (invoices.fee_amount, migration 042 — never an invoice
+// line, whose discount+VAT pass makes some surcharges unreachable)
+// and mirrored in pos_sales.fee_amount.
 package store
 
 import (
@@ -1031,59 +1031,27 @@ func (s *Store) POSClearCart(ctx context.Context, shiftPublicID string, sc Branc
 	return tx.Commit()
 }
 
-// posFeeLine computes the checkout fee line for a method fee in
-// basis points. Semantics, pinned by test: the surcharge on top of
-// the VAT-inclusive sale total is feeBps of that total; the fee
-// line is grossed up so that after the invoice discount and 14% VAT
-// pass over it, the grand total rises by exactly that surcharge
-// (nearest piaster, never rounding the customer up on a tie).
-// Returns the line amount, the actual surcharge (what
-// pos_sales.fee_amount stores), and the final totals.
-func posFeeLine(gross money.Piaster, discountPct, feeBps int) (line, surcharge money.Piaster, totals Totals) {
+// posFee computes the checkout surcharge for a method fee in basis
+// points. Semantics, pinned by test: the surcharge on top of the
+// VAT-inclusive sale total is feeBps of that total, rounded half-up
+// to whole piasters exactly (money.RoundHalfUp — a 115-piaster total
+// at 2.5% owes 3, grand 118). It is stored on the invoice itself
+// (invoices.fee_amount), never grossed up into a line: an integer
+// line through discount+VAT jumps the surcharge in steps (2 -> 4 on
+// that total), so the exact fee was unreachable and ties rounded the
+// customer down. Returns the surcharge (what pos_sales.fee_amount
+// stores) and the final totals.
+func posFee(gross money.Piaster, discountPct, feeBps int) (surcharge money.Piaster, totals Totals) {
 	before := TotalsFor(gross, discountPct)
 	if feeBps <= 0 || before.Grand <= 0 {
-		return 0, 0, before
+		return 0, before
 	}
-	intended := money.Piaster(money.RoundHalfUp(int64(before.Grand)*int64(feeBps), 10000))
-	if intended <= 0 {
-		return 0, 0, before
-	}
-	disc := discountPct
-	if disc < 0 {
-		disc = 0
-	}
-	if disc > 99 {
-		disc = 99 // 100% discount has a zero grand, handled above
-	}
-	// line x (1-disc) x (1+VAT) = intended, solved for the line,
-	// then searched around the estimate for the nearest surcharge
-	// (discount/VAT rounding can shift the optimum, more so the
-	// deeper the discount).
-	estimate := money.RoundHalfUp(int64(intended)*10000, int64(100-disc)*int64(100+InvoiceVATPercent))
-	radius := int64(8) + 200/int64(100-disc)
-	bestLine, bestSurcharge, bestTotals := money.Piaster(0), money.Piaster(0), before
-	bestDiff := money.Piaster(-1)
-	for candidate := estimate - radius; candidate <= estimate+radius; candidate++ {
-		if candidate < 1 {
-			continue
-		}
-		candTotals := TotalsFor(gross+money.Piaster(candidate), discountPct)
-		candSurcharge := candTotals.Grand - before.Grand
-		diff := candSurcharge - intended
-		if diff < 0 {
-			diff = -diff
-		}
-		if bestDiff < 0 || diff < bestDiff ||
-			(diff == bestDiff && candSurcharge < bestSurcharge) {
-			bestLine, bestSurcharge, bestTotals, bestDiff =
-				money.Piaster(candidate), candSurcharge, candTotals, diff
-		}
-	}
-	return bestLine, bestSurcharge, bestTotals
+	surcharge = money.Piaster(money.RoundHalfUp(int64(before.Grand)*int64(feeBps), 10000))
+	return surcharge, TotalsWithFee(gross, discountPct, surcharge)
 }
 
-// POSCheckout sells the shift's cart: in ONE transaction it adds the
-// method fee line (when fee > 0), finalises the invoice (finaliseTx:
+// POSCheckout sells the shift's cart: in ONE transaction it stores
+// the method fee on the invoice (when fee > 0), finalises it (finaliseTx:
 // number + work order + activity), records the full payment
 // (recordPaymentTx: payment row + treasury movement), links the
 // pos_sales row and clears the cart. Tendered 0 means exact; a
@@ -1158,20 +1126,26 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 		// nothing (a zero payment would trip the payments CHECK).
 		return POSSale{}, 0, validationErrorf("إجمالي السلة صفر — ضيف بند بسعر أو امسح السلة، مفيش بيع بمبلغ صفر")
 	}
-	feeLine, fee, totals := posFeeLine(money.Piaster(gross), discountPct, method.FeeBps)
+	fee, totals := posFee(money.Piaster(gross), discountPct, method.FeeBps)
 	if tendered > 0 && tendered < totals.Grand {
 		return POSSale{}, 0, validationErrorf("المبلغ المستلم أقل من الإجمالي %s جنيه", totals.Grand.String())
 	}
 	if method.Kind != POSMethodCash && tendered > totals.Grand {
 		return POSSale{}, 0, validationErrorf("الباقي للكاش بس — وسيلة الدفع دي بتتخصم بالإجمالي بالظبط")
 	}
-	if feeLine > 0 {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
-			 VALUES (?, ?, 1, ?, ?, ?, ?)`,
-			draftID, "رسوم دفع ("+method.Name+" "+method.FeeLabel()+")",
-			int64(feeLine), int64(feeLine), `{"pos":"fee"}`, sh.BranchID); err != nil {
-			return POSSale{}, 0, fmt.Errorf("insert pos fee line: %w", err)
+	if fee > 0 {
+		// The exact surcharge lives on the invoice (migration 042),
+		// set while it is still the cart draft, in this transaction:
+		// finalise locks it with the lines, and every grand-total
+		// reader adds it back (Totals.Fee / invoiceGrandExpr).
+		res, err := tx.ExecContext(ctx,
+			`UPDATE invoices SET fee_amount = ? WHERE id = ? AND status = 'draft'`,
+			int64(fee), draftID)
+		if err != nil {
+			return POSSale{}, 0, fmt.Errorf("store pos fee: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return POSSale{}, 0, fmt.Errorf("store pos fee: %d rows, err %v", n, err)
 		}
 	}
 

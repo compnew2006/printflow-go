@@ -131,7 +131,9 @@ type woPage struct {
 	DiscountPct int
 	Subtotal    string
 	VAT         string
-	Grand       string
+	// Fee is the stored POS surcharge, "" when none.
+	Fee   string
+	Grand string
 	// CanEditDraft renders the draft-edit forms (customer picker,
 	// discount) only for an invoices.create holder (the POSTs' own
 	// gate — a work_orders.view viewer without it never sees a form
@@ -390,6 +392,9 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		page.Discount = totals.Discount.String()
 		page.DiscountPct = totals.DiscountPct
 		page.Subtotal, page.VAT, page.Grand = totals.Net.String(), totals.VAT.String(), totals.Grand.String()
+		if totals.Fee > 0 {
+			page.Fee = totals.Fee.String()
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

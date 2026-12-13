@@ -389,7 +389,8 @@
 <div>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>
 {{end}}<div>الإجمالي قبل الضريبة: {{.Subtotal}} جنيه</div>
 <div>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
-<div><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
+{{if .Fee}}<div>رسوم دفع: {{.Fee}} جنيه</div>
+{{end}}<div><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
 </div>
 {{else}}
 <p>المسودة فاضية لسه — ضيف شغلانة من فوق.</p>

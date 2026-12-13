@@ -158,7 +158,9 @@ type portalInvoicePage struct {
 	DiscountPct int
 	Subtotal    string
 	VAT         string
-	Grand       string
+	// Fee is the stored POS surcharge, "" when none.
+	Fee   string
+	Grand string
 	// Pay state (Task F4).
 	PayStatus string
 	Paid      string
@@ -377,6 +379,9 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 		PayStatus: store.PayStatusLabel(inv.PayStatus),
 		Paid:      inv.Paid.String(), Balance: inv.Balance.String(),
 		BackURL: "/p/" + r.PathValue("token"),
+	}
+	if inv.Fee > 0 {
+		page.Fee = inv.Fee.String()
 	}
 	for _, line := range lines {
 		page.Lines = append(page.Lines, portalInvoiceLineRow{

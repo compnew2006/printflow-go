@@ -102,6 +102,9 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 			rows.Close()
 			return VATSummary{}, fmt.Errorf("scan vat report invoice: %w", err)
 		}
+		// TotalsFor (no fee): the stored POS fee is a surcharge on
+		// the already-taxed total, never part of the VAT base or
+		// the taxable sales subtotal.
 		totals := TotalsFor(money.Piaster(subtotal), discountPct)
 		sum.InvoiceCount++
 		sum.SalesSubtotal += totals.Net

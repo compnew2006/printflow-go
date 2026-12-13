@@ -156,7 +156,9 @@ type MonthlySummary struct {
 	// invoice from its lines exactly like InvoiceTotals (discount
 	// subtracted per invoice, VAT 14% of each invoice's net,
 	// half-up), then summed. SalesSubtotal is the net after
-	// discount, so SalesSubtotal + VAT == SalesGrand; SalesDiscount
+	// discount plus any stored POS fee (revenue before VAT, never
+	// in the VAT base), so SalesSubtotal + VAT == SalesGrand;
+	// SalesDiscount
 	// is the period's total discount amount.
 	InvoiceCount  int
 	SalesDiscount money.Piaster
@@ -253,10 +255,11 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		customerName string
 		subtotal     int64 // gross, before discount
 		discountPct  int
+		fee          int64 // stored POS surcharge (migration 042)
 	}
 	invoices := map[int64]*invoiceRef{}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct
+		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
@@ -267,7 +270,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		var id int64
 		var customerID sql.NullInt64
 		ref := &invoiceRef{}
-		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct); err != nil {
+		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan report invoice: %w", err)
 		}
@@ -336,11 +339,17 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	// direction, and exact when every line's cost is known).
 	customers := map[int64]*TopCustomer{}
 	for _, ref := range invoices {
-		totals := TotalsFor(money.Piaster(ref.subtotal), ref.discountPct)
+		totals := TotalsWithFee(money.Piaster(ref.subtotal), ref.discountPct, money.Piaster(ref.fee))
 		sum.SalesDiscount += totals.Discount
-		sum.SalesSubtotal += totals.Net
+		// The POS fee is revenue before VAT (never in the VAT base),
+		// so it joins SalesSubtotal and the invariant
+		// SalesSubtotal + VAT == SalesGrand holds; with no cost of
+		// its own it is also gross profit, like the grossed-up fee
+		// line it replaced.
+		sum.SalesSubtotal += totals.Net + totals.Fee
 		sum.VAT += totals.VAT
 		sum.SalesGrand += totals.Grand
+		sum.GrossProfit += totals.Fee
 		if ref.customerID > 0 {
 			top := customers[ref.customerID]
 			if top == nil {
