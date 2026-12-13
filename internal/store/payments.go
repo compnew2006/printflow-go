@@ -208,9 +208,13 @@ func (s *Store) RecordPaymentWith(ctx context.Context, in RecordPaymentInput) (P
 // transaction — the POS checkout (pos.go) finalises the invoice,
 // records this payment and links the shift atomically, reusing the
 // guarded insert + wallet movement instead of duplicating them. The
-// caller pre-validates amount/method and supplies the generated
-// public id, paid-at stamp and wallet argument.
+// caller supplies the generated public id, paid-at stamp and wallet
+// argument; the amount is re-validated here so no caller can reach
+// the payments amount CHECK with a zero/negative payment.
 func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymentInput, publicID, paidAtStr string, walletArg any) (Payment, money.Piaster, error) {
+	if in.Amount <= 0 {
+		return Payment{}, 0, validationErrorf("مبلغ الدفعة يجب أن يكون أكبر من صفر")
+	}
 
 	// Guarded insert FIRST (no prior reads in this transaction): the
 	// finalised + amount <= remaining predicates are evaluated by

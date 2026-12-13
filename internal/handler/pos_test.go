@@ -175,3 +175,52 @@ func TestPOSCashierFlowAndGates(t *testing.T) {
 		t.Fatalf("variance -1.00 missing after close; body: %s", body)
 	}
 }
+
+// TestPOSCrossBranchDropdownsStayInBranch: a branches.cross admin
+// still only gets dropdown options the forms can actually use —
+// terminals/methods/wallets of the session branch (creates and the
+// checkout of a session-branch shift refuse foreign rows), never
+// another branch's.
+func TestPOSCrossBranchDropdownsStayInBranch(t *testing.T) {
+	sqldb := openTestDB(t)
+	for _, q := range []string{
+		`INSERT INTO branches (id, public_id, name) VALUES (2, '000000000000000000000002', 'الفرع الثاني')`,
+		`INSERT INTO pos_terminals (public_id, name, branch_id) VALUES ('posbranch2terminal00001', 'كاشير فرع تاني', 2)`,
+		`INSERT INTO pos_payment_methods (public_id, name, kind, fee_bps, branch_id) VALUES ('posbranch2method0000001', 'وسيلة فرع تاني', 'cash', 0, 2)`,
+		`INSERT INTO wallets (public_id, name, kind, branch_id) VALUES ('posbranch2wallet0000001', 'محفظة فرع تاني', 'cash', 2)`,
+	} {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts := newPOSServer(t, sqldb)
+	admin := loginSession(t, ts) // admin holds branches.cross
+	status, body := getPage(t, ts, "/pos", admin)
+	if status != http.StatusOK {
+		t.Fatalf("admin GET /pos = %d; body: %s", status, body)
+	}
+	for _, foreign := range []string{"كاشير فرع تاني", "وسيلة فرع تاني", "محفظة فرع تاني"} {
+		if strings.Contains(body, foreign) {
+			t.Fatalf("cross-branch dropdown offered %q to a branch-1 session", foreign)
+		}
+	}
+	if !strings.Contains(body, "كاشير 1") {
+		t.Fatalf("session-branch terminal missing; body: %s", body)
+	}
+}
+
+// TestPOSDefaultsFailureSurfaces: if seeding the branch defaults
+// fails, the page is a 500 — not a silently half-empty 200.
+func TestPOSDefaultsFailureSurfaces(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234551", "management", "management")
+	ts := newPOSServer(t, sqldb)
+	mgmt := loginAs(t, ts, "management")
+	if _, err := sqldb.Exec(`DROP TABLE pos_terminals`); err != nil {
+		t.Fatal(err)
+	}
+	status, _ := getPage(t, ts, "/pos", mgmt)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("GET /pos with broken defaults = %d, want 500", status)
+	}
+}

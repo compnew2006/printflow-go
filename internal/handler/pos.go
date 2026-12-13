@@ -167,8 +167,12 @@ func posNotice(code, invoice, change string) string {
 func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, status int, errMsg string) {
 	user := UserFromContext(r)
 	// First POS use in a branch seeds its terminal + default methods.
+	// A seeding failure surfaces as a 500, never a silently
+	// half-empty page with no terminal/methods to pick.
 	if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
 		log.Printf("pos defaults: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 	csrf, err := s.sessionCSRFToken(r)
 	if err != nil {
@@ -195,11 +199,17 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			*gate.dst = true
 		}
 	}
+	// Dropdown options stay in the session branch even for a
+	// branches.cross user: terminal/method/wallet picks feed
+	// session-branch creates (and a session-branch shift's
+	// checkout), which refuse foreign rows — offering them would
+	// only dead-end. Cross-branch open/closed shifts still list.
+	sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
 	var loadErr error
-	if page.Terminals, loadErr = st.ListPOSTerminals(r.Context(), sc); loadErr != nil {
+	if page.Terminals, loadErr = st.ListPOSTerminals(r.Context(), sessionScope); loadErr != nil {
 		log.Printf("pos terminals: %v", loadErr)
 	}
-	methods, err := st.ListPOSPaymentMethods(r.Context(), sc)
+	methods, err := st.ListPOSPaymentMethods(r.Context(), sessionScope)
 	if err != nil {
 		log.Printf("pos methods: %v", err)
 	}
@@ -208,7 +218,7 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
 		})
 	}
-	if wallets, _, err := st.ListWallets(r.Context(), sc); err == nil {
+	if wallets, _, err := st.ListWallets(r.Context(), sessionScope); err == nil {
 		for _, wallet := range wallets {
 			page.Wallets = append(page.Wallets, invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name})
 		}
@@ -576,7 +586,7 @@ func parsePercentBps(raw string) (int, bool) {
 		return 0, true
 	}
 	whole, frac, hasDot := strings.Cut(raw, ".")
-	if whole == "" || len(whole) > 3 {
+	if whole == "" || len(whole) > 3 || !allDigits(whole) {
 		return 0, false
 	}
 	wholeN, err := strconv.Atoi(whole)
@@ -585,7 +595,7 @@ func parsePercentBps(raw string) (int, bool) {
 	}
 	fracN := 0
 	if hasDot {
-		if frac == "" || len(frac) > 2 {
+		if frac == "" || len(frac) > 2 || !allDigits(frac) {
 			return 0, false
 		}
 		fracN, err = strconv.Atoi(frac)

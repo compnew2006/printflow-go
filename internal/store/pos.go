@@ -15,9 +15,11 @@
 // Money is int64 piasters; every total is computed server-side from
 // stored lines/prices — a posted price is only ever read for a custom
 // line, never for a catalog/POS product. The method fee is basis
-// points (integer), charged as an invoice line at checkout so the
-// existing totals/VAT/payment maths carry it (VAT applies to the fee
-// line like any other line).
+// points (integer): the surcharge is that % of the VAT-inclusive
+// sale total, grossed up into an invoice line at checkout (so the
+// discount+VAT the line passes through land on the intended
+// surcharge, never taxing the fee a second time on top), and
+// pos_sales.fee_amount stores the actual surcharge paid.
 package store
 
 import (
@@ -25,6 +27,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -94,7 +97,18 @@ func (m POSPaymentMethod) FeeLabel() string {
 	if frac == 0 {
 		return fmt.Sprintf("%d%%", whole)
 	}
-	return strings.TrimRight(fmt.Sprintf("%d.%02d%%", whole, frac), "0")
+	return strings.TrimRight(fmt.Sprintf("%d.%02d", whole, frac), "0") + "%"
+}
+
+// posUniqueOrWrap maps a UNIQUE-constraint refusal to the friendly
+// duplicate-name validation message, and lets every other storage
+// failure surface as the internal error it is (never masked as a
+// duplicate).
+func posUniqueOrWrap(err error, dupMsg, wrap string) error {
+	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return validationErrorf("%s", dupMsg)
+	}
+	return fmt.Errorf("%s: %w", wrap, err)
 }
 
 // KindLabel is the Arabic display name of the method kind.
@@ -270,7 +284,7 @@ func (s *Store) CreatePOSTerminal(ctx context.Context, name string, branchID, ac
 		`INSERT INTO pos_terminals (public_id, name, branch_id) VALUES (?, ?, ?)`,
 		publicID, name, branchID)
 	if err != nil {
-		return POSTerminal{}, validationErrorf("نقطة بيع بنفس الاسم موجودة في الفرع ده")
+		return POSTerminal{}, posUniqueOrWrap(err, "نقطة بيع بنفس الاسم موجودة في الفرع ده", "insert pos terminal")
 	}
 	id, _ := res.LastInsertId()
 	if err := s.logCreateTx(ctx, tx, actorID, "pos.terminal.create", "pos_terminal", publicID, branchID); err != nil {
@@ -354,7 +368,7 @@ func (s *Store) CreatePOSPaymentMethod(ctx context.Context, m POSPaymentMethod, 
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		publicID, m.Name, m.Kind, m.FeeBps, walletArg, m.BranchID)
 	if err != nil {
-		return POSPaymentMethod{}, validationErrorf("وسيلة دفع بنفس الاسم موجودة في الفرع ده")
+		return POSPaymentMethod{}, posUniqueOrWrap(err, "وسيلة دفع بنفس الاسم موجودة في الفرع ده", "insert pos method")
 	}
 	id, _ := res.LastInsertId()
 	if err := s.logCreateTx(ctx, tx, actorID, "pos.method.create", "pos_payment_method", publicID, m.BranchID); err != nil {
@@ -423,7 +437,7 @@ func (s *Store) CreatePOSProduct(ctx context.Context, p POSProduct, actorID int6
 		`INSERT INTO pos_products (public_id, name, kind, price, branch_id) VALUES (?, ?, ?, ?, ?)`,
 		publicID, p.Name, p.Kind, int64(p.Price), p.BranchID)
 	if err != nil {
-		return POSProduct{}, validationErrorf("منتج بنفس الاسم موجود في الفرع ده")
+		return POSProduct{}, posUniqueOrWrap(err, "منتج بنفس الاسم موجود في الفرع ده", "insert pos product")
 	}
 	id, _ := res.LastInsertId()
 	if err := s.logCreateTx(ctx, tx, actorID, "pos.product.create", "pos_product", publicID, p.BranchID); err != nil {
@@ -558,7 +572,7 @@ func (s *Store) OpenPOSShift(ctx context.Context, terminalPublicID string, sc Br
 		`INSERT INTO pos_shifts (public_id, terminal_id, branch_id, opening_float, opened_by)
 		 VALUES (?, ?, ?, ?, ?)`,
 		publicID, terminal.ID, terminal.BranchID, int64(openingFloat), actorID); err != nil {
-		return POSShift{}, validationErrorf("نقطة البيع دي عليها وردية مفتوحة أصلًا — اقفلها الأول")
+		return POSShift{}, posUniqueOrWrap(err, "نقطة البيع دي عليها وردية مفتوحة أصلًا — اقفلها الأول", "insert pos shift")
 	}
 	if err := s.logCreateTx(ctx, tx, actorID, "pos.shift.open", "pos_shift", publicID, terminal.BranchID); err != nil {
 		return POSShift{}, err
@@ -676,11 +690,78 @@ func (s *Store) posOpenShift(ctx context.Context, publicID string, sc BranchScop
 	return sh, nil
 }
 
+// posCartFinalisedError is the explicit refusal for a cart whose
+// invoice was finalised outside POS (e.g. from the invoice page):
+// the link is dropped, the finalised invoice and its lines are
+// never touched, and the cashier continues on a fresh cart.
+func posCartFinalisedError() error {
+	return validationErrorf("سلة الوردية كانت فاتورة اتقفلت بره نقطة البيع — فكينا ربطها بالوردية وبنودها زي ما هي، كمّل على سلة جديدة")
+}
+
+// posShiftCartTx re-reads a shift's status + linked cart invoice
+// (and that invoice's status, "" when none is linked or it is gone)
+// inside the caller's transaction, so clear/checkout/close/add-line
+// decide on the state the transaction will actually write against —
+// never on a pre-transaction read a concurrent finalise/close can
+// invalidate.
+func posShiftCartTx(ctx context.Context, tx *sql.Tx, shiftID int64) (status string, draftID int64, invoiceStatus string, err error) {
+	err = tx.QueryRowContext(ctx,
+		`SELECT sh.status, COALESCE(sh.draft_invoice_id, 0), COALESCE(i.status, '')
+		   FROM pos_shifts sh
+		   LEFT JOIN invoices i ON i.id = sh.draft_invoice_id
+		  WHERE sh.id = ?`, shiftID).Scan(&status, &draftID, &invoiceStatus)
+	if err != nil {
+		return "", 0, "", fmt.Errorf("re-read pos shift cart: %w", err)
+	}
+	return status, draftID, invoiceStatus, nil
+}
+
+// posUnlinkCartTx drops the shift->cart link (only that exact link)
+// inside the caller's transaction. It never deletes the invoice or
+// its lines.
+func posUnlinkCartTx(ctx context.Context, tx *sql.Tx, shiftID, draftID int64) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE pos_shifts SET draft_invoice_id = NULL WHERE id = ? AND draft_invoice_id = ?`,
+		shiftID, draftID); err != nil {
+		return fmt.Errorf("unlink pos cart: %w", err)
+	}
+	return nil
+}
+
+// posInsertCartLineTx inserts one cart line inside tx, guarded by a
+// single statement: the shift must still be open, still linked to
+// this invoice, and the invoice still a draft. A concurrent close /
+// clear / external finalise makes it affect zero rows (clean
+// refusal) instead of landing a line where it no longer belongs.
+func posInsertCartLineTx(ctx context.Context, tx *sql.Tx, shiftID, draftID, branchID int64, label string, qty int, unitPrice money.Piaster, pricingJSON string) (bool, error) {
+	if unitPrice > 0 && int64(qty) > math.MaxInt64/int64(unitPrice) {
+		return false, validationErrorf("إجمالي البند أكبر من الحد المسموح")
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 SELECT ?, ?, ?, ?, ?, ?, ?
+		  WHERE EXISTS (SELECT 1 FROM pos_shifts sh
+		                 JOIN invoices i ON i.id = sh.draft_invoice_id
+		                WHERE sh.id = ? AND sh.draft_invoice_id = ?
+		                  AND sh.status = 'open' AND i.status = 'draft')`,
+		draftID, label, qty, int64(unitPrice), int64(qty)*int64(unitPrice), pricingJSON, branchID,
+		shiftID, draftID)
+	if err != nil {
+		return false, fmt.Errorf("insert pos cart line: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	return affected > 0, err
+}
+
 // POSAddLine adds one line to the shift's cart, creating the draft
 // invoice on first use (CreateDraft, so the invoices/month limit
 // applies exactly like the work-order flow). Product prices are read
 // from the DB; an area product prices width x height x price/m² x qty
-// through pricing.OutdoorCost as ONE line of that total.
+// through pricing.OutdoorCost as ONE line of that total. The link +
+// line insert are one guarded transaction: a cart finalised outside
+// POS is unlinked with a validation message (its lines untouched),
+// and a shift closed under the add refuses cleanly — never a line
+// on a finalised invoice, never a 500.
 func (s *Store) POSAddLine(ctx context.Context, shiftPublicID string, sc BranchScope, in POSLineInput, actorID int64) error {
 	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
 	if err != nil {
@@ -693,33 +774,98 @@ func (s *Store) POSAddLine(ctx context.Context, shiftPublicID string, sc BranchS
 	if err != nil {
 		return err
 	}
-	draftID := sh.DraftInvoiceID
-	if draftID == 0 {
-		draft, err := s.CreateDraft(ctx, actorID, sh.BranchID)
+	// Two attempts: a concurrent add/clear can move the cart between
+	// the read and the guarded write; the second attempt re-reads
+	// and lands on the cart that won.
+	for attempt := 0; attempt < 2; attempt++ {
+		fresh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
 		if err != nil {
-			return err // includes the invoices/month limit error
+			return err
 		}
-		draftID = draft.ID
-		res, err := s.db.ExecContext(ctx,
-			`UPDATE pos_shifts SET draft_invoice_id = ? WHERE id = ? AND status = 'open' AND draft_invoice_id IS NULL`,
-			draftID, sh.ID)
-		if err != nil {
-			return fmt.Errorf("link pos cart draft: %w", err)
+		if fresh.Status != POSShiftOpen {
+			return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
 		}
-		if affected, _ := res.RowsAffected(); affected == 0 {
-			// A concurrent add linked its own cart first; use that
-			// one and drop the orphan draft just created.
-			_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draftID)
-			fresh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+		if fresh.DraftInvoiceID == 0 {
+			draft, err := s.CreateDraft(ctx, actorID, sh.BranchID)
 			if err != nil {
+				return err // includes the invoices/month limit error
+			}
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				return fmt.Errorf("begin pos add line: %w", err)
+			}
+			res, err := tx.ExecContext(ctx,
+				`UPDATE pos_shifts SET draft_invoice_id = ? WHERE id = ? AND status = 'open' AND draft_invoice_id IS NULL`,
+				draft.ID, sh.ID)
+			if err != nil {
+				tx.Rollback()
+				return fmt.Errorf("link pos cart draft: %w", err)
+			}
+			if affected, _ := res.RowsAffected(); affected == 0 {
+				// A concurrent add linked its own cart (or the
+				// shift closed): drop the orphan draft and retry
+				// against the fresh state.
+				tx.Rollback()
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draft.ID)
+				continue
+			}
+			inserted, err := posInsertCartLineTx(ctx, tx, sh.ID, draft.ID, sh.BranchID, label, qty, unitPrice, pricingJSON)
+			if err != nil {
+				tx.Rollback()
 				return err
 			}
-			draftID = fresh.DraftInvoiceID
+			if !inserted {
+				tx.Rollback()
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draft.ID)
+				return validationErrorf("السلة اتغيرت أثناء الإضافة — حاول تاني")
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit pos add line: %w", err)
+			}
+			return nil
 		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin pos add line: %w", err)
+		}
+		status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if status != POSShiftOpen {
+			tx.Rollback()
+			return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+		}
+		if draftID == 0 {
+			tx.Rollback() // cleared concurrently; retry creates a cart
+			continue
+		}
+		if invoiceStatus != InvoiceStatusDraft {
+			if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+				tx.Rollback()
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit pos cart unlink: %w", err)
+			}
+			return posCartFinalisedError()
+		}
+		inserted, err := posInsertCartLineTx(ctx, tx, sh.ID, draftID, sh.BranchID, label, qty, unitPrice, pricingJSON)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if !inserted {
+			tx.Rollback()
+			return validationErrorf("السلة اتغيرت أثناء الإضافة — حاول تاني")
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit pos add line: %w", err)
+		}
+		return nil
 	}
-	return s.AddLine(ctx, draftID, LineInput{
-		Label: label, Qty: qty, UnitPrice: unitPrice, PricingJSON: pricingJSON,
-	})
+	return validationErrorf("السلة اتغيرت أثناء الإضافة — حاول تاني")
 }
 
 // posResolveLine turns a line request into (label, qty, unit price,
@@ -835,32 +981,105 @@ func (s *Store) POSCart(ctx context.Context, shiftPublicID string, sc BranchScop
 
 // POSClearCart discards the shift's cart draft (lines + invoice), so
 // an abandoned cart neither blocks closing nor eats the month limit.
+// A cart whose invoice was finalised outside POS is NOT discarded:
+// it is unlinked, its lines stay intact, and the caller gets a
+// validation message saying so. The lines delete itself is guarded
+// to draft invoices only, inside the same transaction that re-read
+// the shift — a finalise racing the clear can never lose lines.
 func (s *Store) POSClearCart(ctx context.Context, shiftPublicID string, sc BranchScope, actorID int64) error {
 	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
 	if err != nil {
 		return err
-	}
-	if sh.DraftInvoiceID == 0 {
-		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin clear pos cart: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE pos_shifts SET draft_invoice_id = NULL WHERE id = ?`, sh.ID); err != nil {
-		return fmt.Errorf("unlink pos cart: %w", err)
+	status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+	if err != nil {
+		return err
+	}
+	if status != POSShiftOpen {
+		return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+	}
+	if draftID == 0 {
+		return nil
+	}
+	if invoiceStatus != InvoiceStatusDraft {
+		if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit pos cart unlink: %w", err)
+		}
+		return posCartFinalisedError()
+	}
+	if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM invoice_lines WHERE invoice_id = ?`, sh.DraftInvoiceID); err != nil {
+		`DELETE FROM invoice_lines WHERE invoice_id = ?
+		   AND EXISTS (SELECT 1 FROM invoices WHERE id = ? AND status = 'draft')`,
+		draftID, draftID); err != nil {
 		return fmt.Errorf("delete pos cart lines: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM invoices WHERE id = ? AND status = 'draft'`, sh.DraftInvoiceID); err != nil {
+		`DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draftID); err != nil {
 		return fmt.Errorf("delete pos cart draft: %w", err)
 	}
 	return tx.Commit()
+}
+
+// posFeeLine computes the checkout fee line for a method fee in
+// basis points. Semantics, pinned by test: the surcharge on top of
+// the VAT-inclusive sale total is feeBps of that total; the fee
+// line is grossed up so that after the invoice discount and 14% VAT
+// pass over it, the grand total rises by exactly that surcharge
+// (nearest piaster, never rounding the customer up on a tie).
+// Returns the line amount, the actual surcharge (what
+// pos_sales.fee_amount stores), and the final totals.
+func posFeeLine(gross money.Piaster, discountPct, feeBps int) (line, surcharge money.Piaster, totals Totals) {
+	before := TotalsFor(gross, discountPct)
+	if feeBps <= 0 || before.Grand <= 0 {
+		return 0, 0, before
+	}
+	intended := money.Piaster(money.RoundHalfUp(int64(before.Grand)*int64(feeBps), 10000))
+	if intended <= 0 {
+		return 0, 0, before
+	}
+	disc := discountPct
+	if disc < 0 {
+		disc = 0
+	}
+	if disc > 99 {
+		disc = 99 // 100% discount has a zero grand, handled above
+	}
+	// line x (1-disc) x (1+VAT) = intended, solved for the line,
+	// then searched around the estimate for the nearest surcharge
+	// (discount/VAT rounding can shift the optimum, more so the
+	// deeper the discount).
+	estimate := money.RoundHalfUp(int64(intended)*10000, int64(100-disc)*int64(100+InvoiceVATPercent))
+	radius := int64(8) + 200/int64(100-disc)
+	bestLine, bestSurcharge, bestTotals := money.Piaster(0), money.Piaster(0), before
+	bestDiff := money.Piaster(-1)
+	for candidate := estimate - radius; candidate <= estimate+radius; candidate++ {
+		if candidate < 1 {
+			continue
+		}
+		candTotals := TotalsFor(gross+money.Piaster(candidate), discountPct)
+		candSurcharge := candTotals.Grand - before.Grand
+		diff := candSurcharge - intended
+		if diff < 0 {
+			diff = -diff
+		}
+		if bestDiff < 0 || diff < bestDiff ||
+			(diff == bestDiff && candSurcharge < bestSurcharge) {
+			bestLine, bestSurcharge, bestTotals, bestDiff =
+				money.Piaster(candidate), candSurcharge, candTotals, diff
+		}
+	}
+	return bestLine, bestSurcharge, bestTotals
 }
 
 // POSCheckout sells the shift's cart: in ONE transaction it adds the
@@ -900,16 +1119,23 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	// Re-read the cart inside the transaction (BEGIN IMMEDIATE: no
 	// concurrent writer can move it) and compute totals from stored
 	// lines only.
-	var draftID int64
-	var status string
-	err = tx.QueryRowContext(ctx,
-		`SELECT COALESCE(draft_invoice_id, 0), status FROM pos_shifts WHERE id = ?`, sh.ID).
-		Scan(&draftID, &status)
+	status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
 	if err != nil {
-		return POSSale{}, 0, fmt.Errorf("re-read pos shift: %w", err)
+		return POSSale{}, 0, err
 	}
 	if status != POSShiftOpen || draftID == 0 {
 		return POSSale{}, 0, validationErrorf("السلة فاضية أو الوردية اتقفلت")
+	}
+	if invoiceStatus != InvoiceStatusDraft {
+		// Finalised outside POS: unlink it (lines intact), sell
+		// nothing, and say so — never finalise it a second time.
+		if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+			return POSSale{}, 0, err
+		}
+		if err := tx.Commit(); err != nil {
+			return POSSale{}, 0, fmt.Errorf("commit pos cart unlink: %w", err)
+		}
+		return POSSale{}, 0, posCartFinalisedError()
 	}
 	var gross int64
 	var lineCount int
@@ -927,20 +1153,24 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 		return POSSale{}, 0, fmt.Errorf("read pos cart discount: %w", err)
 	}
 	beforeFee := TotalsFor(money.Piaster(gross), discountPct)
-	fee := money.Piaster(money.RoundHalfUp(int64(beforeFee.Grand)*int64(method.FeeBps), 10000))
-	totals := TotalsFor(money.Piaster(gross)+fee, discountPct)
+	if beforeFee.Grand <= 0 {
+		// Free lines / 100% discount: a clean refusal that stores
+		// nothing (a zero payment would trip the payments CHECK).
+		return POSSale{}, 0, validationErrorf("إجمالي السلة صفر — ضيف بند بسعر أو امسح السلة، مفيش بيع بمبلغ صفر")
+	}
+	feeLine, fee, totals := posFeeLine(money.Piaster(gross), discountPct, method.FeeBps)
 	if tendered > 0 && tendered < totals.Grand {
 		return POSSale{}, 0, validationErrorf("المبلغ المستلم أقل من الإجمالي %s جنيه", totals.Grand.String())
 	}
 	if method.Kind != POSMethodCash && tendered > totals.Grand {
 		return POSSale{}, 0, validationErrorf("الباقي للكاش بس — وسيلة الدفع دي بتتخصم بالإجمالي بالظبط")
 	}
-	if fee > 0 {
+	if feeLine > 0 {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
 			 VALUES (?, ?, 1, ?, ?, ?, ?)`,
 			draftID, "رسوم دفع ("+method.Name+" "+method.FeeLabel()+")",
-			int64(fee), int64(fee), `{"pos":"fee"}`, sh.BranchID); err != nil {
+			int64(feeLine), int64(feeLine), `{"pos":"fee"}`, sh.BranchID); err != nil {
 			return POSSale{}, 0, fmt.Errorf("insert pos fee line: %w", err)
 		}
 	}
@@ -1089,19 +1319,28 @@ func (s *Store) POSRefund(ctx context.Context, shiftPublicID, salePublicID strin
 		return POSSale{}, fmt.Errorf("begin pos refund: %w", err)
 	}
 	defer tx.Rollback()
-	// Guarded insert: the remainder predicate is evaluated by the
-	// statement itself, so concurrent refunds cannot over-refund.
+	// Guarded insert: the remainder AND shift-still-open predicates
+	// are evaluated by the statement itself inside the transaction,
+	// so concurrent refunds cannot over-refund and a shift closed
+	// after the pre-check cannot take a refund.
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, payment_method_id, method_kind, kind, amount, refund_of_id, branch_id, created_by)
 		 SELECT ?, ?, ps.invoice_id, ps.payment_method_id, ps.method_kind, 'refund', ?, ps.id, ?, ?
 		   FROM pos_sales ps
 		  WHERE ps.id = ? AND ps.kind = 'sale'
+		    AND EXISTS (SELECT 1 FROM pos_shifts WHERE id = ? AND status = 'open')
 		    AND ? <= ps.amount - COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0)`,
-		publicID, sh.ID, int64(amount), sh.BranchID, actorID, orig.ID, int64(amount))
+		publicID, sh.ID, int64(amount), sh.BranchID, actorID, orig.ID, sh.ID, int64(amount))
 	if err != nil {
 		return POSSale{}, fmt.Errorf("insert pos refund: %w", err)
 	}
 	if affected, _ := res.RowsAffected(); affected == 0 {
+		var shiftStatus string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT status FROM pos_shifts WHERE id = ?`, sh.ID).Scan(&shiftStatus); err == nil &&
+			shiftStatus != POSShiftOpen {
+			return POSSale{}, validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+		}
 		return POSSale{}, validationErrorf("مبلغ الاسترداد أكبر من المتبقي على العملية دي")
 	}
 	refundID, _ := res.LastInsertId()
@@ -1200,15 +1439,23 @@ func (s *Store) ClosePOSShift(ctx context.Context, shiftPublicID string, sc Bran
 		return POSShift{}, fmt.Errorf("begin close pos shift: %w", err)
 	}
 	defer tx.Rollback()
-	var draftID int64
-	var status string
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(draft_invoice_id, 0), status FROM pos_shifts WHERE id = ?`, sh.ID).
-		Scan(&draftID, &status); err != nil {
-		return POSShift{}, fmt.Errorf("re-read pos shift: %w", err)
+	status, draftID, invoiceStatus, err := posShiftCartTx(ctx, tx, sh.ID)
+	if err != nil {
+		return POSShift{}, err
 	}
 	if status != POSShiftOpen {
 		return POSShift{}, validationErrorf("الوردية دي مقفولة أصلًا")
+	}
+	if draftID != 0 && invoiceStatus != InvoiceStatusDraft {
+		// Finalised outside POS: unlink it (lines intact) and stop;
+		// the next close attempt proceeds on a clean shift.
+		if err := posUnlinkCartTx(ctx, tx, sh.ID, draftID); err != nil {
+			return POSShift{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return POSShift{}, fmt.Errorf("commit pos cart unlink: %w", err)
+		}
+		return POSShift{}, posCartFinalisedError()
 	}
 	if draftID != 0 {
 		var lines int
