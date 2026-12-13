@@ -30,6 +30,7 @@ const (
 func newTrackingServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	t.Helper()
 	srv := handler.New(sqldb)
+	srv.UploadsDir = t.TempDir() // legacy-mode work ticket resolves the uploads dir
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", srv.Home)
 	mux.HandleFunc("/login", srv.Login)
@@ -37,6 +38,7 @@ func newTrackingServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	mux.HandleFunc("GET /work-orders", srv.TrackingList)
 	mux.HandleFunc("POST /work-orders/{publicID}/stage", srv.WorkOrderStageTransition)
 	mux.HandleFunc("POST /stages/{stageID}", srv.StageSettingsUpdate)
+	mux.HandleFunc("GET /work-orders/{publicID}/ticket", srv.WorkTicketPage)
 	ts := httptest.NewServer(srv.RequireCSRF(mux))
 	t.Cleanup(ts.Close)
 	return ts
@@ -250,5 +252,55 @@ func TestStageSettingsPost(t *testing.T) {
 	}
 	if name != "تصميم جديد" || colour != "#123abc" {
 		t.Fatalf("stage after settings POST = %q/%q, want تصميم جديد/#123abc", name, colour)
+	}
+}
+
+// TestTrackingFeeLinePricingGate (Instinct 13:03): the tracking total
+// already includes the stored POS fee, so the staff pricing view must
+// show the «رسوم دفع» line that explains it — management only.
+// Workshop/designer tracking and their work ticket stay priceless:
+// no fee, no total, no جنيه anywhere.
+func TestTrackingFeeLinePricingGate(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedTrackingData(t, sqldb)
+	// Stored POS fee 28.50 EGP on the late order's invoice:
+	// lines 1000.00 + VAT 140.00 + fee 28.50 = grand 1168.50.
+	for _, stmt := range []string{
+		`UPDATE invoices SET fee_amount = 2850 WHERE id = 1`,
+		`INSERT INTO proofs (public_id, order_id, version, file_path, status, branch_id)
+		 SELECT 'proof0000000000000000fee', id, 1, 'fee.svg', 'approved', 1
+		 FROM orders WHERE public_id = '` + trackingOrderLate + `'`,
+	} {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed fee %q: %v", stmt, err)
+		}
+	}
+	ts := newTrackingServer(t, sqldb)
+
+	management := loginAs(t, ts, "management")
+	status, body, _ := getCustomers(t, ts, "/work-orders", management)
+	if status != http.StatusOK {
+		t.Fatalf("management GET /work-orders = %d, want 200; body: %s", status, body)
+	}
+	for _, want := range []string{"1168.50", "رسوم دفع: 28.50"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("management tracking page missing %q — fee line must explain the total; body: %s", want, body)
+		}
+	}
+
+	for _, login := range []string{"workshop", "designer"} {
+		session := loginAs(t, ts, login)
+		for _, path := range []string{"/work-orders", "/work-orders/" + trackingOrderLate + "/ticket"} {
+			status, body, _ := getCustomers(t, ts, path, session)
+			if status != http.StatusOK {
+				t.Fatalf("%s GET %s = %d, want 200; body: %s", login, path, status, body)
+			}
+			for _, leak := range []string{"رسوم دفع", "28.50", "1168.50", "1140.00", "جنيه"} {
+				if strings.Contains(body, leak) {
+					t.Fatalf("%s GET %s leaks %q — workshop/designer views stay priceless; body: %s",
+						login, path, leak, body)
+				}
+			}
+		}
 	}
 }

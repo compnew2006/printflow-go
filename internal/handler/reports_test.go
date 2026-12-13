@@ -102,6 +102,14 @@ func TestReportsPricingGate(t *testing.T) {
 			t.Fatalf("reports page missing %q; body: %s", want, body)
 		}
 	}
+	// The summary note must attribute sales to invoice lines PLUS
+	// the stored payment fee, not to the lines alone.
+	if !strings.Contains(body, "مضاف عليها رسوم الدفع المسجلة على الفاتورة") {
+		t.Fatalf("reports note does not attribute sales incl. fees; body: %s", body)
+	}
+	if strings.Contains(body, "محسوبين من بنود الفواتير المقفولة نفسها") {
+		t.Fatalf("reports note still claims sales come from invoice lines only; body: %s", body)
+	}
 	// CSP default-src 'self': no inline style or script, ever.
 	for _, banned := range []string{"<style", "style=", "<script"} {
 		if strings.Contains(body, banned) {

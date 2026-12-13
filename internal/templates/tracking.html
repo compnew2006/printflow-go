@@ -32,7 +32,7 @@
 <td data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span></td>
 <td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}{{if .Overdue}}<br><span class="late">{{.OverdueLabel}}</span>{{end}}</td>
 <td>{{if .AssigneeName}}{{.AssigneeName}}{{else}}—{{end}}</td>
-{{if $.ShowPricing}}<td>{{if .HasInvoice}}{{.Total}}{{else}}—{{end}}</td>{{end}}
+{{if $.ShowPricing}}<td>{{if .HasInvoice}}{{.Total}}{{if .Fee}}<br>رسوم دفع: {{.Fee}}{{end}}{{else}}—{{end}}</td>{{end}}
 <td>
 <form class="stage-form" method="post" action="/work-orders/{{.PublicID}}/stage">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">

@@ -57,10 +57,12 @@ type stageOption struct {
 	Display   string
 }
 
-// trackingRow is one tracking-list row. Total is populated ONLY when
-// the role may see pricing (workshop.CanSeePricing); for
-// workshop/designer it stays empty and the template renders no price
-// column at all.
+// trackingRow is one tracking-list row. Total and Fee (the stored
+// POS surcharge inside that total, "" when none) are populated ONLY
+// when the role may see pricing (workshop.CanSeePricing); for
+// workshop/designer they stay empty and the template renders no
+// price column at all — the fee line explains the total to staff
+// pricing viewers and never reaches the workshop/designer views.
 type trackingRow struct {
 	PublicID       string
 	InvoiceNumber  string
@@ -75,6 +77,7 @@ type trackingRow struct {
 	OverdueLabel   string // متأخر + correct Arabic plural, see overdueLabel
 	HasInvoice     bool
 	Total          string
+	Fee            string
 }
 
 type trackingPage struct {
@@ -218,6 +221,9 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 		}
 		if showPricing && o.HasInvoice {
 			row.Total = money.Piaster(o.TotalPiasters).String()
+			if o.FeePiasters > 0 {
+				row.Fee = money.Piaster(o.FeePiasters).String()
+			}
 		}
 		page.Orders = append(page.Orders, row)
 	}
