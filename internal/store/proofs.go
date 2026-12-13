@@ -72,7 +72,7 @@ type Proof struct {
 	CustomerNote string
 	// Readiness is the warning-only «جاهزية طباعة» summary computed
 	// at upload (internal/pdfready); "" for non-PDF proofs and rows
-	// predating migration 039. Display only — DecideProof ignores it.
+	// predating migration 040. Display only — DecideProof ignores it.
 	Readiness string
 	BranchID  int64
 	CreatedBy int64
