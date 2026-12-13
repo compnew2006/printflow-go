@@ -1000,6 +1000,130 @@ func (s *Store) POSCart(ctx context.Context, shiftPublicID string, sc BranchScop
 	return lines, totals, err
 }
 
+// POSCartCustomer is the customer linked to a shift's cart (zero ID
+// = walk-in / no cart yet), with the price level that drives grid
+// preview and line pricing.
+type POSCartCustomer struct {
+	ID         int64
+	Name       string
+	PriceLevel string
+}
+
+// POSCartCustomer reads the cart's linked customer under sc.
+func (s *Store) POSCartCustomer(ctx context.Context, shiftPublicID string, sc BranchScope) (POSCartCustomer, error) {
+	sh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+	if err != nil {
+		return POSCartCustomer{}, err
+	}
+	if sh.DraftInvoiceID == 0 {
+		return POSCartCustomer{PriceLevel: PriceLevelRetail}, nil
+	}
+	var cust POSCartCustomer
+	err = s.db.QueryRowContext(ctx,
+		`SELECT c.id, c.name, c.price_level FROM invoices i
+		 JOIN customers c ON c.id = i.customer_id WHERE i.id = ?`,
+		sh.DraftInvoiceID).Scan(&cust.ID, &cust.Name, &cust.PriceLevel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return POSCartCustomer{PriceLevel: PriceLevelRetail}, nil
+	}
+	if err != nil {
+		return POSCartCustomer{}, fmt.Errorf("read pos cart customer: %w", err)
+	}
+	if !ValidPriceLevel(cust.PriceLevel) || cust.PriceLevel == "" {
+		cust.PriceLevel = PriceLevelRetail
+	}
+	return cust, nil
+}
+
+// POSSetCartCustomer links the shift's cart to a customer (0 =
+// walk-in, clears the link), creating the cart draft on first link
+// so the customer can be picked before any line — the work-order
+// picker precedent; an empty linked draft is discarded by clear /
+// shift close, and a walk-in pick on an empty cart creates nothing.
+// Customer existence is checked before any draft creation, so a
+// refused pick burns no invoices/month slot. The write itself is
+// SetInvoiceCustomer (draft lock + activity entry); lines already
+// in the cart keep their stored prices — only new lines price at
+// the newly linked customer's level.
+func (s *Store) POSSetCartCustomer(ctx context.Context, shiftPublicID string, sc BranchScope, customerID, actorID int64) error {
+	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
+	if err != nil {
+		return err
+	}
+	if customerID < 0 {
+		return ErrInvoiceCustomerNotFound
+	}
+	if customerID > 0 {
+		var exists int
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM customers WHERE id = ?`, customerID).Scan(&exists); err != nil {
+			return fmt.Errorf("look up pos cart customer: %w", err)
+		}
+		if exists == 0 {
+			return ErrInvoiceCustomerNotFound
+		}
+	}
+	// Two attempts, like POSAddLine: a concurrent add/clear can move
+	// the cart between the read and the guarded write.
+	for attempt := 0; attempt < 2; attempt++ {
+		fresh, err := s.POSShiftByPublicID(ctx, shiftPublicID, sc)
+		if err != nil {
+			return err
+		}
+		if fresh.Status != POSShiftOpen {
+			return validationErrorf("الوردية دي مقفولة — افتح وردية جديدة")
+		}
+		if fresh.DraftInvoiceID == 0 {
+			if customerID == 0 {
+				return nil // walk-in already; nothing to clear
+			}
+			draft, err := s.CreateDraft(ctx, actorID, sh.BranchID)
+			if err != nil {
+				return err // includes the invoices/month limit error
+			}
+			res, err := s.db.ExecContext(ctx,
+				`UPDATE pos_shifts SET draft_invoice_id = ? WHERE id = ? AND status = 'open' AND draft_invoice_id IS NULL`,
+				draft.ID, sh.ID)
+			if err != nil {
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draft.ID)
+				return fmt.Errorf("link pos cart draft: %w", err)
+			}
+			if affected, _ := res.RowsAffected(); affected == 0 {
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM invoices WHERE id = ? AND status = 'draft'`, draft.ID)
+				continue
+			}
+			return s.SetInvoiceCustomer(ctx, draft.ID, customerID, actorID)
+		}
+		// Existing cart: refuse (and unlink) a cart finalised
+		// outside POS, exactly like clear/checkout.
+		var status string
+		err = s.db.QueryRowContext(ctx,
+			`SELECT status FROM invoices WHERE id = ?`, fresh.DraftInvoiceID).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // cart vanished concurrently; retry fresh
+		}
+		if err != nil {
+			return fmt.Errorf("read pos cart invoice: %w", err)
+		}
+		if status != InvoiceStatusDraft {
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				return fmt.Errorf("begin pos cart unlink: %w", err)
+			}
+			if err := posUnlinkCartTx(ctx, tx, sh.ID, fresh.DraftInvoiceID); err != nil {
+				tx.Rollback()
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit pos cart unlink: %w", err)
+			}
+			return posCartFinalisedError()
+		}
+		return s.SetInvoiceCustomer(ctx, fresh.DraftInvoiceID, customerID, actorID)
+	}
+	return validationErrorf("السلة اتغيرت أثناء اختيار العميل — حاول تاني")
+}
+
 // POSClearCart discards the shift's cart draft (lines + invoice), so
 // an abandoned cart neither blocks closing nor eats the month limit.
 // A cart whose invoice was finalised outside POS is NOT discarded:
