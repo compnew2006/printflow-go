@@ -64,20 +64,23 @@ var activityActionLabels = map[string]string{
 	"pos.terminal.create":      "أضاف نقطة بيع",
 	"pos.method.create":        "أضاف وسيلة دفع",
 	"pos.product.create":       "أضاف منتج نقطة بيع",
+	"bom.create":               "ربط خامة بمنتج (BOM)",
+	"bom.delete":               "حذف خامة منتج (BOM)",
 }
 
 var activityEntityLabels = map[string]string{
-	"invoice":   "فاتورة",
-	"customer":  "عميل",
-	"wallet":    "محفظة",
-	"expense":   "مصروف",
-	"quotation": "عرض سعر",
-	"employee":  "موظف",
-	"counter":   "عداد ماكينة",
-	"order":     "أمر شغل",
-	"user":      "مستخدم",
-	"asset":     "أصل ثابت",
-	"proof":     "بروفة",
+	"invoice":          "فاتورة",
+	"customer":         "عميل",
+	"wallet":           "محفظة",
+	"expense":          "مصروف",
+	"quotation":        "عرض سعر",
+	"employee":         "موظف",
+	"counter":          "عداد ماكينة",
+	"order":            "أمر شغل",
+	"user":             "مستخدم",
+	"asset":            "أصل ثابت",
+	"proof":            "بروفة",
+	"product_bom_line": "خامة منتج",
 }
 
 func activityLabel(labels map[string]string, code string) string {

@@ -2,6 +2,7 @@
 //
 //	GET  /pos                                  grid + cart + shift (pos.view)
 //	POST /pos/terminals|methods|products       settings (pos.manage)
+//	POST /pos/bom, /pos/bom/{id}/delete        product BOM (pos.manage, item 4)
 //	POST /pos/shifts/open                      open shift (pos.shift)
 //	POST /pos/shifts/{id}/lines|clear|checkout sell (pos.sell)
 //	POST /pos/shifts/{id}/customer             link cart customer (pos.sell)
@@ -96,6 +97,15 @@ type posClosedRow struct {
 	VarianceTr   string
 }
 
+type posBOMRow struct {
+	PublicID    string
+	ProductName string
+	PaperLabel  string
+	BasisLabel  string
+	Qty         string
+	WastePct    int
+}
+
 type posPage struct {
 	Error       string
 	Notice      string
@@ -135,6 +145,11 @@ type posPage struct {
 	ExpectedCash     string
 	ExpectedCard     string
 	ExpectedTr       string
+	// BOM (EgyPrint item 4), CanManage only: session-branch POS
+	// products + tenant papers as form options, existing lines.
+	BOMProducts []posProductRow
+	BOMPapers   []posProductRow
+	BOMLines    []posBOMRow
 }
 
 // posGate resolves store + scope and enforces one pos.* key before
@@ -406,6 +421,39 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	}
 
 	page.LevelLabel = store.PriceLevelLabel(page.Level)
+	if page.CanManage {
+		if products, err := st.ListPOSProducts(r.Context(), sessionScope, ""); err == nil {
+			for _, prod := range products {
+				if prod.Source == store.POSSourceProduct {
+					page.BOMProducts = append(page.BOMProducts, posProductRow{PublicID: prod.PublicID, Name: prod.Name})
+				}
+			}
+		} else {
+			log.Printf("pos bom products: %v", err)
+		}
+		if papers, err := st.ListPapers(r.Context()); err == nil {
+			for _, paper := range papers {
+				page.BOMPapers = append(page.BOMPapers, posProductRow{
+					PublicID: paper.PublicID,
+					Name:     fmt.Sprintf("%s %d جرام (%d×%d مم)", paper.Kind, paper.GSM, paper.WidthMM, paper.HeightMM),
+				})
+			}
+		} else {
+			log.Printf("pos bom papers: %v", err)
+		}
+		if lines, err := st.ListBOMLines(r.Context(), sessionScope); err == nil {
+			for _, line := range lines {
+				page.BOMLines = append(page.BOMLines, posBOMRow{
+					PublicID: line.PublicID, ProductName: line.ProductName,
+					PaperLabel: line.PaperLabel, BasisLabel: store.BOMBasisLabel(line.Basis),
+					Qty:      strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.4f", line.Qty()), "0"), "."),
+					WastePct: line.WastePct,
+				})
+			}
+		} else {
+			log.Printf("pos bom lines: %v", err)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := posTemplate.Execute(w, page); err != nil {
@@ -499,6 +547,40 @@ func (s *Server) POSProductCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err := st.CreatePOSProduct(r.Context(), prod, user.ID)
 		return err
+	})
+}
+
+// POSBOMCreate serves POST /pos/bom (pos.manage): product + paper +
+// basis + qty (sheets per basis unit, fractions allowed) + waste %.
+func (s *Server) POSBOMCreate(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		qty, ok := parsePositiveDecimal(strings.TrimSpace(r.FormValue("qty")))
+		if !ok {
+			return fmt.Errorf("%w: اكتب كمية الخامة بالفرخ زي 1 أو 0.5", store.ErrValidation)
+		}
+		waste := 0
+		if raw := strings.TrimSpace(r.FormValue("waste_pct")); raw != "" {
+			parsed, ok := parseIntField(raw)
+			if !ok {
+				return fmt.Errorf("%w: نسبة الهالك لازم تكون رقم صحيح", store.ErrValidation)
+			}
+			waste = parsed
+		}
+		_, err := st.CreateBOMLine(r.Context(), store.BOMLineInput{
+			ProductPublicID: strings.TrimSpace(r.FormValue("product")),
+			PaperPublicID:   strings.TrimSpace(r.FormValue("paper")),
+			Basis:           strings.TrimSpace(r.FormValue("basis")),
+			Qty:             qty, WastePct: waste,
+		}, store.BranchScope{BranchID: sessionBranchID(user)}, user.ID)
+		return err
+	})
+}
+
+// POSBOMDelete serves POST /pos/bom/{bomID}/delete (pos.manage).
+func (s *Server) POSBOMDelete(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		return st.DeleteBOMLine(r.Context(), r.PathValue("bomID"),
+			store.BranchScope{BranchID: sessionBranchID(user)}, user.ID)
 	})
 }
 

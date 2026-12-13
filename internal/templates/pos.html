@@ -341,6 +341,54 @@
 </label>
 <button type="submit">ضيف المنتج</button>
 </form>
+
+<h3>خامات المنتج (BOM) — خصم مخزون تلقائي</h3>
+<p>اربط كل منتج بالورق اللي بيستهلكه: عند قفل الفاتورة (أو وصول الشغلانة لجاهز للتسليم) النظام بيخصم من مخزون الفرع وبيسجل تكلفة الخامة لربحية الشغلانة. لو المخزون مش كافي، القفل بيترفض لحد ما تستلم أو تحوّل ورق — المخزون عمره ما ينزل بالسالب.</p>
+<form method="post" action="/pos/bom">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>المنتج
+<select name="product">
+{{range .BOMProducts}}<option value="{{.PublicID}}">{{.Name}}</option>{{end}}
+</select>
+</label>
+<label>الخامة (ورق)
+<select name="paper">
+{{range .BOMPapers}}<option value="{{.PublicID}}">{{.Name}}</option>{{end}}
+</select>
+</label>
+<label>طريقة الاستهلاك
+<select name="basis">
+<option value="per_unit">لكل وحدة</option>
+<option value="per_m2">لكل متر مربع</option>
+<option value="per_linear">لكل متر طولي</option>
+<option value="fixed">ثابت للشغلانة</option>
+</select>
+</label>
+<label>الكمية بالفرخ (زي 1 أو 0.5)
+<input type="text" name="qty" inputmode="decimal" required>
+</label>
+<label>هالك % (اختياري)
+<input type="number" name="waste_pct" min="0" max="1000">
+</label>
+<button type="submit">ضيف الخامة</button>
+</form>
+<table>
+<thead>
+<tr><th>المنتج</th><th>الخامة</th><th>الاستهلاك</th><th>الكمية بالفرخ</th><th>هالك %</th><th>حذف</th></tr>
+</thead>
+<tbody>
+{{range .BOMLines}}<tr>
+<td>{{.ProductName}}</td><td>{{.PaperLabel}}</td><td>{{.BasisLabel}}</td><td>{{.Qty}}</td><td>{{.WastePct}}</td>
+<td>
+<form method="post" action="/pos/bom/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<button type="submit">احذف</button>
+</form>
+</td>
+</tr>
+{{else}}<tr><td colspan="6">مفيش خامات مربوطة بمنتجات لسه</td></tr>
+{{end}}</tbody>
+</table>
 {{end}}
 </main>
 </body>

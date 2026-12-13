@@ -378,10 +378,19 @@ func (s *Store) SetStage(ctx context.Context, publicID, stage string, byUser int
 		return sql.ErrNoRows
 	}
 	var branchID int64
+	var invoiceID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
-		"SELECT branch_id FROM orders WHERE public_id = ?", publicID,
-	).Scan(&branchID); err != nil {
+		"SELECT branch_id, invoice_id FROM orders WHERE public_id = ?", publicID,
+	).Scan(&branchID, &invoiceID); err != nil {
 		return fmt.Errorf("read order branch: %w", err)
+	}
+	// EgyPrint item 4: entering جاهز للتسليم/تم التسليم is "produced" —
+	// consume any BOM not yet deducted at finalise (idempotent
+	// ledger, guarded debit; insufficient stock blocks the move).
+	if invoiceID.Valid && (stageID == readyStageID() || stageID == deliveredStageID()) {
+		if err := consumeBOMTx(ctx, tx, invoiceID.Int64); err != nil {
+			return err
+		}
 	}
 	if err := s.LogTx(ctx, tx, byUser, "order.stage", "order", publicID, branchID); err != nil {
 		return err
