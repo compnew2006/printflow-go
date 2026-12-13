@@ -59,7 +59,7 @@ It is a from-scratch reimplementation of **OneClick Print / PrintFlow** (origina
 | 12 | Employees & payroll | Employees, payroll, shift settings, machine counters with a no-go-back guard, branch-scoped | Excel attendance import is still a stub — it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap and does not read, parse or store its contents (see Known limits) |
 | 13 | Activity log | For audited business mutations, the activity row is written atomically in the same transaction as the change; a few audit rows are separate best-effort writes instead (login/logout, backup download/restore and the `/export/*` downloads — customers/invoices CSV and all.json; the reports and VAT CSVs write no activity row — a log failure there is server-logged and does not block the action) — and many, but not every, creates are audited (e.g. purchase-order and supplier creation currently write no activity row); exportable | — |
 | 14 | Reports | Equal-length period comparison, wallet reconciliation, top customers/services, VAT report, formula-injection-safe CSV export | 14% VAT by invoice finalise date |
-| 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 18 screens + 44 operations = 62 switches, 4 not yet enforced and honestly labelled |
+| 15 | Users & permissions | Server-enforced permission catalogue; an explicit deny wins | 18 screens + 44 operations = 62 switches, 3 not yet enforced and honestly labelled |
 
 ### Stage 10 features
 
@@ -247,7 +247,7 @@ Development is TDD (failing test first), `gofmt` + `go vet` clean before every c
 
 ## Project status — honestly
 
-Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. After Stage 10, the POS cashier (EgyPrint item 1) merged in PR **#120**, warning-only PDF print-readiness merged in PR **#122**, and the public storefront with custom requests (EgyPrint item 2) merged in PR **#125**. Every feature landed as its own branch and PR (PRs up to **#132** merged into `main`, currently at `fb11f03`), with review and tests, and repeated external evaluations with no blockers in their scope. EgyPrint item 3 (area/linear pricing + price levels) merged in PR **#132**; item 4 (product BOM + job profitability) is in progress.
+Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy, pricing, work orders and invoices, customers and treasury, tracking and live updates, reports and permissions, uploads and export, then the Stage 10 features: customer portal, proofs, notifications, payments, purchase orders, backup, VAT, shipments, scanning, live portal status), and Stage 9 (demo seed, hardening, comparison/regression checklist) is merged, with the full 15-page browser comparison against the original and the security re-test still remaining from it. After Stage 10, the POS cashier (EgyPrint item 1) merged in PR **#120**, warning-only PDF print-readiness merged in PR **#122**, and the public storefront with custom requests (EgyPrint item 2) merged in PR **#125**. Every feature landed as its own branch and PR (PRs up to **#133** merged into `main`, currently at `10a39a1`), with review and tests, and repeated external evaluations with no blockers in their scope. EgyPrint item 3 (area/linear pricing + price levels) merged in PR **#132**; item 4 (product BOM + job profitability) is in progress.
 
 **Known limits, honestly:**
 
@@ -255,7 +255,7 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 - Excel attendance import is still a **stub**, honestly labelled in the permission catalogue: it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap — it does not read, parse or store the file's contents.
 - Barcode/QR codes print as **text**; rendering the code image is documented follow-up work.
 - **No production deployment or official release binary yet** in this version; intended use is local evaluation by authorised users, and the server binds `":PORT"` (all interfaces), not loopback only.
-- 4 permission switches are labelled in the catalogue as **not yet enforced**: edit customer, delete supplier, delete expense (no screens for them yet), and attendance import.
+- 3 permission switches are labelled in the catalogue as **not yet enforced**: delete supplier, delete expense (no screens for them yet), and attendance import. (Edit customer is enforced since item 3 — it gates price-level changes.)
 - The full 15-page browser comparison against the original demo and the security re-test are still pending (the rest of Stage 9).
 
 ---
