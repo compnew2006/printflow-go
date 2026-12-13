@@ -139,6 +139,11 @@ type woPage struct {
 	// gate — a work_orders.view viewer without it never sees a form
 	// that would 403, nor the customer names behind the picker).
 	CanEditDraft bool
+	// SizedProducts is the catalog picker for the by-size section
+	// (POS products + papers + finishing, branch-scoped POS rows);
+	// CustomerLevel is the draft customer's price level label.
+	SizedProducts []store.POSProduct
+	CustomerLevel string
 }
 
 // WorkOrderNew serves GET /work-orders/new (work_orders.view — the
@@ -202,8 +207,18 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Validate and price first: a rejected line leaves the draft
-		// untouched and creates nothing.
-		priced, validationErr := priceWorkOrderLine(r, sqldb)
+		// untouched and creates nothing. The by-size section prices
+		// catalog products at the draft customer's price level
+		// (walk-in/no draft yet = retail).
+		level := store.PriceLevelRetail
+		if existingID, err := s.currentDraft(r.Context(), st, sqldb, user, false); err == nil && existingID > 0 {
+			var customerID sql.NullInt64
+			if err := sqldb.QueryRowContext(r.Context(),
+				`SELECT customer_id FROM invoices WHERE id = ?`, existingID).Scan(&customerID); err == nil {
+				level = st.CustomerPriceLevel(r.Context(), customerID.Int64)
+			}
+		}
+		priced, validationErr := priceWorkOrderLine(r, sqldb, st, level, sessionBranchID(user))
 		if validationErr != "" {
 			draftID, err := s.currentDraft(r.Context(), st, sqldb, user, false)
 			if err != nil {
@@ -371,6 +386,12 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		page.CustomerName = customerName.String
 	}
 	if page.CanEditDraft {
+		if page.SizedProducts, err = st.ListPOSProducts(r.Context(),
+			store.BranchScope{BranchID: sessionBranchID(UserFromContext(r))}, ""); err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		page.CustomerLevel = store.PriceLevelLabel(st.CustomerPriceLevel(r.Context(), page.CustomerID))
 		if page.Customers, err = listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -563,7 +584,7 @@ type pricedLine struct {
 // Label, qty and profit % are common to all 11 tabs; finishing is an
 // offset/digital input only, loaded inside those branches so a
 // finishing_id sent to another tab is never silently priced in.
-func priceWorkOrderLine(r *http.Request, sqldb *sql.DB) (pricedLine, string) {
+func priceWorkOrderLine(r *http.Request, sqldb *sql.DB, st *store.Store, level string, branchID int64) (pricedLine, string) {
 	label := strings.TrimSpace(r.FormValue("label"))
 	if label == "" {
 		return pricedLine{}, "اسم الشغلانة مطلوب"
@@ -588,6 +609,8 @@ func priceWorkOrderLine(r *http.Request, sqldb *sql.DB) (pricedLine, string) {
 		return priceDigitalLine(r, label, qty, profitPct, finishing)
 	case "outdoor":
 		return priceOutdoorLine(r, label, qty, profitPct)
+	case "sized":
+		return priceSizedLine(r, st, label, qty, profitPct, level, branchID)
 	case "silkscreen":
 		return priceSilkscreenLine(r, label, qty, profitPct)
 	case "laser":
@@ -627,7 +650,9 @@ func finishBasisLine(tab, label string, qty, profitPct int, cost money.Piaster, 
 	record["label"] = label
 	record["qty"] = qty
 	record["profit_pct"] = profitPct
-	record["pricing_basis"] = "basis_pending_verification"
+	if _, ok := record["pricing_basis"]; !ok {
+		record["pricing_basis"] = "basis_pending_verification"
+	}
 	record["cost_piasters"] = int64(cost)
 	record["after_profit_piasters"] = int64(afterProfit)
 	return pricedLine{label: label, afterProfit: afterProfit, pricingJSON: marshalRecord(record)}, ""
@@ -1440,4 +1465,82 @@ func (s *Server) WorkOrderSetCustomer(w http.ResponseWriter, r *http.Request) {
 		}
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "", notice, "", "")
 	})(w, r)
+}
+
+// priceSizedLine is the by-size section (EgyPrint item 3): a toggle
+// between area (length x width cm, price/m²) and linear metre
+// (length cm, price/linear-m), optional minimum billable area. With
+// a catalog product picked, the price resolves server-side at the
+// draft customer's price level and any posted unit_price is ignored,
+// and the product min-area is a floor (effective min = max(posted,
+// product min)); without one, the entered rate is the calculator
+// input (outdoor precedent). Totals reuse pricing.AreaCost/
+// LinearCost + Total.
+func priceSizedLine(r *http.Request, st *store.Store, label string, qty, profitPct int, level string, branchID int64) (pricedLine, string) {
+	mode := strings.TrimSpace(r.FormValue("mode"))
+	if mode != store.SizedModeArea && mode != store.SizedModeLinear {
+		return pricedLine{}, "اختار التسعير بالمساحة أو بالمتر الطولي"
+	}
+	lengthCm, msg := decimalField(r, "length_cm", "الطول بالسم")
+	if msg != "" {
+		return pricedLine{}, msg
+	}
+	var widthCm float64
+	if mode == store.SizedModeArea {
+		widthCm, msg = decimalField(r, "width_cm", "العرض بالسم")
+		if msg != "" {
+			return pricedLine{}, msg
+		}
+	}
+	var minArea float64
+	if raw := strings.TrimSpace(r.FormValue("min_area_m2")); raw != "" {
+		parsed, ok := parsePositiveDecimal(raw)
+		if !ok {
+			return pricedLine{}, "الحد الأدنى للمساحة لازم يكون رقم أكبر من صفر أو سيبه فاضي"
+		}
+		minArea = parsed
+	}
+	var unitPrice money.Piaster
+	record := map[string]any{
+		"mode": mode, "length_cm": lengthCm, "width_cm": widthCm,
+		"min_area_m2": minArea, "price_level": level,
+		"pricing_basis": "sized_exact",
+	}
+	if raw := strings.TrimSpace(r.FormValue("product")); raw != "" {
+		source, publicID, found := strings.Cut(raw, "|")
+		if !found || publicID == "" {
+			return pricedLine{}, "اختار المنتج من القايمة"
+		}
+		resolved, err := st.ResolveCatalogPrice(r.Context(), source, publicID, level, branchID)
+		if err != nil {
+			return pricedLine{}, "المنتج المختار مش موجود في الكتالوج"
+		}
+		if resolved.Kind != mode {
+			return pricedLine{}, "المنتج المختار مش بيتسعر بالطريقة دي — غيّر طريقة التسعير أو المنتج"
+		}
+		unitPrice = resolved.Price
+		minArea = math.Max(minArea, resolved.MinAreaM2)
+		record["min_area_m2"] = minArea
+		record["product_source"] = source
+		record["product_public_id"] = publicID
+		record["product_name"] = resolved.Name
+	} else {
+		price, msg := moneyField(r, "unit_price", "سعر المتر")
+		if msg != "" {
+			return pricedLine{}, msg
+		}
+		unitPrice = price
+	}
+	record["unit_price_piasters"] = int64(unitPrice)
+	var cost money.Piaster
+	var err error
+	if mode == store.SizedModeArea {
+		cost, err = pricing.AreaCost(lengthCm, widthCm, unitPrice, qty, minArea)
+	} else {
+		cost, err = pricing.LinearCost(lengthCm, unitPrice, qty)
+	}
+	if err != nil {
+		return pricedLine{}, tooLargeMsg
+	}
+	return finishBasisLine("sized", label, qty, profitPct, cost, record)
 }

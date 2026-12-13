@@ -94,11 +94,11 @@ func (spec tableSpec) exportedName(column string) string {
 
 var tableSpecs = []tableSpec{
 	{"branches", []string{"id", "public_id", "name", "address", "phone", "created_at"}, ""},
-	{"papers", []string{"id", "public_id", "kind", "gsm", "width_mm", "height_mm", "price_per_sheet", "stock_sheets"}, ""},
+	{"papers", []string{"id", "public_id", "kind", "gsm", "width_mm", "height_mm", "price_per_sheet", "stock_sheets", "price_trade", "price_wholesale"}, ""},
 	{"machines", []string{"id", "public_id", "name", "plate_price", "impression_price"}, ""},
-	{"finishing_services", []string{"id", "public_id", "label", "basis", "rate"}, ""},
+	{"finishing_services", []string{"id", "public_id", "label", "basis", "rate", "price_trade", "price_wholesale"}, ""},
 	{"branch_stock", []string{"paper_id", "branch_id", "qty"}, "branch"},
-	{"customers", []string{"id", "public_id", "name", "phone", "balance", "created_at"}, ""},
+	{"customers", []string{"id", "public_id", "name", "phone", "balance", "created_at", "price_level"}, ""},
 	{"suppliers", []string{"id", "public_id", "name", "phone", "balance", "created_at"}, ""},
 	{"wallets", []string{"id", "public_id", "name", "kind", "opening_balance", "branch_id", "created_at"}, "branch"},
 	{"movements", []string{"id", "wallet_id", "kind", "amount", "label", "branch_id", "created_at", "created_by"}, "branch"},
@@ -108,6 +108,7 @@ var tableSpecs = []tableSpec{
 	{"employees", []string{"id", "public_id", "name", "salary", "work_start", "work_end", "friday_off", "overtime_x1_5", "grace_minutes", "branch_id", "user_id", "created_at"}, "branch"},
 	{"machine_counters", []string{"id", "public_id", "machine_id", "recorded_at", "counter_value", "waste_sheets", "recorded_by", "branch_id"}, "branch"},
 	{"quotations", []string{"id", "public_id", "number", "customer_id", "customer_name", "total", "valid_until", "status", "branch_id", "created_by", "created_at"}, "branch"},
+	{"quotation_lines", []string{"id", "quotation_id", "label", "qty", "unit_price", "line_total", "pricing_json", "branch_id"}, "branch"},
 	{"fixed_assets", []string{"id", "public_id", "name", "value", "acquired_at", "branch_id", "created_at"}, "branch"},
 	{"invoices", []string{"id", "public_id", "number", "customer_id", "status", "created_by", "created_at", "branch_id", "discount_pct", "fee_amount"}, "branch"},
 	{"invoice_lines", []string{"id", "invoice_id", "label", "qty", "unit_price", "line_total", "pricing_json", "branch_id"}, "branch"},

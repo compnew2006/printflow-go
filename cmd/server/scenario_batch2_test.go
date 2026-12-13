@@ -714,13 +714,14 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 		requireNotContains(t, "<form", "print view has no forms")
 
 	// CSV export: the finalised row carries gross, discount % and
-	// amount, net, VAT, grand, paid and remaining in column order.
+	// amount, net, VAT, payment fee (0.00 here — no POS fee),
+	// grand, paid and remaining in column order.
 	csv := owner.get("/export/invoices.csv").
 		requireStatus(t, http.StatusOK, "GET /export/invoices.csv")
 	csv.requireContains(t, invoiceID, "CSV invoice id").
 		requireContains(t, "finalised", "CSV status").
-		requireContains(t, ",1212.00,10,121.20,1090.80,152.71,1243.51,0.00,1243.51,",
-			"CSV totals gross/discount/net/VAT/grand/paid/remaining")
+		requireContains(t, ",1212.00,10,121.20,1090.80,152.71,0.00,1243.51,0.00,1243.51,",
+			"CSV totals gross/discount/net/VAT/fee/grand/paid/remaining")
 }
 
 // All 11 pricing tabs each produce a draft line; the nine basis

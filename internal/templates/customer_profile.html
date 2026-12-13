@@ -15,6 +15,18 @@
 <p>الموبايل: {{if .Phone}}{{.Phone}}{{else}}—{{end}}</p>
 <p>الرصيد: <strong>{{.Balance}} جنيه</strong>{{.BalanceNote}}</p>
 <p>تاريخ الإضافة: {{.CreatedAt}}</p>
+<p>مستوى السعر: <strong>{{.PriceLevelLabel}}</strong></p>
+{{if .CanEditLevel}}<form method="post" action="{{.LevelAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>غيّر مستوى السعر
+<select name="price_level">
+<option value="retail"{{if eq .PriceLevel "retail"}} selected{{end}}>قطاعي</option>
+<option value="trade"{{if eq .PriceLevel "trade"}} selected{{end}}>تجاري</option>
+<option value="wholesale"{{if eq .PriceLevel "wholesale"}} selected{{end}}>جملة</option>
+</select>
+</label>
+<button type="submit">احفظ المستوى</button>
+</form>{{end}}
 
 <h2>فواتير العميل</h2>
 <table>

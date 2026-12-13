@@ -3,6 +3,7 @@ package handler
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -52,6 +54,8 @@ type quotationsPage struct {
 	FormCustomerName string
 	FormTotal        string
 	FormValidUntil   string
+	Products         []store.POSProduct
+	LineRows         []int
 }
 
 func (s *Server) quotationsStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
@@ -137,20 +141,32 @@ func (s *Server) QuotationCreate(w http.ResponseWriter, r *http.Request) {
 			customerID = int64(parsed)
 			form.FormCustomerID = customerID
 		}
-		total, ok := parseMoneyEGP(form.FormTotal)
-		if !ok {
-			s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
-				"إجمالي عرض السعر لازم يكون مبلغ صحيح بالجنيه (زي 1250 أو 1250.50)", form)
-			return
-		}
-		_, err := st.AddQuotation(r.Context(), store.Quotation{
+		quote := store.Quotation{
 			CustomerID:   customerID,
 			CustomerName: form.FormCustomerName,
-			Total:        total,
 			ValidUntil:   form.FormValidUntil,
 			BranchID:     sessionBranchID(user),
 			CreatedBy:    user.ID,
-		})
+		}
+		lines, lineMsg := parseQuotationLines(r)
+		if lineMsg != "" {
+			s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, lineMsg, form)
+			return
+		}
+		var err error
+		if len(lines) > 0 {
+			// Total computed server-side from lines; posted total ignored.
+			_, err = st.AddQuotationWithLines(r.Context(), quote, lines)
+		} else {
+			total, ok := parseMoneyEGP(form.FormTotal)
+			if !ok {
+				s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+					"إجمالي عرض السعر لازم يكون مبلغ صحيح بالجنيه (زي 1250 أو 1250.50)", form)
+				return
+			}
+			quote.Total = total
+			_, err = st.AddQuotation(r.Context(), quote)
+		}
 		if err != nil {
 			if isQuotationUserError(err) {
 				s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error(), form)
@@ -290,6 +306,12 @@ func (s *Server) renderQuotations(w http.ResponseWriter, r *http.Request, st *st
 	data.OpenTotal = openTotal.String()
 	data.Customers = customers
 	data.CanDelete = canDeleteQuotation(sqldb, user)
+	data.LineRows = []int{1, 2, 3}
+	if data.Products, err = st.ListPOSProducts(r.Context(), sc, ""); err != nil {
+		log.Printf("list products for quotations: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	data.CSRFToken = token
 	for _, q := range quotations {
 		data.Quotations = append(data.Quotations, quotationRow{
@@ -305,4 +327,66 @@ func (s *Server) renderQuotations(w http.ResponseWriter, r *http.Request, st *st
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = quotationsTemplate.Execute(w, data)
+}
+
+// parseQuotationLines reads up to 3 optional line rows
+// (label_i/mode_i/qty_i/length_cm_i/width_cm_i/unit_price_i/
+// min_area_m2_i/product_i). A row with an empty label is skipped;
+// a started row must be complete. Product rows carry only
+// source|publicID — price resolves server-side at the customer's
+// level. Returns (nil, "") when no line rows were started (legacy
+// total-only quote).
+func parseQuotationLines(r *http.Request) ([]store.SizedLineInput, string) {
+	var lines []store.SizedLineInput
+	for i := 1; i <= 3; i++ {
+		label := strings.TrimSpace(r.FormValue(fmt.Sprintf("label_%d", i)))
+		if label == "" {
+			continue
+		}
+		mode := strings.TrimSpace(r.FormValue(fmt.Sprintf("mode_%d", i)))
+		if mode == "" {
+			mode = store.SizedModeUnit
+		}
+		qty, ok := parseIntField(r.FormValue(fmt.Sprintf("qty_%d", i)))
+		if !ok || qty <= 0 || qty > 10_000_000 {
+			return nil, "كمية البند لازم تكون رقم أكبر من صفر"
+		}
+		line := store.SizedLineInput{Label: label, Qty: qty, Mode: mode}
+		if mode == store.SizedModeArea || mode == store.SizedModeLinear {
+			length, ok := parsePositiveDecimal(strings.TrimSpace(r.FormValue(fmt.Sprintf("length_cm_%d", i))))
+			if !ok {
+				return nil, "طول البند بالسم لازم يكون رقم أكبر من صفر"
+			}
+			line.LengthCm = length
+		}
+		if mode == store.SizedModeArea {
+			width, ok := parsePositiveDecimal(strings.TrimSpace(r.FormValue(fmt.Sprintf("width_cm_%d", i))))
+			if !ok {
+				return nil, "عرض البند بالسم لازم يكون رقم أكبر من صفر"
+			}
+			line.WidthCm = width
+			if raw := strings.TrimSpace(r.FormValue(fmt.Sprintf("min_area_m2_%d", i))); raw != "" {
+				minArea, ok := parsePositiveDecimal(raw)
+				if !ok {
+					return nil, "الحد الأدنى للمساحة لازم يكون رقم أكبر من صفر أو سيبه فاضي"
+				}
+				line.MinAreaM2 = minArea
+			}
+		}
+		if raw := strings.TrimSpace(r.FormValue(fmt.Sprintf("product_%d", i))); raw != "" {
+			source, publicID, found := strings.Cut(raw, "|")
+			if !found || publicID == "" {
+				return nil, "اختار المنتج من القايمة"
+			}
+			line.ProductSource, line.ProductPublicID = source, publicID
+		} else {
+			price, ok := parseMoneyEGP(r.FormValue(fmt.Sprintf("unit_price_%d", i)))
+			if !ok {
+				return nil, "سعر البند لازم يكون مبلغ بالجنيه صفر أو أكتر"
+			}
+			line.UnitPrice = money.Piaster(price)
+		}
+		lines = append(lines, line)
+	}
+	return lines, ""
 }

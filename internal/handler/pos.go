@@ -44,6 +44,8 @@ type posProductRow struct {
 	Name     string
 	Price    string
 	Area     bool
+	Linear   bool
+	Levels   string // "تجاري X · جملة Y" when set, else ""
 }
 
 type posMethodRow struct {
@@ -271,10 +273,20 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			log.Printf("pos products: %v", err)
 		}
 		for _, p := range products {
-			page.Products = append(page.Products, posProductRow{
+			row := posProductRow{
 				PublicID: p.PublicID, Source: p.Source, Name: p.Name,
 				Price: p.Price.String(), Area: p.Kind == store.POSProductArea,
-			})
+				Linear: p.Kind == store.POSProductLinear,
+			}
+			var levels []string
+			if p.PriceTrade != nil {
+				levels = append(levels, "تجاري "+p.PriceTrade.String())
+			}
+			if p.PriceWholesale != nil {
+				levels = append(levels, "جملة "+p.PriceWholesale.String())
+			}
+			row.Levels = strings.Join(levels, " · ")
+			page.Products = append(page.Products, row)
 		}
 		cart, totals, err := st.POSCart(r.Context(), current.PublicID, sc)
 		if err != nil {
@@ -394,10 +406,30 @@ func (s *Server) POSProductCreate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return fmt.Errorf("%w: اكتب السعر بالجنيه زي 10 أو 10.50", store.ErrValidation)
 		}
-		_, err := st.CreatePOSProduct(r.Context(), store.POSProduct{
+		prod := store.POSProduct{
 			Name: r.FormValue("name"), Kind: strings.TrimSpace(r.FormValue("kind")),
 			Price: price, BranchID: sessionBranchID(user),
-		}, user.ID)
+		}
+		for _, field := range []struct {
+			name string
+			dst  **money.Piaster
+		}{{"price_trade", &prod.PriceTrade}, {"price_wholesale", &prod.PriceWholesale}} {
+			if raw := strings.TrimSpace(r.FormValue(field.name)); raw != "" {
+				parsed, ok := parseMoneyEGP(raw)
+				if !ok {
+					return fmt.Errorf("%w: اكتب سعر المستوى بالجنيه زي 10 أو 10.50 أو سيبه فاضي", store.ErrValidation)
+				}
+				*field.dst = &parsed
+			}
+		}
+		if raw := strings.TrimSpace(r.FormValue("min_area_m2")); raw != "" {
+			parsed, ok := parsePositiveDecimal(raw)
+			if !ok {
+				return fmt.Errorf("%w: الحد الأدنى للمساحة لازم يكون رقم أكبر من صفر أو سيبه فاضي", store.ErrValidation)
+			}
+			prod.MinAreaM2 = parsed
+		}
+		_, err := st.CreatePOSProduct(r.Context(), prod, user.ID)
 		return err
 	})
 }
@@ -466,6 +498,7 @@ func (s *Server) POSLineAdd(w http.ResponseWriter, r *http.Request) {
 				Source:          strings.TrimSpace(r.FormValue("source")),
 				ProductPublicID: strings.TrimSpace(r.FormValue("product")),
 				Qty:             qty,
+				PriceLevel:      strings.TrimSpace(r.FormValue("price_level")),
 			}
 			if in.ProductPublicID == "" {
 				price, ok := parseMoneyEGP(r.FormValue("custom_price"))

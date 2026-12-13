@@ -32,9 +32,33 @@
 <label>اسم العميل (لو مش مسجل)
 <input type="text" name="customer_name" value="{{.FormCustomerName}}">
 </label>
-<label>الإجمالي (جنيه)
-<input type="text" name="total" inputmode="decimal" value="{{.FormTotal}}" required>
+<label>الإجمالي (جنيه) — سيبه فاضي لو هتكتب بنود تحت، الإجمالي هيتحسب من البنود
+<input type="text" name="total" inputmode="decimal" value="{{.FormTotal}}">
 </label>
+<fieldset>
+<legend>بنود بالمقاس (اختياري — لحد 3 بنود، الإجمالي من البنود)</legend>
+{{range $i := .LineRows}}
+<div class="row">
+<label>اسم البند {{$i}} <input type="text" name="label_{{$i}}"></label>
+<label>التسعير
+<select name="mode_{{$i}}">
+<option value="unit">بالقطعة</option>
+<option value="area">بالمساحة (م²)</option>
+<option value="linear">بالمتر الطولي</option>
+</select></label>
+<label>الكمية <input type="number" name="qty_{{$i}}" min="1"></label>
+<label>الطول (سم) <input type="text" name="length_cm_{{$i}}" inputmode="decimal"></label>
+<label>العرض (سم) <input type="text" name="width_cm_{{$i}}" inputmode="decimal"></label>
+<label>منتج من الكتالوج
+<select name="product_{{$i}}">
+<option value="">— سعر يدوي —</option>
+{{range $.Products}}<option value="{{.Source}}|{{.PublicID}}">{{.Name}} — {{.Price}} جنيه</option>
+{{end}}</select></label>
+<label>سعر المتر/القطعة (جنيه) <input type="text" name="unit_price_{{$i}}" inputmode="decimal"></label>
+<label>حد أدنى مساحة (م²) <input type="text" name="min_area_m2_{{$i}}" inputmode="decimal"></label>
+</div>
+{{end}}
+</fieldset>
 <label>صالح لحد تاريخ
 <input type="date" name="valid_until" value="{{.FormValidUntil}}" required>
 </label>

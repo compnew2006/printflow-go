@@ -33,6 +33,9 @@ type Customer struct {
 	Phone     string
 	Balance   money.Piaster
 	CreatedAt string
+	// PriceLevel is retail/trade/wholesale (migration 044); "" on
+	// create means retail.
+	PriceLevel string
 	// ActorID/ActorBranchID are create-input only (not stored on the
 	// customer row): who creates it, for the in-transaction activity
 	// log. Customers are tenant-level, so the log branch is the
@@ -59,6 +62,12 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		return Customer{}, validationErrorf("اسم العميل مطلوب")
 	}
 	c.Phone = strings.TrimSpace(c.Phone)
+	if !ValidPriceLevel(c.PriceLevel) {
+		return Customer{}, validationErrorf("مستوى السعر لازم يكون قطاعي أو تجاري أو جملة")
+	}
+	if c.PriceLevel == "" {
+		c.PriceLevel = PriceLevelRetail
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Customer{}, fmt.Errorf("begin add customer: %w", err)
@@ -72,9 +81,9 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		return Customer{}, fmt.Errorf("generate customer public id: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO customers (public_id, name, phone, balance)
-		 SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?`,
-		publicID, c.Name, c.Phone, int64(c.Balance), s.lim.MaxCustomers,
+		`INSERT INTO customers (public_id, name, phone, balance, price_level)
+		 SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?`,
+		publicID, c.Name, c.Phone, int64(c.Balance), c.PriceLevel, s.lim.MaxCustomers,
 	)
 	if err != nil {
 		return Customer{}, fmt.Errorf("insert customer: %w", err)
@@ -181,7 +190,7 @@ func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, l
 	reconciled, reconciledArgs := customerReconciledExpr(sc)
 	args := append(reconciledArgs, pattern, pattern, limit, offset)
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT c.id, c.public_id, c.name, c.phone, `+reconciled+`, c.created_at
+		`SELECT c.id, c.public_id, c.name, c.phone, `+reconciled+`, c.created_at, c.price_level
 		 FROM customers c
 		 WHERE c.name LIKE ? ESCAPE '\' OR c.phone LIKE ? ESCAPE '\'
 		 ORDER BY c.id LIMIT ? OFFSET ?`,
@@ -195,7 +204,7 @@ func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, l
 	for rows.Next() {
 		var c Customer
 		var balance int64
-		if err := rows.Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt, &c.PriceLevel); err != nil {
 			return nil, 0, fmt.Errorf("scan customer: %w", err)
 		}
 		c.Balance = money.Piaster(balance)
@@ -240,9 +249,9 @@ func (s *Store) CustomerByPublicID(ctx context.Context, publicID string) (Custom
 	var c Customer
 	var balance int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, name, phone, balance, created_at
+		`SELECT id, public_id, name, phone, balance, created_at, price_level
 		 FROM customers WHERE public_id = ?`, publicID,
-	).Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt)
+	).Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt, &c.PriceLevel)
 	if err == sql.ErrNoRows {
 		return Customer{}, ErrCustomerNotFound
 	}

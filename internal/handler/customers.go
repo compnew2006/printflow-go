@@ -48,6 +48,7 @@ type customerRow struct {
 	Name       string
 	Phone      string
 	Balance    string
+	PriceLevel string
 	ProfileURL string
 }
 
@@ -106,6 +107,12 @@ type customerProfilePage struct {
 	// Statement (Task F4): chronological invoices/payments with a
 	// running balance, in the viewer's branch scope.
 	Statement []customerStatementRow
+	// Price level (EgyPrint item 3): current level + edit form gated
+	// by customers.edit (now enforced by this endpoint).
+	PriceLevel      string
+	PriceLevelLabel string
+	CanEditLevel    bool
+	LevelAction     string
 }
 
 // customerStore builds the tenant store for the session, writing the
@@ -160,8 +167,13 @@ func (s *Server) CustomersList(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// CustomerCreate serves POST /customers. Only name and phone are read
-// from the form — an opening-balance field, if posted, is ignored.
+// CustomerCreate serves POST /customers (customers.create). Only
+// name, phone and price_level are read from the form — an
+// opening-balance field, if posted, is ignored. A non-retail
+// price_level additionally requires customers.edit (the same gate
+// as the profile price-level update): without it the create is 403
+// and nothing is stored, so customers.create alone can never mint
+// a trade/wholesale customer; retail/empty needs create only.
 func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -175,10 +187,16 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "customers", "create", "مش مسموح لك تضيف عملاء") {
 			return
 		}
+		priceLevel := strings.TrimSpace(r.FormValue("price_level"))
+		if priceLevel != "" && priceLevel != store.PriceLevelRetail {
+			if !requirePermission(w, r, sqldb, "customers", "edit", "مش مسموح لك تعدل مستوى سعر العميل") {
+				return
+			}
+		}
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
 		_, err := st.AddCustomer(r.Context(), store.Customer{
-			Name: name, Phone: phone,
+			Name: name, Phone: phone, PriceLevel: priceLevel,
 			ActorID: user.ID, ActorBranchID: sessionBranchID(user),
 		})
 		if err != nil {
@@ -360,6 +378,7 @@ func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *sto
 			Name:       c.Name,
 			Phone:      c.Phone,
 			Balance:    c.Balance.String(),
+			PriceLevel: store.PriceLevelLabel(c.PriceLevel),
 			ProfileURL: "/customers/" + c.PublicID,
 		})
 	}
@@ -421,6 +440,10 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		balanceNote = " (الرصيد الافتتاحي + فواتير كل الفروع المقفولة ناقص دفعاتها)"
 	}
 	canPortal, portalTokens, portalOtherScopeLive := s.portalProfileSection(r, st, sqldb, cust)
+	canEditLevel, err := auth.HasPermission(sqldb, UserFromContext(r), "customers", "edit")
+	if err != nil {
+		canEditLevel = false
+	}
 	data := customerProfilePage{
 		CanPortal:            canPortal,
 		PortalTokens:         portalTokens,
@@ -434,6 +457,10 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		CreatedAt:            formatInvoiceDate(cust.CreatedAt),
 		DeleteAction:         "/customers/" + cust.PublicID + "/delete",
 		CSRFToken:            token,
+		PriceLevel:           cust.PriceLevel,
+		PriceLevelLabel:      store.PriceLevelLabel(cust.PriceLevel),
+		CanEditLevel:         canEditLevel,
+		LevelAction:          "/customers/" + cust.PublicID + "/price-level",
 	}
 	for _, inv := range invoices {
 		row := customerInvoiceRow{
@@ -468,4 +495,40 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = customerProfileTemplate.Execute(w, data)
+}
+
+// CustomerPriceLevelUpdate serves POST /customers/{publicID}/price-level
+// (customers.edit + CSRF): sets retail/trade/wholesale, PRG to profile.
+func (s *Server) CustomerPriceLevelUpdate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, ok := s.customerStore(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "customers", "edit", "مش مسموح لك تعدل مستوى سعر العميل") {
+			return
+		}
+		publicID := r.PathValue("publicID")
+		err := st.SetCustomerPriceLevel(r.Context(), publicID,
+			strings.TrimSpace(r.FormValue("price_level")), user.ID, sessionBranchID(user))
+		switch {
+		case err == nil:
+			http.Redirect(w, r, "/customers/"+publicID, http.StatusSeeOther)
+		case errors.Is(err, store.ErrCustomerNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, store.ErrValidation):
+			cust, ok := s.loadViewableCustomer(w, r, st, sqldb)
+			if !ok {
+				return
+			}
+			s.renderCustomerProfile(w, r, st, sqldb, cust, http.StatusUnprocessableEntity, err.Error())
+		default:
+			log.Printf("set customer price level: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+		}
+	})(w, r)
 }
