@@ -123,14 +123,12 @@ including all 15 customer profiles and each order's die-cut/proofs/
 shipments/ticket links) was fetched with the owner's session.
 No 500s. Two findings:
 
-1. **Defect: dashboard tile «الخامات والمخزون» links to `/products`,
-   which returns 404.** The real catalog page is `/catalog/papers`
-   (200, above) but nothing on the dashboard links to it. This is the
-   known pending tile noted in `internal/handler/dashboard.go`
-   («/products is the one tile whose page is still pending») — the
-   tour confirms it is user-visible as a dead link on the home page.
-   Fix belongs in its own PR (point the tile at `/catalog/papers` or
-   build the products page); not fixed in this doc-only change.
+1. **Defect (FIXED): dashboard tile «الخامات والمخزون» linked to
+   `/products`, which returned 404.** The real catalog page is
+   `/catalog/papers` (200, above) but nothing on the dashboard linked
+   to it — a user-visible dead link on the home page. Fixed in its
+   own PR (`fix/dashboard-products-tile`): the tile now points at
+   `/catalog/papers`, with the dashboard test asserting the new href.
 2. **By design, recorded for honesty: every seeded order's
    «تذكرة الشغل» (work ticket) link returns 422.** The ticket is
    hard-blocked without an approved proof
@@ -148,7 +146,8 @@ Everything else returned 200, including `/counters`, `/follow-ups`,
 - Run §2's 21 cases in the original demo and fill in «Original
   result» + verdicts; update any basis formula (and its tests) that
   differs, per HANDOFF §7.2 — no invented formulas.
-- Fix the `/products` dashboard tile (defect 1 above) in its own PR.
+- ~~Fix the `/products` dashboard tile (defect 1 above) in its own PR.~~
+  Done (`fix/dashboard-products-tile`): tile points at `/catalog/papers`.
 - The full browser comparison of all 15 pages against the original
   and the security re-test (Stage 9 remainder) are still pending;
   this HTTP tour of the rebuild does not replace them.

@@ -81,9 +81,9 @@ func TestDashboardRequiresAuth(t *testing.T) {
 	}
 
 	// All 17 navigation tiles (15 audit modules + المتابعات, Task F3,
-	// + أوامر الشراء, Task F5), label + planned module href. The tile
-	// targets 404 until their stages build them — expected for this
-	// shell, not a regression.
+	// + أوامر الشراء, Task F5), label + module href. Every target is a
+	// real route; الخامات والمخزون points at the paper catalog
+	// (/catalog/papers) — it used to link /products, a 404.
 	tiles := []struct{ label, href string }{
 		{"لوحة التحكم", "/"},
 		{"أمر شغل جديد", "/work-orders/new"},
@@ -94,7 +94,7 @@ func TestDashboardRequiresAuth(t *testing.T) {
 		{"الموردون", "/suppliers"},
 		{"المصروفات", "/expenses"},
 		{"تكاليف شغل خارجي", "/costs"},
-		{"الخامات والمخزون", "/products"},
+		{"الخامات والمخزون", "/catalog/papers"},
 		{"الأصول الثابتة", "/assets"},
 		{"الموظفون والمرتبات", "/employees"},
 		{"سجل النشاط", "/activity"},
