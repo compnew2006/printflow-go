@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"bytes"
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 
@@ -29,12 +31,79 @@ func WriteErrorPage(w http.ResponseWriter, status int) {
 	case http.StatusForbidden:
 		title, message = "مش مسموح لك", "الطلب ده مش مسموح — ممكن النموذج يكون قديم وانتهت صلاحيته، أو الصلاحية دي مش متاحة لحسابك. ارجع وحاول تاني، ولو فضلت كده كلّم الإدارة."
 	}
+	writeErrorCard(w, status, errorPageData{
+		Title: title, Message: message,
+		PrimaryHref: "/", PrimaryLabel: "ارجع للوحة التحكم",
+		SecondaryHref: "/login", SecondaryLabel: "صفحة الدخول",
+	})
+}
+
+type errorPageData struct {
+	Title, Message                string
+	PrimaryHref, PrimaryLabel     string
+	SecondaryHref, SecondaryLabel string
+}
+
+func writeErrorCard(w http.ResponseWriter, status int, d errorPageData) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Del("Content-Length")
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = errorTemplate.Execute(w, struct{ Title, Message string }{title, message})
+	_ = errorTemplate.Execute(w, d)
+}
+
+// writeStyledMessage renders a handler's specific Arabic refusal as
+// the styled error card (owner report 2026-12-14: tenant-only pages
+// opened by the super-admin showed a bare black/plain screen). The
+// message is the handler's own already-public text; actions point at
+// the right place: tenant-only guards go to tenant management (create
+// or open a shop), everything else back/home.
+func writeStyledMessage(w http.ResponseWriter, r *http.Request, status int, message string) {
+	title := "مش مسموح لك"
+	switch status {
+	case http.StatusNotFound:
+		title = "الصفحة مش موجودة"
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		title = "راجع البيانات"
+	case http.StatusConflict:
+		title = "الحالة اتغيرت"
+	case http.StatusNotImplemented:
+		title = "مش متاح هنا"
+	case http.StatusMethodNotAllowed:
+		title = "الطريقة دي مش متاحة"
+		if message == "method not allowed" {
+			message = "الرابط ده مش بيفتح كده — ارجع للوحة التحكم وادخل من هناك."
+		}
+	}
+	d := errorPageData{Title: title, Message: message,
+		PrimaryHref: "/", PrimaryLabel: "ارجع للوحة التحكم",
+		SecondaryHref: "/login", SecondaryLabel: "صفحة الدخول"}
+	if strings.Contains(message, "مالوش مطبعة") {
+		d.Title = "دي صفحة مطبعة"
+		d.Message = message + " — افتح إدارة المطابع واعمل مطبعة، وبعدين ادخل بحساب أدمن المطبعة نفسها."
+		d.PrimaryHref, d.PrimaryLabel = "/admin/tenants", "إدارة المطابع"
+		d.SecondaryHref, d.SecondaryLabel = "/", "لوحة التحكم"
+	} else if back := sameOriginRefererPath(r); back != "" && back != r.URL.Path {
+		d.PrimaryHref, d.PrimaryLabel = back, "ارجع للصفحة اللي كنت فيها"
+		d.SecondaryHref, d.SecondaryLabel = "/", "لوحة التحكم"
+	}
+	writeErrorCard(w, status, d)
+}
+
+func sameOriginRefererPath(r *http.Request) string {
+	ref := r.Referer()
+	if ref == "" {
+		return ""
+	}
+	u, err := url.Parse(ref)
+	if err != nil || (u.Host != "" && u.Host != r.Host) {
+		return ""
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return ""
+	}
+	return u.Path
 }
 
 // WriteForbiddenPage writes the shared Arabic 403 page: the one body
@@ -60,14 +129,39 @@ var genericBodies = map[int]map[string]bool{
 	http.StatusInternalServerError: {"internal error\n": true},
 }
 
-// ErrorPages replaces generic 403/404/500 plain-text responses with the
-// generic Arabic error page. It delays the header until the first
-// body write decides: any other status (including 200 SSE streams)
-// passes through unbuffered from the first write on, with Flush
-// delegated to the underlying writer.
+// styledStatuses are refusal/validation statuses whose plain-text
+// body becomes the styled Arabic error card for browser requests.
+// Generic bodies keep the fixed generic page; a handler's specific
+// Arabic message is preserved inside the card. Non-HTML clients and
+// download/stream/fragment paths keep the plain body byte-for-byte.
+var styledStatuses = map[int]bool{
+	http.StatusBadRequest: true, http.StatusForbidden: true,
+	http.StatusNotFound: true, http.StatusConflict: true,
+	http.StatusUnprocessableEntity: true, http.StatusNotImplemented: true,
+	http.StatusMethodNotAllowed: true,
+}
+
+func browserHTMLRequest(r *http.Request) bool {
+	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		return false
+	}
+	p := r.URL.Path
+	for _, prefix := range []string{"/events", "/export/", "/static/"} {
+		if strings.HasPrefix(p, prefix) {
+			return false
+		}
+	}
+	return !strings.HasSuffix(p, ".csv") && !strings.HasSuffix(p, "status-fragment") &&
+		p != "/robots.txt" && p != "/favicon.ico"
+}
+
+// ErrorPages replaces plain-text error responses with the styled
+// Arabic error page for browsers. It buffers only small candidate
+// error bodies; any other status (including 200 SSE streams) passes
+// through unbuffered from the first write on, with Flush delegated.
 func ErrorPages(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ew := &errorPageWriter{ResponseWriter: w, status: http.StatusOK}
+		ew := &errorPageWriter{ResponseWriter: w, r: r, status: http.StatusOK}
 		next.ServeHTTP(ew, r)
 		ew.finish()
 	})
@@ -75,8 +169,14 @@ func ErrorPages(next http.Handler) http.Handler {
 
 type errorPageWriter struct {
 	http.ResponseWriter
+	r       *http.Request
 	status  int
 	decided bool // header sent (passthrough) or error page written
+	buf     bytes.Buffer
+}
+
+func (ew *errorPageWriter) candidate() bool {
+	return styledStatuses[ew.status] && browserHTMLRequest(ew.r)
 }
 
 func (ew *errorPageWriter) WriteHeader(status int) {
@@ -84,44 +184,71 @@ func (ew *errorPageWriter) WriteHeader(status int) {
 		return
 	}
 	ew.status = status
-	// Non-error statuses go out immediately (redirects, SSE 200s).
-	if _, generic := genericBodies[status]; !generic {
+	// Buffer candidate statuses (generic replacement for every
+	// client, styled specific messages for browsers); everything
+	// else goes out immediately (redirects, SSE 200s).
+	if _, generic := genericBodies[status]; !generic && !ew.candidate() {
 		ew.decided = true
 		ew.ResponseWriter.WriteHeader(status)
 	}
 }
 
 func (ew *errorPageWriter) Write(p []byte) (int, error) {
-	if !ew.decided {
-		ew.decided = true
-		if genericBodies[ew.status][string(p)] {
-			// Drop the plain-text framing headers http.Error set.
-			h := ew.Header()
-			h.Del("Content-Type")
-			h.Del("X-Content-Type-Options")
-			WriteErrorPage(ew.ResponseWriter, ew.status)
-			return len(p), nil
-		}
-		ew.ResponseWriter.WriteHeader(ew.status)
+	if ew.decided {
+		return ew.ResponseWriter.Write(p)
 	}
-	return ew.ResponseWriter.Write(p)
+	if ew.buf.Len()+len(p) > 8192 {
+		ew.flushPassthrough()
+		return ew.ResponseWriter.Write(p)
+	}
+	return ew.buf.Write(p)
 }
 
-// finish flushes a header-only response (handler wrote no body).
-func (ew *errorPageWriter) finish() {
-	if !ew.decided {
-		ew.decided = true
-		ew.ResponseWriter.WriteHeader(ew.status)
+func (ew *errorPageWriter) flushPassthrough() {
+	if ew.decided {
+		return
 	}
+	ew.decided = true
+	ew.ResponseWriter.WriteHeader(ew.status)
+	if ew.buf.Len() > 0 {
+		_, _ = ew.ResponseWriter.Write(ew.buf.Bytes())
+		ew.buf.Reset()
+	}
+}
+
+// finish decides a buffered candidate body, or flushes a
+// header-only response.
+func (ew *errorPageWriter) finish() {
+	if ew.decided {
+		return
+	}
+	body := ew.buf.String()
+	if genericBodies[ew.status][body] {
+		ew.decided = true
+		h := ew.Header()
+		h.Del("Content-Type")
+		h.Del("X-Content-Type-Options")
+		h.Del("Content-Length")
+		WriteErrorPage(ew.ResponseWriter, ew.status)
+		return
+	}
+	if ew.candidate() && strings.TrimSpace(body) != "" &&
+		!strings.HasPrefix(strings.TrimSpace(body), "<") {
+		ew.decided = true
+		h := ew.Header()
+		h.Del("Content-Type")
+		h.Del("X-Content-Type-Options")
+		h.Del("Content-Length")
+		writeStyledMessage(ew.ResponseWriter, ew.r, ew.status, strings.TrimSpace(body))
+		return
+	}
+	ew.flushPassthrough()
 }
 
 // Flush delegates to the underlying writer once the response is
 // passing through (SSE); before that there is nothing to flush.
 func (ew *errorPageWriter) Flush() {
-	if !ew.decided {
-		ew.decided = true
-		ew.ResponseWriter.WriteHeader(ew.status)
-	}
+	ew.flushPassthrough()
 	if f, ok := ew.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
