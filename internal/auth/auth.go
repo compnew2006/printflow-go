@@ -21,9 +21,25 @@ import (
 const SessionCookieName = "pf_session"
 
 // bcryptCost is the bcrypt work factor for password hashing.
-const bcryptCost = 12
+// Production is always 12; only tests lower it (see
+// SetBcryptCostForTests) because hundreds of seeded logins at cost
+// 12 pushed `go test ./...` past the 10-minute package timeout
+// (Instinct evaluation 2026-12-14, finding هـ: handler package
+// FAIL at 600.134s).
+var bcryptCost = 12
 
-// HashPassword hashes pw with bcrypt at cost 12.
+// SetBcryptCostForTests lowers the bcrypt work factor for test
+// binaries. It exists for TestMain in packages that seed/log in
+// many users; production code must never call it — nothing in the
+// server binary does, and the auth package tests pin the default
+// hash prefix at cost 12. Out-of-range values are ignored.
+func SetBcryptCostForTests(cost int) {
+	if cost >= bcrypt.MinCost && cost <= 12 {
+		bcryptCost = cost
+	}
+}
+
+// HashPassword hashes pw with bcrypt at bcryptCost (12 in production).
 func HashPassword(pw string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcryptCost)
 	if err != nil {
