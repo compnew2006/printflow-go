@@ -7,55 +7,57 @@
 <title>طلبك — PrintFlow</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="portal-page">
+<body class="portal-page request-page">
 <main>
-<h1>طلبك عند المطبعة</h1>
-<p>دي صفحة الطلب ده بس: هتلاقي السعر والبروفة هنا عشان تعتمدهم قبل ما نبدأ الشغل. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
+<h1 class="public-title">طلبك عند المطبعة</h1>
+<p class="lede">دي صفحة الطلب ده بس: هتلاقي السعر والبروفة هنا عشان تعتمدهم قبل ما نبدأ الشغل. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
 
-<table>
+<table class="detail-table">
 <tbody>
 <tr><th>الشغل</th><td>{{.WorkType}}{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}</td></tr>
 <tr><th>الكمية</th><td>{{.Qty}}</td></tr>
 <tr><th>محتاجه يوم</th><td>{{.NeededBy}}</td></tr>
 <tr><th>فرع الاستلام</th><td>{{.BranchName}}</td></tr>
-<tr><th>الحالة</th><td>{{.StatusLabel}}</td></tr>
-{{if .QuotationTotal}}<tr><th>السعر</th><td>الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})
+<tr><th>الحالة</th><td><span class="badge badge--info">{{.StatusLabel}}</span></td></tr>
+{{if .QuotationTotal}}<tr><th>السعر</th><td class="price-cell"><span class="price-line">الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})</span>
 {{if .CanApprovePrice}}
 <form method="post" action="{{.ApproveURL}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<button type="submit">اعتمد السعر</button>
+<button class="btn-submit-lg" type="submit">اعتمد السعر</button>
 </form>
-{{else if .PriceApproved}}<br>اعتمدت السعر{{end}}
+{{else if .PriceApproved}}<br><span class="badge badge--success">اعتمدت السعر</span>{{end}}
 </td></tr>{{end}}
 {{if .InvoiceNumber}}<tr><th>الفاتورة</th><td>فاتورة {{.InvoiceNumber}}{{if .QuotationTotal}} — {{.QuotationTotal}} جنيه شامل الضريبة{{end}}</td></tr>{{end}}
 </tbody>
 </table>
-{{if .PayNote}}<p>{{.PayNote}}</p>{{end}}
+{{if .PayNote}}<p class="notice">{{.PayNote}}</p>{{end}}
 
 {{if .Proofs}}
+<section class="portal-section">
 <h2>البروفة</h2>
-<table>
+<table class="proof-table">
 <thead>
 <tr><th>النسخة</th><th>الحالة</th><th>ملحوظتك</th><th>جاهزية الطباعة</th><th>قرارك</th></tr>
 </thead>
 <tbody>
 {{range .Proofs}}<tr>
 <td>{{.Version}}</td>
-<td>{{.StatusLabel}}</td>
+<td><span class="badge">{{.StatusLabel}}</span></td>
 <td>{{.CustomerNote}}</td>
 <td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
-<td><a href="{{.DownloadURL}}">نزّل البروفة</a>
+<td class="proof-actions-cell"><a class="btn btn-secondary" href="{{.DownloadURL}}">نزّل البروفة</a>
 {{if .Pending}}
-<form method="post" action="{{.DecideURL}}">
+<form class="proof-decide" method="post" action="{{.DecideURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit" name="decision" value="approve">اعتمد البروفة</button>
+<button class="btn-approve" type="submit" name="decision" value="approve">اعتمد البروفة</button>
 <label>سبب الرفض <input type="text" name="note" maxlength="1000"></label>
-<button type="submit" name="decision" value="reject">ارفض</button>
+<button class="btn-reject" type="submit" name="decision" value="reject">ارفض</button>
 </form>
 {{end}}</td>
 </tr>{{end}}
 </tbody>
 </table>
+</section>
 {{end}}
 </main>
 </body>
