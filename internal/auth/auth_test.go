@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"printflow-go/internal/auth"
@@ -11,6 +12,12 @@ func TestHashAndCheck(t *testing.T) {
 	h, err := auth.HashPassword("secret123")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Production default stays bcrypt cost 12 — the test-only cost
+	// setter other packages use must never lower this package's
+	// default (Instinct finding هـ, 2026-12-14).
+	if !strings.HasPrefix(h, "$2a$12$") {
+		t.Fatalf("hash %q does not carry bcrypt cost 12", h[:7])
 	}
 	if !auth.CheckPassword(h, "secret123") {
 		t.Fatal("correct password rejected")
