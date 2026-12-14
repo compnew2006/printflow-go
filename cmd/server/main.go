@@ -253,6 +253,11 @@ func main() {
 	// paid from a treasury wallet (Task 25 picker + balance check).
 	mux.HandleFunc("GET /suppliers", srv.SuppliersList)
 	mux.HandleFunc("POST /suppliers", srv.SupplierCreate)
+	// Supplier payments + adjustment notes (EgyPrint gap audit,
+	// migration 053): suppliers.create inside the handlers; paying
+	// from a wallet also requires treasury.movement.create.
+	mux.HandleFunc("POST /suppliers/{publicID}/payment", srv.SupplierPaymentCreate)
+	mux.HandleFunc("POST /suppliers/{publicID}/adjustment", srv.SupplierAdjustmentCreate)
 	// Purchase orders (Stage 10, Task F5): management list/create/
 	// detail/partial-receive, branch-scoped unless branches.cross
 	// (purchase_orders.* + CSRF inside the handlers).
@@ -262,11 +267,13 @@ func main() {
 	mux.HandleFunc("POST /purchase-orders/{publicID}/receive", srv.PurchaseOrderReceive)
 	mux.HandleFunc("GET /expenses", srv.ExpensesList)
 	mux.HandleFunc("POST /expenses", srv.ExpenseCreate)
+	mux.HandleFunc("POST /expenses/categories", srv.ExpenseCategoryCreate)
 	// Treasury (Task 25): wallets with computed balances + movements,
 	// branch-scoped unless branches.cross.
 	mux.HandleFunc("GET /treasury", srv.TreasuryList)
 	mux.HandleFunc("POST /treasury/wallets", srv.TreasuryWalletCreate)
 	mux.HandleFunc("POST /treasury/movements", srv.TreasuryMovementCreate)
+	mux.HandleFunc("POST /treasury/transfer", srv.TreasuryTransferCreate)
 	// Employees + payroll settings (Task 27): branch-scoped list/create
 	// plus the attendance-import stub (validates extension/size, stores
 	// nothing — Stage 8 parses for real).
@@ -303,6 +310,13 @@ func main() {
 	// reports.export (inside the handlers).
 	mux.HandleFunc("GET /reports/vat", srv.VATReportPage)
 	mux.HandleFunc("GET /reports/vat.csv", srv.VATReportCSV)
+	// Operational reports (reports index on GET /reports, grouped
+	// sales/customers/inventory/finance/production): one uniform
+	// page + CSV per slug, same gates as /reports, CSV adds
+	// reports.export. Literal /reports/vat and /reports/export.csv
+	// above stay more specific than {slug}.
+	mux.HandleFunc("GET /reports/{slug}", srv.ReportDetailPage)
+	mux.HandleFunc("GET /reports/{slug}/export.csv", srv.ReportDetailCSV)
 	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
 	// inside the handler (workshop/designer 403), branch-scoped.
 	mux.HandleFunc("GET /activity", srv.ActivityPage)
@@ -358,6 +372,7 @@ func main() {
 	// inventory.view gate as the page, inside the handlers.
 	mux.HandleFunc("POST /catalog/papers", srv.CatalogPaperCreate)
 	mux.HandleFunc("POST /catalog/papers/{publicID}/edit", srv.CatalogPaperUpdate)
+	mux.HandleFunc("POST /catalog/papers/{publicID}/stock-movement", srv.CatalogStockMovementCreate)
 	// Sheet-cut calculator (EgyPrint item 5): stateless layout/cost
 	// calculation + server-rendered SVG; gated inside the handlers
 	// by the existing catalog screen permission (inventory.view).

@@ -14,13 +14,24 @@
 
 <p class="summary">إجمالي المصروفات: <strong>{{.TotalSpent}} جنيه</strong></p>
 
+<form class="filter-bar" method="get" action="/expenses">
+<label>تصنيف المصروف
+<select name="category">
+<option value="">كل التصنيفات</option>
+<option value="none"{{if eq .FilterCategory "none"}} selected{{end}}>من غير تصنيف</option>
+{{range .Categories}}<option value="{{.PublicID}}"{{if eq $.FilterCategory .PublicID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
+<button type="submit">صفّي</button>
+</form>
+
 <table>
 <thead>
-<tr><th>الوصف</th><th>المبلغ (جنيه)</th><th>ضريبة مدخلات مسجلة (جنيه)</th><th>التاريخ</th></tr>
+<tr><th>الوصف</th><th>التصنيف</th><th>المبلغ (جنيه)</th><th>ضريبة مدخلات مسجلة (جنيه)</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Amount}}</td><td>{{.VAT}}</td><td>{{.SpentAt}}</td></tr>
-{{else}}<tr class="empty-row"><td colspan="4">مفيش مصروفات لسه</td></tr>
+{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Category}}</td><td>{{.Amount}}</td><td>{{.VAT}}</td><td>{{.SpentAt}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="5">مفيش مصروفات لسه</td></tr>
 {{end}}</tbody>
 </table>
 
@@ -42,6 +53,12 @@
 <label>ضريبة القيمة المضافة اللي في المبلغ بالجنيه (اختياري — من فاتورة المورد، سيبها فاضية لو مش مسجلة)
 <input type="text" name="vat_amount" value="{{.FormVAT}}" inputmode="decimal">
 </label>
+<label>التصنيف (اختياري)
+<select name="category">
+<option value="">من غير تصنيف</option>
+{{range .Categories}}<option value="{{.PublicID}}"{{if eq $.FormCategory .PublicID}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</label>
 <label>المحفظة (اختياري)
 <select name="wallet">
 <option value="">من غير محفظة</option>
@@ -49,6 +66,15 @@
 {{end}}</select>
 </label>
 <button type="submit">سجّل المصروف</button>
+</form>
+
+<h2>تصنيف مصروف جديد</h2>
+<form method="post" action="/expenses/categories">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم التصنيف
+<input type="text" name="name" required>
+</label>
+<button type="submit">ضيف التصنيف</button>
 </form>
 </main>
 </body>

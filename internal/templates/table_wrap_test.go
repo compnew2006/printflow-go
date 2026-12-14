@@ -19,7 +19,8 @@ func TestListTablesWrappedForStickyHeader(t *testing.T) {
 		wraps int
 	}{
 		"customers.html": {CustomersHTML, 1},
-		"suppliers.html": {SuppliersHTML, 1},
+		"suppliers.html": {SuppliersHTML, 2}, // suppliers + payments/adjustments ledger (053)
+		"catalog.html":   {CatalogHTML, 1}, // stock-movements ledger (053)
 		"treasury.html":  {TreasuryHTML, 2},
 		"users.html":     {UsersHTML, 1},
 	}

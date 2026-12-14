@@ -657,6 +657,29 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64, freeze bool)
 				b.basis, sheets, b.unitCost, sheets*b.unitCost); err != nil {
 				return fmt.Errorf("insert stock consumption: %w", err)
 			}
+			// Stock ledger (053): the guarded debit above is a
+			// 'consumption' movement; balance_after reads back the
+			// debited branch balance and the display total is
+			// recomputed from branch balances.
+			var balanceAfter int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COALESCE((SELECT qty FROM branch_stock WHERE paper_id = ? AND branch_id = ?), 0)`,
+				b.paperID, branchID).Scan(&balanceAfter); err != nil {
+				return fmt.Errorf("read stock balance after consumption: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE papers SET stock_sheets =
+				   COALESCE((SELECT SUM(qty) FROM branch_stock WHERE paper_id = ?), 0)
+				 WHERE id = ?`, b.paperID, b.paperID); err != nil {
+				return fmt.Errorf("recompute paper stock total: %w", err)
+			}
+			if err := insertStockLedgerTx(ctx, tx, &StockMovement{
+				PaperID: b.paperID, BranchID: branchID, Kind: StockConsumption,
+				Delta: -int(sheets), BalanceAfter: balanceAfter,
+				Reason: "استهلاك خامة لمنتج " + b.productName,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

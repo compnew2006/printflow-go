@@ -37,6 +37,10 @@ type Expense struct {
 	// whether amounts were VAT-inclusive.
 	VATAmount money.Piaster
 	WalletID  int64 // 0 = no wallet
+	// CategoryID is the expense category (migration 053);
+	// 0 = uncategorized. CategoryName is filled by the list reads.
+	CategoryID   int64
+	CategoryName string
 	// BranchID is the explicit branch attribution (migration 048),
 	// 0 = none (tenant-level when also wallet-less). Read back by
 	// ListExpenses as the effective branch (wallet branch first).
@@ -86,6 +90,17 @@ func (s *Store) AddExpense(ctx context.Context, e Expense) (Expense, error) {
 		return Expense{}, fmt.Errorf("begin add expense: %w", err)
 	}
 	defer tx.Rollback()
+	if e.CategoryID > 0 {
+		var exists int
+		err := tx.QueryRowContext(ctx,
+			`SELECT 1 FROM expense_categories WHERE id = ?`, e.CategoryID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Expense{}, validationErrorf("تصنيف المصروف غير موجود — اختار تصنيف من القائمة")
+		}
+		if err != nil {
+			return Expense{}, fmt.Errorf("expense category lookup: %w", err)
+		}
+	}
 	if e.WalletID == 0 {
 		e, err = s.insertExpense(ctx, tx, e)
 		if err != nil {
@@ -157,22 +172,25 @@ func (s *Store) insertExpense(ctx context.Context, q expenseQuerier, e Expense) 
 	if err != nil {
 		return Expense{}, fmt.Errorf("generate expense public id: %w", err)
 	}
-	var walletID sql.NullInt64
+	var walletID, categoryID sql.NullInt64
 	if e.WalletID > 0 {
 		walletID = sql.NullInt64{Int64: e.WalletID, Valid: true}
+	}
+	if e.CategoryID > 0 {
+		categoryID = sql.NullInt64{Int64: e.CategoryID, Valid: true}
 	}
 	var res sql.Result
 	if strings.TrimSpace(e.SpentAt) == "" {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO expenses (public_id, label, amount, vat_amount, wallet_id, created_by)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			publicID, e.Label, int64(e.Amount), int64(e.VATAmount), walletID, e.CreatedBy,
+			`INSERT INTO expenses (public_id, label, amount, vat_amount, wallet_id, category_id, created_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			publicID, e.Label, int64(e.Amount), int64(e.VATAmount), walletID, categoryID, e.CreatedBy,
 		)
 	} else {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO expenses (public_id, label, amount, vat_amount, wallet_id, spent_at, created_by)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			publicID, e.Label, int64(e.Amount), int64(e.VATAmount), walletID, e.SpentAt, e.CreatedBy,
+			`INSERT INTO expenses (public_id, label, amount, vat_amount, wallet_id, category_id, spent_at, created_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			publicID, e.Label, int64(e.Amount), int64(e.VATAmount), walletID, categoryID, e.SpentAt, e.CreatedBy,
 		)
 	}
 	if err != nil {
@@ -207,6 +225,17 @@ func (s *Store) insertExpense(ctx context.Context, q expenseQuerier, e Expense) 
 // wallet-less subset separately. A limit <= 0 falls back to 20 and a
 // negative offset is treated as 0.
 func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset int) ([]Expense, int, money.Piaster, error) {
+	return s.listExpenses(ctx, sc, nil, limit, offset)
+}
+
+// ListExpensesByCategory is ListExpenses filtered to one category;
+// categoryID 0 means uncategorized only. Count and sum cover the
+// filtered visible set, so the page total follows the filter.
+func (s *Store) ListExpensesByCategory(ctx context.Context, sc BranchScope, categoryID int64, limit, offset int) ([]Expense, int, money.Piaster, error) {
+	return s.listExpenses(ctx, sc, &categoryID, limit, offset)
+}
+
+func (s *Store) listExpenses(ctx context.Context, sc BranchScope, categoryID *int64, limit, offset int) ([]Expense, int, money.Piaster, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -216,26 +245,39 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 	// LEFT JOIN + COALESCE(w.branch_id, e.branch_id) = ? drops
 	// tenant-level rows (NULL effective branch) in a branch scope
 	// and keeps them cross-branch, as in reports.
-	where := ""
-	var scopeArgs []any
+	var conds []string
+	var args []any
 	if !sc.CrossBranch {
-		where = " WHERE COALESCE(w.branch_id, e.branch_id) = ?"
-		scopeArgs = append(scopeArgs, sc.BranchID)
+		conds = append(conds, "COALESCE(w.branch_id, e.branch_id) = ?")
+		args = append(args, sc.BranchID)
+	}
+	if categoryID != nil {
+		if *categoryID > 0 {
+			conds = append(conds, "e.category_id = ?")
+			args = append(args, *categoryID)
+		} else {
+			conds = append(conds, "e.category_id IS NULL")
+		}
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 	var total int
 	var sum int64
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(e.amount), 0)
 		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id`+where,
-		scopeArgs...,
+		args...,
 	).Scan(&total, &sum); err != nil {
 		return nil, 0, 0, fmt.Errorf("count expenses: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.id, e.public_id, e.label, e.amount, e.vat_amount, e.wallet_id, e.spent_at, e.created_by, e.created_at, COALESCE(w.branch_id, e.branch_id, 0)
-		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id`+where+`
+		`SELECT e.id, e.public_id, e.label, e.amount, e.vat_amount, e.wallet_id, e.spent_at, e.created_by, e.created_at, COALESCE(w.branch_id, e.branch_id, 0), e.category_id, COALESCE(c.name, '')
+		 FROM expenses e LEFT JOIN wallets w ON w.id = e.wallet_id
+		 LEFT JOIN expense_categories c ON c.id = e.category_id`+where+`
 		 ORDER BY e.id DESC LIMIT ? OFFSET ?`,
-		append(scopeArgs, limit, offset)...,
+		append(args, limit, offset)...,
 	)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("list expenses: %w", err)
@@ -245,18 +287,108 @@ func (s *Store) ListExpenses(ctx context.Context, sc BranchScope, limit, offset 
 	for rows.Next() {
 		var e Expense
 		var amount, vatAmount int64
-		var walletID sql.NullInt64
+		var walletID, catID sql.NullInt64
 		if err := rows.Scan(&e.ID, &e.PublicID, &e.Label, &amount, &vatAmount, &walletID,
-			&e.SpentAt, &e.CreatedBy, &e.CreatedAt, &e.BranchID); err != nil {
+			&e.SpentAt, &e.CreatedBy, &e.CreatedAt, &e.BranchID, &catID, &e.CategoryName); err != nil {
 			return nil, 0, 0, fmt.Errorf("scan expense: %w", err)
 		}
 		e.Amount = money.Piaster(amount)
 		e.VATAmount = money.Piaster(vatAmount)
 		e.WalletID = walletID.Int64
+		e.CategoryID = catID.Int64
 		expenses = append(expenses, e)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, 0, fmt.Errorf("list expenses: %w", err)
 	}
 	return expenses, total, money.Piaster(sum), nil
+}
+
+// ExpenseCategory is one tenant-level expense label (migration
+// 053; seeded defaults plus tenant-added ones).
+type ExpenseCategory struct {
+	ID        int64
+	PublicID  string
+	Name      string
+	IsActive  bool
+	Notes     string
+	CreatedAt string
+}
+
+// ErrExpenseCategoryNotFound is returned for an unknown category
+// public id.
+var ErrExpenseCategoryNotFound = errors.New("تصنيف المصروف غير موجود")
+
+// ListExpenseCategories returns all categories in id order
+// (seeded defaults first).
+func (s *Store) ListExpenseCategories(ctx context.Context) ([]ExpenseCategory, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, public_id, name, is_active, notes, created_at FROM expense_categories ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list expense categories: %w", err)
+	}
+	defer rows.Close()
+	var cats []ExpenseCategory
+	for rows.Next() {
+		var c ExpenseCategory
+		var active int
+		if err := rows.Scan(&c.ID, &c.PublicID, &c.Name, &active, &c.Notes, &c.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan expense category: %w", err)
+		}
+		c.IsActive = active == 1
+		cats = append(cats, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list expense categories: %w", err)
+	}
+	return cats, nil
+}
+
+// AddExpenseCategory adds one category; blank and duplicate names
+// are Arabic ErrValidation refusals.
+func (s *Store) AddExpenseCategory(ctx context.Context, name string) (ExpenseCategory, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ExpenseCategory{}, validationErrorf("اسم تصنيف المصروف مطلوب")
+	}
+	publicID, err := newPublicID()
+	if err != nil {
+		return ExpenseCategory{}, fmt.Errorf("generate expense category public id: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO expense_categories (public_id, name) VALUES (?, ?)`, publicID, name)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: expense_categories.name") {
+			return ExpenseCategory{}, validationErrorf("التصنيف ده موجود أصلًا — اختاره من القائمة")
+		}
+		return ExpenseCategory{}, fmt.Errorf("insert expense category: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return ExpenseCategory{}, fmt.Errorf("expense category row id: %w", err)
+	}
+	c := ExpenseCategory{ID: id, PublicID: publicID, Name: name, IsActive: true}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT created_at FROM expense_categories WHERE id = ?`, id).Scan(&c.CreatedAt); err != nil {
+		return ExpenseCategory{}, fmt.Errorf("read expense category created_at: %w", err)
+	}
+	return c, nil
+}
+
+// ExpenseCategoryByPublicID resolves a category by public id (the
+// only id forms carry), or ErrExpenseCategoryNotFound.
+func (s *Store) ExpenseCategoryByPublicID(ctx context.Context, publicID string) (ExpenseCategory, error) {
+	var c ExpenseCategory
+	var active int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, public_id, name, is_active, notes, created_at FROM expense_categories WHERE public_id = ?`,
+		publicID).Scan(&c.ID, &c.PublicID, &c.Name, &active, &c.Notes, &c.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ExpenseCategory{}, ErrExpenseCategoryNotFound
+	}
+	if err != nil {
+		return ExpenseCategory{}, fmt.Errorf("expense category by public id: %w", err)
+	}
+	c.IsActive = active == 1
+	return c, nil
 }
