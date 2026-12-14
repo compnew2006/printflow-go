@@ -13,18 +13,21 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 
-<p class="filters"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a></p>
+<p class="filters pos-nav"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a></p>
 
 {{if .OpenShifts}}
+<section class="pos-panel pos-open-shifts">
 <h2>الورديات المفتوحة</h2>
-<p class="filters">
-{{range .OpenShifts}}<a href="/pos?shift={{.PublicID}}">{{.TerminalName}}</a> · {{end}}
+<p class="filters pos-shift-chips">
+{{range .OpenShifts}}<a class="badge badge--success" href="/pos?shift={{.PublicID}}">{{.TerminalName}}</a> · {{end}}
 </p>
+</section>
 {{end}}
 
 {{if .CanShift}}
+<section class="pos-panel pos-shift-open">
 <h2>فتح وردية</h2>
-<form method="post" action="/pos/shifts/open">
+<form method="post" action="/pos/shifts/open" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>نقطة البيع
 <select name="terminal">
@@ -34,18 +37,25 @@
 <label>العهدة الافتتاحية بالجنيه
 <input type="text" name="opening_float" inputmode="decimal" placeholder="0">
 </label>
-<button type="submit">افتح الوردية</button>
+<button type="submit" class="pos-big-btn">افتح الوردية</button>
 </form>
+</section>
 {{end}}
 
 {{if .ShiftID}}
+<section class="pos-panel pos-shift-head">
 <h2>وردية {{.TerminalName}} — عهدة افتتاحية {{.OpeningFloat}} جنيه</h2>
-<p>المتوقع دلوقتي: كاش <strong>{{.ExpectedCash}}</strong> · كارت <strong>{{.ExpectedCard}}</strong> · تحويل <strong>{{.ExpectedTr}}</strong> جنيه</p>
+<p class="pos-expected">المتوقع دلوقتي: كاش <strong>{{.ExpectedCash}}</strong> · كارت <strong>{{.ExpectedCard}}</strong> · تحويل <strong>{{.ExpectedTr}}</strong> جنيه</p>
+</section>
+
+<div class="pos-layout">
+<div class="pos-col-main">
 
 {{if .CanSell}}
+<section class="pos-panel pos-customer">
 <h2>عميل السلة</h2>
-{{if .CartCustomerID}}<p>العميل الحالي: <strong>{{.CartCustomerName}}</strong> — مستوى السعر {{.LevelLabel}}، والأسعار تحت بمستواه. البنود اللي في السلة خلاص بسعرها زي ما هي، الجديد بس هو اللي بيتحسب بمستوى العميل.</p>
-{{else}}<p>السلة من غير عميل (زبون عابر) — الأسعار قطاعي إلا لو اخترت مستوى معاينة تحت.</p>{{end}}
+{{if .CartCustomerID}}<p class="pos-customer-current">العميل الحالي: <strong>{{.CartCustomerName}}</strong> — مستوى السعر {{.LevelLabel}}، والأسعار تحت بمستواه. البنود اللي في السلة خلاص بسعرها زي ما هي، الجديد بس هو اللي بيتحسب بمستوى العميل.</p>
+{{else}}<p class="pos-customer-current pos-customer-none">السلة من غير عميل (زبون عابر) — الأسعار قطاعي إلا لو اخترت مستوى معاينة تحت.</p>{{end}}
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
 <input type="hidden" name="q" value="{{.Query}}">
@@ -56,7 +66,7 @@
 </label>
 <button type="submit">ابحث</button>
 </form>
-<form method="post" action="/pos/shifts/{{.ShiftID}}/customer">
+<form method="post" action="/pos/shifts/{{.ShiftID}}/customer" class="search-form pos-customer-form">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>العميل
 <select name="customer_id">
@@ -66,9 +76,11 @@
 </label>
 <button type="submit">اربط العميل بالسلة</button>
 </form>
+</section>
 {{end}}
 
 {{if not .CartCustomerID}}
+<section class="pos-panel pos-level-preview">
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
 <input type="hidden" name="q" value="{{.Query}}">
@@ -83,8 +95,10 @@
 </label>
 <button type="submit">شوف الأسعار</button>
 </form>
+</section>
 {{end}}
 
+<section class="pos-panel pos-products">
 <h2>المنتجات</h2>
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
@@ -103,7 +117,7 @@
 <h3>{{.Name}}</h3>
 <p class="price">سعر البيع: {{.EffectivePrice}} جنيه ({{$.LevelLabel}}){{if .Area}} / متر مربع{{end}}{{if .Linear}} / متر طولي{{end}}{{if ne .EffectivePrice .Price}} — القطاعي {{.Price}}{{end}}{{if .Levels}} ({{.Levels}}){{end}}</p>
 {{if $.CanSell}}
-<form method="post" action="/pos/shifts/{{$.ShiftID}}/lines">
+<form method="post" action="/pos/shifts/{{$.ShiftID}}/lines" class="pos-add-form">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="source" value="{{.Source}}">
 <input type="hidden" name="product" value="{{.PublicID}}">
@@ -118,27 +132,29 @@
 </label>
 </details>
 {{end}}{{if .Linear}}
-<label>الطول بالمتر
+<label class="pos-dim-single">الطول بالمتر
 <input type="text" name="width_m" inputmode="decimal" required>
 </label>
 {{end}}
-{{if $.CartCustomerID}}<p>مستوى السعر: {{$.LevelLabel}} (مستوى العميل)</p>
+{{if $.CartCustomerID}}<p class="pos-level-note badge badge--info">مستوى السعر: {{$.LevelLabel}} (مستوى العميل)</p>
 {{else}}<input type="hidden" name="price_level" value="{{$.Level}}">
-<p>مستوى السعر: {{$.LevelLabel}} — غيّره من «معاينة الأسعار» فوق</p>{{end}}
-<label>الكمية
+<p class="pos-level-note badge badge--warning">مستوى السعر: {{$.LevelLabel}} — غيّره من «معاينة الأسعار» فوق</p>{{end}}
+<label class="pos-qty">الكمية
 <input type="number" name="qty" value="1" min="1" required>
 </label>
-<button type="submit">ضيف للسلة</button>
+<button type="submit" class="pos-add-btn">ضيف للسلة</button>
 </form>
 {{end}}
 </section>
-{{else}}<p>مفيش منتجات مطابقة — ضيف منتج من إعدادات نقطة البيع تحت، أو استخدم بند مخصص</p>
+{{else}}<p class="pos-empty">مفيش منتجات مطابقة — ضيف منتج من إعدادات نقطة البيع تحت، أو استخدم بند مخصص</p>
 {{end}}
 </div>
+</section>
 
 {{if .CanSell}}
+<section class="pos-panel pos-custom">
 <h2>بند مخصص</h2>
-<form method="post" action="/pos/shifts/{{.ShiftID}}/lines">
+<form method="post" action="/pos/shifts/{{.ShiftID}}/lines" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <input type="hidden" name="price_level" value="{{.Level}}">
 <label>اسم البند
@@ -150,25 +166,31 @@
 <label>الكمية
 <input type="number" name="qty" value="1" min="1" required>
 </label>
-<button type="submit">ضيف البند</button>
+<button type="submit" class="pos-big-btn">ضيف البند</button>
 </form>
+</section>
 {{end}}
+</div>
 
+<div class="pos-col-side">
+
+<section class="pos-panel pos-cart">
 <h2>السلة</h2>
-<table>
+<table class="pos-cart-table">
 <thead>
 <tr><th>البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr>
 </thead>
 <tbody>
-{{range .Cart}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.UnitPrice}}</td><td>{{.Total}}</td></tr>
-{{else}}<tr><td colspan="4">السلة فاضية</td></tr>
+{{range .Cart}}<tr><td>{{.Label}}</td><td class="amount">{{.Qty}}</td><td class="amount">{{.UnitPrice}}</td><td class="amount pos-line-total">{{.Total}}</td></tr>
+{{else}}<tr class="empty-row pos-cart-empty"><td colspan="4">السلة فاضية</td></tr>
 {{end}}</tbody>
 </table>
-<p class="totals">الإجمالي قبل الضريبة: {{.CartGross}} · ضريبة القيمة المضافة: {{.CartVAT}} · <strong>المطلوب: {{.CartGrand}} جنيه</strong></p>
+<p class="totals pos-totals">الإجمالي قبل الضريبة: {{.CartGross}} · ضريبة القيمة المضافة: {{.CartVAT}} · <strong>المطلوب: {{.CartGrand}} جنيه</strong></p>
 
 {{if .CanSell}}
+<section class="pos-panel pos-checkout">
 <h2>إتمام البيع</h2>
-<form method="post" action="/pos/shifts/{{.ShiftID}}/checkout">
+<form method="post" action="/pos/shifts/{{.ShiftID}}/checkout" class="pos-checkout-form">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>وسيلة الدفع
 <select name="method">
@@ -178,29 +200,36 @@
 <label>المبلغ المستلم بالجنيه (سيبه فاضي لو بالظبط)
 <input type="text" name="tendered" inputmode="decimal">
 </label>
-<button type="submit">تم البيع</button>
+<button type="submit" class="pos-checkout-btn">تم البيع</button>
 </form>
-<form method="post" action="/pos/shifts/{{.ShiftID}}/clear">
+<form method="post" action="/pos/shifts/{{.ShiftID}}/clear" class="pos-clear-form">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-<button type="submit">امسح السلة</button>
+<button type="submit" class="btn-secondary pos-clear-btn">امسح السلة</button>
 </form>
+</section>
 {{end}}
+</section>
+</div>
+</div>
 
+<section class="pos-panel pos-sales">
 <h2>عمليات الوردية</h2>
-<table>
+<table class="pos-money-table">
 <thead>
 <tr><th>فاتورة</th><th>النوع</th><th>الوسيلة</th><th>المبلغ</th><th>الرسوم</th><th>المسترجع</th><th>المتبقي</th></tr>
 </thead>
 <tbody>
 {{range .Sales}}<tr>
-<td>{{.InvoiceNumber}}</td><td>{{.KindLabel}}</td><td>{{.MethodName}}</td>
+<td class="amount">{{.InvoiceNumber}}</td><td><span class="badge">{{.KindLabel}}</span></td><td>{{.MethodName}}</td>
 <td>{{.Amount}}</td><td>{{.FeeAmount}}</td><td>{{.Refunded}}</td><td>{{.Remaining}}</td>
 </tr>
-{{else}}<tr><td colspan="7">مفيش عمليات في الوردية دي لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش عمليات في الوردية دي لسه</td></tr>
 {{end}}</tbody>
 </table>
+</section>
 
 {{if .CanRefund}}
+<section class="pos-panel pos-refund">
 <h2>استرداد عملية</h2>
 <p>عمليات قابلة للاسترداد من الوردية دي وورديات قبلها في نفس الفرع — الاسترداد بيتسجل على الوردية المفتوحة دي.</p>
 <form method="get" action="/pos" class="search-form">
@@ -211,7 +240,7 @@
 </label>
 <button type="submit">ابحث</button>
 </form>
-<table>
+<table class="pos-money-table pos-refund-table">
 <thead>
 <tr><th>فاتورة</th><th>التاريخ</th><th>الوردية</th><th>الوسيلة</th><th>المبلغ</th><th>المسترجع</th><th>المتبقي</th><th>استرداد</th></tr>
 </thead>
@@ -220,25 +249,27 @@
 <td>{{.InvoiceNumber}}</td><td>{{.Date}}</td><td>{{.ShiftLabel}}</td><td>{{.MethodName}}</td>
 <td>{{.Amount}}</td><td>{{.Refunded}}</td><td>{{.Remaining}}</td>
 <td>
-<form method="post" action="/pos/shifts/{{$.ShiftID}}/refund">
+<form method="post" action="/pos/shifts/{{$.ShiftID}}/refund" class="pos-refund-form">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="sale" value="{{.PublicID}}">
 <label>المبلغ (فاضي = الكل {{.Remaining}})
 <input type="text" name="amount" inputmode="decimal">
 </label>
-<button type="submit">استرد</button>
+<button type="submit" class="btn-danger pos-refund-btn">استرد</button>
 </form>
 </td>
 </tr>
-{{else}}<tr><td colspan="8">مفيش عمليات قابلة للاسترداد{{if .RefundQuery}} مطابقة للبحث{{end}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="8">مفيش عمليات قابلة للاسترداد{{if .RefundQuery}} مطابقة للبحث{{end}}</td></tr>
 {{end}}</tbody>
 </table>
+</section>
 {{end}}
 
 {{if .CanShift}}
+<section class="pos-panel pos-shift-close">
 <h2>قفل الوردية والمطابقة</h2>
-<p>المتوقع: كاش {{.ExpectedCash}} (شامل العهدة) · كارت {{.ExpectedCard}} · تحويل {{.ExpectedTr}} جنيه. اكتب المعدود فعليًا:</p>
-<form method="post" action="/pos/shifts/{{.ShiftID}}/close">
+<p class="pos-expected">المتوقع: كاش {{.ExpectedCash}} (شامل العهدة) · كارت {{.ExpectedCard}} · تحويل {{.ExpectedTr}} جنيه. اكتب المعدود فعليًا:</p>
+<form method="post" action="/pos/shifts/{{.ShiftID}}/close" class="pos-form-grid pos-close-form">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>كاش معدود بالجنيه
 <input type="text" name="actual_cash" inputmode="decimal">
@@ -249,16 +280,18 @@
 <label>تحويل معدود بالجنيه
 <input type="text" name="actual_transfer" inputmode="decimal">
 </label>
-<button type="submit">اقفل الوردية</button>
+<button type="submit" class="pos-big-btn">اقفل الوردية</button>
 </form>
+</section>
 {{end}}
 {{else}}
-<p>مفيش وردية مفتوحة — افتح وردية عشان تبدأ البيع</p>
+<p class="pos-empty pos-no-shift">مفيش وردية مفتوحة — افتح وردية عشان تبدأ البيع</p>
 {{end}}
 
 {{if .Closed}}
+<section class="pos-panel pos-closed">
 <h2>آخر ورديات مقفولة (متوقع / معدود / فرق)</h2>
-<table>
+<table class="pos-money-table">
 <thead>
 <tr><th>النقطة</th><th>اتقفلت</th><th>كاش</th><th>كارت</th><th>تحويل</th></tr>
 </thead>
@@ -271,13 +304,15 @@
 </tr>{{end}}
 </tbody>
 </table>
+</section>
 {{end}}
 
 {{if .CanManage}}
+<section class="pos-panel pos-settings">
 <h2>إعدادات نقطة البيع</h2>
 
 <h3>نقطة بيع جديدة</h3>
-<form method="post" action="/pos/terminals">
+<form method="post" action="/pos/terminals" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>الاسم
 <input type="text" name="name" required>
@@ -286,7 +321,7 @@
 </form>
 
 <h3>وسيلة دفع جديدة</h3>
-<form method="post" action="/pos/methods">
+<form method="post" action="/pos/methods" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>الاسم
 <input type="text" name="name" required>
@@ -311,7 +346,7 @@
 </form>
 
 <h3>منتج جديد</h3>
-<form method="post" action="/pos/products">
+<form method="post" action="/pos/products" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>الاسم
 <input type="text" name="name" required>
@@ -340,7 +375,7 @@
 
 <h3>خامات المنتج (BOM) — خصم مخزون تلقائي</h3>
 <p>اربط كل منتج بالورق اللي بيستهلكه: عند قفل الفاتورة (أو وصول الشغلانة لجاهز للتسليم) النظام بيخصم من مخزون الفرع وبيسجل تكلفة الخامة لربحية الشغلانة. لو المخزون مش كافي، القفل بيترفض لحد ما تستلم أو تحوّل ورق — المخزون عمره ما ينزل بالسالب. «ثابت لكل بند فاتورة» يعني الكمية بتتخصم مرة على كل بند في الفاتورة فيه المنتج ده (نفس المنتج على بندين = خصمين)، وكمية البند نفسها ما بتضربش فيها. وصفة الشغلانة بتتجمد وقت قفل فاتورتها: تعديل أو تعطيل أو إضافة خامة بعد القفل بيأثر على الشغلانات الجاية بس، مش على شغلانة مقفولة لسه ما وصلتش لجاهز. سطر اتخصم بيه قبل كده ما بيتحذفش — عطّله بدل الحذف.</p>
-<form method="post" action="/pos/bom">
+<form method="post" action="/pos/bom" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>المنتج
 <select name="product">
@@ -368,16 +403,16 @@
 </label>
 <button type="submit">ضيف الخامة</button>
 </form>
-<table>
+<table class="pos-money-table pos-bom-table">
 <thead>
 <tr><th>المنتج</th><th>الخامة</th><th>الاستهلاك</th><th>الكمية بالفرخ</th><th>هالك %</th><th>الحالة</th><th>تعديل / تعطيل / حذف</th></tr>
 </thead>
 <tbody>
 {{range .BOMLines}}{{$row := .}}<tr>
 <td>{{.ProductName}}</td><td>{{.PaperLabel}}</td><td>{{.BasisLabel}}</td><td>{{.Qty}}</td><td>{{.WastePct}}</td>
-<td>{{if .Active}}شغالة{{else}}معطلة{{end}}</td>
+<td>{{if .Active}}<span class="badge badge--success">شغالة</span>{{else}}<span class="badge badge--warning">معطلة</span>{{end}}</td>
 <td>
-<form method="post" action="/pos/bom/{{.PublicID}}/edit">
+<form method="post" action="/pos/bom/{{.PublicID}}/edit" class="pos-bom-edit">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <label>الخامة <select name="paper">{{range $.BOMPapers}}<option value="{{.PublicID}}"{{if eq .PublicID $row.PaperPublicID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
 <label>الاستهلاك <select name="basis">
@@ -401,9 +436,10 @@
 </form>
 </td>
 </tr>
-{{else}}<tr><td colspan="7">مفيش خامات مربوطة بمنتجات لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش خامات مربوطة بمنتجات لسه</td></tr>
 {{end}}</tbody>
 </table>
+</section>
 {{end}}
 </main>
 </body>

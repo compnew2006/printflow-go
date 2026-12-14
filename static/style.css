@@ -15,6 +15,8 @@
    Polish PR 3 (work order + tracking + order views): scrollable
    pricing tab bar, form grids, totals hierarchy, stage-badge
    contrast, scan/sheet-cut/die-cut, customer profile, invoice.
+   Polish PR 4 (POS cashier): product grid + sticky cart two
+   columns on desktop, stacked at 390px, 48px touch targets.
    There is no dark mode in the product, so none is added here. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
@@ -106,6 +108,7 @@
 
   /* Minimum touch target for every control. */
   --touch-min: 2.75rem; /* 44px */
+  --touch-pos: 3rem; /* 48px: cashier targets, hit fast all shift */
 }
 
 /* ---- 2. Base ----------------------------------------------------- */
@@ -1627,4 +1630,326 @@ body.invoice-page .finalise-form {
   body.customer-profile-page .portal-token button { width: 100%; }
   .danger-zone button { width: 100%; }
   body.order-page dl { grid-template-columns: minmax(5.5rem, auto) 1fr; }
+}
+
+/* ---- 23. POS cashier layout (polish PR 4) ------------------------ */
+/* Class hooks only: no Arabic copy, pricing or shift logic changed.
+   Desktop is two columns — products/custom on the inline-start
+   side, cart + checkout sticky at the inline end — and one stacked
+   column at 390px. Every cashier target is ≥48px (--touch-pos):
+   product tiles, quantity, payment and refund controls are hit
+   fast, one-handed, all shift. Money stays tabular throughout. */
+
+body.pos-page main > h1 {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: var(--space-5);
+}
+
+/* Nav + open-shift chips: full-height tap targets, not text links. */
+body.pos-page .pos-nav, body.pos-page .pos-shift-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+body.pos-page .pos-nav a, body.pos-page .pos-shift-chips a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-pos);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-weight: 600;
+  text-decoration: none;
+}
+body.pos-page .pos-nav a:hover, body.pos-page .pos-shift-chips a:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+body.pos-page .pos-shift-chips a.badge--success {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+/* Panels: one quiet surface per job (shift, customer, products,
+   cart, refund, settings); the cart alone carries shadow + a
+   stronger border because it is where the money is. */
+body.pos-page .pos-panel {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-surface-muted) 45%, var(--color-surface));
+  padding: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+body.pos-page .pos-panel > h2 { margin-top: 0; }
+body.pos-page .pos-panel > :last-child { margin-bottom: 0; }
+body.pos-page .pos-shift-head {
+  background: var(--color-accent-soft);
+  border-color: var(--color-success-border);
+}
+body.pos-page .pos-shift-head h2 { color: var(--color-accent-text); margin-bottom: var(--space-2); }
+body.pos-page .pos-shift-close {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+body.pos-page .pos-refund { border-color: var(--color-danger-border); }
+body.pos-page .pos-refund > h2 { color: var(--color-danger-text); }
+body.pos-page .pos-cart {
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* Expected cash/card/transfer: amounts set apart, tabular. */
+body.pos-page .pos-expected { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+body.pos-page .pos-expected strong {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-size: var(--text-lg);
+}
+body.pos-page .pos-shift-close .pos-expected strong {
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+/* Two-column cashier layout; cart sticks while products scroll. */
+body.pos-page .pos-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+body.pos-page .pos-col-main, body.pos-page .pos-col-side { min-width: 0; }
+@media (min-width: 64rem) {
+  body.pos-page .pos-layout { grid-template-columns: minmax(0, 1fr) 22rem; }
+  body.pos-page .pos-col-side {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100dvh - var(--space-8));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+/* 48px floor for every cashier control. */
+body.pos-page button, body.pos-page input, body.pos-page select,
+body.pos-page summary { min-height: var(--touch-pos); }
+body.pos-page .pos-big-btn { min-width: 12rem; padding-inline: var(--space-6); }
+body.pos-page .search-form { margin-bottom: var(--space-3); }
+body.pos-page .search-form button { flex: 0 0 auto; padding-inline: var(--space-6); }
+
+/* Paired fields (open/close shift, custom item, settings forms). */
+body.pos-page .pos-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+body.pos-page .pos-form-grid label { margin-bottom: 0; min-width: 0; }
+body.pos-page .pos-form-grid .pos-big-btn { grid-column: 1 / -1; justify-self: start; }
+body.pos-page .pos-form-grid input { font-variant-numeric: tabular-nums; }
+
+/* Customer picker + price-level preview: who the cart prices for
+   reads before any product is tapped. */
+body.pos-page .pos-customer-current {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-md);
+  background: var(--color-info-bg);
+  color: var(--color-info-text);
+  overflow-wrap: anywhere;
+}
+body.pos-page .pos-customer-none {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+body.pos-page .pos-customer-form { margin-bottom: 0; }
+body.pos-page .pos-level-preview { padding-block: var(--space-4); }
+body.pos-page .pos-level-preview .search-form { margin-bottom: 0; }
+body.pos-page .pos-level-preview select { font-weight: 700; }
+
+/* Product tiles: name, price, level badge, quantity, one big add
+   button pinned to the tile foot so rows of tiles align. */
+body.pos-page .pos-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-3);
+}
+body.pos-page .pos-card {
+  display: flex;
+  flex-direction: column;
+  min-height: var(--touch-pos);
+  box-shadow: var(--shadow-sm);
+}
+body.pos-page .pos-card h3 { font-size: var(--text-base); overflow-wrap: anywhere; }
+body.pos-page .pos-card .price { font-size: var(--text-lg); overflow-wrap: anywhere; }
+body.pos-page .pos-add-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: var(--space-2);
+}
+body.pos-page .pos-add-form label { margin-bottom: 0; }
+body.pos-page .pos-level-note {
+  display: block;
+  border-radius: var(--radius-md);
+  white-space: normal;
+  text-align: center;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+body.pos-page .pos-qty { margin-top: auto; }
+body.pos-page .pos-qty input {
+  text-align: center;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+body.pos-page .pos-add-btn { width: 100%; padding-inline: var(--space-3); }
+
+/* Dimension dialog (area products): a ruled disclosure whose
+   summary is a 48px target; width/height pair side by side. */
+body.pos-page .dim-dialog {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  padding: 0 var(--space-3) var(--space-2);
+  margin-bottom: 0;
+}
+body.pos-page .dim-dialog summary {
+  padding: var(--space-2) 0;
+  color: var(--color-accent-text);
+}
+body.pos-page .dim-dialog[open] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-3);
+  padding-bottom: var(--space-3);
+}
+body.pos-page .dim-dialog[open] summary { grid-column: 1 / -1; }
+body.pos-page .dim-dialog label { min-width: 0; }
+body.pos-page .dim-dialog input, body.pos-page .pos-dim-single input {
+  text-align: center;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cart: line totals bold, empty state unmistakable, totals box
+   with the amount due set apart (text stays one string). */
+body.pos-page .pos-cart-table th, body.pos-page .pos-cart-table td {
+  padding-inline: var(--space-2);
+}
+body.pos-page .pos-cart-table td { padding-block: var(--space-3); }
+body.pos-page .pos-cart-table td:first-child { min-width: 5.5rem; }
+body.pos-page .pos-line-total { font-weight: 700; color: var(--color-accent-text); }
+body.pos-page .pos-cart-empty td { font-size: var(--text-lg); font-weight: 600; }
+body.pos-page .pos-totals {
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+body.pos-page .pos-totals strong {
+  display: block;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 2px solid var(--color-accent);
+  font-size: var(--text-xl);
+  color: var(--color-accent-text);
+}
+
+/* Checkout is a ruled zone inside the cart panel, not a nested
+   card: payment method + tendered large, one full-width sale
+   button, clear-cart quieter below it. */
+body.pos-page .pos-checkout {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-4) 0 0;
+  margin: var(--space-4) 0 0;
+}
+body.pos-page .pos-checkout-form select,
+body.pos-page .pos-checkout-form input {
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+body.pos-page .pos-checkout-btn {
+  width: 100%;
+  min-height: 3.5rem;
+  font-size: var(--text-lg);
+}
+body.pos-page .pos-clear-form { margin-top: var(--space-3); }
+body.pos-page .pos-clear-btn { width: 100%; }
+
+/* Shift sales / refundable / closed / BOM: tabular money, refund
+   action full-width in its cell so it cannot be fat-fingered
+   into the neighbouring row. */
+body.pos-page .pos-money-table td { font-variant-numeric: tabular-nums; }
+body.pos-page .pos-refund-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 10rem;
+}
+body.pos-page .pos-refund-form label { margin-bottom: 0; }
+body.pos-page .pos-refund-form input {
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+body.pos-page .pos-refund-btn { width: 100%; }
+body.pos-page .pos-empty {
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  text-align: center;
+  font-weight: 600;
+}
+body.pos-page .pos-no-shift { margin-bottom: var(--space-5); }
+
+/* Settings: ruled sub-sections, BOM edit forms paired fields. */
+body.pos-page .pos-settings h3 {
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+body.pos-page .pos-settings > h2 + h3 { margin-top: 0; padding-top: 0; border-top: none; }
+body.pos-page .pos-bom-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  min-width: 16rem;
+  margin-bottom: var(--space-2);
+}
+body.pos-page .pos-bom-edit label { margin-bottom: 0; min-width: 0; font-size: var(--text-xs); }
+body.pos-page .pos-bom-edit button { grid-column: 1 / -1; }
+body.pos-page .pos-bom-table td form + form { margin-top: var(--space-2); }
+body.pos-page .pos-bom-table td form button { width: 100%; }
+
+/* 390px: stacked columns, two product tiles across, every
+   primary action full width. */
+@media (max-width: 40rem) {
+  body.pos-page .pos-panel { padding: var(--space-4); }
+  body.pos-page .pos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.pos-page .pos-card { padding: var(--space-3); }
+  body.pos-page .pos-card .price { font-size: var(--text-base); }
+  body.pos-page .pos-level-note { font-size: var(--text-xs); padding-inline: var(--space-2); }
+  body.pos-page .pos-form-grid { grid-template-columns: minmax(0, 1fr); }
+  body.pos-page .pos-form-grid .pos-big-btn { justify-self: stretch; width: 100%; }
+  body.pos-page .search-form label { flex: 1 1 9rem; }
+  body.pos-page .search-form button { flex: 0 0 auto; padding-inline: var(--space-4); }
+  body.pos-page .pos-nav a { flex: 1 1 auto; justify-content: center; }
+  body.pos-page .pos-expected strong { font-size: var(--text-base); }
 }
