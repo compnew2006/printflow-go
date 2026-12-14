@@ -3597,9 +3597,10 @@ body.pos-page .pos-shortcuts strong {
 }
 
 /* Tablet cashier (768px): products + sticky cart side by side
-   instead of a long stacked scroll; desktop keeps the wider cart
-   from section 23. */
-@media (min-width: 48rem) {
+   instead of a long stacked scroll. Capped below the section 23
+   desktop breakpoint (64rem) so the narrower 19rem cart / 10rem
+   tiles never override the desktop 22rem cart / 11rem tiles. */
+@media (min-width: 48rem) and (max-width: 63.99rem) {
   body.pos-page .pos-layout { grid-template-columns: minmax(0, 1fr) 19rem; }
   body.pos-page .pos-col-side {
     position: sticky;
@@ -3758,10 +3759,14 @@ body.shop-page main > section:not(.portal-section):not(.done-card):not(.banner-c
 }
 body.shop-page main > section > .card { margin: 0; min-width: 0; }
 body.shop-page main > section > .card h3 { margin-top: 0; overflow-wrap: anywhere; }
-body.shop-page main > section > .card table {
-  display: block;
-  overflow-x: auto;
-  margin-bottom: 0;
+body.shop-page main > section > .card table { margin-bottom: 0; }
+/* Block + internal scroll only below desktop: display:block on a
+   table shrinks its columns to content width at wide viewports. */
+@media (max-width: 79.99rem) {
+  body.shop-page main > section > .card table {
+    display: block;
+    overflow-x: auto;
+  }
 }
 
 body.shop-page .banner-card {
@@ -3831,9 +3836,13 @@ body.shop-page .product-card .amount {
 }
 body.shop-page .product-card form {
   display: grid;
+  /* Shrinkable single column: the qty input's intrinsic width
+     otherwise overflows a two-across card at 320px. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin-top: auto;
 }
+body.shop-page .product-card form > * { min-width: 0; }
 body.shop-page .product-card label { margin-bottom: 0; }
 body.shop-page .product-card input[type="number"] {
   min-height: var(--touch-pos);
@@ -3864,10 +3873,13 @@ body.shop-page .cart-section {
   box-shadow: var(--shadow-md);
 }
 body.shop-page .cart-section h2 { margin-top: 0; }
-body.shop-page .cart-section table {
-  display: block;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+/* Block + internal scroll only below desktop (see card table). */
+@media (max-width: 79.99rem) {
+  body.shop-page .cart-section table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 body.shop-page .cart-section td { font-variant-numeric: tabular-nums; }
 body.shop-page .cart-section th, body.shop-page .cart-section td {
@@ -3920,10 +3932,14 @@ body.shop-page .faq-card p { color: var(--color-text-muted); }
 body.portal-page .btn-approve, body.portal-page .btn-reject {
   min-height: 3.25rem;
 }
-body.portal-page table {
-  display: block;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+/* Block + internal scroll only below desktop (see card table);
+   the POS refund-dialog table keeps its block at every width. */
+@media (max-width: 79.99rem) {
+  body.portal-page table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 body.portal-page td { overflow-wrap: anywhere; }
 

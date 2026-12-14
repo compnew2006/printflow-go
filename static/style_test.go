@@ -72,7 +72,18 @@ func TestStyleGroup4POSStorefront(t *testing.T) {
 		"body.pos-page dialog.dim-dialog, body.pos-page dialog.pos-returns-dialog {",
 		"body.pos-page dialog.dim-dialog::backdrop",
 		"body.pos-page .pos-returns-dialog .pos-refund-table {",
-		"@media (min-width: 48rem) {\n  body.pos-page .pos-layout",
+		// Tablet two-column cashier, capped below the 64rem desktop
+		// breakpoint so it cannot override the wider desktop cart.
+		"@media (min-width: 48rem) and (max-width: 63.99rem) {\n  body.pos-page .pos-layout",
+		// Table block/scroll treatment stops below desktop width;
+		// the refund-dialog table keeps it at every width.
+		"@media (max-width: 79.99rem) {\n  body.shop-page main > section > .card table {",
+		"@media (max-width: 79.99rem) {\n  body.shop-page .cart-section table {",
+		"@media (max-width: 79.99rem) {\n  body.portal-page table {",
+		// Product-card form column shrinks instead of overflowing
+		// a two-across card at 320px.
+		"grid-template-columns: minmax(0, 1fr);\n  gap: var(--space-2);\n  margin-top: auto;",
+		"body.shop-page .product-card form > * { min-width: 0; }",
 		"body.shop-page main { max-width: 72rem; }",
 		"body.shop-page .announcement-bar {",
 		"body.shop-page .banner-card {",
