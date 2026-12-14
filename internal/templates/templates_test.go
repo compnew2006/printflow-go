@@ -43,6 +43,9 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 		"CatalogProductsHTML": templates.CatalogProductsHTML,
 		"CatalogProductHTML":  templates.CatalogProductHTML,
 		"ErrorHTML":           templates.ErrorHTML,
+		"POSHTML":             templates.POSHTML,
+		"POSShiftHTML":        templates.POSShiftHTML,
+		"POSReportsHTML":      templates.POSReportsHTML,
 	}
 	for name, src := range all {
 		if strings.TrimSpace(src) == "" {
@@ -62,8 +65,9 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 		// same-origin external clients live.js and kanban.js.
 		rest := strings.ReplaceAll(src, `<script src="/static/live.js" defer></script>`, "")
 		rest = strings.ReplaceAll(rest, `<script src="/static/kanban.js" defer></script>`, "")
+		rest = strings.ReplaceAll(rest, `<script src="/static/pos.js" defer></script>`, "")
 		if strings.Contains(rest, "<script") {
-			t.Errorf("%s carries a script other than /static/live.js or /static/kanban.js", name)
+			t.Errorf("%s carries a script other than live/kanban/pos.js", name)
 		}
 	}
 }

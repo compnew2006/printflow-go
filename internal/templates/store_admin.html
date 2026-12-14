@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إدارة المتجر — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="quotations-page store-admin-page">
+<main>
+<h1>إدارة المتجر</h1>
+<p class="lede">محتوى صفحة المتجر العامة: الإعلان والواجهة والبانرات وأعمالنا والأسئلة الشائعة ومناطق التوصيل وكوبونات الخصم. المنتجات نفسها من نقطة البيع — هنا بس تصنيفها في المتجر.</p>
+{{if .ShopPath}}<p><a class="btn" href="{{.ShopPath}}" target="_blank" rel="noopener">افتح صفحة المتجر</a>
+<a class="btn btn-secondary" href="/storefront-requests">طلبات المتجر</a></p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+
+<section class="card">
+<h2>إعدادات المتجر</h2>
+<form class="form-grid" method="post" action="/store-admin/settings">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label class="span-2">شريط الإعلان (أعلى الصفحة)
+<input type="text" name="announcement" value="{{.Settings.Announcement}}" maxlength="300" placeholder="زي خصم 10% بكود WELCOME10">
+</label>
+<label>عنوان الواجهة
+<input type="text" name="hero_title" value="{{.Settings.HeroTitle}}" maxlength="200">
+</label>
+<label>وصف الواجهة
+<input type="text" name="hero_subtitle" value="{{.Settings.HeroSubtitle}}" maxlength="500">
+</label>
+<label>الحد الأدنى لطلب السلة (جنيه، فاضي = مفيش)
+<input type="text" name="min_order" value="{{.MinOrder}}" inputmode="decimal">
+</label>
+<label><input type="checkbox" name="open" value="1"{{if .Settings.Open}} checked{{end}}> المتجر مفتوح لاستقبال الطلبات</label>
+<button type="submit">احفظ الإعدادات</button>
+</form>
+</section>
+
+<section class="card">
+<h2>البانرات</h2>
+{{range .Banners}}<article class="card">
+<h3>{{.Title}}{{if not .Active}} <span class="badge badge--warning">مخفي</span>{{end}}</h3>
+{{if .Subtitle}}<p>{{.Subtitle}}</p>{{end}}
+<details><summary>تعديل</summary>
+<form class="form-grid" method="post" action="/store-admin/banners/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>العنوان <input type="text" name="title" value="{{.Title}}" required maxlength="200"></label>
+<label>الوصف <input type="text" name="subtitle" value="{{.Subtitle}}" maxlength="500"></label>
+<label>رابط الصورة <input type="url" name="image_url" value="{{.ImageURL}}" dir="ltr"></label>
+<label>رابط عند الضغط <input type="text" name="link_url" value="{{.LinkURL}}" dir="ltr"></label>
+<label>الترتيب <input type="number" name="sort_order" value="{{.SortOrder}}"></label>
+<label><input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}> ظاهر</label>
+<button type="submit">احفظ</button>
+</form>
+<form method="post" action="/store-admin/banners/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-reject" type="submit">احذف البانر</button>
+</form>
+</details>
+</article>
+{{else}}<p class="empty">مفيش بانرات لسه.</p>{{end}}
+<h3>بانر جديد</h3>
+<form class="form-grid" method="post" action="/store-admin/banners">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>العنوان <input type="text" name="title" required maxlength="200"></label>
+<label>الوصف <input type="text" name="subtitle" maxlength="500"></label>
+<label>رابط الصورة <input type="url" name="image_url" dir="ltr" placeholder="https://"></label>
+<label>رابط عند الضغط <input type="text" name="link_url" dir="ltr"></label>
+<label>الترتيب <input type="number" name="sort_order" value="0"></label>
+<label><input type="checkbox" name="active" value="1" checked> ظاهر</label>
+<button type="submit">ضيف بانر</button>
+</form>
+</section>
+
+<section class="card">
+<h2>أعمالنا (معرض الشغل)</h2>
+{{range .Works}}<article class="card">
+<h3>{{.Title}}{{if .Category}} <span class="badge badge--info">{{.Category}}</span>{{end}}{{if not .Active}} <span class="badge badge--warning">مخفي</span>{{end}}</h3>
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+<details><summary>تعديل</summary>
+<form class="form-grid" method="post" action="/store-admin/works/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>العنوان <input type="text" name="title" value="{{.Title}}" required maxlength="200"></label>
+<label>التصنيف <input type="text" name="category" value="{{.Category}}" maxlength="100"></label>
+<label class="span-2">الوصف <textarea name="description" maxlength="1000" rows="3">{{.Description}}</textarea></label>
+<label>رابط الصورة <input type="url" name="image_url" value="{{.ImageURL}}" dir="ltr"></label>
+<label>الترتيب <input type="number" name="sort_order" value="{{.SortOrder}}"></label>
+<label><input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}> ظاهر</label>
+<button type="submit">احفظ</button>
+</form>
+<form method="post" action="/store-admin/works/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-reject" type="submit">احذف العمل</button>
+</form>
+</details>
+</article>
+{{else}}<p class="empty">مفيش أعمال معروضة لسه.</p>{{end}}
+<h3>عمل جديد</h3>
+<form class="form-grid" method="post" action="/store-admin/works">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>العنوان <input type="text" name="title" required maxlength="200"></label>
+<label>التصنيف <input type="text" name="category" maxlength="100" placeholder="زي فلاير / بروشور"></label>
+<label class="span-2">الوصف <textarea name="description" maxlength="1000" rows="3"></textarea></label>
+<label>رابط الصورة <input type="url" name="image_url" dir="ltr" placeholder="https://"></label>
+<label>الترتيب <input type="number" name="sort_order" value="0"></label>
+<label><input type="checkbox" name="active" value="1" checked> ظاهر</label>
+<button type="submit">ضيف عمل</button>
+</form>
+</section>
+
+<section class="card">
+<h2>تصنيفات المنتجات في المتجر</h2>
+<p class="lede">منتجات نقطة البيع (بالقطعة) اللي بتظهر في سلة المتجر — حط لكل منتج تصنيفه.</p>
+{{range .Products}}<form class="row-form" method="post" action="/store-admin/products/{{.PublicID}}/category">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<strong>{{.Name}}</strong> <span class="amount">{{.Price}} جنيه</span>
+<label>التصنيف <input type="text" name="category" value="{{.Category}}" maxlength="100"></label>
+<button type="submit">احفظ التصنيف</button>
+</form>
+{{else}}<p class="empty">مفيش منتجات بالقطعة في نقطة البيع لسه — ضيفها من صفحة نقطة البيع وهتظهر هنا وفي المتجر.</p>{{end}}
+</section>
+
+<section class="card">
+<h2>الأسئلة الشائعة</h2>
+{{range .FAQs}}<article class="card">
+<h3>{{.Question}}{{if not .Active}} <span class="badge badge--warning">مخفي</span>{{end}}</h3>
+<p>{{.Answer}}</p>
+<details><summary>تعديل</summary>
+<form class="form-grid" method="post" action="/store-admin/faqs/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label class="span-2">السؤال <input type="text" name="question" value="{{.Question}}" required maxlength="300"></label>
+<label class="span-2">الإجابة <textarea name="answer" required maxlength="2000" rows="3">{{.Answer}}</textarea></label>
+<label>الترتيب <input type="number" name="sort_order" value="{{.SortOrder}}"></label>
+<label><input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}> ظاهر</label>
+<button type="submit">احفظ</button>
+</form>
+<form method="post" action="/store-admin/faqs/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-reject" type="submit">احذف السؤال</button>
+</form>
+</details>
+</article>
+{{else}}<p class="empty">مفيش أسئلة شائعة لسه.</p>{{end}}
+<h3>سؤال جديد</h3>
+<form class="form-grid" method="post" action="/store-admin/faqs">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label class="span-2">السؤال <input type="text" name="question" required maxlength="300"></label>
+<label class="span-2">الإجابة <textarea name="answer" required maxlength="2000" rows="3"></textarea></label>
+<label>الترتيب <input type="number" name="sort_order" value="0"></label>
+<label><input type="checkbox" name="active" value="1" checked> ظاهر</label>
+<button type="submit">ضيف سؤال</button>
+</form>
+</section>
+
+<section class="card">
+<h2>مناطق التوصيل</h2>
+{{range .Zones}}<article class="card">
+<h3>{{.Name}} — {{.Fee}} جنيه{{if .ETAText}} ({{.ETAText}}){{end}}{{if not .Active}} <span class="badge badge--warning">مخفي</span>{{end}}</h3>
+<details><summary>تعديل</summary>
+<form class="form-grid" method="post" action="/store-admin/zones/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>اسم المنطقة <input type="text" name="name" value="{{.Name}}" required maxlength="100"></label>
+<label>رسوم التوصيل (جنيه) <input type="text" name="fee" value="{{.Fee}}" inputmode="decimal"></label>
+<label>مدة التوصيل <input type="text" name="eta_text" value="{{.ETAText}}" maxlength="100" placeholder="زي نفس اليوم"></label>
+<label>الترتيب <input type="number" name="sort_order" value="{{.SortOrder}}"></label>
+<label><input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}> ظاهر</label>
+<button type="submit">احفظ</button>
+</form>
+<form method="post" action="/store-admin/zones/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-reject" type="submit">احذف المنطقة</button>
+</form>
+</details>
+</article>
+{{else}}<p class="empty">مفيش مناطق توصيل — العميل هيستلم من الفرع بس.</p>{{end}}
+<h3>منطقة جديدة</h3>
+<form class="form-grid" method="post" action="/store-admin/zones">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم المنطقة <input type="text" name="name" required maxlength="100"></label>
+<label>رسوم التوصيل (جنيه) <input type="text" name="fee" inputmode="decimal" placeholder="40"></label>
+<label>مدة التوصيل <input type="text" name="eta_text" maxlength="100" placeholder="زي نفس اليوم"></label>
+<label>الترتيب <input type="number" name="sort_order" value="0"></label>
+<label><input type="checkbox" name="active" value="1" checked> ظاهر</label>
+<button type="submit">ضيف منطقة</button>
+</form>
+</section>
+
+<section class="card">
+<h2>كوبونات الخصم</h2>
+<p class="lede">الكوبون بيشتغل على سلة المنتجات وبيتخصم عند تسعير الطلب. مرات الاستخدام بتتحسب عند إرسال الطلب وبترجع لو الطلب اترفض.</p>
+{{range .Coupons}}<article class="card">
+<h3 dir="ltr">{{.Code}}</h3>
+<p>{{if eq .Kind "percent"}}خصم {{.Value}}٪{{else}}خصم {{.ValueText}} جنيه{{end}}
+{{if .MinSubtotal}} — من {{.MinSubtotal}} جنيه{{end}}
+{{if .MaxDiscount}} — بحد أقصى {{.MaxDiscount}} جنيه{{end}}
+{{if .StartsOn}} — من {{.StartsOn}}{{end}}{{if .EndsOn}} لحد {{.EndsOn}}{{end}}
+— اتستخدم {{.UsedCount}}{{if .MaxUses}} من {{.MaxUses}}{{end}} مرة
+{{if not .Active}}<span class="badge badge--warning">موقوف</span>{{end}}</p>
+<details><summary>تعديل</summary>
+<form class="form-grid" method="post" action="/store-admin/coupons/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>الكود <input type="text" name="code" value="{{.Code}}" required maxlength="32" dir="ltr"></label>
+<label>نوع الخصم
+<select name="kind">
+<option value="percent"{{if eq .Kind "percent"}} selected{{end}}>نسبة ٪</option>
+<option value="fixed"{{if eq .Kind "fixed"}} selected{{end}}>مبلغ ثابت (جنيه)</option>
+</select></label>
+<label>القيمة (٪ أو جنيه) <input type="text" name="value" value="{{.ValueText}}" required inputmode="decimal"></label>
+<label>الحد الأدنى للسلة (جنيه، فاضي = مفيش) <input type="text" name="min_subtotal" value="{{if .MinSubtotal}}{{.MinSubtotal}}{{end}}" inputmode="decimal"></label>
+<label>أقصى خصم (جنيه، فاضي = مفيش) <input type="text" name="max_discount" value="{{if .MaxDiscount}}{{.MaxDiscount}}{{end}}" inputmode="decimal"></label>
+<label>يبدأ يوم <input type="date" name="starts_on" value="{{.StartsOn}}"></label>
+<label>ينتهي يوم <input type="date" name="ends_on" value="{{.EndsOn}}"></label>
+<label>أقصى مرات استخدام (0 = مفتوح) <input type="number" name="max_uses" value="{{.MaxUses}}" min="0"></label>
+<label><input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}> شغال</label>
+<button type="submit">احفظ</button>
+</form>
+<form method="post" action="/store-admin/coupons/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-reject" type="submit">احذف الكوبون</button>
+</form>
+</details>
+</article>
+{{else}}<p class="empty">مفيش كوبونات لسه.</p>{{end}}
+<h3>كوبون جديد</h3>
+<form class="form-grid" method="post" action="/store-admin/coupons">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الكود <input type="text" name="code" required maxlength="32" dir="ltr" placeholder="WELCOME10"></label>
+<label>نوع الخصم
+<select name="kind">
+<option value="percent">نسبة ٪</option>
+<option value="fixed">مبلغ ثابت (جنيه)</option>
+</select></label>
+<label>القيمة (٪ أو جنيه) <input type="text" name="value" required inputmode="decimal" placeholder="10"></label>
+<label>الحد الأدنى للسلة (جنيه، فاضي = مفيش) <input type="text" name="min_subtotal" inputmode="decimal"></label>
+<label>أقصى خصم (جنيه، فاضي = مفيش) <input type="text" name="max_discount" inputmode="decimal"></label>
+<label>يبدأ يوم <input type="date" name="starts_on"></label>
+<label>ينتهي يوم <input type="date" name="ends_on"></label>
+<label>أقصى مرات استخدام (0 = مفتوح) <input type="number" name="max_uses" value="0" min="0"></label>
+<label><input type="checkbox" name="active" value="1" checked> شغال</label>
+<button type="submit">ضيف كوبون</button>
+</form>
+</section>
+</main>
+</body>
+</html>

@@ -65,6 +65,9 @@ type Movement struct {
 	BranchID   int64
 	CreatedAt  string
 	CreatedBy  int64
+	// TransferID links the paired out/in rows of a wallet
+	// transfer (migration 053); '' for ordinary movements.
+	TransferID string
 }
 
 // walletBalanceExpr is the computed-balance SQL for a wallets row
@@ -344,7 +347,7 @@ func (s *Store) SearchMovements(ctx context.Context, sc BranchScope, q string, l
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT movements.id, movements.wallet_id, wallets.name, movements.kind,
 			movements.amount, movements.label, movements.branch_id,
-			movements.created_at, movements.created_by
+			movements.created_at, movements.created_by, COALESCE(movements.transfer_id, '')
 		 FROM movements JOIN wallets ON wallets.id = movements.wallet_id`+
 			where+` ORDER BY movements.id DESC LIMIT ? OFFSET ?`,
 		append(args, limit, offset)...,
@@ -358,7 +361,7 @@ func (s *Store) SearchMovements(ctx context.Context, sc BranchScope, q string, l
 		var m Movement
 		var amount int64
 		if err := rows.Scan(&m.ID, &m.WalletID, &m.WalletName, &m.Kind,
-			&amount, &m.Label, &m.BranchID, &m.CreatedAt, &m.CreatedBy); err != nil {
+			&amount, &m.Label, &m.BranchID, &m.CreatedAt, &m.CreatedBy, &m.TransferID); err != nil {
 			return nil, 0, fmt.Errorf("scan movement: %w", err)
 		}
 		m.Amount = money.Piaster(amount)
@@ -368,4 +371,108 @@ func (s *Store) SearchMovements(ctx context.Context, sc BranchScope, q string, l
 		return nil, 0, fmt.Errorf("list movements: %w", err)
 	}
 	return movements, total, nil
+}
+
+// WalletTransfer is the TransferWallet input.
+type WalletTransfer struct {
+	FromWalletID int64
+	ToWalletID   int64
+	Amount       money.Piaster
+	Label        string // optional; a default naming both wallets is used
+	CreatedBy    int64
+}
+
+// WalletTransferResult identifies the paired movements.
+type WalletTransferResult struct {
+	TransferID    string
+	OutMovementID int64
+	InMovementID  int64
+}
+
+// TransferWallet moves amount between two wallets atomically
+// (EgyPrint gap audit 2026-12-14): a guarded 'out' on the source
+// (computed balance must cover it — ErrInsufficientWalletBalance,
+// nothing written) and the matching 'in' on the target, both
+// carrying one shared transfer_id, in ONE transaction. Same-wallet
+// and non-positive amounts are ErrValidation; an unknown wallet on
+// either side is ErrWalletNotFound. Each movement inherits its own
+// wallet's branch, so a cross-branch transfer is visible in both.
+func (s *Store) TransferWallet(ctx context.Context, tr WalletTransfer) (WalletTransferResult, error) {
+	if tr.Amount <= 0 {
+		return WalletTransferResult{}, validationErrorf("مبلغ التحويل لازم يكون أكبر من صفر")
+	}
+	if tr.FromWalletID == tr.ToWalletID {
+		return WalletTransferResult{}, validationErrorf("ما ينفعش تحوّل لنفس المحفظة — اختار محفظة تانية")
+	}
+	tr.Label = strings.TrimSpace(tr.Label)
+	transferID, err := newPublicID()
+	if err != nil {
+		return WalletTransferResult{}, fmt.Errorf("generate transfer id: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return WalletTransferResult{}, fmt.Errorf("begin wallet transfer: %w", err)
+	}
+	defer tx.Rollback()
+	// Resolve both wallets first (names for the default label,
+	// branch for the 'in' row) so an unknown target refuses
+	// before any movement is written.
+	var fromName, toName string
+	var toBranchID int64
+	err = tx.QueryRowContext(ctx, `SELECT name FROM wallets WHERE id = ?`, tr.FromWalletID).Scan(&fromName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WalletTransferResult{}, ErrWalletNotFound
+	}
+	if err != nil {
+		return WalletTransferResult{}, fmt.Errorf("transfer source lookup: %w", err)
+	}
+	err = tx.QueryRowContext(ctx, `SELECT name, branch_id FROM wallets WHERE id = ?`, tr.ToWalletID).Scan(&toName, &toBranchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WalletTransferResult{}, ErrWalletNotFound
+	}
+	if err != nil {
+		return WalletTransferResult{}, fmt.Errorf("transfer target lookup: %w", err)
+	}
+	label := tr.Label
+	if label == "" {
+		label = "تحويل من " + fromName + " إلى " + toName
+	}
+	if err := guardedWalletOutTransferTx(ctx, tx, tr.FromWalletID, tr.Amount, label, tr.CreatedBy, transferID); err != nil {
+		return WalletTransferResult{}, err
+	}
+	var outID int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT id FROM movements WHERE transfer_id = ? AND kind = 'out'`, transferID).Scan(&outID); err != nil {
+		return WalletTransferResult{}, fmt.Errorf("read transfer out movement: %w", err)
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO movements (wallet_id, kind, amount, label, branch_id, created_by, transfer_id)
+		 VALUES (?, 'in', ?, ?, ?, ?, ?)`,
+		tr.ToWalletID, int64(tr.Amount), label, toBranchID, tr.CreatedBy, transferID)
+	if err != nil {
+		return WalletTransferResult{}, fmt.Errorf("insert transfer in movement: %w", err)
+	}
+	inID, err := res.LastInsertId()
+	if err != nil {
+		return WalletTransferResult{}, fmt.Errorf("transfer in movement id: %w", err)
+	}
+	if tr.CreatedBy > 0 {
+		var fromPublicID string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT public_id FROM wallets WHERE id = ?`, tr.FromWalletID).Scan(&fromPublicID); err != nil {
+			return WalletTransferResult{}, fmt.Errorf("transfer source public id: %w", err)
+		}
+		var fromBranchID int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT branch_id FROM wallets WHERE id = ?`, tr.FromWalletID).Scan(&fromBranchID); err != nil {
+			return WalletTransferResult{}, fmt.Errorf("transfer source branch: %w", err)
+		}
+		if err := s.LogTx(ctx, tx, tr.CreatedBy, "treasury.transfer", "wallet", fromPublicID, fromBranchID); err != nil {
+			return WalletTransferResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return WalletTransferResult{}, fmt.Errorf("commit wallet transfer: %w", err)
+	}
+	return WalletTransferResult{TransferID: transferID, OutMovementID: outID, InMovementID: inID}, nil
 }

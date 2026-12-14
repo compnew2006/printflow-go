@@ -68,6 +68,28 @@
 <button type="submit">سجّل الحركة</button>
 </form>
 
+<h2>تحويل بين المحافظ</h2>
+<form method="post" action="/treasury/transfer">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>من محفظة
+<select name="from_wallet">
+{{range .Wallets}}<option value="{{.PublicID}}"{{if eq $.FormTransferFrom .PublicID}} selected{{end}}>{{.Name}} ({{.Balance}} جنيه)</option>
+{{end}}</select>
+</label>
+<label>إلى محفظة
+<select name="to_wallet">
+{{range .Wallets}}<option value="{{.PublicID}}"{{if eq $.FormTransferTo .PublicID}} selected{{end}}>{{.Name}} ({{.Balance}} جنيه)</option>
+{{end}}</select>
+</label>
+<label>المبلغ بالجنيه
+<input type="text" name="amount" value="{{.FormTransferAmount}}" inputmode="decimal" required>
+</label>
+<label>الوصف (اختياري)
+<input type="text" name="label" value="{{.FormTransferLabel}}">
+</label>
+<button type="submit">حوّل</button>
+</form>
+
 <h2>الحركات</h2>
 <form class="filter-bar" method="get" action="/treasury">
 <label>بحث في وصف الحركة أو اسم المحفظة

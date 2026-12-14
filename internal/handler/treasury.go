@@ -67,6 +67,10 @@ type treasuryPage struct {
 	FormMovementKind   string
 	FormMovementAmount string
 	FormMovementLabel  string
+	FormTransferFrom   string
+	FormTransferTo     string
+	FormTransferAmount string
+	FormTransferLabel  string
 }
 
 // treasuryStore builds the tenant store for the session (403 Arabic

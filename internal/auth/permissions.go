@@ -130,20 +130,20 @@ var OperationSwitches = []Switch{
 	{"users", "create", "إضافة مستخدم", true, ""},
 	{"users", "permissions", "تعديل صلاحيات المستخدمين", true, ""},
 	{"users", "assign", "تعيين فرع / ربط موظف بمستخدم", true, ""},
-	{"reports", "export", "تصدير التقارير", true, ""},                           // Task 36: GET /reports/export.csv
-	{"followups", "view", "المتابعات (عرض وإرسال تذكير واتساب)", true, ""},      // Task F3: GET /follow-ups + chase
-	{"purchase_orders", "view", "أوامر الشراء (عرض)", true, ""},                 // Task F5: GET /purchase-orders
-	{"purchase_orders", "create", "إنشاء أمر شراء", true, ""},                   // Task F5: POST /purchase-orders
-	{"purchase_orders", "receive", "استلام أمر شراء (جزئي / كامل)", true, ""},   // Task F5: POST /purchase-orders/{id}/receive
-	{"activity", "export", "تصدير سجل النشاط", true, ""},                        // Task F6: GET /export/all.json carries activity_log and requires this key
-	{"shipments", "view", "الشحن والتسليم (عرض)", true, ""},                     // Task F8: GET /work-orders/{id}/shipments
-	{"shipments", "manage", "الشحن والتسليم (إضافة وتصحيح)", true, ""},          // Task F8: POST shipments + correct
-	{"pos", "sell", "بيع من نقطة البيع (سلة وإتمام بيع)", true, ""},             // EgyPrint item 1: POST /pos/shifts/{id}/lines|clear|checkout
-	{"pos", "shift", "فتح وقفل وردية الكاشير", true, ""},                        // EgyPrint item 1: POST /pos/shifts/open + /close
-	{"pos", "refund", "استرداد من عمليات الوردية", true, ""},                    // EgyPrint item 1: POST /pos/shifts/{id}/refund
-	{"pos", "manage", "إعدادات نقطة البيع (نقاط ووسائل دفع ومنتجات)", true, ""}, // EgyPrint item 1: POST /pos/terminals|methods|products
-	{"storefront", "manage", "طلبات المتجر (تسعير / رفض / تحويل)", true, ""},    // EgyPrint item 2: POST /storefront-requests/{id}/price|reject|convert
-	{"settings", "manage", "إعدادات المنظمة (تعديل)", true, ""},                 // owner order 2026-12-14: POST /settings
+	{"reports", "export", "تصدير التقارير", true, ""},                                      // Task 36: GET /reports/export.csv
+	{"followups", "view", "المتابعات (عرض وإرسال تذكير واتساب)", true, ""},                 // Task F3: GET /follow-ups + chase
+	{"purchase_orders", "view", "أوامر الشراء (عرض)", true, ""},                            // Task F5: GET /purchase-orders
+	{"purchase_orders", "create", "إنشاء أمر شراء", true, ""},                              // Task F5: POST /purchase-orders
+	{"purchase_orders", "receive", "استلام أمر شراء (جزئي / كامل)", true, ""},              // Task F5: POST /purchase-orders/{id}/receive
+	{"activity", "export", "تصدير سجل النشاط", true, ""},                                   // Task F6: GET /export/all.json carries activity_log and requires this key
+	{"shipments", "view", "الشحن والتسليم (عرض)", true, ""},                                // Task F8: GET /work-orders/{id}/shipments
+	{"shipments", "manage", "الشحن والتسليم (إضافة وتصحيح)", true, ""},                     // Task F8: POST shipments + correct
+	{"pos", "sell", "بيع من نقطة البيع (سلة وإتمام بيع)", true, ""},                        // EgyPrint item 1: POST /pos/shifts/{id}/lines|clear|checkout
+	{"pos", "shift", "فتح وقفل وردية الكاشير", true, ""},                                   // EgyPrint item 1: POST /pos/shifts/open + /close
+	{"pos", "refund", "استرداد من عمليات الوردية", true, ""},                               // EgyPrint item 1: POST /pos/shifts/{id}/refund
+	{"pos", "manage", "إعدادات نقطة البيع (نقاط ووسائل دفع ومنتجات)", true, ""},            // EgyPrint item 1: POST /pos/terminals|methods|products
+	{"storefront", "manage", "المتجر (تسعير الطلبات وإدارة المحتوى والكوبونات)", true, ""}, // EgyPrint item 2 + gap audit: POST /storefront-requests/{id}/price|reject|convert, /store-admin/*
+	{"settings", "manage", "إعدادات المنظمة (تعديل)", true, ""},                            // owner order 2026-12-14: POST /settings
 }
 
 // AllSwitches returns the full catalogue: 19 screens + 45 operations.

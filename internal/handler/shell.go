@@ -99,6 +99,7 @@ var shellNav = []shellNavGroup{
 		{Label: "الموظفون والمرتبات", Href: "/employees", Screen: "employees", Op: "view"},
 		{Label: "المستخدمون والصلاحيات", Href: "/users", Screen: "users", Op: "view"},
 		{Label: "سجل النشاط", Href: "/activity", Screen: "activity", Op: "view"},
+		{Label: "إعدادات المؤسسة", Href: "/settings", Screen: "users", Op: "view"},
 	}},
 }
 
@@ -121,19 +122,30 @@ var shellRoleLabels = map[string]string{
 
 // shellData is the layout.html shell-open partial's data.
 type shellData struct {
-	OrgName      string
-	UserName     string
-	RoleLabel    string
-	CSRFToken    string
-	Path         string
-	Groups       []shellNavGroup
-	ShowSearch   bool
-	ShowPrefs    bool
-	SimpleMode   bool
-	HideAmounts  bool
-	BackHref     string
-	BackLabel    string
-	CrumbCurrent string
+	OrgName       string
+	UserName      string
+	RoleLabel     string
+	CSRFToken     string
+	Path          string
+	Groups        []shellNavGroup
+	ShowSearch    bool
+	ShowPrefs     bool
+	SimpleMode    bool
+	HideAmounts   bool
+	BackHref      string
+	BackLabel     string
+	CrumbCurrent  string
+	Theme         string
+	Apps          []shellApp
+	CurrentApp    string
+	SubBar        []shellNavItem
+	Favorites     []shellNavItem
+	Notifications []string
+	Suggestions   []string
+}
+type shellApp struct {
+	Label, Href, Icon string
+	Active            bool
 }
 
 // shellExcludedPath reports whether path must never carry the shell
@@ -232,6 +244,33 @@ func (s *Server) renderShell(r *http.Request, user *auth.User) (string, string, 
 		data.Groups = shellGroups(shellNav, effective, user, prefs.SimpleMode, r.URL.Path)
 		data.ShowSearch = shellAllowed(effective, user, "customers", "view")
 	}
+	data.Theme = "light"
+	if user.Role != "super_admin" && sqldb != nil {
+		st := store.NewStore(sqldb, limits.Limits{})
+		if prefs, err := st.GetUserPrefs(r.Context(), user.ID); err == nil {
+			data.Theme = prefs.Theme
+			for _, href := range strings.Split(prefs.Favorites, ",") {
+				for _, g := range data.Groups {
+					for _, it := range g.Items {
+						if it.Href == href {
+							data.Favorites = append(data.Favorites, it)
+						}
+					}
+				}
+			}
+		}
+		rows, err := sqldb.QueryContext(r.Context(), "SELECT template || ' — ' || status FROM notifications ORDER BY id DESC LIMIT 8")
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var n string
+				if rows.Scan(&n) == nil {
+					data.Notifications = append(data.Notifications, n)
+				}
+			}
+		}
+	}
+	data.Apps, data.CurrentApp, data.SubBar = shellApps(data.Groups, r.URL.Path)
 	data.BackHref, data.BackLabel, data.CrumbCurrent = shellBack(r.URL.Path, data.Groups)
 	var open, closeBuf bytes.Buffer
 	if err := shellTemplate.ExecuteTemplate(&open, "shell-open", data); err != nil {
@@ -501,4 +540,33 @@ func shellWrap(body []byte, open, closeMarkup string) ([]byte, bool) {
 	out.WriteString(closeMarkup)
 	out.Write(body[end:])
 	return out.Bytes(), true
+}
+
+func shellApps(groups []shellNavGroup, path string) ([]shellApp, string, []shellNavItem) {
+	icons := map[string]string{"الرئيسية": "⌂", "مبيعات": "▦", "إنتاج": "⚙", "مخزون": "▤", "مالية": "◈", "إدارة": "☰", "المنصة": "⬢"}
+	var apps []shellApp
+	current := ""
+	var sub []shellNavItem
+	for _, g := range groups {
+		href := "/"
+		if len(g.Items) > 0 {
+			href = g.Items[0].Href
+		}
+		active := false
+		for _, it := range g.Items {
+			if shellPathMatches(it.Href, path) {
+				active = true
+				current = g.Label
+				sub = g.Items
+			}
+		}
+		apps = append(apps, shellApp{g.Label, href, icons[g.Label], active})
+	}
+	// EgyPrint-style 8-app launcher: pad with the deferred accounting
+	// app shown disabled-by-absence is dishonest, so only real apps.
+	if current == "" && len(groups) > 0 {
+		current = groups[0].Label
+		sub = groups[0].Items
+	}
+	return apps, current, sub
 }

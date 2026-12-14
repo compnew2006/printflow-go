@@ -8,7 +8,9 @@
 </head>
 <body class="portal-page shop-page">
 <main>
-<h1 class="public-title">{{.ShopName}}</h1>
+{{if .Announcement}}<p class="notice announcement-bar">{{.Announcement}}</p>{{end}}
+<h1 class="public-title">{{if .HeroTitle}}{{.HeroTitle}}{{else}}{{.ShopName}}{{end}}</h1>
+{{if .HeroSubtitle}}<p class="lede hero-subtitle">{{.HeroSubtitle}}</p>{{end}}
 {{if or .OrgName .OrgLogoURL}}<header class="org-header">
 {{if .OrgLogoURL}}<img class="org-logo" src="{{.OrgLogoURL}}" alt="شعار المنظمة">{{end}}
 {{if .OrgName}}<p class="org-name">{{.OrgName}}</p>{{end}}
@@ -23,6 +25,11 @@
 {{if .RequestURL}}<p class="request-link-box">رابط صفحة طلبك (احفظه، هو اللي هتتابع وتعتمد منه — الرابط ده للطلب ده بس):<br>
 <a href="{{.RequestURL}}">{{.RequestURL}}</a></p>{{end}}
 <p class="note">الدفع بيكون في المحل أو تحويل بنكي بعد اعتمادك للسعر والبروفة — مفيش دفع أونلاين هنا.</p>
+</section>
+{{else if not .StoreOpen}}
+<section class="done-card">
+<h2>المتجر مقفول مؤقتًا</h2>
+<p>مش بنستقبل طلبات أونلاين دلوقتي — كلمنا واتساب وهنساعدك على طول.</p>
 </section>
 {{else}}
 {{if .Products}}
@@ -44,7 +51,73 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<form class="shop-form form-grid" method="post" action="/shop/{{.Slug}}/request" enctype="multipart/form-data">
+{{range .Banners}}<section class="card banner-card">
+<h2>{{.Title}}</h2>
+{{if .Subtitle}}<p>{{.Subtitle}}</p>{{end}}
+{{if .ImageURL}}<p><img src="{{.ImageURL}}" alt="{{.Title}}"></p>{{end}}
+{{if .LinkURL}}<p><a class="btn" href="{{.LinkURL}}">اعرف أكتر</a></p>{{end}}
+</section>
+{{end}}
+
+{{if .Categories}}<nav class="filter-bar categories-bar" aria-label="تصنيفات المتجر">
+<a class="btn btn-secondary" href="/shop/{{.Slug}}">الكل</a>
+{{range .Categories}}<a class="btn btn-secondary{{if eq . $.SelectedCategory}} badge--info{{end}}" href="/shop/{{$.Slug}}?category={{.}}">{{.}}</a>
+{{end}}</nav>
+{{end}}
+
+{{if .Products}}<section class="portal-section products-section">
+<h2>منتجات جاهزة للطلب</h2>
+<div class="kpi-grid products-grid">
+{{range .Products}}<article class="card product-card">
+<h3>{{.Name}}</h3>
+{{if .Category}}<p><span class="badge badge--info">{{.Category}}</span></p>{{end}}
+<p class="amount">{{.Price}} جنيه</p>
+<form method="post" action="/shop/{{$.Slug}}/cart/add">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="product_id" value="{{.PublicID}}">
+<label>الكمية <input type="number" name="qty" value="1" min="1" max="100000"></label>
+<button type="submit">ضيف للسلة</button>
+</form>
+</article>
+{{end}}</div>
+</section>
+{{end}}
+
+{{if .CartLines}}<section class="card cart-section" id="cart">
+<h2>سلة الطلب</h2>
+<table class="detail-table">
+<thead><tr><th>المنتج</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead>
+<tbody>
+{{range .CartLines}}<tr><td>{{.Name}}</td><td>{{.Qty}}</td><td>{{.UnitPrice}} جنيه</td><td>{{.LineTotal}} جنيه</td></tr>
+{{end}}</tbody>
+</table>
+<p class="amount">إجمالي السلة: {{.CartSubtotal}} جنيه{{if .MinOrder}} (الحد الأدنى للطلب {{.MinOrder}} جنيه){{end}}</p>
+<p class="note">السلة بتتبعت مع طلبك تحت — اكتب كود الخصم ومنطقة التوصيل في نموذج الطلب، والخصم بيتحسب عندنا قبل التسعير النهائي.</p>
+<form method="post" action="/shop/{{.Slug}}/cart/clear">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button class="btn-secondary" type="submit">فضّي السلة</button>
+</form>
+</section>
+{{end}}
+
+{{if .Works}}<section class="portal-section works-section">
+<h2>أعمالنا</h2>
+<div class="kpi-grid works-grid">
+{{range .Works}}<article class="card work-card">
+<h3>{{.Title}}</h3>
+{{if .Category}}<p><span class="badge badge--info">{{.Category}}</span></p>{{end}}
+{{if .ImageURL}}<p><img src="{{.ImageURL}}" alt="{{.Title}}"></p>{{end}}
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+</article>
+{{end}}</div>
+</section>
+{{end}}
+
+<nav class="filter-bar work-types-bar" aria-label="أنواع الشغل">
+{{range .WorkTypes}}<a class="btn btn-secondary" href="/shop/{{$.Slug}}?work_type={{.}}#request">{{.}}</a>
+{{end}}</nav>
+
+<form class="shop-form form-grid" id="request" method="post" action="/shop/{{.Slug}}/request" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <p hidden aria-hidden="true"><label>سيب الخانة دي فاضية <input type="text" name="website" tabindex="-1" autocomplete="off"></label></p>
 <label>اسمك
@@ -78,14 +151,32 @@
 <label>التشطيب (اختياري)
 <input type="text" name="finish" value="{{.FormFinish}}" maxlength="100" placeholder="زي سولفان مطفي، قص، تجليد">
 </label>
-<label class="span-2">محتاج الشغل يوم
+<label>محتاج الشغل يوم
 <input type="date" name="needed_by" value="{{.FormNeededBy}}" required>
+</label>
+{{if .DeliveryZones}}<label>منطقة التوصيل (اختياري — سيبها لو هتستلم من الفرع)
+<select name="delivery_zone_id">
+<option value="">استلام من الفرع</option>
+{{range .DeliveryZones}}<option value="{{.PublicID}}"{{if eq .PublicID $.FormDeliveryZoneID}} selected{{end}}>{{.Name}} — {{.Fee}} جنيه{{if .ETAText}} ({{.ETAText}}){{end}}</option>
+{{end}}</select>
+</label>
+{{end}}<label>كود الخصم (اختياري)
+<input type="text" name="coupon_code" value="{{.FormCouponCode}}" maxlength="32" placeholder="زي WELCOME10">
 </label>
 <label class="span-2 upload-field">ملف التصميم (اختياري — PDF أو صورة)
 <input type="file" name="file" accept=".pdf,.ai,.jpg,.jpeg,.png,.svg">
 </label>
 <button class="btn-submit-lg" type="submit">ابعت الطلب</button>
 </form>
+
+{{if .FAQs}}<section class="portal-section faqs-section">
+<h2>الأسئلة الشائعة</h2>
+{{range .FAQs}}<details class="card faq-card">
+<summary>{{.Question}}</summary>
+<p>{{.Answer}}</p>
+</details>
+{{end}}</section>
+{{end}}
 {{end}}
 </main>
 </body>

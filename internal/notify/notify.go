@@ -100,6 +100,16 @@ func (l *LogNotifier) Send(_ context.Context, to, template string, params map[st
 	if err != nil {
 		return err
 	}
+	return l.record(to, template, params, text)
+}
+
+// SendText records a pre-rendered message (settings-center custom
+// template body) under its template code.
+func (l *LogNotifier) SendText(_ context.Context, to, template, text string) error {
+	return l.record(to, template, nil, text)
+}
+
+func (l *LogNotifier) record(to, template string, params map[string]string, text string) error {
 	if strings.TrimSpace(to) == "" {
 		return errors.New("notify: recipient phone is required")
 	}
@@ -167,6 +177,30 @@ func Render(template string, params map[string]string) (string, error) {
 	}
 }
 
+// RenderCustom fills a shop-edited template body (settings center,
+// migration 053): {customer_name} {invoice_number} {quote_number}
+// {total}. A missing customer name degrades to the same greeting
+// Render uses; other missing values render empty rather than leaving
+// a raw placeholder in a customer message.
+func RenderCustom(body string, params map[string]string) string {
+	name := strings.TrimSpace(params["customer_name"])
+	if name == "" {
+		name = "عميلنا العزيز"
+	}
+	text := strings.NewReplacer(
+		"{customer_name}", name,
+		"{invoice_number}", params["invoice_number"],
+		"{quote_number}", params["quote_number"],
+		"{total}", params["total"],
+	).Replace(body)
+	// Missing values must not leave dangling fragments from the
+	// seeded bodies ("(فاتورة رقم )", "بإجمالي  جنيه").
+	text = strings.ReplaceAll(text, " (فاتورة رقم )", "")
+	text = strings.ReplaceAll(text, " بإجمالي  جنيه", "")
+	text = strings.ReplaceAll(text, " رقم  ", " ")
+	return text
+}
+
 // NormalizePhone turns a stored customer phone into the digits-only
 // international form the gateway expects: spaces/dashes/parentheses
 // and a leading + are stripped, and an Egyptian local mobile
@@ -229,14 +263,20 @@ type WhatsAppNotifier struct {
 func (w *WhatsAppNotifier) Enabled() bool { return strings.TrimSpace(w.BaseURL) != "" }
 
 func (w *WhatsAppNotifier) Send(ctx context.Context, to, template string, params map[string]string) error {
+	text, err := Render(template, params)
+	if err != nil {
+		return err
+	}
+	return w.SendText(ctx, to, template, text)
+}
+
+// SendText sends pre-rendered text (settings-center custom template
+// body) through the same gateway path as Send.
+func (w *WhatsAppNotifier) SendText(ctx context.Context, to, template, text string) error {
 	if !w.Enabled() {
 		return errors.New("notify: whatsapp gateway URL is not configured")
 	}
 	phone, err := NormalizePhone(to)
-	if err != nil {
-		return err
-	}
-	text, err := Render(template, params)
 	if err != nil {
 		return err
 	}
