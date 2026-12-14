@@ -59,6 +59,47 @@ func TestStyleTokensAndControls(t *testing.T) {
 	}
 }
 
+// Design overhaul Group 4 (POS + storefront): the numpad, category
+// chips and dimension/returns dialogs are styled (they shipped as
+// native/inline boxes), the cashier is two-column from tablet
+// width, and the storefront grids/cart/FAQ carry their own rules
+// at a shop measure — all in this one stylesheet.
+func TestStyleGroup4POSStorefront(t *testing.T) {
+	for _, want := range []string{
+		"body.pos-page .pos-numpad {",
+		`body.pos-page .pos-numpad button[data-pos-key="⌫"]`,
+		"body.pos-page .pos-category-chips a {",
+		"body.pos-page dialog.dim-dialog, body.pos-page dialog.pos-returns-dialog {",
+		"body.pos-page dialog.dim-dialog::backdrop",
+		"body.pos-page .pos-returns-dialog .pos-refund-table {",
+		// Tablet two-column cashier, capped below the 64rem desktop
+		// breakpoint so it cannot override the wider desktop cart.
+		"@media (min-width: 48rem) and (max-width: 63.99rem) {\n  body.pos-page .pos-layout",
+		// Table block/scroll treatment stops below desktop width;
+		// the refund-dialog table keeps it at every width.
+		"@media (max-width: 79.99rem) {\n  body.shop-page main > section > .card table {",
+		"@media (max-width: 79.99rem) {\n  body.shop-page .cart-section table {",
+		"@media (max-width: 79.99rem) {\n  body.portal-page table {",
+		// Product-card form column shrinks instead of overflowing
+		// a two-across card at 320px.
+		"grid-template-columns: minmax(0, 1fr);\n  gap: var(--space-2);\n  margin-top: auto;",
+		"body.shop-page .product-card form > * { min-width: 0; }",
+		"body.shop-page main { max-width: 72rem; }",
+		"body.shop-page .announcement-bar {",
+		"body.shop-page .banner-card {",
+		"body.shop-page .categories-bar a.badge--info {",
+		"body.shop-page .products-grid, body.shop-page .works-grid {",
+		"body.shop-page .product-card button {",
+		"body.shop-page .cart-section .amount {",
+		"body.shop-page .faq-card summary {",
+		"body.portal-page .btn-approve, body.portal-page .btn-reject {",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+}
+
 // tokenValue extracts --name: #hex from the first block whose
 // selector contains marker (":root {" or ".app-shell.theme-dark {").
 func tokenValue(t *testing.T, marker, name string) string {
