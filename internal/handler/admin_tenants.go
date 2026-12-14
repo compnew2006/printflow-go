@@ -57,10 +57,31 @@ type adminTenantRow struct {
 }
 
 // adminTenantsPageData is the template data for the management page.
+type planOption struct{ Value, Label string }
+
+// planLabel/statusLabel keep raw English ids out of the Arabic UI
+// (owner audit 2026-12-14); unknown values pass through unchanged.
+func planLabel(name string) string {
+	if name == "default" {
+		return "الافتراضية"
+	}
+	return name
+}
+func (row adminTenantRow) PlanLabel() string { return planLabel(row.Plan) }
+func (row adminTenantRow) StatusLabel() string {
+	switch row.Status {
+	case "active":
+		return "شغالة"
+	case "suspended":
+		return "موقوفة"
+	}
+	return row.Status
+}
+
 type adminTenantsPageData struct {
 	Error     string
 	CSRFToken string
-	Plans     []string
+	Plans     []planOption
 	Tenants   []adminTenantRow
 }
 
@@ -196,14 +217,14 @@ func (s *Server) renderAdminTenants(w http.ResponseWriter, r *http.Request, errM
 		return
 	}
 	defer planRows.Close()
-	var plans []string
+	var plans []planOption
 	for planRows.Next() {
 		var name string
 		if err := planRows.Scan(&name); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		plans = append(plans, name)
+		plans = append(plans, planOption{Value: name, Label: planLabel(name)})
 	}
 	if err := planRows.Err(); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -261,7 +282,7 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 	adminLogin := strings.TrimSpace(r.FormValue("admin_login"))
 	adminPassword := r.FormValue("admin_password")
 	if name == "" || slug == "" || plan == "" || adminLogin == "" || adminPassword == "" {
-		s.renderAdminTenants(w, r, "كل الحقول مطلوبة — املأ الاسم والـ slug والخطة وبيانات الأدمن", http.StatusBadRequest)
+		s.renderAdminTenants(w, r, "كل الحقول مطلوبة — املأ الاسم ومعرّف المطبعة والخطة وبيانات الأدمن", http.StatusBadRequest)
 		return
 	}
 	// bcrypt silently truncates past 72 bytes, so an over-long password
@@ -297,9 +318,9 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 func provisionErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, tenant.ErrTenantSlugExists):
-		return "الـ slug ده مستخدَم قبل كده — اختار slug تاني"
+		return "المعرّف ده مستخدَم قبل كده — اختار معرّف تاني"
 	case errors.Is(err, tenant.ErrInvalidTenantSlug):
-		return "الـ slug لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system"
+		return "معرّف المطبعة لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system"
 	default:
 		return "حاول تاني"
 	}
