@@ -31,17 +31,17 @@
 <header class="shell-topbar">
 <label class="shell-menu-btn" for="shell-nav-toggle">القائمة</label>
 <span class="shell-topbar-org">{{.OrgName}}</span>
-<details class="shell-apps"><summary aria-label="مشغل التطبيقات">▦ التطبيقات</summary><div class="shell-apps-grid">{{range .Apps}}<a class="shell-app{{if .Active}} is-active{{end}}" href="{{.Href}}"><span aria-hidden="true">{{.Icon}}</span>{{.Label}}</a>{{end}}</div></details>
+<details class="shell-apps"><summary aria-label="مشغل التطبيقات">▦ <span class="shell-apps-label">التطبيقات</span></summary><div class="shell-apps-grid">{{range .Apps}}<a class="shell-app{{if .Active}} is-active{{end}}" href="{{.Href}}"><span aria-hidden="true">{{.Icon}}</span>{{.Label}}</a>{{end}}</div></details>
 <span class="shell-current-app">{{.CurrentApp}}</span>
 {{if .ShowSearch}}<form class="shell-search" method="get" action="/search" role="search">
-<label class="shell-search-label">بحث شامل
+<label class="shell-search-label"><span class="shell-search-text">بحث شامل</span>
 <input type="search" name="q" list="shell-suggestions" placeholder="عميل، فاتورة، منتج، شاشة" aria-label="بحث شامل"><datalist id="shell-suggestions">{{range .Suggestions}}<option value="{{.}}">{{end}}</datalist>
 </label>
 <button type="submit">ابحث</button>
 </form>{{end}}
 <span class="shell-user">أهلاً {{.UserName}}{{if .RoleLabel}} <span class="shell-role">{{.RoleLabel}}</span>{{end}}</span>
 <details class="shell-notifications"><summary>الإشعارات{{if .Notifications}} ({{len .Notifications}}){{end}}</summary><div class="shell-drawer">{{range .Notifications}}<p>{{.}}</p>{{else}}<p>مفيش إشعارات جديدة.</p>{{end}}<a href="/follow-ups">المتابعات</a></div></details>
-<details class="shell-user-menu"><summary>{{.UserName}}</summary><div class="shell-drawer"><p>{{.RoleLabel}}</p><a href="/settings">إعدادات المؤسسة</a><a href="/change-password">تغيير كلمة السر</a></div></details>
+<details class="shell-user-menu"><summary>{{.UserName}}</summary><div class="shell-drawer"><p>{{.RoleLabel}}</p><a href="/settings">إعدادات المؤسسة</a><a href="/change-password">تغيير كلمة السر</a><form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form></div></details>
 {{if .ShowPrefs}}<details class="shell-prefs">
 <summary>العرض</summary>
 <form method="post" action="/preferences">
@@ -53,7 +53,6 @@
 <button type="submit">احفظ</button>
 </form>
 </details>{{end}}
-<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form>
 </header>
 {{if .SubBar}}<nav class="shell-subbar" aria-label="شاشات {{.CurrentApp}}">{{range .SubBar}}<a class="shell-chip{{if .Active}} is-active{{end}}" href="{{.Href}}">{{.Label}}</a>{{end}}</nav>{{end}}
 {{if .BackHref}}<nav class="shell-crumb" aria-label="مسار التنقل">

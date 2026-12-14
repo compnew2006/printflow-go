@@ -28,7 +28,7 @@
 {{range .Columns}}<section class="card" data-kanban-column="{{.Canonical}}">
 <h3><span class="stage {{.StageClass}}">{{.Display}}</span> (<span data-kanban-count>{{len .Orders}}</span>)</h3>
 {{range .Orders}}<article class="card" draggable="true" data-order-id="{{.PublicID}}">
-<p class="meta-line">{{.PublicID}}{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}</p>
+<p class="meta-line">{{.Label}}{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}</p>
 <p>{{if .CustomerName}}{{.CustomerName}}{{else}}—{{end}}</p>
 <p data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span></p>
 <p class="meta-line">التسليم: {{if .DueDate}}{{.DueDate}}{{else}}—{{end}}{{if .Overdue}} — <span class="late">{{.OverdueLabel}}</span>{{end}}</p>
@@ -48,7 +48,7 @@
 </thead>
 <tbody>
 {{range .Orders}}<tr data-order-id="{{.PublicID}}">
-<td>{{.PublicID}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
+<td>{{.Label}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
 <td>{{if .CustomerName}}{{.CustomerName}}{{else}}—{{end}}</td>
 <td data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span></td>
 <td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}{{if .Overdue}}<br><span class="late">{{.OverdueLabel}}</span>{{end}}</td>

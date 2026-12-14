@@ -3243,3 +3243,292 @@ body:has(> .app-shell) { padding: 0; }
 .shell-chip.is-active{background:var(--color-accent);color:var(--color-on-accent);border-color:var(--color-accent)}
 .shell-current-app{font-weight:700;color:var(--color-accent-text)}
 @media(max-width:640px){.shell-apps-grid{grid-template-columns:repeat(2,7rem)}}
+
+/* ---- Layout + overflow (design Group 2, 2026-12-14) -------------
+   Presentation approach only (top bar / sub-bar / content measure /
+   title row / cards / drawers) in PrintFlow's own tokens. Rules:
+   the top bar is ONE row on desktop (>=80rem); below that the
+   search drops to its own full-width row and the rest stays one
+   row; the sidebar collapses under the menu button at <=56rem.
+   No page ever scrolls sideways: wide tables/boards scroll inside
+   their own box, everything else wraps or truncates. */
+
+/* Closed <details> panels must stay closed: the author display on
+   .shell-drawer/.shell-apps-grid otherwise overrides the UA rule
+   that hides closed-details content, leaving invisible-but-laid-out
+   panels hanging off the viewport edge (Group 2 audit catch). */
+.shell-apps:not([open]) .shell-apps-grid,
+.shell-notifications:not([open]) .shell-drawer,
+.shell-user-menu:not([open]) .shell-drawer,
+.shell-prefs:not([open]) form { display: none; }
+
+/* Content measure: ~1280px cap, centred, one gutter. Narrow
+   per-page measures (order/print/scan) keep their caps below. */
+.page { max-width: 80rem; }
+.app-main > main { margin-inline: auto; }
+body.reports-page main, body.activity-page main,
+body.assets-page main, body.costs-page main,
+body.counters-page main, body.employees-page main,
+body.quotations-page main, body.tracking-page main,
+body.users-page main, body.pos-page main,
+body.purchase-orders-page main { max-width: 80rem; }
+body.customer-profile-page main, body.customers-page main,
+body.expenses-page main, body.suppliers-page main,
+body.treasury-page main, body.workorder-page main,
+body.diecut-page main, body.catalog-page main,
+body.sheetcut-page main, body.portal-page main,
+body.followups-page main, body.proofs-page main,
+body.purchase-order-page main, body.shipments-page main,
+body.obligations-page main, body.invoice-page main,
+body.installation-calendar-page main { max-width: 72rem; }
+main, .card, section { min-width: 0; }
+pre { max-width: 100%; overflow-x: auto; }
+input, select, textarea { max-width: 100%; }
+
+/* Page title: one size/rule on every page; title+actions rows
+   (.page-head where a template uses it, filter/report action bars
+   elsewhere) wrap instead of overflowing, actions at inline-end. */
+main > h1, .page > h1 {
+  font-size: var(--text-2xl);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: var(--space-5);
+  overflow-wrap: anywhere;
+}
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: var(--space-5);
+}
+.page-head > h1 { border-bottom: none; padding-bottom: 0; margin: 0; }
+.page-head .page-actions {
+  margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.filters, .report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Cards / KPI: 4-up on desktop, 2-up small, never crushed. */
+.kpi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  gap: var(--space-4);
+}
+.card { padding: var(--space-5); }
+.card > h2:first-child, .card > h3:first-child { margin-top: 0; }
+
+/* Tables: internal scroll only. Wrapped tables scroll in their
+   wrapper at every width; bare tables use the block trick below
+   desktop width, and fit-by-wrapping on desktop (headers wrap,
+   long values break) so no table pushes the page sideways. */
+.table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.table-wrap table {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
+th { white-space: normal; }
+td select, td input { min-width: 0; }
+.row-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+td.row-links { display: table-cell; }
+td.row-links a { display: inline-block; margin-inline-end: var(--space-3); }
+@media (max-width: 79.99rem) {
+  table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .table-wrap table { display: table; overflow: visible; }
+}
+
+/* Production board: stage columns side by side, scrolling inside
+   the board box; cards stack inside their column. */
+[data-kanban-board] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(15rem, 17rem);
+  gap: var(--space-4);
+  overflow-x: auto;
+  padding-bottom: var(--space-3);
+  -webkit-overflow-scrolling: touch;
+}
+[data-kanban-column] { padding: var(--space-4); }
+[data-kanban-column] .card {
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  box-shadow: none;
+}
+
+/* Drawers / dialogs: capped to the viewport, one radius/shadow. */
+.shell-drawer { width: min(20rem, calc(100vw - 3rem)); }
+.shell-apps-grid {
+  width: min(30rem, calc(100vw - 2rem));
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+}
+.shell-drawer form { margin: 0; }
+.shell-drawer form button { width: 100%; }
+dialog {
+  max-width: min(53rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}
+
+/* Sidebar: fixed measure, full-height sticky, own scroll. */
+.app-shell { grid-template-columns: 16rem minmax(0, 1fr); }
+.shell-side { height: 100dvh; }
+.shell-nav-link { overflow-wrap: anywhere; }
+
+/* Top bar: one 60px row on desktop. The org name lives in the
+   sidebar and the greeting duplicates the user menu, so both yield
+   space to the search field instead of wrapping the bar. */
+.shell-topbar {
+  flex-wrap: nowrap;
+  min-height: 3.75rem;
+  gap: var(--space-2) var(--space-3);
+  padding-block: var(--space-2);
+}
+.shell-topbar-org { display: none; }
+.shell-current-app {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 12rem;
+}
+.shell-search {
+  flex: 1 1 12rem;
+  max-width: 24rem;
+  align-items: center;
+  margin-inline-start: auto;
+}
+.shell-search-label { flex: 1 1 auto; min-width: 0; display: block; }
+.shell-search-text {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.shell-search input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+}
+.shell-user { display: none; }
+@media (min-width: 90rem) {
+  .shell-user { display: block; margin-inline-start: 0; }
+  .shell-search { margin-inline-start: 0; }
+}
+.shell-user-menu summary {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sub-bar: full-bleed strip, chips in one row scrolling inside
+   the strip on narrow screens instead of wrapping to 3 rows. */
+.shell-subbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin-inline: calc(-1 * var(--space-4));
+  padding-inline: var(--space-4);
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.shell-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  white-space: nowrap;
+}
+@media (min-width: 80rem) {
+  .shell-subbar { position: sticky; top: 3.75rem; z-index: 19; }
+}
+
+/* Breadcrumb/back: aligned to the content measure, current page
+   truncates instead of pushing the row wide. */
+.shell-crumb { max-width: 80rem; padding-top: var(--space-4); }
+.shell-crumb-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell-back { white-space: nowrap; }
+
+/* Below desktop: search takes its own full-width row; the rest of
+   the bar stays one row. Sidebar narrows, then collapses. */
+@media (max-width: 79.99rem) {
+  .shell-topbar { flex-wrap: wrap; }
+  .shell-search {
+    order: 5;
+    flex: 1 1 100%;
+    max-width: none;
+    margin-inline-start: 0;
+  }
+}
+@media (max-width: 72rem) {
+  .app-shell { grid-template-columns: 14rem minmax(0, 1fr); }
+}
+@media (max-width: 56rem) {
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .app-main { padding-inline: var(--space-3); }
+  .shell-topbar, .shell-subbar { margin-inline: calc(-1 * var(--space-3)); }
+  .shell-subbar { padding-inline: var(--space-3); }
+  main > h1, .page > h1 { font-size: var(--text-xl); }
+}
+/* Phone: icon-only apps launcher, no current-app label (the
+   sub-bar + title name the screen), compact summaries — one row
+   of controls plus the search row, nothing wraps mid-control. */
+@media (max-width: 40rem) {
+  .shell-apps-label, .shell-current-app { display: none; }
+  .shell-topbar { gap: var(--space-2); padding-inline: var(--space-3); }
+  .shell-menu-btn, .shell-prefs summary,
+  .shell-apps summary, .shell-notifications summary,
+  .shell-user-menu summary { padding-inline: var(--space-2); }
+  .shell-user-menu summary { max-width: 5.5rem; }
+  .card { padding: var(--space-4); }
+  .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+}
+
+@media print {
+  .shell-subbar { display: none !important; }
+  table { display: table; overflow: visible; }
+  .table-wrap { overflow: visible; }
+  .table-wrap table { width: 100%; }
+}
+
+/* Open top-bar panels on narrow screens pin to the viewport
+   instead of hanging off the summary's edge. */
+@media (max-width: 56rem) {
+  .shell-apps-grid, .shell-drawer, .shell-prefs form {
+    position: fixed;
+    inset-inline: var(--space-3);
+    top: 7.25rem;
+    width: auto;
+    max-height: calc(100dvh - 8.5rem);
+    overflow-y: auto;
+  }
+  .shell-apps-grid { grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); }
+}
+
+/* Tracking table: the human order number and dates never wrap
+   mid-value; the stage picker yields width to the customer. */
+body.tracking-page td:first-child { white-space: nowrap; font-weight: 600; }
+body.tracking-page .stage-form { display: flex; gap: var(--space-2); }
+body.tracking-page .stage-form select { max-width: 9.5rem; }
+body.tracking-page th, body.tracking-page td { padding-inline: var(--space-2); }

@@ -73,6 +73,7 @@ type stageOption struct {
 // pricing viewers and never reaches the workshop/designer views.
 type trackingRow struct {
 	PublicID       string
+	Label          string // human work-order number, see orderLabel
 	InvoiceNumber  string
 	CustomerName   string
 	Stage          string
@@ -228,6 +229,7 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 	for _, o := range orders {
 		row := trackingRow{
 			PublicID:       o.PublicID,
+			Label:          orderLabel(o.ID),
 			InvoiceNumber:  o.InvoiceNumber,
 			CustomerName:   o.CustomerName,
 			Stage:          o.Stage,
@@ -486,4 +488,12 @@ func overdueLabel(days int) string {
 	default:
 		return fmt.Sprintf("متأخر %d يوم", days)
 	}
+}
+
+// orderLabel is the human work-order identifier shown on the
+// tracking list/board (owner defect 2026-12-14): the sequential
+// order number, never the long internal public ID — that stays in
+// hrefs and data attributes only, where routing needs it.
+func orderLabel(id int64) string {
+	return fmt.Sprintf("أمر شغل #%d", id)
 }
