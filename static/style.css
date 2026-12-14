@@ -49,7 +49,7 @@
   --color-placeholder: #66766c; /* 4.8:1 on surface + italic (below) */
   --color-border: #d9e0d8;
   --color-border-strong: #a9b8ab;
-  --color-control-border: #8fa294; /* field edge reads at a glance */
+  --color-control-border: #758a7c; /* 3.7:1 on surface, 3.4:1 on bg (WCAG 1.4.11) */
 
   --color-accent: #0b6e4f; /* primary fill, white text 6.25:1 */
   --color-accent-hover: #095c42;
@@ -571,7 +571,7 @@ select option {
 input[aria-invalid="true"], select[aria-invalid="true"],
 textarea[aria-invalid="true"], .input-error {
   border-color: var(--color-danger);
-  background: color-mix(in srgb, var(--color-danger-bg) 45%, var(--color-surface));
+  background-color: color-mix(in srgb, var(--color-danger-bg) 45%, var(--color-surface));
 }
 
 input[aria-invalid="true"]:focus, select[aria-invalid="true"]:focus,
@@ -581,14 +581,14 @@ textarea[aria-invalid="true"]:focus, .input-error:focus {
 }
 
 input:disabled, select:disabled, textarea:disabled {
-  background: var(--color-surface-muted);
+  background-color: var(--color-surface-muted);
   color: var(--color-text-muted);
   border-color: var(--color-border);
   cursor: not-allowed;
 }
 
 input[readonly], textarea[readonly] {
-  background: var(--color-surface-muted);
+  background-color: var(--color-surface-muted);
 }
 
 /* Custom checkbox / radio: 20px box, accent fill + border-drawn

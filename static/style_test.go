@@ -141,6 +141,12 @@ func TestStyleContrastBothThemes(t *testing.T) {
 					theme, pair[0], fg, pair[1], bg, r)
 			}
 		}
+		// Control boundary clears WCAG 1.4.11 non-text 3:1.
+		for _, bg := range []string{"--color-surface", "--color-bg"} {
+			if r := contrastRatio(t, tokenValue(t, theme, "--color-control-border"), tokenValue(t, theme, bg)); r < 3 {
+				t.Errorf("%s control border on %s = %.2f:1, want >= 3:1", theme, bg, r)
+			}
+		}
 		// Danger button text is plain white in both themes.
 		if r := contrastRatio(t, "#ffffff", tokenValue(t, theme, "--color-danger")); r < 4.5 {
 			t.Errorf("%s white on --color-danger = %.2f:1, want >= 4.5:1", theme, r)
