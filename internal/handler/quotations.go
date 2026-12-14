@@ -39,6 +39,8 @@ type quotationRow struct {
 	ValidUntil    string
 	DisplayStatus string
 	CanConvert    bool
+	// InvoicePublicID links a converted quote to its draft invoice.
+	InvoicePublicID string
 }
 
 type quotationsPage struct {
@@ -182,8 +184,8 @@ func (s *Server) QuotationCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // QuotationConvert serves POST /quotations/{publicID}/convert:
-// guarded saved -> converted (status flip + activity log only; no
-// invoice is invented). Double convert is 422 Arabic.
+// converts the quote into a linked draft invoice + work order and
+// redirects to the draft. Double convert is 422 Arabic.
 func (s *Server) QuotationConvert(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -201,10 +203,10 @@ func (s *Server) QuotationConvert(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		err := st.ConvertQuotation(r.Context(), r.PathValue("publicID"), user.ID, sc)
+		conv, err := st.ConvertQuotation(r.Context(), r.PathValue("publicID"), user.ID, sc)
 		switch {
 		case err == nil:
-			http.Redirect(w, r, "/quotations", http.StatusSeeOther)
+			http.Redirect(w, r, "/invoices/"+conv.InvoicePublicID, http.StatusSeeOther)
 		case errors.Is(err, store.ErrQuotationNotFound):
 			http.Error(w, err.Error(), http.StatusNotFound)
 		case errors.Is(err, store.ErrQuotationAlreadyConverted), errors.Is(err, store.ErrStorefrontState):
@@ -315,13 +317,14 @@ func (s *Server) renderQuotations(w http.ResponseWriter, r *http.Request, st *st
 	data.CSRFToken = token
 	for _, q := range quotations {
 		data.Quotations = append(data.Quotations, quotationRow{
-			PublicID:      q.PublicID,
-			Number:        q.Number,
-			CustomerName:  q.CustomerName,
-			Total:         q.Total.String(),
-			ValidUntil:    q.ValidUntil,
-			DisplayStatus: q.DisplayStatus(today),
-			CanConvert:    q.Status == store.QuotationStatusSaved,
+			PublicID:        q.PublicID,
+			Number:          q.Number,
+			CustomerName:    q.CustomerName,
+			Total:           q.Total.String(),
+			ValidUntil:      q.ValidUntil,
+			DisplayStatus:   q.DisplayStatus(today),
+			CanConvert:      q.Status == store.QuotationStatusSaved,
+			InvoicePublicID: q.InvoicePublicID,
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

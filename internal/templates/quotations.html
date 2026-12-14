@@ -59,8 +59,8 @@
 </div>
 {{end}}
 </fieldset>
-<label>صالح لحد تاريخ
-<input type="date" name="valid_until" value="{{.FormValidUntil}}" required>
+<label>صالح لحد تاريخ (مطلوب *)
+<input type="date" name="valid_until" value="{{.FormValidUntil}}" required aria-required="true">
 </label>
 <button type="submit">احفظ عرض السعر</button>
 </form>
@@ -72,7 +72,7 @@
 </thead>
 <tbody>
 {{range .Quotations}}<tr><td class="num">{{.Number}}</td><td>{{.CustomerName}}</td><td class="num">{{.Total}}</td><td class="num">{{.ValidUntil}}</td><td><span class="badge">{{.DisplayStatus}}</span></td>
-<td class="quote-actions">{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label class="check"><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button class="btn-danger" type="submit">احذف</button></form>{{end}}</td></tr>
+<td class="quote-actions">{{if .InvoicePublicID}}<a href="/invoices/{{.InvoicePublicID}}">الفاتورة المسودة</a>{{end}}{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label class="check"><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button class="btn-danger" type="submit">احذف</button></form>{{end}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="6">مفيش عروض أسعار في الحالة دي</td></tr>
 {{end}}</tbody>
 </table>

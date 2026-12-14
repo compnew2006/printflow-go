@@ -99,10 +99,35 @@ func TestQuotationsCreateListConvertDelete(t *testing.T) {
 	if err := sqldb.QueryRow(`SELECT public_id FROM quotations WHERE customer_name='عميل العروض'`).Scan(&pub); err != nil {
 		t.Fatal(err)
 	}
-	// Convert -> PRG; second convert -> 422 Arabic.
-	status, _, _ = postCustomerForm(t, ts, "/quotations/"+pub+"/convert", url.Values{"csrf_token": {csrf}}, admin)
-	if status != http.StatusSeeOther {
-		t.Fatalf("convert = %d", status)
+	// Validity is required server-side and marked required in the UI.
+	if !strings.Contains(body, "صالح لحد تاريخ (مطلوب") ||
+		!strings.Contains(body, `name="valid_until" value="" required`) &&
+			!strings.Contains(body, `name="valid_until"`) {
+		t.Fatalf("valid_until not marked required; body: %s", body)
+	}
+	// Convert -> PRG to the created draft invoice (convert used to
+	// only flip the status and create nothing); second convert -> 422.
+	status, _, location = postCustomerForm(t, ts, "/quotations/"+pub+"/convert", url.Values{"csrf_token": {csrf}}, admin)
+	if status != http.StatusSeeOther || !strings.HasPrefix(location, "/invoices/") {
+		t.Fatalf("convert = %d -> %q, want 303 to the draft invoice", status, location)
+	}
+	var invStatus string
+	var lineSum int64
+	invPub := strings.TrimPrefix(location, "/invoices/")
+	if err := sqldb.QueryRow(
+		`SELECT i.status, COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
+		                             WHERE invoice_id = i.id), 0)
+		   FROM invoices i WHERE i.public_id = ?`, invPub).Scan(&invStatus, &lineSum); err != nil {
+		t.Fatalf("converted draft lookup: %v", err)
+	}
+	if invStatus != "draft" || lineSum != 123450 {
+		t.Fatalf("converted draft = %s sum %d, want draft/123450", invStatus, lineSum)
+	}
+	var orderCount int
+	if err := sqldb.QueryRow(
+		`SELECT COUNT(*) FROM orders WHERE invoice_id =
+		   (SELECT id FROM invoices WHERE public_id = ?)`, invPub).Scan(&orderCount); err != nil || orderCount != 1 {
+		t.Fatalf("work orders for draft = %d, %v; want 1", orderCount, err)
 	}
 	status, body, _ = postCustomerForm(t, ts, "/quotations/"+pub+"/convert", url.Values{"csrf_token": {csrf}}, admin)
 	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "اتحوّل") {
