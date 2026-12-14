@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>منتجات الكتالوج — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="catalog-page">
+<main>
+<h1>منتجات الكتالوج</h1>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="filters"><a href="/catalog/papers">الورق والخامات</a><a href="/pos">نقطة البيع</a></p>
+
+{{if .CanManage}}
+<h2>ضيف منتج</h2>
+<form method="post" action="/catalog/products">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<div class="row">
+<label>اسم المنتج
+<input type="text" name="name" placeholder="بانر" required>
+</label>
+<label>طريقة التسعير
+<select name="kind">
+<option value="unit">بالقطعة</option>
+<option value="area">بالمتر المربع</option>
+<option value="linear">بالمتر الطولي</option>
+</select>
+</label>
+<label>السعر (جنيه)
+<input type="text" name="price" inputmode="decimal" placeholder="50.00" required>
+</label>
+</div>
+<button type="submit">ضيف المنتج</button>
+</form>
+{{end}}
+
+<table>
+<thead>
+<tr><th>المنتج</th><th>التسعير</th><th>السعر (جنيه)</th><th>التوفر</th><th></th></tr>
+</thead>
+<tbody>
+{{range .Products}}<tr>
+<td>{{.Name}}</td>
+<td>{{.KindLabel}}</td>
+<td>{{.Price}}</td>
+<td>{{if .Active}}متاح{{else}}غير متاح{{end}}</td>
+<td class="row-links"><a href="/catalog/products/{{.PublicID}}">افتح المنتج</a></td>
+</tr>
+{{else}}<tr class="empty-row"><td colspan="5">مفيش منتجات في الكتالوج لسه</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+</body>
+</html>

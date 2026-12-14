@@ -154,8 +154,11 @@ func (s *Store) CreateBOMLine(ctx context.Context, in BOMLineInput, sc BranchSco
 
 	var productID, branchID int64
 	var productName string
+	// No active=1 filter: an unavailable product's BOM is prepared in
+	// the catalog before it is switched on (availability gates
+	// selling — POS grid/price resolve/shop — not recipe editing).
 	err = tx.QueryRowContext(ctx,
-		`SELECT id, name, branch_id FROM pos_products WHERE public_id = ? AND active = 1`,
+		`SELECT id, name, branch_id FROM pos_products WHERE public_id = ?`,
 		strings.TrimSpace(in.ProductPublicID)).Scan(&productID, &productName, &branchID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && branchID != sc.BranchID) {
 		return BOMLine{}, ErrPOSNotFound

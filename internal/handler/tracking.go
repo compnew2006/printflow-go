@@ -16,6 +16,14 @@
 //   - POST /stages/{stageID}: stage rename/reorder/colour,
 //     management/admin only (management.approve — the existing
 //     permission pattern), CSRF-checked like every POST.
+//   - Production kanban (?view=board, EgyPrint gap audit): the same
+//     rows grouped into stage columns; cards drag (HTML5, external
+//     /static/kanban.js) onto a column and POST the existing stage
+//     endpoint above — permission/transition rules unchanged, a
+//     refused move stays put with the server's message. Auto-refresh
+//     reuses the live client below: on a stage event it re-reads the
+//     fragment and moves the card to its new column (SSE, 15s
+//     polling fallback when the stream is down).
 //   - Live updates (Task L2): each tracking row carries
 //     data-order-id and an identifiable stage cell; the external
 //     /static/live.js client subscribes to GET /events and, on a
@@ -80,14 +88,26 @@ type trackingRow struct {
 	Fee            string
 }
 
+// kanbanColumn is one production-board column: a canonical stage
+// (the drop target value posted to the existing stage endpoint),
+// its display name, and the orders currently in it.
+type kanbanColumn struct {
+	Canonical  string
+	Display    string
+	StageClass string
+	Orders     []trackingRow
+}
+
 type trackingPage struct {
 	Error           string
 	LateOnly        bool
+	Board           bool // ?view=board: production kanban instead of the list
 	ShowPricing     bool
 	CanManageStages bool
 	CanShipments    bool // shipments.view (Task F8): show the per-order link
 	CanScan         bool // workshop.scan (Task F9): show the floor-scan link
 	Orders          []trackingRow
+	Columns         []kanbanColumn
 	StageOptions    []stageOption
 	Stages          []store.Stage
 	CSRFToken       string
@@ -182,6 +202,7 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 	page := trackingPage{
 		Error:           errMsg,
 		LateOnly:        lateOnly,
+		Board:           r.URL.Query().Get("view") == "board",
 		ShowPricing:     showPricing,
 		CanManageStages: canManageStages(sqldb, user),
 		CanShipments:    shipmentsErr == nil && shipmentsKey,
@@ -226,6 +247,33 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 			}
 		}
 		page.Orders = append(page.Orders, row)
+	}
+	// Kanban columns: the same rows grouped by canonical stage in
+	// state-machine order (empty stages still get a column — they
+	// are drop targets). Pricing visibility is already decided per
+	// row above, so the board inherits the list's role rules.
+	if page.Board {
+		colourByID := make(map[int64]string, len(stages))
+		for _, stage := range stages {
+			colourByID[stage.ID] = stage.Colour
+		}
+		for i, canonical := range workshop.Stages {
+			display := displayByID[int64(i+1)]
+			if display == "" {
+				display = canonical
+			}
+			col := kanbanColumn{
+				Canonical:  canonical,
+				Display:    display,
+				StageClass: stageBadgeClass(colourByID[int64(i+1)]),
+			}
+			for _, row := range page.Orders {
+				if row.CanonicalStage == canonical {
+					col.Orders = append(col.Orders, row)
+				}
+			}
+			page.Columns = append(page.Columns, col)
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

@@ -189,7 +189,17 @@ func (s *Server) loadShopContent(r *http.Request, uc uploadContext, page *shopPa
 		log.Printf("shop delivery zones: %v", err)
 	}
 	if products, err := uc.st.StorefrontProducts(ctx); err == nil {
-		page.Products = products
+		for _, pr := range products {
+			found := false
+			for _, ex := range page.Products {
+				if ex.Name == pr.Name && ex.Price == pr.Price.String() {
+					found = true
+				}
+			}
+			if !found {
+				page.Products = append(page.Products, shopProductRow{PublicID: pr.PublicID, Name: pr.Name, KindLabel: posKindLabel(pr.Kind), Price: pr.Price.String(), Category: pr.Category})
+			}
+		}
 	} else {
 		log.Printf("shop products: %v", err)
 	}

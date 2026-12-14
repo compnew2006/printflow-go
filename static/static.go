@@ -18,6 +18,13 @@ var StyleCSS string
 //go:embed live.js
 var LiveJS string
 
+// KanbanJS is the production-board drag-and-drop client, served
+// embedded at /static/kanban.js like live.js: same-origin, CSP
+// default-src 'self' allows it, no inline script.
+//
+//go:embed kanban.js
+var KanbanJS string
+
 // PosJS is the POS cashier client (F2/F9 shortcuts, on-screen
 // numpad, dimension/returns dialogs), served embedded at
 // /static/pos.js like live.js: same-origin, so CSP default-src
