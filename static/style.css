@@ -3532,3 +3532,335 @@ body.tracking-page td:first-child { white-space: nowrap; font-weight: 600; }
 body.tracking-page .stage-form { display: flex; gap: var(--space-2); }
 body.tracking-page .stage-form select { max-width: 9.5rem; }
 body.tracking-page th, body.tracking-page td { padding-inline: var(--space-2); }
+
+/* ---- Tables + forms (design Group 3, 2026-12-14) ------------------
+   One table card, one pill/tabs/filter/pagination language, and
+   collapsing form grids for every list/detail screen, in
+   PrintFlow's own tokens (light + dark re-theme for free).
+   Every data table now sits in .table-wrap (print copies and the
+   POS/storefront surfaces keep their own Group 4 treatment), so
+   the header sticks and wide/long tables scroll inside their
+   card at every width — the page itself never scrolls sideways.
+   Presentation only: no logic, copy, or pricing changed. */
+
+/* Table card: bordered surface, internal two-axis scroll, sticky
+   header pinned to the card top (not the viewport, so the shell
+   top bar can never cover it). tabindex=0 in the templates makes
+   the scrollport keyboard-reachable. */
+.table-wrap {
+  overflow: auto;
+  max-height: 65dvh;
+  max-width: 100%;
+  margin: var(--space-2) 0 var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.table-wrap:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.table-wrap table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  overflow: visible;
+}
+.table-wrap caption {
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  font-weight: 700;
+  color: var(--color-text);
+}
+.table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding-block: var(--space-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--color-text-muted);
+  background: color-mix(in srgb, var(--color-surface-muted) 82%, var(--color-surface));
+  white-space: nowrap;
+  box-shadow: inset 0 -1px 0 var(--color-border-strong);
+}
+.table-wrap th:first-child, .table-wrap td:first-child { padding-inline-start: var(--space-4); }
+.table-wrap th:last-child, .table-wrap td:last-child { padding-inline-end: var(--space-4); }
+.table-wrap tbody td { padding-block: .625rem; }
+.table-wrap tbody tr:last-child td { border-bottom: none; }
+.table-wrap tbody tr:focus-within {
+  background: color-mix(in srgb, var(--color-accent-soft) 65%, var(--color-surface));
+}
+/* Totals row stays visible at the card foot while rows scroll. */
+.table-wrap tfoot th, .table-wrap tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  font-weight: 700;
+  background: var(--color-surface-muted);
+  box-shadow: inset 0 1px 0 var(--color-border-strong);
+  border-bottom: none;
+}
+/* In-cell controls keep the compact 36px audit density. */
+td input, td select, td textarea {
+  min-height: var(--control-height-sm);
+  padding-block: var(--space-1);
+  margin-top: 0;
+}
+td .btn, td button { min-height: var(--control-height-sm); }
+
+/* Status pills: one shape for .badge and .stage, semantic
+   variants carry a dot in their own colour so state reads
+   without relying on the tint alone. */
+.badge, .stage {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.75rem;
+  padding: .125rem var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.badge--success::before, .badge--warning::before,
+.badge--danger::before, .badge--info::before {
+  content: "";
+  width: .4375rem;
+  height: .4375rem;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+a.badge { text-decoration: none; }
+a.badge:hover { border-color: var(--color-accent); }
+
+/* Tabs (invoices, customer profile; the work-order pricing tabs
+   keep their sticky :target bar above): one pill bar that
+   scrolls inside itself on narrow screens instead of wrapping
+   into loose links. */
+.tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+  margin-bottom: var(--space-4);
+  padding: var(--space-1);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.tabs a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  min-height: var(--touch-min);
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tabs a:hover { background: var(--color-surface); color: var(--color-accent-text); }
+.tabs a.active {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Filter chips: the same pill language wherever a list is
+   sliced by links (quotations/tracking/catalog already scoped
+   above; this covers the rest). */
+.filters { margin-bottom: var(--space-4); }
+.filters a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.filters a:hover { background: var(--color-accent-soft); border-color: var(--color-accent); }
+.filters a.active {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* Search/filter bar: a quiet tinted card, fields share the row,
+   the submit sits on the fields' baseline. */
+.filter-bar {
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-5);
+  padding: var(--space-4);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.filter-bar label { flex: 1 1 min(100%, 12rem); }
+.filter-bar button { min-width: 7rem; min-height: var(--control-height); }
+.inline-form { align-items: end; }
+.inline-form label { flex: 1 1 min(100%, 10rem); }
+
+/* Pagination: prev/next pushed to opposite ends, full touch
+   targets, a filled current page when a template renders one. */
+.pagination {
+  justify-content: space-between;
+  align-items: center;
+  margin: var(--space-4) 0 var(--space-6);
+}
+.pagination a, .pagination span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 8rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+}
+.pagination span {
+  border: 1px solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.pagination a[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+  background: var(--color-surface-muted);
+  pointer-events: none;
+}
+
+/* Forms: create/edit forms are sections, not loose stacks.
+   .form-section is the card; .form-grid--3/--2 collapse
+   3 -> 2 -> 1 columns (the plain .form-grid keeps its paired
+   number fields on sheet-cut/work-order). Labels keep the
+   automatic required star; help under a field is .note /
+   .field-help inside the label. */
+.form-section {
+  padding: var(--space-5);
+  background: color-mix(in srgb, var(--color-surface-muted) 45%, var(--color-surface));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.form-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.form-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-grid fieldset, .form-grid .span-full { grid-column: 1 / -1; }
+.form-grid--3 label:has(> textarea) { grid-column: span 2; }
+main label .note, main label .field-help, main label .help-text {
+  display: block;
+  margin-top: var(--space-1);
+  font-weight: var(--weight-normal);
+}
+fieldset {
+  background: color-mix(in srgb, var(--color-surface-muted) 45%, var(--color-surface));
+  border-radius: var(--radius-lg);
+}
+legend {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+@media (max-width: 64rem) {
+  .form-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 40rem) {
+  .form-grid--3, .form-grid--2 { grid-template-columns: minmax(0, 1fr); }
+  .form-grid--3 label:has(> textarea) { grid-column: 1 / -1; }
+  .form-section { padding: var(--space-4); }
+  .filter-bar { padding: var(--space-3); }
+  .filter-bar button { flex: 1 1 100%; }
+  .pagination a, .pagination span { min-width: 0; flex: 1 1 0; }
+  .table-wrap th, .table-wrap td { padding-inline: var(--space-2); }
+  .table-wrap th:first-child, .table-wrap td:first-child { padding-inline-start: var(--space-3); }
+  .table-wrap th:last-child, .table-wrap td:last-child { padding-inline-end: var(--space-3); }
+}
+
+/* Modals: a real <dialog> opened with showModal gets the
+   overlay treatment; the no-JS inline-open dialogs (POS) keep
+   flowing in the page with just the card edge. */
+dialog {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: var(--space-5);
+}
+dialog:modal {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  box-shadow: var(--shadow-lg);
+}
+dialog::backdrop {
+  background: rgb(10 24 16 / .48);
+  backdrop-filter: blur(2px);
+}
+dialog h2, dialog h3 { margin-top: 0; }
+dialog form { display: grid; gap: var(--space-3); }
+dialog form label { margin-bottom: 0; }
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+@media (max-width: 40rem) {
+  dialog { padding: var(--space-4); }
+  .dialog-actions button { flex: 1 1 0; }
+}
+
+/* Empty states: one quiet dashed card, in-table or standalone. */
+.empty {
+  padding: var(--space-8) var(--space-5);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  line-height: 1.7;
+}
+tbody tr.empty-row td {
+  padding: var(--space-8) var(--space-5);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  font-size: var(--text-sm);
+}
+tbody tr.empty-row:hover td {
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+}
+
+@media print {
+  .table-wrap {
+    overflow: visible;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .table-wrap table { width: 100%; }
+  .table-wrap thead th, .table-wrap tfoot th, .table-wrap tfoot td {
+    position: static;
+  }
+  .tabs, .filters, .filter-bar, .pagination { display: none !important; }
+}

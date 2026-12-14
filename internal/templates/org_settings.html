@@ -46,12 +46,14 @@
 </form>
 <h2>عملات إضافية</h2>
 <p class="lede">عملات تقدر تصدر بيها فواتير وتستلم بيها دفعات. سعر الصرف: وحدة واحدة من العملة تساوي كام من العملة الأساسية. التقارير والخزينة دايمًا بالعملة الأساسية.</p>
-{{if .Currencies}}<table>
+{{if .Currencies}}<div class="table-wrap" tabindex="0">
+<table>
 <thead><tr><th>الكود</th><th>الرمز</th><th>سعر الصرف للأساسية</th></tr></thead>
 <tbody>
 {{range .Currencies}}<tr><td>{{.Code}}</td><td>{{.Symbol}}</td><td>{{.Rate}}</td></tr>
 {{end}}</tbody>
-</table>{{end}}
+</table>
+</div>{{end}}
 <form class="form-grid" method="post" action="/settings/currencies">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>كود العملة

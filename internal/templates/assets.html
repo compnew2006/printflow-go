@@ -15,6 +15,7 @@
 <p class="summary">عدد الأصول: {{.Count}} — إجمالي القيمة: <strong>{{.TotalValue}} جنيه</strong></p>
 
 {{if .Assets}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الأصل</th><th>القيمة (جنيه)</th><th>تاريخ الشراء</th></tr>
@@ -23,12 +24,13 @@
 {{range .Assets}}<tr><td>{{.Name}}</td><td>{{.Value}}</td><td>{{.AcquiredAt}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{else}}
 <p class="empty">لا توجد أصول مسجلة</p>
 {{end}}
 
 <h2>أصل جديد</h2>
-<form method="post" action="/assets">
+<form class="form-grid form-grid--3 form-section" method="post" action="/assets">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم الأصل
 <input type="text" name="name" value="{{.FormName}}" required>

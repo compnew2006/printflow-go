@@ -12,6 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>المورد</th><th>مرجع تأكيد المورد</th><th>الحالة</th><th>الإجمالي (جنيه)</th><th>التاريخ</th><th></th></tr>
@@ -21,9 +22,10 @@
 {{else}}<tr class="empty-row"><td colspan="6">مفيش أوامر شراء لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <h2>أمر شراء جديد</h2>
-<form method="post" action="/purchase-orders">
+<form class="form-grid form-grid--3 form-section" method="post" action="/purchase-orders">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>المورد
 <select name="supplier" required>

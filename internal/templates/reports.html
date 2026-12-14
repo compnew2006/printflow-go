@@ -35,6 +35,7 @@
 <p class="report-actions">{{if .CanExport}}<a class="btn btn-secondary" href="{{.ExportURL}}">تصدير التقرير CSV</a>{{end}}<a class="back-link" href="/reports/vat?from={{.From}}&amp;to={{.To}}">تقرير ضريبة القيمة المضافة لنفس الفترة</a></p>
 
 <h2>الملخص والمقارنة</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>البند</th><th class="num">الفترة دي</th><th class="num">فترة المقارنة</th><th class="num">التغير</th><th>رسم</th></tr>
@@ -49,11 +50,13 @@
 </tr>
 {{end}}</tbody>
 </table>
+</div>
 <p class="note">المبيعات والإجمالي محسوبين من بنود الفواتير المقفولة بعد الخصم ومضاف عليها رسوم الدفع المسجلة على الفاتورة — الرسوم إيراد قبل الضريبة ومش داخلة في وعاء الضريبة، والضريبة محسوبة على الصافي بعد الخصم من غير الرسوم. الربح محسوب على البنود اللي تكلفتها معروفة من التسعير، ورسوم الدفع داخلة فيه كإيراد من غير تكلفة.</p>
 {{if .CostUnknownLines}}<p class="note">فيه {{.CostUnknownLabel}} — التكلفة مش معروفة (المبيعات قبل الخصم والضريبة {{.CostUnknownSubtotal}} {{.CurrencySymbol}}) — وبره حساب الربح من غير تخمين.</p>{{end}}
 {{if .ShowNoWalletNote}}<p class="note">فيه {{.ExpensesNoWalletLabel}} من غير محفظة بإجمالي {{.ExpensesNoWalletTotal}} {{.CurrencySymbol}} — بره مصروفات الفرع ده لعدم الربط بفرع.</p>{{end}}
 
 <h2>التحصيلات بمكوناتها</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>المكون</th><th class="num">عدد الحركات</th><th class="num">المبلغ</th></tr>
@@ -63,9 +66,11 @@
 {{end}}<tr class="total-tr"><td><strong>الصافي</strong></td><td></td><td class="num"><strong>{{.CollectionsTotal}}</strong></td></tr>
 </tbody>
 </table>
+</div>
 <p class="note">كل حركة محفظة في الفترة داخلة في مكون واحد من دول، ومجموعهم هو الصافي بالظبط.</p>
 
 <h2>تسوية المحافظ</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>المحفظة</th><th class="num">الرصيد الافتتاحي</th><th class="num">رصيد أول الفترة</th><th class="num">وارد الفترة</th><th class="num">صادر الفترة</th><th class="num">رصيد آخر الفترة</th><th class="num">الرصيد الحالي</th></tr>
@@ -75,8 +80,10 @@
 {{else}}<tr class="empty-row"><td colspan="7">مفيش محافظ في النطاق ده</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <h2>أعلى العملاء</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>العميل</th><th class="num">عدد الفواتير</th><th class="num">الإجمالي</th></tr>
@@ -86,8 +93,10 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش فواتير مقفولة مربوطة بعملاء في الفترة دي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <h2>أعلى الخدمات</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>الخدمة</th><th class="num">عدد البنود</th><th class="num">المبيعات قبل الخصم والضريبة</th></tr>
@@ -97,8 +106,10 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش بنود فواتير مقفولة في الفترة دي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <h2>أداء الموظفين</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>الموظف</th><th class="num">أوامر الشغل المسندة</th></tr>
@@ -108,9 +119,11 @@
 {{else}}<tr class="empty-row"><td colspan="2">مفيش موظفين في النطاق ده</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 <p class="note">عدد الأوامر المسندة لكل موظف على الإطلاق، مش فترة التقرير بس. الموظف اللي مش مربوط بمستخدم دخول بيظهر — لحد ما يتربط من صفحة المستخدمين.</p>
 
 <h2>أوامر الشغل المسندة للمستخدمين</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>المستخدم المسند إليه</th><th class="num">أوامر الشغل المسندة</th></tr>
@@ -120,10 +133,12 @@
 {{else}}<tr class="empty-row"><td colspan="2">مفيش مستخدمين في النطاق ده</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 <p class="note">العدد ده بحساب المستخدم اللي الأوامر اتسندت له على الإطلاق في النطاق ده، مش فترة التقرير بس — ده رقم حساب مستخدم، مش رقم أداء موظفين.</p>
 
 <h2>ربحية الشغلانات</h2>
 <p class="note">كل شغلانة (فاتورة مقفولة) في الفترة: الإيراد بعد الخصم ومن غير ضريبة القيمة المضافة، ناقص استردادات نقطة البيع بحصتها من غير ضريبة (الاسترداد بيرجع فلوس مش مخزون، فتكلفة الخامة بتفضل)، ناقص تكلفة الخامة المخصومة من المخزون فعلًا (BOM)، ناقص تكاليف الشغلانة التانية المسجلة في التسعير (وجزء الورق بيتلغي منها بس على قد الخامة المخصومة فعلًا — شغلانة أوفست من غير خصم مخزون ورقها بيبقى محسوب كامل).</p>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr><th>فاتورة</th><th>العميل</th><th class="num">الإيراد</th><th class="num">استردادات POS</th><th class="num">تكلفة الخامة</th><th class="num">أفرخ مخصومة</th><th class="num">تكاليف تانية</th><th class="num">الربح</th></tr>
@@ -134,6 +149,7 @@
 {{end}}<tr class="total-tr"><td colspan="2"><strong>الإجمالي</strong></td><td class="num"><strong>{{.JobsRevenue}}</strong></td><td class="num"><strong>{{.JobsRefunds}}</strong></td><td class="num"><strong>{{.JobsMaterial}}</strong></td><td></td><td class="num"><strong>{{.JobsOther}}</strong></td><td class="num"><strong>{{.JobsProfit}}</strong></td></tr>
 </tbody>
 </table>
+</div>
 <p class="note">حدود معروفة: لو شغلانة فيها أكتر من خامة/ورق، طرح جزء الورق من التكاليف التانية سقفه إجمالي تكلفة الخامة المخصومة على الفاتورة كلها — مش بيفرق بين نوع ورق والتاني، فممكن خامة تغطي ورق مسجل لخامة تانية في نفس الشغلانة. وبنود كاشير اتعملت قبل ربط المنتج بالفاتورة (قبل تحديث BOM) مالها ربط منتج، فبتعدي من غير خصم مخزون ومش بتتخمن — الخصم بيبدأ من البنود اللي اتسجلت بعد التحديث.</p>
 {{if .JobsUnknownLines}}<p class="note">فيه {{.JobsUnknownLabel}} — التكلفة التانية مش مسجلة في التسعير وبتتحسب بصفر في التكاليف التانية من غير تخمين، فربح الشغلانات ممكن يكون أعلى من الحقيقي.</p>{{end}}
 {{end}}

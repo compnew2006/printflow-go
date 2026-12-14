@@ -70,6 +70,7 @@
 {{if eq .Tab "sizes"}}
 <h2>المقاسات الجاهزة</h2>
 <p class="note">مقاسات معدة مسبقًا للمنتج ده. السعر اختياري: لو سيبته فاضي بيتحسب من سعر المنتج وطريقة تسعيره.</p>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>المقاس</th><th>العرض × الطول</th><th>السعر (جنيه)</th>{{if .CanManage}}<th></th>{{end}}</tr>
@@ -94,6 +95,7 @@
 {{else}}<tr class="empty-row"><td colspan="4">مفيش مقاسات جاهزة للمنتج ده لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{if .CanManage}}
 <form method="post" action="/catalog/products/{{.PublicID}}/sizes">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -128,6 +130,7 @@
 {{if eq .Tab "bom"}}
 <h2>خامات المنتج</h2>
 <p class="note">الخامات اللي بتتخصم من المخزون لما المنتج ده يتباع ويتجهز — نفس سطور الخامات بتاعة نقطة البيع.</p>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الخامة</th><th>طريقة الاستهلاك</th><th>الكمية (فرخ)</th><th>الهالك %</th><th>الحالة</th>{{if .CanManage}}<th></th>{{end}}</tr>
@@ -154,6 +157,7 @@
 {{else}}<tr class="empty-row"><td colspan="6">مفيش خامات مربوطة بالمنتج ده لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{if .CanManage}}
 <form method="post" action="/catalog/products/{{.PublicID}}/bom">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

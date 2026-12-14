@@ -422,12 +422,14 @@
 
 <h2>المسودة</h2>
 {{if .Lines}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>الشغلانة</th><th>الكمية</th><th>التكلفة</th><th>بعد الربح</th></tr></thead>
 <tbody>
 {{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Cost}}</td><td>{{.AfterProfit}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 <div class="totals">
 {{if .DiscountPct}}<div class="total-row">الإجمالي قبل الخصم: {{.Gross}} جنيه</div>
 <div class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>

@@ -44,6 +44,7 @@
 </form>{{end}}
 
 {{if or (eq .Tab "invoices") (eq .Tab "overview")}}<h2>فواتير العميل</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>رقم الفاتورة</th><th>الحالة</th><th>تاريخ الإنشاء</th></tr>
@@ -53,8 +54,10 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش فواتير للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>{{end}}
+</div>
 
 {{if eq .Tab "quotes"}}<h2>عروض أسعار العميل</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>عرض السعر</th><th>الحالة</th><th>الإجمالي (جنيه)</th><th>صالح لحد</th></tr></thead>
 <tbody>
@@ -62,8 +65,10 @@
 {{else}}<tr class="empty-row"><td colspan="4">مفيش عروض أسعار للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>{{end}}
+</div>
 
 {{if eq .Tab "payments"}}<h2>دفعات العميل</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المبلغ (جنيه)</th><th>الطريقة</th></tr></thead>
 <tbody>
@@ -71,6 +76,7 @@
 {{else}}<tr class="empty-row"><td colspan="4">مفيش دفعات للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{if .CanAllocate}}<h3>دفعة واحدة على الفواتير المفتوحة</h3>
 <p>الدفعة بتتوزع على أقدم فواتير مفتوحة الأول لحد ما تخلص.</p>
 <form method="post" action="{{.AllocateAction}}">
@@ -94,6 +100,7 @@
 </form>{{end}}{{end}}
 
 {{if eq .Tab "jobs"}}<h2>كروت شغل العميل</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>الفاتورة</th><th>المرحلة</th><th>تاريخ التسليم</th><th>تاريخ الإنشاء</th></tr></thead>
 <tbody>
@@ -101,8 +108,10 @@
 {{else}}<tr class="empty-row"><td colspan="4">مفيش كروت شغل للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>{{end}}
+</div>
 
 {{if eq .Tab "overview"}}<h2>كشف حساب العميل</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>التاريخ</th><th>البيان</th><th>مدين (جنيه)</th><th>دائن (جنيه)</th><th>الرصيد المتبقي (جنيه)</th></tr>
@@ -112,6 +121,7 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش فواتير مقفولة ولا دفعات للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 {{if .CanEditLevel}}<h2>تعديل بيانات العميل والشركة</h2>
 <form method="post" action="{{.EditAction}}">

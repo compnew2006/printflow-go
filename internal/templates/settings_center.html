@@ -16,6 +16,7 @@
 <p class="lede">كل إعدادات المطبعة في مكان واحد.</p>
 <p class="summary">إعداد المطبعة: {{.SetupDone}} من {{.SetupTotal}} خطوة ({{.SetupPercent}}%) — <a href="/settings/setup">كمّل معالج الإعداد</a></p>
 <progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>القسم</th><th>بيعمل إيه</th></tr></thead>
 <tbody>
@@ -30,12 +31,14 @@
 <tr><td><a href="/admin/backup">النسخ الاحتياطي</a></td><td>تنزيل نسخة من بيانات المطبعة (للمالك/المدير)</td></tr>
 </tbody>
 </table>
+</div>
 {{end}}
 
 {{if eq .Section "setup"}}
 <p class="lede">الخطوات دي بتتحسب من بيانات مطبعتك الفعلية — كل ما تكمّل خطوة هتتعلم لوحدها.</p>
 <p class="summary">التقدم: {{.SetupDone}} من {{.SetupTotal}} ({{.SetupPercent}}%)</p>
 <progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>الحالة</th><th>الخطوة</th><th>توضيح</th><th></th></tr></thead>
 <tbody>
@@ -47,6 +50,7 @@
 </tr>
 {{end}}</tbody>
 </table>
+</div>
 {{end}}
 
 {{if eq .Section "numbering"}}

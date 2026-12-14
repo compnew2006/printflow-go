@@ -21,7 +21,7 @@
 <button type="submit">ابحث</button>
 </form>
 
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الاسم</th><th>الموبايل</th><th>مستوى السعر</th><th>الرصيد (جنيه)</th></tr>
@@ -40,7 +40,7 @@
 </nav>
 
 <h2>عميل جديد</h2>
-<form method="post" action="/customers">
+<form class="form-grid form-grid--3 form-section" method="post" action="/customers">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="q" value="{{.Query}}">
 <label>الاسم

@@ -20,7 +20,7 @@
 <button type="submit">ابحث</button>
 </form>
 
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الفرع</th><th>الموظف المرتبط</th><th>الحالة</th></tr>
@@ -34,7 +34,7 @@
 
 {{if .CanAdminister}}
 <h2>مستخدم جديد</h2>
-<form method="post" action="/users">
+<form class="form-grid form-grid--3 form-section" method="post" action="/users">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الاسم
 <input type="text" name="name" value="{{.FormName}}" required>

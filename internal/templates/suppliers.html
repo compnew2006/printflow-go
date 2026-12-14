@@ -21,7 +21,7 @@
 <button type="submit">ابحث</button>
 </form>
 
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الاسم</th><th>الموبايل</th><th>الرصيد (جنيه)</th><th>دفعة / إشعار</th></tr>
@@ -85,7 +85,7 @@
 </nav>
 
 <h2>مورد جديد</h2>
-<form method="post" action="/suppliers">
+<form class="form-grid form-grid--3 form-section" method="post" action="/suppliers">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الاسم
 <input type="text" name="name" value="{{.FormName}}" required>
@@ -97,7 +97,7 @@
 </form>
 
 <h2>آخر الدفعات والإشعارات</h2>
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>المورد</th><th>النوع</th><th>رقم الإشعار</th><th>المبلغ (جنيه)</th><th>السبب/الملحوظة</th><th>التاريخ</th></tr>

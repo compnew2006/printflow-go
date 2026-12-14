@@ -13,6 +13,7 @@
 
 <h2>أعمار الديون</h2>
 <p>المتبقي على الفواتير المقفولة حسب عمرها من تاريخ القفل (جنيه):</p>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>لحد 30 يوم</th><th>31–60 يوم</th><th>61–90 يوم</th><th>أكتر من 90 يوم</th><th>الإجمالي المستحق</th></tr>
@@ -21,10 +22,12 @@
 <tr><td>{{.AgingCurrent}}</td><td>{{.Aging30}}</td><td>{{.Aging60}}</td><td>{{.Aging90Plus}}</td><td><strong>{{.AgingTotal}}</strong></td></tr>
 </tbody>
 </table>
+</div>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if not .Enabled}}<p class="error">إشعارات الواتساب مش مفعّلة — القايمة شغالة، بس التذكير مش هيتبعت لحد ما بوابة الواتساب تتظبط.</p>{{end}}
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>النوع</th><th>الرقم</th><th>العميل</th><th>التليفون</th><th>القيمة (جنيه)</th><th>من كام يوم</th><th>إجراء</th></tr>
@@ -35,6 +38,7 @@
 {{else}}<tr class="empty-row"><td colspan="7">مفيش متابعات مستحقة دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 </main>
 </body>
 </html>
