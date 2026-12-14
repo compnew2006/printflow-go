@@ -36,6 +36,9 @@ var InvoicePrintHTML string
 //go:embed customers.html
 var CustomersHTML string
 
+//go:embed invoices.html
+var InvoicesHTML string
+
 //go:embed customer_profile.html
 var CustomerProfileHTML string
 

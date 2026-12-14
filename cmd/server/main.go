@@ -146,6 +146,7 @@ func main() {
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
 	mux.HandleFunc("POST /work-orders/new/discount", srv.WorkOrderSetDiscount)
 	mux.HandleFunc("POST /work-orders/new/customer", srv.WorkOrderSetCustomer)
+	mux.HandleFunc("GET /invoices", srv.InvoicesList)
 	mux.HandleFunc("GET /invoices/{publicID}", srv.InvoiceView)
 	mux.HandleFunc("GET /invoices/{publicID}/print", srv.InvoicePrintView)
 	mux.HandleFunc("POST /invoices/{publicID}/discount", srv.InvoiceSetDiscount)
@@ -160,6 +161,9 @@ func main() {
 	mux.HandleFunc("GET /customers/{publicID}", srv.CustomerProfile)
 	mux.HandleFunc("POST /customers/{publicID}/delete", srv.CustomerDelete)
 	mux.HandleFunc("POST /customers/{publicID}/price-level", srv.CustomerPriceLevelUpdate)
+	mux.HandleFunc("POST /customers/{publicID}/edit", srv.CustomerEdit)
+	mux.HandleFunc("POST /customers/{publicID}/merge", srv.CustomerMerge)
+	mux.HandleFunc("POST /customers/{publicID}/allocate-payment", srv.CustomerAllocatePayment)
 	// Customer portal (Stage 10, Task F1): management issue/revoke
 	// (auth + CSRF + customers.portal + branch scope inside the
 	// handlers) and the no-login customer surface. The portal GETs
