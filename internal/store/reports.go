@@ -148,7 +148,10 @@ type AssigneePerformance struct {
 }
 
 // MonthlySummary is the whole report for one inclusive period. All
-// money is int64 piasters.
+// money is int64 piasters in the BASE currency: foreign-currency
+// invoices convert at their snapshot rate (per invoice for
+// discount/VAT/grand, per line for TopServices/CostUnknownSubtotal
+// and the cost-known subtotal behind GrossProfit).
 type MonthlySummary struct {
 	From string
 	To   string
@@ -310,8 +313,17 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 			return fmt.Errorf("scan report line: %w", err)
 		}
 		lineSubtotal := int64(qty) * unitPrice
+		// Report figures are base currency: the line subtotal is in
+		// the invoice's currency, so convert it per line at the
+		// invoice's snapshot rate (migration 052) for every
+		// line-derived aggregate below. ref.subtotal stays in
+		// invoice currency — discount/VAT derive from it per
+		// invoice and convert once, below. pricing_json cost is
+		// already base (paper/external cost), never converted.
+		lineBase := money.Piaster(lineSubtotal)
 		if ref := invoices[invoiceID]; ref != nil {
 			ref.subtotal += lineSubtotal
+			lineBase = money.ConvertMinor(lineBase, ref.rateMicro)
 		}
 		svc := services[label]
 		if svc == nil {
@@ -319,14 +331,14 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 			services[label] = svc
 		}
 		svc.LineCount++
-		svc.Amount += money.Piaster(lineSubtotal)
+		svc.Amount += lineBase
 		if cost, ok := pricingJSONCost(pricingJSON); ok {
 			sum.CostKnown += money.Piaster(cost)
 			sum.CostKnownLines++
-			knownSubtotal += lineSubtotal
+			knownSubtotal += int64(lineBase)
 		} else {
 			sum.CostUnknownLines++
-			sum.CostUnknownSubtotal += money.Piaster(lineSubtotal)
+			sum.CostUnknownSubtotal += lineBase
 		}
 	}
 	if err := lineRows.Err(); err != nil {

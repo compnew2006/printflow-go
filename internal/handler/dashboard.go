@@ -183,17 +183,20 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmo
 	return []kpiCard{
 		// Sales today is net of discount (D5), per invoice like
 		// InvoiceTotals: gross - RoundHalfUp(gross*discount_pct,100)
-		// plus any stored POS fee, before VAT. salesWhere filters
-		// i.branch_id inside.
+		// plus any stored POS fee, before VAT, converted to base
+		// currency per invoice at its snapshot rate (migration 052;
+		// the +500000/1000000 mirrors money.ConvertMinor, exact for
+		// the non-negative net). salesWhere filters i.branch_id
+		// inside.
 		moneyCard("مبيعات النهاردة",
-			`SELECT COALESCE(SUM(gross - (gross * discount_pct + 50) / 100 + fee_amount),0) FROM (
+			`SELECT COALESCE(SUM(((gross - (gross * discount_pct + 50) / 100 + fee_amount) * exchange_rate_micro + 500000) / 1000000),0) FROM (
 			   SELECT SUM(l.qty * l.unit_price) AS gross, i.discount_pct AS discount_pct,
-			          i.fee_amount AS fee_amount
+			          i.fee_amount AS fee_amount, i.exchange_rate_micro AS exchange_rate_micro
 			   FROM invoice_lines l
 			   JOIN invoices i ON i.id = l.invoice_id
 			   WHERE i.status = 'finalised'
 			     AND date(i.created_at,'localtime') = date('now','localtime')`+salesWhere+`
-			   GROUP BY i.id, i.discount_pct, i.fee_amount)`,
+			   GROUP BY i.id, i.discount_pct, i.fee_amount, i.exchange_rate_micro)`,
 			salesArgs...),
 		countCard("أوامر شغل الشهر",
 			`SELECT COUNT(*) FROM orders

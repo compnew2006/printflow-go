@@ -74,3 +74,34 @@ func TestMultiCurrencySettingsAndInvoiceUI(t *testing.T) {
 		t.Fatalf("paid invoice missing status/USD row; body: %s", body)
 	}
 }
+
+// Dashboard sales-today KPI converts per invoice at its snapshot
+// rate: a $100.00 finalised invoice today counts 5025.00 base, not
+// 100.00, alongside a 100.00 base invoice = 5125.00.
+func TestDashboardSalesTodayConvertsForeignInvoice(t *testing.T) {
+	sqldb := openTestDB(t)
+	seed := []string{
+		`INSERT INTO invoices (id, public_id, number, status, created_by, branch_id, currency_code, exchange_rate_micro)
+		 VALUES (1, 'kpiusdinvoice0000000001', '1', 'finalised', 1, 1, 'USD', 50250000)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (1, 'تصميم', 1, 10000, 10000, 1)`,
+		`INSERT INTO invoices (id, public_id, number, status, created_by, branch_id)
+		 VALUES (2, 'kpibginvoice00000000001', '2', 'finalised', 1, 1)`,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
+		 VALUES (2, 'طباعة', 1, 10000, 10000, 1)`,
+	}
+	for _, q := range seed {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	ts := newTestServer(t, sqldb)
+	defer ts.Close()
+	status, body, _ := getCustomers(t, ts, "/", loginSession(t, ts))
+	if status != http.StatusOK {
+		t.Fatalf("GET / = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, `class="kpi-value">5125.00<`) {
+		t.Fatalf("sales-today KPI missing converted 5125.00; body: %s", body)
+	}
+}

@@ -113,7 +113,10 @@ func (s *Store) UpsertCurrency(ctx context.Context, c Currency, actorID int64) e
 // SetInvoiceCurrency chooses a draft invoice's currency ("" or the
 // base code = base currency) and snapshots the current exchange
 // rate onto the invoice. Locked at finalise like lines/discount/
-// customer: an issued invoice's base value never moves.
+// customer: an issued invoice's base value never moves. A POS
+// shift's cart draft is refused outright: POS prices, tendered
+// cash, pos_sales and shift reconciliation are all base currency,
+// so a foreign cart would book foreign minor units as base.
 func (s *Store) SetInvoiceCurrency(ctx context.Context, invoiceID int64, code string, actorID int64) error {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	org, err := s.OrgSettings(ctx)
@@ -152,6 +155,15 @@ func (s *Store) SetInvoiceCurrency(ctx context.Context, invoiceID int64, code st
 	}
 	if status != InvoiceStatusDraft {
 		return validationErrorf("الفاتورة اتقفلت — ماينفعش تغير عملتها بعد القفل")
+	}
+	var posCarts int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pos_shifts WHERE draft_invoice_id = ?`, invoiceID,
+	).Scan(&posCarts); err != nil {
+		return fmt.Errorf("check pos cart invoice: %w", err)
+	}
+	if posCarts > 0 {
+		return validationErrorf("دي سلة نقطة بيع — عملتها هي العملة الأساسية وماينفعش تتغير من هنا")
 	}
 	res, err := tx.ExecContext(ctx,
 		"UPDATE invoices SET currency_code = ?, exchange_rate_micro = ? WHERE id = ? AND status = ?",

@@ -1282,9 +1282,16 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 		return POSSale{}, 0, validationErrorf("السلة فاضية — ضيف بند واحد على الأقل")
 	}
 	var discountPct, vatBps int
+	var currencyCode string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT discount_pct, vat_bps FROM invoices WHERE id = ?`, draftID).Scan(&discountPct, &vatBps); err != nil {
+		`SELECT discount_pct, vat_bps, currency_code FROM invoices WHERE id = ?`, draftID).Scan(&discountPct, &vatBps, &currencyCode); err != nil {
 		return POSSale{}, 0, fmt.Errorf("read pos cart discount: %w", err)
+	}
+	if currencyCode != "" {
+		// POS is base-currency only (tendered, pos_sales, shift
+		// totals): SetInvoiceCurrency already refuses cart drafts,
+		// this guards a currency set before the draft was linked.
+		return POSSale{}, 0, validationErrorf("سلة نقطة البيع بالعملة الأساسية بس — الفاتورة دي بعملة %s، امسح السلة وابدأ من جديد", currencyCode)
 	}
 	beforeFee := TotalsForVAT(money.Piaster(gross), discountPct, vatBps)
 	if beforeFee.Grand <= 0 {
