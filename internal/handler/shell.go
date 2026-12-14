@@ -69,9 +69,11 @@ var shellNav = []shellNavGroup{
 	{Label: "مبيعات", Items: []shellNavItem{
 		{Label: "نقطة البيع", Href: "/pos", Screen: "pos", Op: "view"},
 		{Label: "عروض الأسعار", Href: "/quotations", Screen: "quotations", Op: "view"},
+		{Label: "الفواتير", Href: "/invoices", Screen: "invoices", Op: "view"},
 		{Label: "العملاء", Href: "/customers", Screen: "customers", Op: "view"},
 		{Label: "المتابعات", Href: "/follow-ups", Screen: "followups", Op: "view"},
 		{Label: "طلبات المتجر", Href: "/storefront-requests", Screen: "storefront", Op: "view"},
+		{Label: "إدارة المتجر", Href: "/store-admin", Screen: "storefront", Op: "manage"},
 	}},
 	{Label: "إنتاج", Items: []shellNavItem{
 		{Label: "أمر شغل جديد", Href: "/work-orders/new", Screen: "work_orders", Op: "view"},
@@ -83,6 +85,7 @@ var shellNav = []shellNavGroup{
 	}},
 	{Label: "مخزون", Items: []shellNavItem{
 		{Label: "الخامات والمخزون", Href: "/catalog/papers", Screen: "inventory", Op: "view"},
+		{Label: "منتجات الكتالوج", Href: "/catalog/products", Screen: "pos", Op: "view"},
 		{Label: "الموردون", Href: "/suppliers", Screen: "suppliers", Op: "view"},
 		{Label: "أوامر الشراء", Href: "/purchase-orders", Screen: "purchase_orders", Op: "view"},
 	}},
@@ -99,6 +102,7 @@ var shellNav = []shellNavGroup{
 		{Label: "الموظفون والمرتبات", Href: "/employees", Screen: "employees", Op: "view"},
 		{Label: "المستخدمون والصلاحيات", Href: "/users", Screen: "users", Op: "view"},
 		{Label: "سجل النشاط", Href: "/activity", Screen: "activity", Op: "view"},
+		{Label: "مركز الإعدادات", Href: "/settings/center", Screen: "settings", Op: "view"},
 		{Label: "إعدادات المؤسسة", Href: "/settings", Screen: "users", Op: "view"},
 	}},
 }
