@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -461,22 +463,62 @@ func extractFormCSRFToken(t *testing.T, body string) string {
 	return m[1]
 }
 
-// startRealServer builds the real server binary and runs it as a
-// subprocess against dataDir on an ephemeral port, returning its base
-// URL and a channel that receives the process's exit error. The
-// process is killed at test cleanup so a failure path never leaves a
-// stray server behind.
+// The scenario binary is built once per test run (sync.Once) and
+// shared by every startRealServer call: rebuilding + relinking it
+// per scenario, plus bcrypt cost 12 inside each subprocess, pushed
+// this package to 582.9s locally — at go test's 10-minute timeout
+// edge (Instinct finding هـ, 2026-12-14). The binary is built with
+// -tags printflow_testcost (bcrypt MinCost in the subprocess only;
+// production builds never set the tag). Data dirs stay per-test.
+var (
+	scenarioBinOnce sync.Once
+	scenarioBin     string
+	scenarioBinErr  error
+	scenarioBinDir  string
+)
+
+func buildScenarioBinary(t *testing.T) string {
+	t.Helper()
+	scenarioBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "printflow-scenario-bin")
+		if err != nil {
+			scenarioBinErr = err
+			return
+		}
+		scenarioBinDir = dir
+		bin := filepath.Join(dir, "printflow-server")
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+		root, err := repoRootErr()
+		if err != nil {
+			scenarioBinErr = err
+			return
+		}
+		build := exec.CommandContext(ctx, "go", "build", "-tags", "printflow_testcost", "-o", bin, "./cmd/server")
+		build.Dir = root
+		if out, err := build.CombinedOutput(); err != nil {
+			// Keep the compiler output in the stored error: later
+			// tests only see scenarioBinErr, not this first test's log.
+			scenarioBinErr = fmt.Errorf("go build ./cmd/server: %w\n%s", err, out)
+			return
+		}
+		scenarioBin = bin
+	})
+	if scenarioBinErr != nil {
+		t.Fatalf("build scenario binary: %v", scenarioBinErr)
+	}
+	return scenarioBin
+}
+
+// startRealServer runs the real server binary (built once, see
+// buildScenarioBinary) as a subprocess against dataDir on an
+// ephemeral port, returning its base URL and a channel that
+// receives the process's exit error. The process is killed at test
+// cleanup so a failure path never leaves a stray server behind.
 func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-
-	bin := filepath.Join(t.TempDir(), "printflow-server")
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/server")
-	build.Dir = repoRoot(t)
-	if out, err := build.CombinedOutput(); err != nil {
-		cancel()
-		t.Fatalf("go build ./cmd/server: %v\n%s", err, out)
-	}
+	bin := buildScenarioBinary(t)
 
 	cmd := exec.CommandContext(ctx, bin)
 	// Drop any inherited PRINTFLOW_ADMIN_PASSWORD so only a test that
@@ -521,17 +563,25 @@ func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, 
 // by walking up from the test's working directory.
 func repoRoot(t *testing.T) string {
 	t.Helper()
+	dir, err := repoRootErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func repoRootErr() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
-		t.Fatalf("Getwd: %v", err)
+		return "", fmt.Errorf("Getwd: %w", err)
 	}
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
+			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			t.Fatalf("go.mod not found above %s", dir)
+			return "", fmt.Errorf("go.mod not found above %s", dir)
 		}
 		dir = parent
 	}

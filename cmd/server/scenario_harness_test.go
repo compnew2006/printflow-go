@@ -238,9 +238,10 @@ func scenarioServer(t *testing.T) string {
 // branch rows the UI cannot create yet (see scenario_batch2_test.go).
 func scenarioServerWithDir(t *testing.T) (string, string) {
 	t.Helper()
-	// Deliberately NOT t.Parallel: 13 concurrent `go build` + server
-	// subprocesses flaked under CPU contention (listening-line
-	// timeouts). Serial batch 1 takes ~2 minutes; reliability wins.
+	// Deliberately NOT t.Parallel: concurrent server subprocesses
+	// flaked under CPU contention (listening-line timeouts) when
+	// each scenario also rebuilt the binary. The binary is built
+	// once now (buildScenarioBinary); serial stays for reliability.
 	dataDir := filepath.Join(t.TempDir(), "data")
 	// Empty PRINTFLOW_WHATSAPP_* values override anything inherited
 	// from the developer/CI environment, so batches 1-3 can never

@@ -14,5 +14,9 @@ import (
 // internal/auth tests pin that default.
 func TestMain(m *testing.M) {
 	auth.SetBcryptCostForTests(4) // bcrypt.MinCost
-	os.Exit(m.Run())
+	code := m.Run()
+	if scenarioBinDir != "" {
+		os.RemoveAll(scenarioBinDir)
+	}
+	os.Exit(code)
 }
