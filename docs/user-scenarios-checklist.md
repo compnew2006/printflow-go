@@ -36,7 +36,7 @@ export PATH=$HOME/go1.27.5/bin:$PATH; mkdir -p ~/workspace/.gotmp; TMPDIR=~/work
 ```
 
 (Serial on purpose — parallel runs flaked under build contention;
-bcrypt cost 12 + a server build per scenario.)
+binary built once per run, bcrypt MinCost in test binaries only — production cost 12; serial to avoid build contention on a cold cache.)
 
 **Final full-suite evidence, 2026-12-13** (branch merged with
 `origin/main` `169e752`, PR #106 D6 fix; merge commit `28aa52e`):
