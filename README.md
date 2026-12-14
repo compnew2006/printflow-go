@@ -19,7 +19,7 @@ Arabic RTL first. Go + SQLite. Every shop sees only its own data, branch-scoped 
 
 *Dashboard with demo seed data, as of 14 December 2026 — the UI may have changed since; refresh this screenshot when it does.*
 
-> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. There is **no production deployment and no official release binary yet** — intended use today is local evaluation by authorised users. Note the server binds `":PORT"` (all interfaces), **not loopback (`127.0.0.1`) only**, so do not expose it to a network you do not trust. The licence is **proprietary, evaluation only** (see [Licence](#licence)).
+> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. There is **no production deployment yet**; the first official release, [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0), is published for local evaluation by authorised users. Note the server binds `":PORT"` (all interfaces), **not loopback (`127.0.0.1`) only**, so do not expose it to a network you do not trust. The licence is **proprietary, evaluation only** (see [Licence](#licence)).
 
 ---
 
@@ -118,7 +118,7 @@ Auditing the original demo found problems that cannot ship in a production syste
 
 ## Run it in two steps
 
-**Who this is for:** the owner and users the owner has authorised in writing (e.g. under a commercial licence). The [licence](#licence) itself allows viewing the source and running official release binaries for evaluation only — it does not grant a general right to copy, modify, build or run the source, and **no official release binary has been published yet**, so that evaluation route is not available yet either. Do not follow these steps unless you are authorised.
+**Who this is for:** the owner and users the owner has authorised in writing (e.g. under a commercial licence). The [licence](#licence) itself allows viewing the source and running official release binaries for evaluation only — it does not grant a general right to copy, modify, build or run the source, and the official [v0.1.0 release binaries](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) may be downloaded and run for evaluation only. Do not follow these steps unless you are authorised.
 
 **Requirements:** Go 1.27.5 to build from source. There is no production/server deployment in this version, and the binary binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks or firewall the port.
 
@@ -266,7 +266,7 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 - The nine pricing tabs other than offset and digital are labelled **"preliminary pricing"** in the UI itself — their basis is built and tested, but their exact formulas have not yet been extracted from, or verified line by line against, the original demo. They implement the recorded basis maths only, with no extra terms added beyond that basis — which does not prove the basis matches the original; terms may still be missing or different until extraction is done. Access to the original public demo was observed on 13 December 2026; **extraction/comparison for these nine tabs is still pending**. Current formulas and ready-made comparison cases are in [`docs/stage4-parity.md`](docs/stage4-parity.md).
 - Excel attendance import is still a **stub**, honestly labelled in the permission catalogue: it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap — it does not read, parse or store the file's contents.
 - Barcode/QR codes print as **text**; rendering the code image is documented follow-up work.
-- **No production deployment or official release binary yet** in this version; intended use is local evaluation by authorised users, and the server binds `":PORT"` (all interfaces), not loopback only.
+- **No production deployment yet**; official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation; intended use is local evaluation by authorised users, and the server binds `":PORT"` (all interfaces), not loopback only.
 - 3 permission switches are labelled in the catalogue as **not yet enforced**: delete supplier, delete expense (no screens for them yet), and attendance import. (Edit customer is enforced since item 3 — it gates price-level changes.)
 - The full 15-page browser comparison against the original demo and the security re-test are still pending (the rest of Stage 9).
 - **Full accounting is deferred:** there is no double-entry general ledger, chart of accounts, or journal entries. Money is tracked operationally — invoices, payments, treasury wallets/movements, expenses, obligations and reports — which is not a substitute for statutory accounting. A ledger module is a future, separately-decided project, not part of the EgyPrint set.
@@ -276,10 +276,10 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 ## FAQ
 
 **Can I run it in production today?**
-No — honestly. There is no production deployment or official release binary yet (and a local run binds all interfaces on `":PORT"`, not loopback only), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
+No — honestly. There is no production deployment yet — official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is for evaluation only (and a local run binds all interfaces on `":PORT"`, not loopback only), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
 
 **What exactly is the licence?**
-Proprietary and closed — not MIT or any open-source licence. You may view the source **for evaluation only**, and — once any exist — download and run official release binaries for evaluation only; **no official release has been published yet**, so there is currently no official binary to download. Production, commercial or hosted use, or redistribution, needs a written commercial licence. Full text in [`LICENSE`](LICENSE).
+Proprietary and closed — not MIT or any open-source licence. You may view the source **for evaluation only**, and download and run the official [v0.1.0 release binaries](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) for evaluation only. Production, commercial or hosted use, or redistribution, needs a written commercial licence. Full text in [`LICENSE`](LICENSE).
 
 **Is each shop's data really isolated?**
 Yes, at the data layer, not the UI: each tenant has a completely separate SQLite file, and the database handle is selected from the session. Inside a tenant, branch-scoped records (orders, invoices, wallets, movements, stock…) stay in their branch unless explicitly granted `branches.cross`, while customers and suppliers are shared across the tenant's branches, and URLs use random public IDs against IDOR. Dedicated test scenarios cover tenant and branch isolation.
@@ -291,7 +291,7 @@ Through the owner's own GOWA gateway, not a new provider, with no secrets in cod
 They are labelled "preliminary pricing" in the UI itself. Offset and digital are verified against acceptance numbers from the original (see [Worked example](#worked-example-acceptance-tests)); the other nine have a built, tested basis but their exact formulas have not yet been extracted from, or verified line by line against, the original demo. Access to the original public demo was observed on 13 December 2026; extraction is still pending. The tabs implement the recorded basis maths only, with no extra terms beyond that basis, which does not by itself prove the basis matches the original. Ready-made comparison cases are documented in [`docs/stage4-parity.md`](docs/stage4-parity.md).
 
 **Where does it run — Windows or Linux?**
-One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. But there is no production server deployment or official release binary in this version, and a local run binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks.
+One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. Official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation, but there is no production server deployment in this version, and a local run binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks.
 
 **Will the workshop see prices?**
 No. Workshop and designer see stages and machines and move work forward with no prices anywhere; pricing, profit and payments are management-only, and only management can move a job back a stage.
@@ -322,7 +322,7 @@ Licence note: contributing does not change the project's closed licence — read
 
 **Proprietary commercial licence** — © 2026 Noiemany Mostafa Mohamed, all rights reserved. Full text in [`LICENSE`](LICENSE). In short:
 
-- Allowed: viewing the source **for evaluation only**, and downloading and running official releases for evaluation only once any are published — **none has been published yet, so there is no official binary yet**.
+- Allowed: viewing the source **for evaluation only**, and downloading and running official releases (currently [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0)) for evaluation only.
 - Not allowed without a written commercial licence from the owner: production or commercial use, hosting as a service for others, copying or modification, redistribution, sublicensing, sale or rental.
 - Third-party components (such as `modernc.org/sqlite` and `golang.org/x/crypto`) are not owned by the project owner and remain under their own licences.
 - For a commercial licence, contact the owner: [@compnew2006](https://github.com/compnew2006).
