@@ -9,9 +9,10 @@
 </head>
 <body class="portal-page">
 <main>
-<h1>أهلًا {{.CustomerName}}</h1>
-<p>دي صفحتك عند المطبعة: عروض الأسعار والفواتير وحالة شغلك. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
+<h1 class="public-title">أهلًا {{.CustomerName}}</h1>
+<p class="lede">دي صفحتك عند المطبعة: عروض الأسعار والفواتير وحالة شغلك. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
 
+<section class="portal-section">
 <h2>طلباتك من المتجر</h2>
 <table>
 <thead>
@@ -19,23 +20,25 @@
 </thead>
 <tbody>
 {{range .StorefrontRequests}}<tr>
-<td>{{.WorkType}}{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}</td>
+<td><strong>{{.WorkType}}</strong>{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}</td>
 <td>{{.Qty}}</td>
 <td>{{.NeededBy}}</td>
-<td>{{.StatusLabel}}</td>
-<td>{{if .QuotationTotal}}الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}}){{end}}
+<td><span class="badge badge--info">{{.StatusLabel}}</span></td>
+<td class="price-cell">{{if .QuotationTotal}}<span class="price-line">الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})</span>{{end}}
 {{if .CanApprovePrice}}
 <form method="post" action="{{.ApproveURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit">اعتمد السعر</button>
+<button class="btn-approve" type="submit">اعتمد السعر</button>
 </form>
-{{else if .PriceApproved}}<br>اعتمدت السعر{{end}}
+{{else if .PriceApproved}}<br><span class="badge badge--success">اعتمدت السعر</span>{{end}}
 {{if .PayNote}}<br>{{.PayNote}}{{end}}</td>
 </tr>
-{{else}}<tr><td colspan="5">مفيش طلبات متجر لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="5">مفيش طلبات متجر لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
+</section>
+<section class="portal-section">
 <h2>عروض الأسعار</h2>
 <table>
 <thead>
@@ -43,10 +46,12 @@
 </thead>
 <tbody>
 {{range .Quotes}}<tr><td>{{.Number}}</td><td>{{.Status}}</td><td>{{.Total}} جنيه</td><td>{{.ValidUntil}}</td></tr>
-{{else}}<tr><td colspan="4">مفيش عروض أسعار لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش عروض أسعار لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
+</section>
+<section class="portal-section">
 <h2>البروفات</h2>
 <table>
 <thead>
@@ -56,27 +61,29 @@
 {{range .Proofs}}<tr>
 <td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td>
 <td>إصدار {{.Version}}</td>
-<td>{{.StatusLabel}}{{if .CustomerNote}} — ملاحظتك: {{.CustomerNote}}{{end}}</td>
-<td><a href="{{.DownloadURL}}">نزّل البروفة</a></td>
+<td><span class="badge">{{.StatusLabel}}</span>{{if .CustomerNote}} — ملاحظتك: {{.CustomerNote}}{{end}}</td>
+<td><a class="btn btn-secondary" href="{{.DownloadURL}}">نزّل البروفة</a></td>
 <td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
-<td>{{if .Pending}}
-<form method="post" action="{{.DecideURL}}">
+<td class="proof-actions-cell">{{if .Pending}}
+<form class="proof-decide" method="post" action="{{.DecideURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="decision" value="approve">
-<button type="submit">اعتمد البروفة</button>
+<button class="btn-approve" type="submit">اعتمد البروفة</button>
 </form>
-<form method="post" action="{{.DecideURL}}">
+<form class="proof-decide proof-reject" method="post" action="{{.DecideURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="decision" value="reject">
 <label>ملاحظتك (لازمة للرفض) <input type="text" name="note" required></label>
-<button type="submit">ارفض واطلب تعديل</button>
+<button class="btn-reject" type="submit">ارفض واطلب تعديل</button>
 </form>
 {{else}}—{{end}}</td>
 </tr>
-{{else}}<tr><td colspan="6">مفيش بروفات لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش بروفات لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
+</section>
+<section class="portal-section">
 <h2>الفواتير</h2>
 <table>
 <thead>
@@ -84,20 +91,24 @@
 </thead>
 <tbody>
 {{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} جنيه</td><td>{{.PayStatus}}</td><td>{{.Paid}} جنيه</td><td>{{.Balance}} جنيه</td><td>{{.CreatedAt}}</td></tr>
-{{else}}<tr><td colspan="7">مفيش فواتير لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش فواتير لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
+</section>
+<section class="portal-section">
 <h2>شغلك قيد الإنتاج</h2>
 <table>
 <thead>
 <tr><th>فاتورة</th><th>المرحلة</th><th>ميعاد التسليم</th></tr>
 </thead>
 <tbody>
-{{range .Jobs}}<tr data-order-id="{{.PublicID}}"><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>{{if .Ready}} — جاهز للاستلام{{end}}</td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش شغل قيد الإنتاج دلوقتي</td></tr>
+{{range .Jobs}}<tr data-order-id="{{.PublicID}}"><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span>{{if .Ready}} — <span class="badge badge--success">جاهز للاستلام</span>{{end}}</td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش شغل قيد الإنتاج دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</section>
+<section class="portal-section">
 <h2>الشحن والتسليم</h2>
 <table>
 <thead>
@@ -105,9 +116,10 @@
 </thead>
 <tbody>
 {{range .Shipments}}<tr><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td><td>{{.MethodLabel}}</td><td>{{if .TrackingNo}}{{.TrackingNo}}{{else}}—{{end}}</td><td>{{.StatusLabel}}</td></tr>
-{{else}}<tr><td colspan="4">مفيش طرود شحن لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش طرود شحن لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</section>
 </main>
 <script src="/static/live.js" defer></script>
 </body>

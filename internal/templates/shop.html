@@ -6,21 +6,23 @@
 <title>{{.ShopName}} — اطلب طباعة مخصصة</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="portal-page">
+<body class="portal-page shop-page">
 <main>
-<h1>{{.ShopName}}</h1>
+<h1 class="public-title">{{.ShopName}}</h1>
 {{if .Done}}
+<section class="done-card">
 <h2>وصلنا طلبك، شكرًا ليك</h2>
 <p>هنراجع الطلب ونسعّره، وهتلاقي السعر والبروفة في صفحة الطلب ده عشان تعتمدهم قبل ما نبدأ الشغل.</p>
-{{if .RequestURL}}<p>رابط صفحة طلبك (احفظه، هو اللي هتتابع وتعتمد منه — الرابط ده للطلب ده بس):<br>
+{{if .RequestURL}}<p class="request-link-box">رابط صفحة طلبك (احفظه، هو اللي هتتابع وتعتمد منه — الرابط ده للطلب ده بس):<br>
 <a href="{{.RequestURL}}">{{.RequestURL}}</a></p>{{end}}
-<p>الدفع بيكون في المحل أو تحويل بنكي بعد اعتمادك للسعر والبروفة — مفيش دفع أونلاين هنا.</p>
+<p class="note">الدفع بيكون في المحل أو تحويل بنكي بعد اعتمادك للسعر والبروفة — مفيش دفع أونلاين هنا.</p>
+</section>
 {{else}}
-<p>اطلب شغل طباعة مخصص من غير ما تعمل حساب: املأ الطلب، وهنسعّره ونبعتلك بروفة تعتمدها قبل التنفيذ. الدفع في المحل أو تحويل بنكي بعد الاعتماد.</p>
+<p class="lede">اطلب شغل طباعة مخصص من غير ما تعمل حساب: املأ الطلب، وهنسعّره ونبعتلك بروفة تعتمدها قبل التنفيذ. الدفع في المحل أو تحويل بنكي بعد الاعتماد.</p>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<form method="post" action="/shop/{{.Slug}}/request" enctype="multipart/form-data">
+<form class="shop-form form-grid" method="post" action="/shop/{{.Slug}}/request" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <p hidden aria-hidden="true"><label>سيب الخانة دي فاضية <input type="text" name="website" tabindex="-1" autocomplete="off"></label></p>
 <label>اسمك
@@ -39,7 +41,7 @@
 {{range .WorkTypes}}<option value="{{.}}"{{if eq . $.FormWorkType}} selected{{end}}>{{.}}</option>
 {{end}}</select>
 </label>
-<label>وصف الشغل
+<label class="span-2">وصف الشغل
 <textarea name="description" required maxlength="2000" rows="4">{{.FormDescription}}</textarea>
 </label>
 <label>المقاسات (اختياري)
@@ -54,13 +56,13 @@
 <label>التشطيب (اختياري)
 <input type="text" name="finish" value="{{.FormFinish}}" maxlength="100" placeholder="زي سولفان مطفي، قص، تجليد">
 </label>
-<label>محتاج الشغل يوم
+<label class="span-2">محتاج الشغل يوم
 <input type="date" name="needed_by" value="{{.FormNeededBy}}" required>
 </label>
-<label>ملف التصميم (اختياري — PDF أو صورة)
+<label class="span-2 upload-field">ملف التصميم (اختياري — PDF أو صورة)
 <input type="file" name="file" accept=".pdf,.ai,.jpg,.jpeg,.png,.svg">
 </label>
-<button type="submit">ابعت الطلب</button>
+<button class="btn-submit-lg" type="submit">ابعت الطلب</button>
 </form>
 {{end}}
 </main>

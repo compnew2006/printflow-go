@@ -6,29 +6,29 @@
 <title>طلبات المتجر — PrintFlow</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="quotations-page">
+<body class="quotations-page storefront-requests-page">
 <main>
 <h1>طلبات المتجر</h1>
-<p>طلبات الطباعة المخصصة اللي وصلت من صفحة المتجر العامة. سعّر الطلب، والعميل هيعتمد السعر والبروفة من رابط طلبه الخاص قبل التحويل لفاتورة وأمر شغل.</p>
+<p class="lede">طلبات الطباعة المخصصة اللي وصلت من صفحة المتجر العامة. سعّر الطلب، والعميل هيعتمد السعر والبروفة من رابط طلبه الخاص قبل التحويل لفاتورة وأمر شغل.</p>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 
-<table>
+<table class="requests-table">
 <thead>
 <tr><th>العميل</th><th>الشغل</th><th>الكمية</th><th>محتاجه يوم</th><th>الفرع</th><th>الحالة</th><th>إجراءات</th></tr>
 </thead>
 <tbody>
 {{range .Requests}}<tr>
-<td>{{.CustomerName}}<br>{{.CustomerPhone}}</td>
-<td>{{.WorkType}}{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}{{if .FileURL}}<br><a href="{{.FileURL}}">ملف العميل ({{.FileOriginalName}})</a>{{end}}</td>
+<td><strong>{{.CustomerName}}</strong><br><span class="phone">{{.CustomerPhone}}</span></td>
+<td><strong>{{.WorkType}}</strong>{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}{{if .FileURL}}<br><a href="{{.FileURL}}">ملف العميل ({{.FileOriginalName}})</a>{{end}}</td>
 <td>{{.Qty}}</td>
 <td>{{.NeededBy}}</td>
 <td>{{.BranchName}}</td>
-<td>{{.StatusLabel}}{{if .QuotationTotal}}<br>عرض {{.QuotationNumber}}: {{.QuotationTotal}} جنيه شامل الضريبة (صالح لحد {{.QuotationValidUntil}}){{end}}{{if .PriceApproved}}<br>العميل اعتمد السعر{{end}}{{if .ProofLabel}}<br>البروفة: {{.ProofLabel}}{{end}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
-<td>
+<td><span class="badge badge--info">{{.StatusLabel}}</span>{{if .QuotationTotal}}<br>عرض {{.QuotationNumber}}: {{.QuotationTotal}} جنيه شامل الضريبة (صالح لحد {{.QuotationValidUntil}}){{end}}{{if .PriceApproved}}<br><span class="badge badge--success">العميل اعتمد السعر</span>{{end}}{{if .ProofLabel}}<br>البروفة: {{.ProofLabel}}{{end}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
+<td class="request-actions">
 {{if .CanPrice}}
-<form method="post" action="/storefront-requests/{{.PublicID}}/price">
+<form class="price-form" method="post" action="/storefront-requests/{{.PublicID}}/price">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>الإجمالي قبل الضريبة (جنيه) <input type="text" name="total" inputmode="decimal" required></label>
 <label>العرض صالح لحد <input type="date" name="valid_until" value="{{$.DefaultValidUntil}}" required></label>
@@ -39,24 +39,24 @@
 </label>
 <button type="submit">سعّر الطلب</button>
 </form>
-<form method="post" action="/storefront-requests/{{.PublicID}}/reject">
+<form class="reject-form" method="post" action="/storefront-requests/{{.PublicID}}/reject">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit">ارفض الطلب</button>
+<button class="btn-reject" type="submit">ارفض الطلب</button>
 </form>
 {{end}}
-{{if .ProofsURL}}<p><a href="{{.ProofsURL}}">البروفات</a></p>{{end}}
+{{if .ProofsURL}}<p class="proofs-link-row"><a class="btn btn-secondary" href="{{.ProofsURL}}">البروفات</a></p>{{end}}
 {{if .CanConvert}}
-<form method="post" action="/storefront-requests/{{.PublicID}}/convert">
+<form class="convert-form" method="post" action="/storefront-requests/{{.PublicID}}/convert">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <button type="submit">حوّل لفاتورة وأمر شغل</button>
 </form>
 {{end}}
 </td>
 </tr>
-{{else}}<tr><td colspan="7">مفيش طلبات متجر لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش طلبات متجر لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
-{{if gt .TotalPages 1}}<nav>
+{{if gt .TotalPages 1}}<nav class="pagination">
 {{if .PrevPage}}<a href="/storefront-requests?page={{.PrevPage}}">الصفحة اللي قبلها</a>{{end}}
 <span>صفحة {{.Page}} من {{.TotalPages}}</span>
 {{if .NextPage}}<a href="/storefront-requests?page={{.NextPage}}">الصفحة اللي بعدها</a>{{end}}

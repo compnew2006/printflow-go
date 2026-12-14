@@ -17,6 +17,8 @@
    contrast, scan/sheet-cut/die-cut, customer profile, invoice.
    Polish PR 4 (POS cashier): product grid + sticky cart two
    columns on desktop, stacked at 390px, 48px touch targets.
+   Polish PR 5 (storefront + portal + auth): public measure,
+   price/proof decision hierarchy, upload areas, login + error.
    There is no dark mode in the product, so none is added here. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
@@ -1952,4 +1954,273 @@ body.pos-page .pos-bom-table td form button { width: 100%; }
   body.pos-page .search-form button { flex: 0 0 auto; padding-inline: var(--space-4); }
   body.pos-page .pos-nav a { flex: 1 1 auto; justify-content: center; }
   body.pos-page .pos-expected strong { font-size: var(--text-base); }
+}
+
+/* ---- 24. Storefront + portal + auth (polish PR 5) ---------------- */
+/* The public-facing surfaces: shop request form, the customer's
+   request/portal/invoice pages, staff storefront requests and
+   proofs, login/change-password, and the error page. Class hooks
+   only: no Arabic copy or logic changed. Narrower measures for
+   the single-task public pages (they shared the portal's 64rem),
+   prominent approve actions, price/status hierarchy, dashed
+   upload areas, and long-URL boxes that wrap instead of pushing
+   the card sideways. */
+
+/* Single-task public pages get a reading measure, not a table
+   measure. Later than the section-8 shell caps, so these win. */
+body.shop-page main { max-width: 42rem; }
+body.request-page main { max-width: 54rem; }
+body.portal-invoice-page main { max-width: 48rem; }
+
+.public-title {
+  font-size: var(--text-2xl);
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+body.shop-page .lede, body.request-page .lede,
+body.portal-page .lede, body.portal-link-page .lede,
+body.storefront-requests-page .lede, body.proofs-page .lede {
+  margin-bottom: var(--space-5);
+}
+
+/* Shop form: paired fields on desktop, one column at 390px;
+   description/date/upload span the row. */
+.form-grid .span-2 { grid-column: 1 / -1; }
+body.shop-page .shop-form { margin-bottom: 0; }
+.btn-submit-lg {
+  width: 100%;
+  min-height: 3rem;
+  font-size: var(--text-lg);
+}
+
+/* Upload area: a dashed drop-zone shape around the file field;
+   the native picker button keeps a 44px target. */
+.upload-field {
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  padding: var(--space-4);
+}
+.upload-field input[type="file"] { background: var(--color-surface); }
+.upload-field input[type="file"]::file-selector-button {
+  min-height: var(--touch-min);
+  margin-inline-end: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+/* Shop done state + the private request/portal link: the link is
+   the one thing to save, so it sits in its own wrapping box. */
+.done-card {
+  background: var(--color-success-bg);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+}
+.done-card h2 { margin-top: 0; color: var(--color-success-text); }
+.request-link-box {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+body.portal-link-page .request-link-box { background: var(--color-surface-muted); }
+.request-link-box a {
+  display: block;
+  padding-block: var(--space-2);
+  font-weight: 700;
+  word-break: break-all;
+  unicode-bidi: plaintext;
+}
+
+/* Portal sections: ruled headings with air above, tables aligned
+   to the top so badges/buttons line up with multi-line cells. */
+.portal-section { margin-top: var(--space-8); }
+.portal-section:first-of-type { margin-top: var(--space-6); }
+.portal-section > h2 {
+  margin: 0 0 var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+body.portal-page td, body.proofs-page td,
+body.storefront-requests-page td, body.request-page td {
+  vertical-align: top;
+}
+body.portal-page td .badge, body.request-page td .badge,
+body.proofs-page td .badge, body.storefront-requests-page td .badge {
+  text-align: center;
+}
+/* The request page's proof table is narrower than the portal's:
+   shrink the readiness box and decision column so it fits the
+   card instead of spilling past it on desktop. */
+body.request-page .readiness { min-width: 11rem; }
+body.request-page .proof-actions-cell { min-width: 13rem; }
+.proof-table td:first-child { white-space: nowrap; }
+td.price-cell { min-width: 13rem; }
+
+/* Request detail: label column kept quiet, price row tinted so
+   the amount and its approve button read as one decision. */
+.detail-table th { width: 9rem; white-space: normal; }
+.detail-table .price-cell { background: var(--color-accent-soft); }
+.price-line {
+  display: block;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--color-accent-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.price-cell form { margin-top: var(--space-3); }
+.price-cell .btn-approve, .price-cell .btn-submit-lg { width: 100%; }
+
+/* Proof decision: approve is the prominent full-width action,
+   reject is a quiet danger outline under its note field. */
+.btn-approve {
+  width: 100%;
+  min-height: 3rem;
+  font-size: var(--text-lg);
+}
+.btn-reject {
+  color: var(--color-danger-text);
+  background: var(--color-surface);
+  border-color: var(--color-danger-border);
+}
+.btn-reject:hover, .btn-reject:active {
+  color: var(--color-danger-text);
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger);
+}
+.proof-actions-cell { min-width: 15rem; }
+.proof-actions-cell .btn { width: 100%; }
+.proof-decide { margin-top: var(--space-3); }
+.proof-decide .btn-reject { width: 100%; }
+.proof-decide label { margin-bottom: var(--space-2); }
+
+/* Staff storefront requests: the pricing form owns its column,
+   every action full width so the row scans as one card of work. */
+body.storefront-requests-page .request-actions { min-width: 17rem; }
+/* Quotations' inline table forms would shrink these actions;
+   here each form is a full-width row of the actions column. */
+body.storefront-requests-page td form {
+  display: block;
+  margin-inline-end: 0;
+}
+body.storefront-requests-page td button { padding: var(--space-2) var(--space-5); }
+body.storefront-requests-page .phone {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  unicode-bidi: plaintext;
+}
+body.storefront-requests-page .price-form {
+  display: grid;
+  gap: var(--space-2);
+}
+body.storefront-requests-page .price-form label { margin-bottom: 0; }
+body.storefront-requests-page .request-actions button,
+body.storefront-requests-page .proofs-link-row .btn { width: 100%; }
+body.storefront-requests-page .reject-form,
+body.storefront-requests-page .convert-form,
+body.storefront-requests-page .proofs-link-row { margin-top: var(--space-2); }
+
+/* Staff proofs: upload panel first, versions below it. */
+body.proofs-page .upload-form {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: 0;
+}
+body.proofs-page .upload-form label { margin-bottom: 0; }
+body.proofs-page .btn-submit-lg {
+  width: auto;
+  justify-self: start;
+  padding-inline: var(--space-8);
+}
+
+/* Portal invoice: same totals box as the staff invoice (PR 3),
+   pay status as its own quiet strip under it. */
+body.portal-invoice-page .totals {
+  max-width: 30rem;
+  margin: var(--space-4) 0 var(--space-5);
+  margin-inline-start: auto;
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.6;
+}
+body.portal-invoice-page .pay-status {
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Auth: brand line over the title, taller fields and submit. */
+.auth-brand {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-lg);
+  font-weight: 800;
+  letter-spacing: .02em;
+  color: var(--color-accent-text);
+}
+body.auth-page main { width: min(100%, 24rem); }
+body.auth-page h1 { margin-bottom: var(--space-5); }
+body.auth-page input { min-height: 3rem; }
+body.auth-page button[type="submit"] {
+  min-height: 3rem;
+  font-size: var(--text-lg);
+}
+body.auth-page .logout button { min-height: var(--touch-min); font-size: var(--text-sm); }
+
+/* Error page: a centred card like auth, actions as real buttons. */
+body.error-page {
+  display: flex;
+  min-height: 100vh;
+  min-height: 100dvh;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+.error-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: var(--space-8);
+  width: min(100%, 28rem);
+  text-align: center;
+}
+.error-card h1 { font-size: var(--text-xl); overflow-wrap: anywhere; }
+.error-message {
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-6);
+  overflow-wrap: anywhere;
+}
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: center;
+  margin: 0;
+}
+.error-actions .btn { flex: 1 1 10rem; min-height: 3rem; }
+
+@media (max-width: 40rem) {
+  .public-title { font-size: var(--text-xl); }
+  body.shop-page .shop-form { grid-template-columns: minmax(0, 1fr); }
+  .done-card { padding: var(--space-4); }
+  .portal-section { margin-top: var(--space-6); }
+  .detail-table th { width: 6.5rem; }
+  .proof-actions-cell { min-width: 13rem; }
+  body.storefront-requests-page .request-actions { min-width: 14rem; }
+  body.proofs-page .btn-submit-lg { width: 100%; }
+  .error-card { padding: var(--space-6) var(--space-5); }
 }

@@ -12,40 +12,43 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p class="filters"><a href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
+<p class="back-row"><a class="back-link" href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
 
+<section class="portal-section">
 <h2>رفع بروفة جديدة</h2>
-<p>كل رفع بيبقى إصدار جديد، والعميل يعتمد أو يرفض من رابط البوابة بتاعه. الاعتماد بينقل الشغل لمرحلة الطباعة وبيعيد حساب ميعاد التسليم.</p>
+<p class="lede">كل رفع بيبقى إصدار جديد، والعميل يعتمد أو يرفض من رابط البوابة بتاعه. الاعتماد بينقل الشغل لمرحلة الطباعة وبيعيد حساب ميعاد التسليم.</p>
 <form class="upload-form" method="post" action="/work-orders/{{.OrderPublicID}}/proofs" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<label>ملف البروفة (SVG أو PDF أو AI أو JPG أو PNG — لحد 10 ميجا)
+<label class="upload-field">ملف البروفة (SVG أو PDF أو AI أو JPG أو PNG — لحد 10 ميجا)
 <input type="file" name="file" accept=".svg,.pdf,.ai,.jpg,.jpeg,.png" required>
 </label>
 <label>مدة التنفيذ بعد اعتماد العميل (بالأيام — سيبها فاضية لو مش هتغيّرها)
 <input type="number" name="turnaround_days" min="0" max="365">
 </label>
-<button type="submit">ارفع البروفة</button>
+<button class="btn-submit-lg" type="submit">ارفع البروفة</button>
 </form>
-
+</section>
+<section class="portal-section">
 <h2>الإصدارات</h2>
-<table>
+<table class="proof-table">
 <thead>
 <tr><th>الإصدار</th><th>الحالة</th><th>الملف</th><th>الحجم</th><th>اترفعت</th><th>جاهزية الطباعة</th><th>ملاحظة العميل</th><th>تنزيل</th></tr>
 </thead>
 <tbody>
 {{range .Proofs}}<tr>
-<td>إصدار {{.Version}}</td>
-<td>{{.StatusLabel}}</td>
+<td><strong>إصدار {{.Version}}</strong></td>
+<td><span class="badge">{{.StatusLabel}}</span></td>
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
 <td>{{.CreatedAt}}</td>
 <td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
 <td>{{if .CustomerNote}}{{.CustomerNote}}{{else}}—{{end}}</td>
-<td><a href="/proofs/{{.PublicID}}">نزّل</a></td>
+<td><a class="btn btn-secondary" href="/proofs/{{.PublicID}}">نزّل</a></td>
 </tr>
-{{else}}<tr><td colspan="8">مفيش بروفات مرفوعة لأمر الشغل ده لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="8">مفيش بروفات مرفوعة لأمر الشغل ده لسه</td></tr>
 {{end}}</tbody>
 </table>
+</section>
 </main>
 </body>
 </html>

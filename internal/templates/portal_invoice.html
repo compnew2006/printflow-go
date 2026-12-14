@@ -7,13 +7,13 @@
 <title>فاتورة {{.Number}} — PrintFlow</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="portal-page">
+<body class="portal-page portal-invoice-page">
 <main>
-<h1>فاتورة رقم {{.Number}}</h1>
-<p>العميل: {{.CustomerName}}</p>
-<p>الحالة: {{.Status}} · التاريخ: {{.CreatedAt}}</p>
+<h1 class="public-title">فاتورة رقم {{.Number}}</h1>
+<p class="meta-line">العميل: <strong>{{.CustomerName}}</strong></p>
+<p class="meta-line">الحالة: <span class="badge badge--info">{{.Status}}</span> · التاريخ: {{.CreatedAt}}</p>
 
-<table>
+<table class="invoice-lines">
 <thead>
 <tr><th>البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr>
 </thead>
@@ -22,15 +22,17 @@
 {{end}}</tbody>
 </table>
 
-{{if .DiscountPct}}<p>المجموع قبل الخصم: {{.Gross}} جنيه</p>
-<p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
-{{end}}<p>المجموع: {{.Subtotal}} جنيه</p>
-<p>ضريبة القيمة المضافة: {{.VAT}} جنيه</p>
-{{if .Fee}}<p>رسوم دفع: {{.Fee}} جنيه</p>
-{{end}}<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
-<p>حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
+<div class="totals">
+{{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} جنيه</p>
+<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
+{{end}}<p class="total-row">المجموع: {{.Subtotal}} جنيه</p>
+<p class="total-row">ضريبة القيمة المضافة: {{.VAT}} جنيه</p>
+{{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} جنيه</p>
+{{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+</div>
+<p class="pay-status">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
 
-<p><a href="{{.BackURL}}">رجوع لصفحتك</a></p>
+<p class="back-row"><a class="back-link" href="{{.BackURL}}">رجوع لصفحتك</a></p>
 </main>
 </body>
 </html>

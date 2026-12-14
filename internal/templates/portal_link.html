@@ -9,11 +9,11 @@
 </head>
 <body class="portal-link-page">
 <main>
-<h1>رابط بوابة {{.CustomerName}}</h1>
-<p>انسخ الرابط ده وابعته للعميل دلوقتي — <strong>مش هيظهر تاني</strong> بعد ما تسيب الصفحة دي، لأنه مش متخزن عندنا بصورته الأصلية.</p>
-<p><a href="{{.PortalURL}}">{{.PortalURL}}</a></p>
-<p>الرابط صالح لحد {{.ExpiresAt}}{{.ScopeNote}}، وإصدار رابط جديد بنفس النطاق بيلغي الرابط اللي قبله.</p>
-<p><a href="{{.ProfileURL}}">رجوع لملف العميل</a></p>
+<h1 class="public-title">رابط بوابة {{.CustomerName}}</h1>
+<p class="warning">انسخ الرابط ده وابعته للعميل دلوقتي — <strong>مش هيظهر تاني</strong> بعد ما تسيب الصفحة دي، لأنه مش متخزن عندنا بصورته الأصلية.</p>
+<p class="request-link-box"><a href="{{.PortalURL}}">{{.PortalURL}}</a></p>
+<p class="note">الرابط صالح لحد {{.ExpiresAt}}{{.ScopeNote}}، وإصدار رابط جديد بنفس النطاق بيلغي الرابط اللي قبله.</p>
+<p class="back-row"><a class="back-link" href="{{.ProfileURL}}">رجوع لملف العميل</a></p>
 </main>
 </body>
 </html>
