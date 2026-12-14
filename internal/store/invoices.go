@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"printflow-go/internal/limits"
@@ -363,8 +362,8 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 }
 
 // Finalise locks a draft invoice: status becomes 'finalised', the
-// invoice number is assigned (next integer per tenant, as text — audit
-// numbers were plain integers), an activity_log entry records the
+// invoice number is assigned (numbering settings: prefix + next
+// counter per tenant, claimNumberTx; empty prefix = plain integer), an activity_log entry records the
 // actor, and the invoice's work order is created (Task 26, stage
 // جديد, branch inherited, idempotent) — all in ONE transaction, so a
 // failure anywhere leaves the draft untouched with no number burned,
@@ -387,10 +386,9 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 // number, no duplicate log entry. The guard also requires at least
 // one line (EXISTS on invoice_lines): finalising an empty draft is
 // refused with ErrInvoiceEmpty inside the same transaction, so no
-// number is burned on a 0.00 invoice. The number subquery runs inside
-// the same guarded statement, so two concurrent finalises of
-// different invoices cannot take the same number either (numbers are
-// UNIQUE as the backstop).
+// number is burned on a 0.00 invoice. The number is claimed inside the same transaction after the
+// guard passes, so two concurrent finalises cannot take the same
+// number either (numbers are UNIQUE as the backstop).
 func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -420,10 +418,7 @@ func (s *Store) Finalise(ctx context.Context, invoiceID, userID int64) (Invoice,
 func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID int64) (Invoice, error) {
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE invoices
-		 SET status = ?,
-		     number = CAST((SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) + 1
-		                    FROM invoices WHERE number IS NOT NULL) AS TEXT)
+		`UPDATE invoices SET status = ?
 		 WHERE id = ? AND status = ?
 		   AND EXISTS (SELECT 1 FROM invoice_lines WHERE invoice_id = invoices.id)`,
 		InvoiceStatusFinalised, invoiceID, InvoiceStatusDraft,
@@ -452,6 +447,20 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 		}
 		return Invoice{}, ErrInvoiceAlreadyFinalised
 	}
+	// Numbering settings (migration 053): prefix + next counter,
+	// claimed only after the guarded transition succeeded so a
+	// refused finalise burns no number; claimNumberTx never reissues
+	// an existing suffix. Same transaction — a later failure rolls
+	// the counter back with everything else.
+	numberText, err := claimNumberTx(ctx, tx, "invoice")
+	if err != nil {
+		return Invoice{}, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE invoices SET number = ? WHERE id = ?`, numberText, invoiceID,
+	); err != nil {
+		return Invoice{}, fmt.Errorf("assign invoice number %d: %w", invoiceID, err)
+	}
 
 	var inv Invoice
 	var number sql.NullString
@@ -465,8 +474,8 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 	}
 	inv.Number = number.String
 	inv.CustomerID = customerID.Int64
-	if _, err := strconv.ParseInt(inv.Number, 10, 64); err != nil {
-		return Invoice{}, fmt.Errorf("finalised invoice %d has non-integer number %q", invoiceID, inv.Number)
+	if inv.Number == "" {
+		return Invoice{}, fmt.Errorf("finalised invoice %d has no number", invoiceID)
 	}
 
 	// Work-orders/month cap: only when this finalise CREATES the

@@ -740,12 +740,15 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 	if err != nil {
 		return StorefrontRequest{}, fmt.Errorf("generate quotation public id: %w", err)
 	}
+	quoteNumber, err := claimNumberTx(ctx, tx, "quote")
+	if err != nil {
+		return StorefrontRequest{}, err
+	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO quotations
 		   (public_id, number, customer_id, customer_name, total, valid_until, status, branch_id, created_by)
-		 SELECT ?, CAST(COALESCE((SELECT MAX(CAST(number AS INTEGER)) FROM quotations), 0) + 1 AS TEXT),
-		        ?, ?, ?, ?, 'saved', ?, ?`,
-		quotePublicID, req.CustomerID, req.CustomerName, int64(grand), validUntil, branchID, actorID,
+		 VALUES (?, ?, ?, ?, ?, ?, 'saved', ?, ?)`,
+		quotePublicID, quoteNumber, req.CustomerID, req.CustomerName, int64(grand), validUntil, branchID, actorID,
 	)
 	if err != nil {
 		return StorefrontRequest{}, fmt.Errorf("insert storefront quotation: %w", err)
