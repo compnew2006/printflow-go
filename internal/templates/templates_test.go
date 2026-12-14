@@ -41,6 +41,9 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 		"DieCutHTML":          templates.DieCutHTML,
 		"CatalogHTML":         templates.CatalogHTML,
 		"ErrorHTML":           templates.ErrorHTML,
+		"POSHTML":             templates.POSHTML,
+		"POSShiftHTML":        templates.POSShiftHTML,
+		"POSReportsHTML":      templates.POSReportsHTML,
 	}
 	for name, src := range all {
 		if strings.TrimSpace(src) == "" {
@@ -57,8 +60,8 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 		}
 		// No template may carry an inline style/script (CSP
 		// default-src 'self'); the stylesheet is the only asset.
-		if strings.Contains(src, "<script") && !strings.Contains(src, `src="/static/live.js"`) {
-			t.Errorf("%s carries a script other than /static/live.js", name)
+		if strings.Contains(src, "<script") && !strings.Contains(src, `src="/static/live.js"`) && !strings.Contains(src, `src="/static/pos.js"`) {
+			t.Errorf("%s carries a script other than /static/live.js or /static/pos.js", name)
 		}
 	}
 }
