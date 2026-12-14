@@ -22,9 +22,10 @@ import (
 // "external" and its invoice is finalised. The producer exists on
 // main: the work-order external tab (priceExternalLine) records
 // external_cost_piasters (the bought-in cost) and margin_pct, and
-// finishBasisLine adds qty plus cost_piasters — the latter already
-// margin-inflated (ExternalCost applies the margin), so it is NOT
-// what was paid outside.
+// the finish pipeline adds qty plus cost_piasters — the true cost
+// on new records, but margin-inflated on historical ones (the old
+// write path stored cost+margin there), so external_cost_piasters
+// is the one that always says what was paid outside.
 //
 // Amount per line: external_cost_piasters when present and valid,
 // else cost_piasters (older/manual records), else UNKNOWN: the
@@ -160,9 +161,9 @@ type ExternalCost struct {
 	Label           string
 	Qty             int
 	// Amount is the line's external cost: pricing_json
-	// external_cost_piasters preferred over margin-inflated
-	// cost_piasters. Unknown lines carry Amount 0 and are
-	// excluded from the total.
+	// external_cost_piasters preferred over cost_piasters
+	// (margin-inflated on historical records). Unknown lines
+	// carry Amount 0 and are excluded from the total.
 	Amount   money.Piaster
 	Unknown  bool
 	Date     string // invoice created_at, as stored
