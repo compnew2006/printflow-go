@@ -26,7 +26,7 @@
 <tr><th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الفرع</th><th>الموظف المرتبط</th><th>الحالة</th></tr>
 </thead>
 <tbody>
-{{range .Users}}<tr><td>{{.Name}}</td><td>{{.Login}}</td><td>{{.RoleLabel}} ({{.Role}})</td><td>{{.BranchName}}</td><td>{{if .EmployeeName}}{{.EmployeeName}}{{else}}—{{end}}</td><td>{{if .MustChange}}<span class="badge badge--warning">لازم يغيّر كلمة المرور</span>{{else}}<span class="badge badge--success">شغال</span>{{end}}</td></tr>
+{{range .Users}}<tr><td>{{.Name}}</td><td>{{.Login}}</td><td>{{.RoleLabel}}</td><td>{{.BranchName}}</td><td>{{if .EmployeeName}}{{.EmployeeName}}{{else}}—{{end}}</td><td>{{if .MustChange}}<span class="badge badge--warning">لازم يغيّر كلمة المرور</span>{{else}}<span class="badge badge--success">شغال</span>{{end}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="6">{{if .Query}}مفيش مستخدمين مطابقين للبحث ده{{else}}مفيش مستخدمين لسه{{end}}</td></tr>
 {{end}}</tbody>
 </table>
@@ -47,7 +47,7 @@
 </label>
 <label>الدور
 <select name="role">
-{{range .Roles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Value}})</option>
+{{range .Roles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
 {{end}}</select>
 </label>
 <label>الفرع
@@ -88,11 +88,11 @@
 {{else if $.CanAdminister}}
 <form method="post" action="/users/{{.PublicID}}/permissions">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<h4>مفاتيح الشاشات (16)</h4>
+<h4>مفاتيح الشاشات ({{$.ScreenCount}})</h4>
 <div class="switches">
 {{range .ScreenSwitches}}<label class="check"><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
 {{end}}</div>
-<h4>مفاتيح العمليات (30)</h4>
+<h4>مفاتيح العمليات ({{$.OperationCount}})</h4>
 <div class="switches">
 {{range .OperationSwitches}}<label class="check"><input type="checkbox" name="perm" value="{{.Key}}"{{if .Allowed}} checked{{end}}> {{.Label}} <span class="key">{{.Key}}</span>{{if .Note}}<br><span class="note">{{.Note}}</span>{{end}}<input type="hidden" name="seen" value="{{.Key}}"></label>
 {{end}}</div>

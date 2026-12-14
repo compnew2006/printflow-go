@@ -117,3 +117,29 @@ func TestUsersSearchFilters(t *testing.T) {
 		t.Fatalf("empty search status = %d, want Arabic empty state; body: %s", status, body)
 	}
 }
+
+// Finding د: raw English role ids (owner/employee) showed next to the
+// Arabic label, and the switch headings hard-coded stale counts
+// (16/30; catalogue is 18/44). Role shows Arabic only; counts render
+// from the catalogue. Permission keys stay as small secondary text.
+func TestUsersPageArabicRoleAndLiveSwitchCounts(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234563", "emp9", "employee")
+	ts := newUsersServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+
+	status, body, _ := getCustomers(t, ts, "/users", cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET /users status = %d; body: %s", status, body)
+	}
+	for _, raw := range []string{"(admin)", "(employee)", "(owner)"} {
+		if strings.Contains(body, raw) {
+			t.Errorf("users page must not show raw role id %s", raw)
+		}
+	}
+	for _, want := range []string{"أدمن", "موظف", "مفاتيح الشاشات (18)", "مفاتيح العمليات (44)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("users page missing %q", want)
+		}
+	}
+}

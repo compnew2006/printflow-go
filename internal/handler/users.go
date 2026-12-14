@@ -2,7 +2,7 @@
 // GET /users (users.view — revoking it blocks the page itself, the
 // audit High fix), POST /users (create, admin/owner + users.create),
 // POST /users/{publicID}/permissions (admin/owner + users.permissions,
-// persists the 16 screen + 39 operation switches), POST
+// persists the screen + operation switches (18 + 44 at time of writing)), POST
 // /users/{publicID}/branch (admin/owner + users.assign: branch +
 // employee link). Enforcement is server-side on every request via
 // auth.HasPermission; hiding a form here is never the enforcement.
@@ -91,16 +91,18 @@ type employeeOption struct {
 }
 
 type usersPage struct {
-	Error         string
-	Query         string
-	Users         []userSection
-	Branches      []store.Branch
-	Employees     []employeeOption
-	Roles         []roleOption
-	CanAdminister bool
-	CSRFToken     string
-	FormLogin     string
-	FormName      string
+	Error          string
+	Query          string
+	Users          []userSection
+	Branches       []store.Branch
+	Employees      []employeeOption
+	Roles          []roleOption
+	CanAdminister  bool
+	ScreenCount    int
+	OperationCount int
+	CSRFToken      string
+	FormLogin      string
+	FormName       string
 }
 
 func roleLabel(role string) string {
@@ -423,13 +425,15 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, st *store.S
 	employeePublicByUser := map[int64]string{}
 	q := strings.TrimSpace(r.FormValue("q"))
 	data := usersPage{
-		Error:         errMsg,
-		Query:         q,
-		Branches:      branches,
-		CanAdminister: auth.CanAdministerUsers(actor.Role),
-		CSRFToken:     token,
-		FormLogin:     formLogin,
-		FormName:      formName,
+		Error:          errMsg,
+		Query:          q,
+		Branches:       branches,
+		CanAdminister:  auth.CanAdministerUsers(actor.Role),
+		ScreenCount:    len(auth.ScreenSwitches),
+		OperationCount: len(auth.OperationSwitches),
+		CSRFToken:      token,
+		FormLogin:      formLogin,
+		FormName:       formName,
 	}
 	for _, role := range auth.Roles {
 		data.Roles = append(data.Roles, roleOption{
