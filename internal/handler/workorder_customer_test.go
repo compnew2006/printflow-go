@@ -228,7 +228,7 @@ func TestWorkOrderCustomerPickerEndToEnd(t *testing.T) {
 		t.Fatalf("portal page status = %d; body: %s", status, body)
 	}
 	status, body, _ = getPortal(t, ts, "/p/"+raw+"/invoices/"+publicID)
-	if status != http.StatusOK || !strings.Contains(body, "العميل: عميل ألفا") ||
+	if status != http.StatusOK || !strings.Contains(body, "العميل: <strong>عميل ألفا</strong>") ||
 		!strings.Contains(body, "فلايرز العميل") {
 		t.Fatalf("portal invoice status = %d; body: %s", status, body)
 	}

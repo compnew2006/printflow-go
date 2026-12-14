@@ -657,9 +657,9 @@ func TestScenarioBatch3_PurchaseOrders_PartialReceiveOverReceive(t *testing.T) {
 		t.Fatalf("PO create Location = %q, want /purchase-orders/<id>", poPath)
 	}
 	detail := owner.get(poPath).requireStatus(t, http.StatusOK, "PO detail")
-	detail.requireContains(t, "الحالة: <strong>مطلوب</strong>", "PO ordered status").
+	detail.requireContains(t, "الحالة: <span class=\"badge\">مطلوب</span>", "PO ordered status").
 		requireContains(t, "الإجمالي: <strong>800.00 جنيه</strong>", "PO total 100×8").
-		requireContains(t, "<td>100</td><td>0</td><td>100</td>", "ordered/received/remaining")
+		requireContains(t, "<td class=\"num\">100</td><td class=\"num\">0</td><td class=\"num\">100</td>", "ordered/received/remaining")
 	line := regexp.MustCompile(`name="line" value="([0-9a-f]+)"`).FindStringSubmatch(detail.body)
 	if line == nil {
 		t.Fatalf("PO detail has no receive form line id:\n%s", detail.body)
@@ -672,18 +672,18 @@ func TestScenarioBatch3_PurchaseOrders_PartialReceiveOverReceive(t *testing.T) {
 
 	receive("40").requireStatus(t, http.StatusSeeOther, "partial receive")
 	owner.get(poPath).requireStatus(t, http.StatusOK, "PO after partial receive").
-		requireContains(t, "الحالة: <strong>استلام جزئي</strong>", "PO partial status").
-		requireContains(t, "<td>100</td><td>40</td><td>60</td>", "quantities after partial receive")
+		requireContains(t, "الحالة: <span class=\"badge\">استلام جزئي</span>", "PO partial status").
+		requireContains(t, "<td class=\"num\">100</td><td class=\"num\">40</td><td class=\"num\">60</td>", "quantities after partial receive")
 
 	receive("61").requireStatus(t, http.StatusUnprocessableEntity, "over-receive refused").
 		requireContains(t, "الاستلام ده هيعدّي الكمية المطلوبة", "over-receive message")
-	owner.get(poPath).requireContains(t, "<td>100</td><td>40</td><td>60</td>",
+	owner.get(poPath).requireContains(t, "<td class=\"num\">100</td><td class=\"num\">40</td><td class=\"num\">60</td>",
 		"quantities untouched by over-receive")
 
 	receive("60").requireStatus(t, http.StatusSeeOther, "final receive")
 	owner.get(poPath).requireStatus(t, http.StatusOK, "PO after full receive").
-		requireContains(t, "الحالة: <strong>تم الاستلام</strong>", "PO received status").
-		requireContains(t, "<td>100</td><td>100</td><td>0</td>", "quantities after full receive")
+		requireContains(t, "الحالة: <span class=\"badge\">تم الاستلام</span>", "PO received status").
+		requireContains(t, "<td class=\"num\">100</td><td class=\"num\">100</td><td class=\"num\">0</td>", "quantities after full receive")
 
 	// Stock landed: the business export carries the paper's
 	// stock_sheets and the branch_stock quantity.
@@ -824,7 +824,7 @@ func TestScenarioBatch3_VAT_FinaliseDatePeriod(t *testing.T) {
 		t.Helper()
 		page := owner.get("/reports/vat?from="+from+"&to="+to).
 			requireStatus(t, http.StatusOK, "GET VAT report "+from+".."+to)
-		m := regexp.MustCompile(`<td>` + label + `</td>\s*<td>([^<]+)</td>`).FindStringSubmatch(page.body)
+		m := regexp.MustCompile(`<td>` + label + `</td>\s*<td class="num">([^<]+)</td>`).FindStringSubmatch(page.body)
 		if m == nil {
 			t.Fatalf("VAT report %s..%s has no %q row:\n%s", from, to, label, page.body)
 		}
