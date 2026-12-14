@@ -19,9 +19,10 @@ import (
 // Everything is recomputed from source rows — invoice lines
 // (qty x unit_price, never the stored line_total), pricing_json cost,
 // expense rows, movement rows. No stored total is read and no cost is
-// invented: a line whose pricing_json carries no usable cost_piasters
-// is counted as cost-unknown and excluded from profit, with its count
-// and subtotal reported so the exclusion is visible, not silent.
+// invented: a line whose pricing_json carries no usable true cost
+// (pricingJSONCost) is counted as cost-unknown and excluded
+// from profit, with its count and subtotal reported so the
+// exclusion is visible, not silent.
 //
 // Periods are inclusive calendar dates (YYYY-MM-DD). A row belongs to
 // the period when its server-local calendar day —
@@ -167,8 +168,9 @@ type MonthlySummary struct {
 	SalesGrand    money.Piaster
 	AvgOrder      money.Piaster // SalesGrand / InvoiceCount, 0 when none
 
-	// Cost/profit from pricing_json cost_piasters (the line's total
-	// cost as the calculators record it — not per unit). Lines
+	// Cost/profit from the pricing_json TRUE cost (pricingJSONCost:
+	// the line's total cost as the calculators record it — not per
+	// unit; an external line's margin is profit, never cost). Lines
 	// without a usable cost are unknown: counted, subtotalled
 	// (CostUnknownSubtotal is their GROSS line sum, before discount
 	// and VAT, like TopService.Amount), and excluded from
@@ -388,16 +390,31 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	return nil
 }
 
-// pricingJSONCost extracts the line's total cost from pricing_json.
-// Present only when cost_piasters is a non-negative integer (the
-// calculators' record); '{}', a missing field, a malformed document
-// or a negative/fractional value is honestly unknown.
+// pricingJSONCost extracts the line's TRUE total cost from
+// pricing_json. Present only when the cost is a non-negative integer
+// (the calculators' record); '{}', a missing field, a malformed
+// document or a negative/fractional value is honestly unknown.
+//
+// External lines: the true cost is external_cost_piasters (what was
+// paid outside). Historical records stored cost_piasters already
+// inflated by the margin — the margin is profit, never cost — so it
+// is derived back out here and no backfill is needed (same rule as
+// ListExternalCosts). New records store the true cost in both fields.
+// An external record with no usable external_cost_piasters falls back
+// to cost_piasters (older/manual records), exactly like
+// ListExternalCosts.
 func pricingJSONCost(pricingJSON string) (int64, bool) {
 	var record struct {
-		CostPiasters *int64 `json:"cost_piasters"`
+		Tab                  string `json:"tab"`
+		CostPiasters         *int64 `json:"cost_piasters"`
+		ExternalCostPiasters *int64 `json:"external_cost_piasters"`
 	}
 	if err := json.Unmarshal([]byte(pricingJSON), &record); err != nil {
 		return 0, false
+	}
+	if record.Tab == "external" && record.ExternalCostPiasters != nil &&
+		*record.ExternalCostPiasters >= 0 {
+		return *record.ExternalCostPiasters, true
 	}
 	if record.CostPiasters == nil || *record.CostPiasters < 0 {
 		return 0, false

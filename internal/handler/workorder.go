@@ -480,7 +480,12 @@ func basisLabel(basis string) string {
 
 // listDraftLines reads the draft's stored lines. Cost/after-profit and
 // the real job quantity come from pricing_json (the calculator record);
-// lines without it fall back to the stored qty/total.
+// lines without it fall back to the stored qty/total. The cost shown
+// is the TRUE cost: for an external line that is
+// external_cost_piasters (what was paid outside) — historical records
+// stored cost_piasters already inflated by the margin, and the margin
+// is profit, never cost, so it is derived back out here with no
+// backfill (same rule as store pricingJSONCost / ListExternalCosts).
 func listDraftLines(ctx context.Context, sqldb *sql.DB, draftID int64) ([]woLine, error) {
 	rows, err := sqldb.QueryContext(ctx,
 		`SELECT label, qty, line_total, pricing_json FROM invoice_lines
@@ -502,13 +507,19 @@ func listDraftLines(ctx context.Context, sqldb *sql.DB, draftID int64) ([]woLine
 			Cost: money.Piaster(lineTotal).String(), AfterProfit: money.Piaster(lineTotal).String(),
 		}
 		var record struct {
-			Qty               int   `json:"qty"`
-			CostPiasters      int64 `json:"cost_piasters"`
-			AfterProfitPiastr int64 `json:"after_profit_piasters"`
+			Tab                  string `json:"tab"`
+			Qty                  int    `json:"qty"`
+			CostPiasters         int64  `json:"cost_piasters"`
+			ExternalCostPiasters *int64 `json:"external_cost_piasters"`
+			AfterProfitPiastr    int64  `json:"after_profit_piasters"`
 		}
 		if err := json.Unmarshal([]byte(pricingJSON), &record); err == nil && record.Qty > 0 {
 			line.Qty = record.Qty
 			line.Cost = money.Piaster(record.CostPiasters).String()
+			if record.Tab == "external" && record.ExternalCostPiasters != nil &&
+				*record.ExternalCostPiasters >= 0 {
+				line.Cost = money.Piaster(*record.ExternalCostPiasters).String()
+			}
 			line.AfterProfit = money.Piaster(record.AfterProfitPiastr).String()
 		}
 		lines = append(lines, line)
@@ -638,11 +649,23 @@ func priceWorkOrderLine(r *http.Request, sqldb *sql.DB, st *store.Store, level s
 // against int64 wrap, but a fitting cost can still exceed the cap),
 // then Total, then the pricing_json record stamped as basis pricing
 // pending verification. The caller fills record with the tab's inputs.
+// Here the basis IS the true cost, so cost_piasters records it as-is.
 func finishBasisLine(tab, label string, qty, profitPct int, cost money.Piaster, record map[string]any) (pricedLine, string) {
-	if costExceedsCap(cost) {
+	return finishBasisLineWithTrueCost(tab, label, qty, profitPct, cost, cost, record)
+}
+
+// finishBasisLineWithTrueCost is finishBasisLine for a tab whose
+// selling basis already carries a markup over the true cost (the
+// external tab: bought-in cost + margin). pricing.Total still runs on
+// the basis, so the line total/after-profit keep the markup, but
+// cost_piasters records the TRUE cost only — the margin is profit,
+// and storing it as cost made the draft «التكلفة» column, reports'
+// known cost and job profitability all read cost+margin.
+func finishBasisLineWithTrueCost(tab, label string, qty, profitPct int, basis, trueCost money.Piaster, record map[string]any) (pricedLine, string) {
+	if costExceedsCap(basis) || costExceedsCap(trueCost) {
 		return pricedLine{}, tooLargeMsg
 	}
-	afterProfit, _, _, _, err := pricing.Total(cost, profitPct, 0, 0)
+	afterProfit, _, _, _, err := pricing.Total(basis, profitPct, 0, 0)
 	if err != nil {
 		return pricedLine{}, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول"
 	}
@@ -653,7 +676,7 @@ func finishBasisLine(tab, label string, qty, profitPct int, cost money.Piaster, 
 	if _, ok := record["pricing_basis"]; !ok {
 		record["pricing_basis"] = "basis_pending_verification"
 	}
-	record["cost_piasters"] = int64(cost)
+	record["cost_piasters"] = int64(trueCost)
 	record["after_profit_piasters"] = int64(afterProfit)
 	return pricedLine{label: label, afterProfit: afterProfit, pricingJSON: marshalRecord(record)}, ""
 }
@@ -775,10 +798,11 @@ func priceCartonLine(r *http.Request, label string, qty, profitPct int) (pricedL
 }
 
 func priceExternalLine(r *http.Request, label string, qty, profitPct int) (pricedLine, string) {
-	// external_cost is the total bought-in cost of the job; the margin
-	// is the basis formula. profit_pct still applies on top via Total
-	// (the form defaults it to 0 so margin is not double-counted
-	// unless the user asks for both).
+	// external_cost is the total bought-in cost of the job — the TRUE
+	// cost. The margin on top of it is profit, so cost+margin is only
+	// the selling basis, never the recorded cost. profit_pct still
+	// applies on top of that basis via Total (the form defaults it to
+	// 0 so margin is not double-counted unless the user asks for both).
 	externalCost, msg := moneyField(r, "external_cost", "تكلفة الشغل الخارجي")
 	if msg != "" {
 		return pricedLine{}, msg
@@ -787,11 +811,11 @@ func priceExternalLine(r *http.Request, label string, qty, profitPct int) (price
 	if msg != "" {
 		return pricedLine{}, msg
 	}
-	cost, err := pricing.ExternalCost(externalCost, marginPct)
+	basis, err := pricing.ExternalCost(externalCost, marginPct)
 	if err != nil {
 		return pricedLine{}, tooLargeMsg
 	}
-	return finishBasisLine("external", label, qty, profitPct, cost, map[string]any{
+	return finishBasisLineWithTrueCost("external", label, qty, profitPct, basis, externalCost, map[string]any{
 		"external_cost_piasters": int64(externalCost), "margin_pct": marginPct,
 	})
 }

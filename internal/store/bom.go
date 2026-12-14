@@ -665,7 +665,8 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64, freeze bool)
 // JobProfit is one finalised job's profitability: Revenue (net after
 // discount + stored POS fee, ex-VAT — the reports definition) minus
 // MaterialCost (stock_consumptions snapshot) minus OtherCost
-// (pricing_json cost_piasters less only the paper_cost_piasters part
+// (pricing_json TRUE cost via pricingJSONCost, less only the
+// paper_cost_piasters part
 // that stock_consumptions actually replaced: same line first, then
 // the invoice's remaining consumed material as the cap. An offset
 // job consumes no BOM stock, so its paper cost stays in full —
@@ -765,7 +766,7 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	// job) removes nothing — its paper is a real cost, and removing
 	// it unconditionally overstated profit by the paper amount.
 	type otherCostAcc struct {
-		cost           int64 // sum of cost_piasters
+		cost           int64 // sum of true line costs (pricingJSONCost)
 		replaced       int64 // paper replaced by same-line consumption
 		remainingPaper int64 // paper not yet replaced, awaiting the invoice cap
 	}

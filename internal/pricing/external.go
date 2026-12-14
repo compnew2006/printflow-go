@@ -14,9 +14,11 @@ import (
 //
 // rounded half-up to whole piasters via money.RoundHalfUp. The
 // margin IS this function's basis, so it is applied here; the
-// result is then a COST feeding Total for discount/VAT (a further
-// profit percentage there is the caller's choice, none is added
-// here).
+// result is the SELLING BASIS feeding Total for discount/VAT (a
+// further profit percentage there is the caller's choice, none is
+// added here). It is NOT the line's cost — the margin is profit —
+// so callers must record the bought-in externalCost itself as the
+// cost (finishBasisLineWithTrueCost), never this result.
 //
 // [يحتاج تحققًا] The exact formula is unconfirmed: the audit of the
 // original records only that external work exists as a tab with an

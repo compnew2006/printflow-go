@@ -343,3 +343,66 @@ func TestAllTabsRejectBadInputs(t *testing.T) {
 		t.Fatalf("draft lines = %d, want 0 (draft unchanged)", n)
 	}
 }
+
+// True-cost defect: an external line bought in for 1010.00 with a 20%
+// margin sells at 1212.00, but the margin is profit, not cost — the
+// draft «التكلفة» column and the stored cost_piasters must stay
+// 1010.00, with 1212.00 only as after-profit/line total. A historical
+// line whose cost_piasters was already margin-inflated (121200) must
+// still display the true cost from external_cost_piasters.
+func TestExternalLineShowsTrueCost(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newWorkOrderServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body := getWorkOrder(t, ts, cookie)
+	form := url.Values{
+		"tab": {"external"}, "label": {"طباعة عند الغير"}, "qty": {"1"},
+		"external_cost": {"1010.00"}, "margin_pct": {"20"}, "profit_pct": {"0"},
+		"csrf_token": {extractCSRFToken(t, body)},
+	}
+	resp := postForm(t, ts.URL+"/work-orders/new/lines", form, []*http.Cookie{cookie})
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST external status = %d, want 200; body: %s", resp.StatusCode, respBody)
+	}
+	wantRow := "<tr><td>طباعة عند الغير</td><td>1</td><td>1010.00</td><td>1212.00</td></tr>"
+	if !strings.Contains(string(respBody), wantRow) {
+		t.Fatalf("draft line row missing %q; body: %s", wantRow, respBody)
+	}
+	var lineTotal int64
+	var pricingJSON string
+	if err := sqldb.QueryRow(
+		"SELECT line_total, pricing_json FROM invoice_lines",
+	).Scan(&lineTotal, &pricingJSON); err != nil {
+		t.Fatal(err)
+	}
+	if lineTotal != 121200 {
+		t.Fatalf("stored line_total = %d, want 121200 (1010 + 20%% margin)", lineTotal)
+	}
+	for _, want := range []string{
+		`"cost_piasters":101000`, `"external_cost_piasters":101000`,
+		`"after_profit_piasters":121200`,
+	} {
+		if !strings.Contains(pricingJSON, want) {
+			t.Fatalf("pricing_json missing %q; got %s", want, pricingJSON)
+		}
+	}
+
+	// Historical record: cost_piasters already margin-inflated by the
+	// old write path. The draft must still show the true bought-in
+	// cost, derived from external_cost_piasters — no backfill needed.
+	if _, err := sqldb.Exec(
+		`UPDATE invoice_lines SET pricing_json =
+		 '{"tab":"external","qty":1,"external_cost_piasters":101000,"margin_pct":20,"profit_pct":0,"cost_piasters":121200,"after_profit_piasters":121200}'`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	status, body := getWorkOrder(t, ts, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200; body: %s", status, body)
+	}
+	if !strings.Contains(body, wantRow) {
+		t.Fatalf("historical draft line row missing %q; body: %s", wantRow, body)
+	}
+}
