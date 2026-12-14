@@ -348,7 +348,7 @@ func TestStorefrontLinkedMutationGuards(t *testing.T) {
 	if err := s.AddLine(ctx, priced.InvoiceID, store.LineInput{Label: "زيادة", Qty: 1, UnitPrice: 100}); !errors.Is(err, store.ErrStorefrontState) {
 		t.Fatalf("add line err = %v, want ErrStorefrontState", err)
 	}
-	if err := s.ConvertQuotation(ctx, quotePublicID, 1, sc); !errors.Is(err, store.ErrStorefrontState) {
+	if _, err := s.ConvertQuotation(ctx, quotePublicID, 1, sc); !errors.Is(err, store.ErrStorefrontState) {
 		t.Fatalf("convert quotation err = %v, want ErrStorefrontState", err)
 	}
 	if err := s.DeleteQuotation(ctx, quotePublicID, 1, sc); !errors.Is(err, store.ErrStorefrontState) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
 )
 
@@ -52,6 +53,10 @@ type Quotation struct {
 	BranchID     int64
 	CreatedBy    int64
 	CreatedAt    string
+	// InvoiceID/InvoicePublicID link a converted quote to the draft
+	// invoice its conversion created (migration 049); 0/"" until then.
+	InvoiceID       int64
+	InvoicePublicID string
 }
 
 // IsExpired reports the computed expiry for today (YYYY-MM-DD): a
@@ -212,26 +217,30 @@ func (s *Store) OpenQuotationTotal(ctx context.Context, sc BranchScope, today st
 // or "all"/"" (everything). DisplayStatus(today) on each row
 // matches the filter it was returned under.
 func (s *Store) ListQuotations(ctx context.Context, sc BranchScope, filter, today string) ([]Quotation, error) {
-	query := `SELECT id, public_id, number, customer_id, customer_name, total,
-	                 valid_until, status, branch_id, created_by, created_at
-	          FROM quotations`
+	query := `SELECT quotations.id, quotations.public_id, quotations.number,
+	                 quotations.customer_id, quotations.customer_name, quotations.total,
+	                 quotations.valid_until, quotations.status, quotations.branch_id,
+	                 quotations.created_by, quotations.created_at,
+	                 COALESCE(quotations.invoice_id, 0), COALESCE(i.public_id, '')
+	          FROM quotations
+	          LEFT JOIN invoices i ON i.id = quotations.invoice_id`
 	var conds []string
 	var args []any
 	switch filter {
 	case "", "all":
 	case "open":
-		conds = append(conds, openPredicate)
+		conds = append(conds, "quotations.status = 'saved' AND quotations.valid_until >= ?")
 		args = append(args, today)
 	case "expired":
-		conds = append(conds, "status = 'saved' AND valid_until < ?")
+		conds = append(conds, "quotations.status = 'saved' AND quotations.valid_until < ?")
 		args = append(args, today)
 	case "converted":
-		conds = append(conds, "status = 'converted'")
+		conds = append(conds, "quotations.status = 'converted'")
 	default:
 		return nil, fmt.Errorf("فلتر حالة عروض الأسعار مش معروف")
 	}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
-		conds = append(conds, clause)
+		conds = append(conds, "quotations."+clause)
 		args = append(args, cargs...)
 	}
 	for i, cond := range conds {
@@ -241,7 +250,7 @@ func (s *Store) ListQuotations(ctx context.Context, sc BranchScope, filter, toda
 			query += " AND " + cond
 		}
 	}
-	query += " ORDER BY id DESC"
+	query += " ORDER BY quotations.id DESC"
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list quotations: %w", err)
@@ -253,7 +262,8 @@ func (s *Store) ListQuotations(ctx context.Context, sc BranchScope, filter, toda
 		var customerID sql.NullInt64
 		var total int64
 		if err := rows.Scan(&q.ID, &q.PublicID, &q.Number, &customerID, &q.CustomerName,
-			&total, &q.ValidUntil, &q.Status, &q.BranchID, &q.CreatedBy, &q.CreatedAt); err != nil {
+			&total, &q.ValidUntil, &q.Status, &q.BranchID, &q.CreatedBy, &q.CreatedAt,
+			&q.InvoiceID, &q.InvoicePublicID); err != nil {
 			return nil, fmt.Errorf("scan quotation: %w", err)
 		}
 		q.CustomerID = customerID.Int64
@@ -266,60 +276,147 @@ func (s *Store) ListQuotations(ctx context.Context, sc BranchScope, filter, toda
 	return quotations, nil
 }
 
-// ConvertQuotation flips saved -> converted with a guarded UPDATE
-// (double convert refused, race-safe) and writes the activity_log
-// entry in the same transaction. It deliberately does NOT create
-// an invoice — the plan does not specify one; conversion is the
-// status flip + log only. Outside sc reads as not-found.
-func (s *Store) ConvertQuotation(ctx context.Context, publicID string, userID int64, sc BranchScope) error {
+// QuotationConversion is what converting a quotation created: the
+// linked draft invoice and its work order.
+type QuotationConversion struct {
+	InvoiceID       int64
+	InvoicePublicID string
+	OrderPublicID   string
+}
+
+// ConvertQuotation converts a saved quotation into real work: a
+// draft invoice (customer + branch carried over, lines copied —
+// sized lines as qty=1 x line_total, the invoice convention, so the
+// recomputed gross equals the quotation total; a legacy total-only
+// quote becomes one line carrying its total) plus its work order in
+// جديد, the quotation flipped to converted and linked via
+// quotations.invoice_id (migration 049), and the activity_log entry
+// — one transaction, so a refusal (double convert, month limits,
+// storefront guard) creates nothing. It used to flip the status
+// only and create nothing (owner simulation). The draft's
+// created_by is 0 so it never becomes a staff cart (the storefront
+// pricing rule); staff open it from the redirect / converted row.
+// Outside sc reads as not-found.
+func (s *Store) ConvertQuotation(ctx context.Context, publicID string, userID int64, sc BranchScope) (QuotationConversion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin convert quotation: %w", err)
+		return QuotationConversion{}, fmt.Errorf("begin convert quotation: %w", err)
 	}
 	defer tx.Rollback()
 	// A storefront-linked quotation converts only inside
 	// ConvertStorefrontRequest, after customer approvals.
 	if err := guardStorefrontQuotation(ctx, tx, publicID, sc); err != nil {
-		return err
+		return QuotationConversion{}, err
 	}
-	query := "UPDATE quotations SET status = 'converted' WHERE public_id = ? AND status = 'saved'"
+	lookup := `SELECT id, number, customer_id, customer_name, total, status, branch_id
+	             FROM quotations WHERE public_id = ?`
 	args := []any{publicID}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
-		query += " AND " + clause
+		lookup += " AND " + clause
 		args = append(args, cargs...)
 	}
-	res, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("convert quotation: %w", err)
+	var q Quotation
+	var customerID sql.NullInt64
+	var total int64
+	err = tx.QueryRowContext(ctx, lookup, args...).Scan(
+		&q.ID, &q.Number, &customerID, &q.CustomerName, &total, &q.Status, &q.BranchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return QuotationConversion{}, ErrQuotationNotFound
 	}
-	affected, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("convert quotation rows affected: %w", err)
+		return QuotationConversion{}, fmt.Errorf("read quotation for convert: %w", err)
 	}
-	if affected == 0 {
-		var status string
-		lookup := "SELECT status FROM quotations WHERE public_id = ?"
-		largs := []any{publicID}
-		if clause, cargs := BranchScopeClause(sc); clause != "" {
-			lookup += " AND " + clause
-			largs = append(largs, cargs...)
-		}
-		err := tx.QueryRowContext(ctx, lookup, largs...).Scan(&status)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrQuotationNotFound
-		}
+	if q.Status != QuotationStatusSaved {
+		return QuotationConversion{}, ErrQuotationAlreadyConverted
+	}
+	q.CustomerID = customerID.Int64
+	q.Total = money.Piaster(total)
+	if err := limits.CheckInvoicesMonth(tx, s.lim); err != nil {
+		return QuotationConversion{}, err
+	}
+	if err := limits.CheckWorkOrdersMonth(tx, s.lim); err != nil {
+		return QuotationConversion{}, err
+	}
+	invoicePublicID, err := newPublicID()
+	if err != nil {
+		return QuotationConversion{}, fmt.Errorf("generate invoice public id: %w", err)
+	}
+	// Guarded insert mirrors CreateDraft's invoices/month race guard.
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO invoices (public_id, customer_id, status, created_by, branch_id)
+		 SELECT ?, ?, ?, 0, ?
+		 WHERE (SELECT COUNT(*) FROM invoices
+		        WHERE strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')) < ?`,
+		invoicePublicID, customerID, InvoiceStatusDraft, q.BranchID, s.lim.MaxInvoicesMonth,
+	)
+	if err != nil {
+		return QuotationConversion{}, fmt.Errorf("insert converted draft invoice: %w", err)
+	}
+	if affected, err := res.RowsAffected(); err != nil || affected == 0 {
 		if err != nil {
-			return fmt.Errorf("read quotation for convert: %w", err)
+			return QuotationConversion{}, fmt.Errorf("converted draft insert rows: %w", err)
 		}
-		return ErrQuotationAlreadyConverted
+		if err := limits.CheckInvoicesMonth(tx, s.lim); err != nil {
+			return QuotationConversion{}, err
+		}
+		return QuotationConversion{}, limits.NewLimitError(
+			"وصلت للحد الأقصى لعدد الفواتير في الشهر (%d) — تواصل مع الإدارة لزيادة الحد", s.lim.MaxInvoicesMonth)
+	}
+	invoiceID, err := res.LastInsertId()
+	if err != nil {
+		return QuotationConversion{}, fmt.Errorf("converted draft row id: %w", err)
+	}
+	// Copy the quotation lines; legacy total-only quotes get one
+	// line carrying the total.
+	lineRes, err := tx.ExecContext(ctx,
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 SELECT ?, label, 1, line_total, line_total, pricing_json, branch_id
+		   FROM quotation_lines WHERE quotation_id = ? ORDER BY id`,
+		invoiceID, q.ID)
+	if err != nil {
+		return QuotationConversion{}, fmt.Errorf("copy quotation lines: %w", err)
+	}
+	if copied, err := lineRes.RowsAffected(); err != nil {
+		return QuotationConversion{}, fmt.Errorf("copy quotation lines rows: %w", err)
+	} else if copied == 0 {
+		label := fmt.Sprintf("عرض سعر رقم %s — %s", q.Number, q.CustomerName)
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+			 VALUES (?, ?, 1, ?, ?, '{}', ?)`,
+			invoiceID, label, int64(q.Total), int64(q.Total), q.BranchID); err != nil {
+			return QuotationConversion{}, fmt.Errorf("insert converted total line: %w", err)
+		}
+	}
+	if err := ensureOrderForInvoiceTx(ctx, tx, invoiceID); err != nil {
+		return QuotationConversion{}, err
+	}
+	var orderPublicID string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT public_id FROM orders WHERE invoice_id = ?", invoiceID,
+	).Scan(&orderPublicID); err != nil {
+		return QuotationConversion{}, fmt.Errorf("read converted work order: %w", err)
+	}
+	res, err = tx.ExecContext(ctx,
+		"UPDATE quotations SET status = 'converted', invoice_id = ? WHERE id = ? AND status = 'saved'",
+		invoiceID, q.ID)
+	if err != nil {
+		return QuotationConversion{}, fmt.Errorf("convert quotation: %w", err)
+	}
+	if affected, err := res.RowsAffected(); err != nil || affected == 0 {
+		if err != nil {
+			return QuotationConversion{}, fmt.Errorf("convert quotation rows affected: %w", err)
+		}
+		return QuotationConversion{}, ErrQuotationAlreadyConverted
 	}
 	if err := logQuotationActivity(ctx, tx, "quotation.convert", publicID, userID, sc); err != nil {
-		return err
+		return QuotationConversion{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit convert quotation: %w", err)
+		return QuotationConversion{}, fmt.Errorf("commit convert quotation: %w", err)
 	}
-	return nil
+	return QuotationConversion{
+		InvoiceID: invoiceID, InvoicePublicID: invoicePublicID, OrderPublicID: orderPublicID,
+	}, nil
 }
 
 // DeleteQuotation deletes the quotation and writes the activity_log
@@ -334,6 +431,21 @@ func (s *Store) DeleteQuotation(ctx context.Context, publicID string, userID int
 	defer tx.Rollback()
 	if err := guardStorefrontQuotation(ctx, tx, publicID, sc); err != nil {
 		return err
+	}
+	// A converted quote is linked to its draft invoice (migration
+	// 049): deleting it would orphan the link, so refuse in Arabic.
+	linkedQuery := "SELECT COUNT(*) FROM quotations WHERE public_id = ? AND invoice_id IS NOT NULL"
+	linkedArgs := []any{publicID}
+	if clause, cargs := BranchScopeClause(sc); clause != "" {
+		linkedQuery += " AND " + clause
+		linkedArgs = append(linkedArgs, cargs...)
+	}
+	var linked int
+	if err := tx.QueryRowContext(ctx, linkedQuery, linkedArgs...).Scan(&linked); err != nil {
+		return fmt.Errorf("check converted quotation link: %w", err)
+	}
+	if linked > 0 {
+		return validationErrorf("عرض السعر ده اتحوّل لفاتورة وأمر شغل — ما ينفعش يتمسح")
 	}
 	// Lines first (FK, migration 044), only for the in-scope quote.
 	lineQuery := `DELETE FROM quotation_lines WHERE quotation_id IN
