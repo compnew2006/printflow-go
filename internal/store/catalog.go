@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,25 +29,135 @@ type Paper struct {
 	StockSheets    int
 }
 
+// ErrPaperDuplicate marks an AddPaper refused because the same
+// (kind, gsm, width, height) identity already exists in the catalog
+// (audit B5). Handlers classify it with errors.Is and show the Arabic
+// «موجود أصلًا» message instead of substring-matching SQLite text.
+var ErrPaperDuplicate = errors.New("paper already exists in catalog")
+
 // AddPaper inserts one catalog paper. A duplicate (kind, gsm, width,
-// height) is rejected by the table's UNIQUE constraint and the error is
-// returned wrapped (audit B5: دوبلكس 350g must not exist at two prices).
+// height) is rejected by the table's UNIQUE constraint and returned as
+// ErrPaperDuplicate (audit B5: دوبلكس 350g must not exist at two
+// prices). Field validation mirrors the table CHECKs so callers get a
+// user-facing Arabic ValidationError, never a raw constraint failure.
+// StockSheets lands in the display total only; the catalog UI uses
+// AddPaperWithBranchStock so entered stock is real branch balance.
 func (s *Store) AddPaper(ctx context.Context, p Paper) error {
+	return s.addPaper(ctx, p, 0)
+}
+
+// AddPaperWithBranchStock is AddPaper plus seeding the creator's
+// branch balance (branch_stock) with p.StockSheets in the same
+// transaction — the balance BOM deduction and low-stock alerts read,
+// so stock typed into the add form is not a display-only number.
+func (s *Store) AddPaperWithBranchStock(ctx context.Context, p Paper, branchID int64) error {
+	return s.addPaper(ctx, p, branchID)
+}
+
+func (s *Store) addPaper(ctx context.Context, p Paper, branchID int64) error {
 	p.Kind = strings.TrimSpace(p.Kind)
 	if p.Kind == "" {
-		return fmt.Errorf("نوع الورق مطلوب")
+		return validationErrorf("نوع الورق مطلوب")
+	}
+	if p.GSM <= 0 || p.WidthMM <= 0 || p.HeightMM <= 0 {
+		return validationErrorf("الجرام ومقاس الفرخ لازم يكونوا أكبر من صفر")
+	}
+	if p.PricePerSheet < 0 || p.StockSheets < 0 {
+		return validationErrorf("سعر الفرخ والمخزون ما ينفعش يكونوا بالسالب")
 	}
 	publicID, err := newPublicID()
 	if err != nil {
 		return fmt.Errorf("generate paper public id: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin add paper: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO papers (public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		publicID, p.Kind, p.GSM, p.WidthMM, p.HeightMM, int64(p.PricePerSheet), p.StockSheets,
 		levelArg(p.PriceTrade), levelArg(p.PriceWholesale),
-	); err != nil {
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: papers.") {
+			return fmt.Errorf("%w: %s %d جرام %d×%d مم", ErrPaperDuplicate, p.Kind, p.GSM, p.WidthMM, p.HeightMM)
+		}
 		return fmt.Errorf("insert paper: %w", err)
+	}
+	if branchID > 0 && p.StockSheets > 0 {
+		paperID, err := res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("add paper id: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)`,
+			paperID, branchID, p.StockSheets,
+		); err != nil {
+			return fmt.Errorf("seed paper branch stock: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit add paper: %w", err)
+	}
+	return nil
+}
+
+// UpdatePaper edits one catalog paper's price per sheet and stock,
+// addressed by public_id (the catalog page's edit form). Identity
+// fields (kind/gsm/size) are not editable here: changing them would
+// silently re-identify a paper that lines/BOM already reference — a
+// different paper is a new catalog row. With branchID > 0, stock is
+// that branch's real balance (branch_stock upsert) and the display
+// total papers.stock_sheets is recomputed as the sum of all branch
+// balances in the same transaction, so the total can never drift
+// from the balances deduction reads; branchID <= 0 sets the total
+// only (legacy callers/tests). An unknown public_id returns
+// sql.ErrNoRows and changes nothing.
+func (s *Store) UpdatePaper(ctx context.Context, publicID string, pricePerSheet money.Piaster, stockSheets int, branchID int64) error {
+	if pricePerSheet < 0 || stockSheets < 0 {
+		return validationErrorf("سعر الفرخ والمخزون ما ينفعش يكونوا بالسالب")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin update paper: %w", err)
+	}
+	defer tx.Rollback()
+	var paperID int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT id FROM papers WHERE public_id = ?`, publicID,
+	).Scan(&paperID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sql.ErrNoRows
+	}
+	if err != nil {
+		return fmt.Errorf("update paper lookup: %w", err)
+	}
+	if branchID > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)
+			 ON CONFLICT (paper_id, branch_id) DO UPDATE SET qty = excluded.qty`,
+			paperID, branchID, stockSheets,
+		); err != nil {
+			return fmt.Errorf("update paper branch stock: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE papers SET price_per_sheet = ?,
+			 stock_sheets = COALESCE((SELECT SUM(qty) FROM branch_stock WHERE paper_id = ?), 0)
+			 WHERE id = ?`,
+			int64(pricePerSheet), paperID, paperID,
+		); err != nil {
+			return fmt.Errorf("update paper: %w", err)
+		}
+	} else if _, err := tx.ExecContext(ctx,
+		`UPDATE papers SET price_per_sheet = ?, stock_sheets = ? WHERE id = ?`,
+		int64(pricePerSheet), stockSheets, paperID,
+	); err != nil {
+		return fmt.Errorf("update paper: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit update paper: %w", err)
 	}
 	return nil
 }

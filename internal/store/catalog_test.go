@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -208,5 +209,56 @@ func TestCatalogSeeds(t *testing.T) {
 	}
 	if seen != len(wantFinishing) {
 		t.Fatalf("seeded finishing services = %d, want %d", seen, len(wantFinishing))
+	}
+}
+
+// Fix 1: the catalog page's edit form needs a store update for
+// price/stock by public_id, and a duplicate AddPaper must classify as
+// ErrPaperDuplicate so the handler can show its Arabic message.
+func TestUpdatePaperPriceStockAndDuplicateSentinel(t *testing.T) {
+	ctx := context.Background()
+	tenantDB := openTenantDB(t)
+	s := newStore(t, tenantDB)
+	paper := store.Paper{Kind: "كوشيه", GSM: 150, WidthMM: 700, HeightMM: 1000, PricePerSheet: 600}
+	if err := s.AddPaper(ctx, paper); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddPaper(ctx, paper); !errors.Is(err, store.ErrPaperDuplicate) {
+		t.Fatalf("duplicate AddPaper err = %v, want ErrPaperDuplicate", err)
+	}
+	papers, err := s.ListPapers(ctx)
+	if err != nil || len(papers) != 1 {
+		t.Fatalf("ListPapers = %+v, %v; want one paper", papers, err)
+	}
+	if err := s.UpdatePaper(ctx, papers[0].PublicID, 650, 200, 1); err != nil {
+		t.Fatalf("UpdatePaper: %v", err)
+	}
+	papers, err = s.ListPapers(ctx)
+	if err != nil || len(papers) != 1 || papers[0].PricePerSheet != 650 || papers[0].StockSheets != 200 {
+		t.Fatalf("after update papers = %+v, %v; want 650 piasters / 200 sheets", papers, err)
+	}
+	if err := s.UpdatePaper(ctx, "ffffffffffffffffffffffff", 650, 200, 1); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("UpdatePaper unknown err = %v, want sql.ErrNoRows", err)
+	}
+	if err := s.UpdatePaper(ctx, papers[0].PublicID, -1, 0, 1); !errors.Is(err, store.ErrValidation) {
+		t.Fatalf("UpdatePaper negative price err = %v, want ErrValidation", err)
+	}
+	// The edit set the branch's real balance, not just the total.
+	if qty := stockQty(t, tenantDB, papers[0].ID, 1); qty != 200 {
+		t.Fatalf("branch_stock = %d, want 200", qty)
+	}
+	// Create-with-stock seeds the branch balance in the same write.
+	if err := s.AddPaperWithBranchStock(ctx, store.Paper{
+		Kind: "دوبلكس", GSM: 350, WidthMM: 700, HeightMM: 1000,
+		PricePerSheet: 875, StockSheets: 50,
+	}, 1); err != nil {
+		t.Fatalf("AddPaperWithBranchStock: %v", err)
+	}
+	papers, err = s.ListPapers(ctx)
+	if err != nil || len(papers) != 2 {
+		t.Fatalf("ListPapers = %+v, %v; want two papers", papers, err)
+	}
+	if qty := stockQty(t, tenantDB, papers[1].ID, 1); qty != 50 || papers[1].StockSheets != 50 {
+		t.Fatalf("seeded stock branch/total = %d/%d, want 50/50", qty, papers[1].StockSheets)
 	}
 }
