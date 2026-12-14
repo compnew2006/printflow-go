@@ -87,7 +87,7 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	// Per-invoice subtotals of finalised invoices in the period,
 	// recomputed from lines; VAT rounded per invoice, then summed.
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0), i.discount_pct, i.vat_bps
+		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0), i.discount_pct, i.vat_bps, i.exchange_rate_micro
 		 FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_id = i.id
 		 WHERE i.status = ? AND date(`+invoiceIssuedAtExpr+`, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 GROUP BY i.id`,
@@ -98,7 +98,8 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	for rows.Next() {
 		var id, subtotal int64
 		var discountPct, vatBps int
-		if err := rows.Scan(&id, &subtotal, &discountPct, &vatBps); err != nil {
+		var rateMicro int64
+		if err := rows.Scan(&id, &subtotal, &discountPct, &vatBps, &rateMicro); err != nil {
 			rows.Close()
 			return VATSummary{}, fmt.Errorf("scan vat report invoice: %w", err)
 		}
@@ -107,8 +108,10 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 		// the taxable sales subtotal.
 		totals := TotalsForVAT(money.Piaster(subtotal), discountPct, vatBps)
 		sum.InvoiceCount++
-		sum.SalesSubtotal += totals.Net
-		sum.OutputVAT += totals.VAT
+		// Base currency (migration 052): convert per invoice at
+		// its snapshot rate, then sum.
+		sum.SalesSubtotal += money.ConvertMinor(totals.Net, rateMicro)
+		sum.OutputVAT += money.ConvertMinor(totals.VAT, rateMicro)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

@@ -50,11 +50,11 @@
 <div class="total-row">ضريبة القيمة المضافة {{.VATPercent}}%: {{.VAT}} {{.CurrencySymbol}}</div>
 {{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</div>
 {{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></div>
-</div>
+{{if .BaseGrand}}<div class="total-row">ما يعادل: {{.BaseGrand}} {{.BaseSymbol}}</div>{{end}}</div>
 {{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 
 {{if .Finalised}}<h2>الدفعات</h2>
-<p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.CurrencySymbol}} — المتبقي: <strong>{{.Balance}} {{.CurrencySymbol}}</strong></p>
+<p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.PaidSymbol}} — المتبقي: <strong>{{.Balance}} {{.PaidSymbol}}</strong></p>
 <table>
 <thead>
 <tr><th>التاريخ</th><th>المبلغ ({{.CurrencySymbol}})</th><th>الطريقة</th></tr>
@@ -66,7 +66,11 @@
 </table>
 {{if .PaymentAction}}<form class="inline-form" method="post" action="{{.PaymentAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<label>مبلغ الدفعة ({{.CurrencySymbol}}) <input type="text" name="amount" inputmode="decimal" required></label>
+<label>مبلغ الدفعة <input type="text" name="amount" inputmode="decimal" required></label>
+<label>عملة الدفعة <select name="currency_code">
+<option value="">{{.BaseSymbol}} (الأساسية)</option>
+{{range .PayCurrencies}}<option value="{{.Code}}">{{.Label}}</option>
+{{end}}</select></label>
 <label>الطريقة <select name="method">
 <option value="cash">كاش</option>
 <option value="bank">تحويل بنكي</option>
@@ -82,7 +86,15 @@
 {{end}}{{end}}
 <p class="back-row"><a class="btn btn-secondary" href="/invoices/{{.PublicID}}/print">نسخة الطباعة</a></p>
 
-{{if .DiscountAction}}<form class="inline-form" method="post" action="{{.DiscountAction}}">
+{{if .CurrencyAction}}<form class="inline-form" method="post" action="{{.CurrencyAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>عملة الفاتورة <select name="currency_code">
+<option value=""{{if not .CurrencyCode}} selected{{end}}>{{.BaseSymbol}} (الأساسية)</option>
+{{range .Currencies}}<option value="{{.Code}}"{{if eq .Code $.CurrencyCode}} selected{{end}}>{{.Label}}</option>
+{{end}}</select></label>
+<button class="btn-secondary" type="submit">سجل العملة</button>
+</form>
+{{end}}{{if .DiscountAction}}<form class="inline-form" method="post" action="{{.DiscountAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>نسبة الخصم % <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}"></label>
 <button class="btn-secondary" type="submit">سجل الخصم</button>

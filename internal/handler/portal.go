@@ -90,6 +90,7 @@ type portalInvoiceRow struct {
 	Number string
 	Status string
 	Grand  string
+	Symbol string // invoice-currency symbol; Paid/Balance are base
 	// Pay state (Task F4), the customer's own invoice only.
 	PayStatus string
 	Paid      string
@@ -164,6 +165,7 @@ type portalInvoiceLineRow struct {
 }
 
 type portalInvoicePage struct {
+	PaidSymbol string
 	orgHeader
 	Number       string
 	CustomerName string
@@ -375,6 +377,7 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 		page.Invoices = append(page.Invoices, portalInvoiceRow{
 			Number: inv.Number, Status: "مقفولة",
 			Grand:     inv.Grand.String(),
+			Symbol:    invoiceSymbol(r, st, inv.CurrencyCode, page.CurrencySymbol),
 			PayStatus: store.PayStatusLabel(inv.PayStatus),
 			Paid:      inv.Paid.String(), Balance: inv.Balance.String(),
 			CreatedAt: formatInvoiceDate(inv.CreatedAt),
@@ -432,6 +435,8 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 		Paid:      inv.Paid.String(), Balance: inv.Balance.String(),
 		BackURL: "/p/" + r.PathValue("token"),
 	}
+	page.PaidSymbol = page.CurrencySymbol
+	page.CurrencySymbol = invoiceSymbol(r, st, inv.CurrencyCode, page.CurrencySymbol)
 	if inv.Fee > 0 {
 		page.Fee = inv.Fee.String()
 	}
@@ -731,4 +736,16 @@ func sessionBranchScopeDiscard(r *http.Request, sqldb *sql.DB) (store.BranchScop
 		return store.BranchScope{}, false
 	}
 	return store.BranchScope{BranchID: sessionBranchID(user), CrossBranch: cross}, true
+}
+
+// invoiceSymbol resolves an invoice currency code to its display
+// symbol (base symbol for ""/unknown).
+func invoiceSymbol(r *http.Request, st *store.Store, code, baseSymbol string) string {
+	if code == "" {
+		return baseSymbol
+	}
+	if cur, err := st.CurrencyByCode(r.Context(), code); err == nil {
+		return cur.Symbol
+	}
+	return code
 }

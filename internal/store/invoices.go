@@ -92,6 +92,10 @@ type Invoice struct {
 	// VATBps is the VAT rate snapshot (basis points) taken from the
 	// tenant setting at draft creation (migration 051).
 	VATBps int
+	// CurrencyCode is the invoice currency ("" = base) and
+	// ExchangeRateMicro its snapshot rate to base (migration 052).
+	CurrencyCode      string
+	ExchangeRateMicro int64
 }
 
 // Totals is one invoice's full money breakdown, all int64 piasters:
@@ -343,10 +347,10 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 	var number sql.NullString
 	var customerID sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount, vat_bps
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount, vat_bps, currency_code, exchange_rate_micro
 		 FROM invoices WHERE public_id = ?`, publicID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps)
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps, &inv.CurrencyCode, &inv.ExchangeRateMicro)
 	if err == sql.ErrNoRows {
 		return Invoice{}, ErrInvoiceNotFound
 	}
@@ -453,10 +457,10 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 	var number sql.NullString
 	var customerID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount, vat_bps
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount, vat_bps, currency_code, exchange_rate_micro
 		 FROM invoices WHERE id = ?`, invoiceID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps); err != nil {
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps, &inv.CurrencyCode, &inv.ExchangeRateMicro); err != nil {
 		return Invoice{}, fmt.Errorf("read finalised invoice %d: %w", invoiceID, err)
 	}
 	inv.Number = number.String

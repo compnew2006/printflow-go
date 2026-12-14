@@ -312,7 +312,7 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	defer tx.Rollback()
 	query := `SELECT i.public_id, COALESCE(i.number, ''), i.status,
 	                 COALESCE(c.name, ''), COALESCE(b.name, ''),
-	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct, i.fee_amount, i.vat_bps,
+	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct, i.fee_amount, i.vat_bps, i.currency_code, i.exchange_rate_micro,
 	                 COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id = i.id), 0),
 	                 i.created_at
 	            FROM invoices i
@@ -344,17 +344,22 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 		var publicID, number, status, customer, branch, createdAt string
 		var subtotal, paid, feeAmount int64
 		var discountPct, vatBps int
-		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &feeAmount, &vatBps, &paid, &createdAt); err != nil {
+		var currencyCode string
+		var rateMicro int64
+		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &feeAmount, &vatBps, &currencyCode, &rateMicro, &paid, &createdAt); err != nil {
 			return fmt.Errorf("export invoices scan: %w", err)
 		}
 		totals := store.TotalsWithFeeVAT(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount), vatBps)
+		// Amount columns are base currency; the invoice-currency
+		// grand + code ride along for foreign invoices.
+		grandBase := money.ConvertMinor(totals.Grand, rateMicro)
 		rec := []string{
 			csvTextCell(publicID), csvTextCell(number), csvTextCell(status),
 			csvTextCell(customer), csvTextCell(branch),
 			totals.Gross.String(), fmt.Sprint(totals.DiscountPct), totals.Discount.String(),
 			totals.Net.String(), totals.VAT.String(), totals.Fee.String(),
-			totals.Grand.String(), money.Piaster(paid).String(),
-			money.Piaster(int64(totals.Grand) - paid).String(), csvTextCell(createdAt),
+			grandBase.String(), money.Piaster(paid).String(),
+			money.Piaster(int64(grandBase) - paid).String(), csvTextCell(createdAt),
 		}
 		if err := cw.Write(rec); err != nil {
 			return err

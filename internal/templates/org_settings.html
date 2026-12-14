@@ -44,6 +44,27 @@
 </label>
 <button type="submit">حفظ الإعدادات</button>
 </form>
+<h2>عملات إضافية</h2>
+<p class="lede">عملات تقدر تصدر بيها فواتير وتستلم بيها دفعات. سعر الصرف: وحدة واحدة من العملة تساوي كام من العملة الأساسية. التقارير والخزينة دايمًا بالعملة الأساسية.</p>
+{{if .Currencies}}<table>
+<thead><tr><th>الكود</th><th>الرمز</th><th>سعر الصرف للأساسية</th></tr></thead>
+<tbody>
+{{range .Currencies}}<tr><td>{{.Code}}</td><td>{{.Symbol}}</td><td>{{.Rate}}</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+<form class="form-grid" method="post" action="/settings/currencies">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>كود العملة
+<input type="text" name="code" maxlength="5" placeholder="USD" required>
+</label>
+<label>الرمز
+<input type="text" name="symbol" maxlength="10" placeholder="$" required>
+</label>
+<label>سعر الصرف (للوحدة بالأساسية)
+<input type="text" name="rate" inputmode="decimal" placeholder="50.25" required>
+</label>
+<button type="submit">حفظ العملة</button>
+</form>
 <p class="back-row"><a class="btn btn-secondary" href="/">رجوع للوحة التحكم</a></p>
 </main>
 </body>

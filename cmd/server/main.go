@@ -311,6 +311,8 @@ func main() {
 	mux.HandleFunc("GET /settings", srv.OrgSettingsPage)
 	mux.HandleFunc("POST /settings", srv.OrgSettingsUpdate)
 	mux.HandleFunc("GET /settings/logo", srv.OrgLogoImage)
+	mux.HandleFunc("POST /settings/currencies", srv.CurrencyUpsert)
+	mux.HandleFunc("POST /invoices/{publicID}/currency", srv.InvoiceSetCurrency)
 	mux.HandleFunc("GET /shop/{slug}/logo", srv.ShopLogoImage)
 	mux.HandleFunc("GET /p/{token}/logo", srv.PortalLogoImage)
 	mux.HandleFunc("GET /assets", srv.AssetsList)

@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"printflow-go/internal/money"
@@ -102,11 +103,17 @@ type Payment struct {
 	PublicID  string
 	InvoiceID int64
 	BranchID  int64
-	Amount    money.Piaster
-	Method    string
-	WalletID  int64 // 0 = no treasury wallet named
-	PaidAt    string
-	CreatedBy int64
+	// Amount is BASE-currency minor units (treasury/reports);
+	// AmountCurrency is what was handed over in CurrencyCode
+	// ("" = base, then the two are equal). Migration 052.
+	Amount            money.Piaster
+	AmountCurrency    money.Piaster
+	CurrencyCode      string
+	ExchangeRateMicro int64
+	Method            string
+	WalletID          int64 // 0 = no treasury wallet named
+	PaidAt            string
+	CreatedBy         int64
 }
 
 // RecordPaymentInput is one payment to record. Method "" means
@@ -115,11 +122,16 @@ type Payment struct {
 // the activity row (seed/test).
 type RecordPaymentInput struct {
 	InvoiceID int64
-	Amount    money.Piaster
-	Method    string
-	WalletID  int64
-	PaidAt    time.Time
-	ActorID   int64
+	// Amount is in CurrencyCode minor units ("" = base currency).
+	Amount       money.Piaster
+	CurrencyCode string
+	Method       string
+	WalletID     int64
+	PaidAt       time.Time
+	ActorID      int64
+	// resolved by RecordPaymentWith: base amount + rate snapshot.
+	amountBase        money.Piaster
+	exchangeRateMicro int64
 }
 
 // SQL fragments for an invoices row aliased i. The grand-total
@@ -135,6 +147,14 @@ const invoiceSubtotalExpr = `COALESCE((SELECT SUM(qty * unit_price) FROM invoice
 const invoiceDiscountExpr = `((` + invoiceSubtotalExpr + ` * i.discount_pct + 50) / 100)`
 const invoiceNetExpr = `(` + invoiceSubtotalExpr + ` - ` + invoiceDiscountExpr + `)`
 const invoiceGrandExpr = `(` + invoiceNetExpr + ` + (` + invoiceNetExpr + ` * i.vat_bps + 5000) / 10000 + i.fee_amount)`
+
+// invoiceGrandBaseExpr is the grand total converted to BASE minor
+// units at the invoice's snapshot rate — money.ConvertMinor in SQL:
+// RoundHalfUp(grand * rate_micro, 1e6). Balances, payment guards,
+// customer debt and aging are all base-currency (payments.amount is
+// base), so they use this; invoice-currency display uses the plain
+// grand. Exact while grand*rate_micro < 9.22e18 (see ConvertMinor).
+const invoiceGrandBaseExpr = `((` + invoiceGrandExpr + ` * i.exchange_rate_micro + 500000) / 1000000)`
 const invoicePaidExpr = `COALESCE((SELECT SUM(amount) FROM payments
 	                 WHERE invoice_id = i.id), 0)`
 
@@ -158,6 +178,53 @@ func (s *Store) RecordPayment(ctx context.Context, invoiceID int64, amount money
 	return balance, err
 }
 
+// resolvePaymentCurrency converts in.Amount (payment-currency minor
+// units) to base minor units. Base payment: identity. Payment in
+// the invoice's own currency: the invoice's snapshot rate, so
+// paying the exact invoice grand closes the balance to zero.
+// Any other registered currency: its current rate, snapshotted on
+// the payment row. Unknown currency: ErrCurrencyNotFound, nothing
+// stored.
+func (s *Store) resolvePaymentCurrency(ctx context.Context, in *RecordPaymentInput) error {
+	code := strings.ToUpper(strings.TrimSpace(in.CurrencyCode))
+	org, err := s.OrgSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if code == "" || code == org.BaseCurrency {
+		in.CurrencyCode = ""
+		in.amountBase = in.Amount
+		in.exchangeRateMicro = money.RateMicroUnit
+		return nil
+	}
+	var invCode string
+	var invRate int64
+	err = s.db.QueryRowContext(ctx,
+		"SELECT currency_code, exchange_rate_micro FROM invoices WHERE id = ?", in.InvoiceID,
+	).Scan(&invCode, &invRate)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvoiceNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("payment invoice currency: %w", err)
+	}
+	rate := invRate
+	if code != invCode {
+		cur, err := s.CurrencyByCode(ctx, code)
+		if err != nil {
+			return err
+		}
+		rate = cur.RateMicro
+	}
+	in.CurrencyCode = code
+	in.exchangeRateMicro = rate
+	in.amountBase = money.ConvertMinor(in.Amount, rate)
+	if in.amountBase <= 0 {
+		return validationErrorf("مبلغ الدفعة بعد التحويل للعملة الأساسية صغير زيادة — كبّر المبلغ")
+	}
+	return nil
+}
+
 // RecordPaymentWith records one payment and returns it with the
 // invoice's remaining balance. Amount must be > 0 and <= the
 // remaining balance; the invoice must exist and be finalised; a
@@ -175,6 +242,9 @@ func (s *Store) RecordPaymentWith(ctx context.Context, in RecordPaymentInput) (P
 	case PaymentMethodCash, PaymentMethodBank, PaymentMethodCard, PaymentMethodOther:
 	default:
 		return Payment{}, 0, validationErrorf("طريقة دفع غير معروفة")
+	}
+	if err := s.resolvePaymentCurrency(ctx, &in); err != nil {
+		return Payment{}, 0, err
 	}
 	paidAt := in.PaidAt
 	if paidAt.IsZero() {
@@ -213,7 +283,12 @@ func (s *Store) RecordPaymentWith(ctx context.Context, in RecordPaymentInput) (P
 // argument; the amount is re-validated here so no caller can reach
 // the payments amount CHECK with a zero/negative payment.
 func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymentInput, publicID, paidAtStr string, walletArg any) (Payment, money.Piaster, error) {
-	if in.Amount <= 0 {
+	if in.amountBase == 0 {
+		// Direct caller (POS checkout): base-currency payment.
+		in.amountBase = in.Amount
+		in.exchangeRateMicro = money.RateMicroUnit
+	}
+	if in.Amount <= 0 || in.amountBase <= 0 {
 		return Payment{}, 0, validationErrorf("مبلغ الدفعة يجب أن يكون أكبر من صفر")
 	}
 
@@ -221,13 +296,14 @@ func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymen
 	// finalised + amount <= remaining predicates are evaluated by
 	// the statement itself under the write lock.
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO payments (public_id, invoice_id, branch_id, amount, method, wallet_id, paid_at, created_by)
-		 SELECT ?, i.id, i.branch_id, ?, ?, ?, ?, ?
+		`INSERT INTO payments (public_id, invoice_id, branch_id, amount, method, wallet_id, paid_at, created_by, currency_code, amount_currency, exchange_rate_micro)
+		 SELECT ?, i.id, i.branch_id, ?, ?, ?, ?, ?, ?, ?, ?
 		   FROM invoices i
 		  WHERE i.id = ? AND i.status = ?
-		    AND ? <= `+invoiceGrandExpr+` - `+invoicePaidExpr,
-		publicID, int64(in.Amount), in.Method, walletArg, paidAtStr, in.ActorID,
-		in.InvoiceID, InvoiceStatusFinalised, int64(in.Amount),
+		    AND ? <= `+invoiceGrandBaseExpr+` - `+invoicePaidExpr,
+		publicID, int64(in.amountBase), in.Method, walletArg, paidAtStr, in.ActorID,
+		in.CurrencyCode, int64(in.Amount), in.exchangeRateMicro,
+		in.InvoiceID, InvoiceStatusFinalised, int64(in.amountBase),
 	)
 	if err != nil {
 		return Payment{}, 0, fmt.Errorf("insert payment: %w", err)
@@ -262,7 +338,7 @@ func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymen
 	var grand, paid int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT i.public_id, COALESCE(i.number, ''), i.branch_id,
-		        `+invoiceGrandExpr+`, `+invoicePaidExpr+`
+		        `+invoiceGrandBaseExpr+`, `+invoicePaidExpr+`
 		   FROM invoices i WHERE i.id = ?`, in.InvoiceID,
 	).Scan(&invPublicID, &invNumber, &branchID, &grand, &paid); err != nil {
 		return Payment{}, 0, fmt.Errorf("read invoice after payment: %w", err)
@@ -287,7 +363,7 @@ func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymen
 			label = "دفعة على فاتورة رقم " + invNumber
 		}
 		if _, err := s.AddMovementTx(ctx, tx, in.WalletID, Movement{
-			Kind: MovementIn, Amount: in.Amount, Label: label, CreatedBy: in.ActorID,
+			Kind: MovementIn, Amount: in.amountBase, Label: label, CreatedBy: in.ActorID,
 		}); err != nil {
 			return Payment{}, 0, err
 		}
@@ -297,8 +373,9 @@ func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymen
 	}
 	payment := Payment{
 		ID: paymentID, PublicID: publicID, InvoiceID: in.InvoiceID,
-		BranchID: branchID, Amount: in.Amount, Method: in.Method,
-		WalletID: in.WalletID, PaidAt: paidAtStr, CreatedBy: in.ActorID,
+		BranchID: branchID, Amount: in.amountBase, AmountCurrency: in.Amount,
+		CurrencyCode: in.CurrencyCode, ExchangeRateMicro: in.exchangeRateMicro,
+		Method: in.Method, WalletID: in.WalletID, PaidAt: paidAtStr, CreatedBy: in.ActorID,
 	}
 	return payment, money.Piaster(grand - paid), nil
 }
@@ -309,7 +386,7 @@ func (s *Store) recordPaymentTx(ctx context.Context, tx *sql.Tx, in RecordPaymen
 func (s *Store) InvoiceBalance(ctx context.Context, invoiceID int64) (paid, balance money.Piaster, err error) {
 	var grand, paidSum int64
 	err = s.db.QueryRowContext(ctx,
-		`SELECT `+invoiceGrandExpr+`, `+invoicePaidExpr+`
+		`SELECT `+invoiceGrandBaseExpr+`, `+invoicePaidExpr+`
 		   FROM invoices i WHERE i.id = ?`, invoiceID,
 	).Scan(&grand, &paidSum)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -326,7 +403,8 @@ func (s *Store) InvoiceBalance(ctx context.Context, invoiceID int64) (paid, bala
 func (s *Store) ListPayments(ctx context.Context, invoiceID int64) ([]Payment, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, public_id, invoice_id, branch_id, amount, method,
-		        COALESCE(wallet_id, 0), paid_at, created_by
+		        COALESCE(wallet_id, 0), paid_at, created_by,
+		        currency_code, amount_currency, exchange_rate_micro
 		   FROM payments WHERE invoice_id = ? ORDER BY paid_at, id`, invoiceID,
 	)
 	if err != nil {
@@ -338,7 +416,8 @@ func (s *Store) ListPayments(ctx context.Context, invoiceID int64) ([]Payment, e
 		var p Payment
 		var amount int64
 		if err := rows.Scan(&p.ID, &p.PublicID, &p.InvoiceID, &p.BranchID,
-			&amount, &p.Method, &p.WalletID, &p.PaidAt, &p.CreatedBy); err != nil {
+			&amount, &p.Method, &p.WalletID, &p.PaidAt, &p.CreatedBy,
+			&p.CurrencyCode, &p.AmountCurrency, &p.ExchangeRateMicro); err != nil {
 			return nil, fmt.Errorf("scan payment: %w", err)
 		}
 		p.Amount = money.Piaster(amount)
@@ -356,7 +435,7 @@ func (s *Store) ListPayments(ctx context.Context, invoiceID int64) ([]Payment, e
 // buckets sum to total receivables under the scope.
 func (s *Store) AgingBuckets(ctx context.Context, sc BranchScope, now time.Time) (current, d30, d60, d90plus money.Piaster, err error) {
 	query := `SELECT ` + invoiceIssuedAtExpr + ` AS issued_at,
-	                 ` + invoiceGrandExpr + ` - ` + invoicePaidExpr + ` AS balance
+	                 ` + invoiceGrandBaseExpr + ` - ` + invoicePaidExpr + ` AS balance
 	            FROM invoices i WHERE i.status = ?`
 	args := []any{InvoiceStatusFinalised}
 	if clause, cargs := BranchScopeClause(sc); clause != "" {
@@ -437,7 +516,7 @@ func (s *Store) Statement(ctx context.Context, customerID int64, sc BranchScope)
 	var entries []entry
 
 	query := `SELECT i.id, COALESCE(i.number, ''), ` + invoiceIssuedAtExpr + `,
-	                 ` + invoiceGrandExpr + `
+	                 ` + invoiceGrandBaseExpr + `
 	            FROM invoices i
 	           WHERE i.customer_id = ? AND i.status = ?`
 	args := []any{customerID, InvoiceStatusFinalised}

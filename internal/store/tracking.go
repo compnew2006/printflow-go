@@ -246,7 +246,7 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		       o.ready_for_delivery, o.created_at,
 		       COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                 WHERE invoice_id = o.invoice_id), 0),
-		       COALESCE(i.discount_pct, 0), COALESCE(i.fee_amount, 0), COALESCE(i.vat_bps, 1400)
+		       COALESCE(i.discount_pct, 0), COALESCE(i.fee_amount, 0), COALESCE(i.vat_bps, 1400), COALESCE(i.exchange_rate_micro, 1000000)
 		FROM orders o
 		JOIN stages st ON st.id = o.stage_id
 		LEFT JOIN invoices i ON i.id = o.invoice_id
@@ -281,10 +281,11 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		var discountPct int
 		var feeAmount int64
 		var vatBps int
+		var rateMicro int64
 		if err := rows.Scan(&o.ID, &o.PublicID, &invoiceID, &o.InvoicePublicID,
 			&o.InvoiceNumber, &o.CustomerName, &o.StageID, &o.Stage,
 			&o.StageColour, &o.AssigneeName, &o.DueDate, &o.BranchID,
-			&ready, &o.CreatedAt, &subtotal, &discountPct, &feeAmount, &vatBps); err != nil {
+			&ready, &o.CreatedAt, &subtotal, &discountPct, &feeAmount, &vatBps, &rateMicro); err != nil {
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
 		o.HasInvoice = invoiceID.Valid
@@ -298,8 +299,8 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 			// VAT on the net rounded half up, plus any stored
 			// POS fee.
 			totals := TotalsWithFeeVAT(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount), vatBps)
-			o.TotalPiasters = int64(totals.Grand)
-			o.FeePiasters = int64(totals.Fee)
+			o.TotalPiasters = int64(money.ConvertMinor(totals.Grand, rateMicro))
+			o.FeePiasters = int64(money.ConvertMinor(totals.Fee, rateMicro))
 		}
 		if o.DueDate != "" && o.StageID != deliveredStageID() {
 			if due, err := time.Parse("2006-01-02", o.DueDate); err == nil && due.Before(todayDate) {

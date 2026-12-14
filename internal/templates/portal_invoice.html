@@ -37,7 +37,7 @@
 {{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</p>
 {{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></p>
 </div>
-<p class="pay-status">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.CurrencySymbol}} — المتبقي: <strong>{{.Balance}} {{.CurrencySymbol}}</strong></p>
+<p class="pay-status">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.PaidSymbol}} — المتبقي: <strong>{{.Balance}} {{.PaidSymbol}}</strong></p>
 
 <p class="back-row"><a class="back-link" href="{{.BackURL}}">رجوع لصفحتك</a></p>
 </main>

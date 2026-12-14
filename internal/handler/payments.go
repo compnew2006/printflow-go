@@ -53,7 +53,7 @@ func (s *Server) InvoicePaymentCreate(w http.ResponseWriter, r *http.Request) {
 		amount, parsed := parseMoneyEGP(r.FormValue("amount"))
 		if !parsed || amount <= 0 {
 			s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity,
-				"مبلغ الدفعة مش صالح — اكتبه بالجنيه زي 250 أو 250.50", false)
+				"مبلغ الدفعة مش صالح — اكتبه زي 250 أو 250.50", false)
 			return
 		}
 		var walletID int64
@@ -72,14 +72,15 @@ func (s *Server) InvoicePaymentCreate(w http.ResponseWriter, r *http.Request) {
 			walletID = wallet.ID
 		}
 		if _, _, err := st.RecordPaymentWith(r.Context(), store.RecordPaymentInput{
-			InvoiceID: inv.ID,
-			Amount:    amount,
-			Method:    strings.TrimSpace(r.FormValue("method")),
-			WalletID:  walletID,
-			ActorID:   user.ID,
+			InvoiceID:    inv.ID,
+			Amount:       amount,
+			CurrencyCode: strings.TrimSpace(r.FormValue("currency_code")),
+			Method:       strings.TrimSpace(r.FormValue("method")),
+			WalletID:     walletID,
+			ActorID:      user.ID,
 		}); err != nil {
 			var validationErr *store.ValidationError
-			if errors.Is(err, store.ErrOverpayment) || errors.As(err, &validationErr) {
+			if errors.Is(err, store.ErrOverpayment) || errors.Is(err, store.ErrCurrencyNotFound) || errors.As(err, &validationErr) {
 				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
 				return
 			}

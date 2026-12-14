@@ -3,7 +3,10 @@
 // Money is int64 piasters everywhere — no float anywhere in this package.
 package money
 
-import "fmt"
+import (
+	"fmt"
+	"math/big"
+)
 
 // Piaster is an amount of money in piasters (1 EGP = 100 piasters).
 type Piaster int64
@@ -42,4 +45,38 @@ func (p Piaster) String() string {
 		return "-" + out
 	}
 	return out
+}
+
+// RateMicroUnit is the identity exchange rate: 1.000000 base units
+// per foreign unit, in micro units.
+const RateMicroUnit = 1000000
+
+// ConvertMinor converts an amount in a foreign currency's minor
+// units (2 decimals, like Piaster) to base-currency minor units at
+// rateMicro (base units per foreign unit x 1e6; USD at 50.25
+// EGP/USD = 50250000): RoundHalfUp(amount * rateMicro, 1e6), half
+// away from zero — the same rounding as VAT/discount/profit.
+// Example: 114.00 USD (11400) at 50250000 -> 572850 piasters
+// (5,728.50 EGP). big.Int keeps the product exact for any int64
+// amount and rate; this is the ONE conversion function — SQL
+// balance expressions mirror it and are exact while
+// amount*rateMicro < 9.22e18 (at 50 EGP/USD, amounts under
+// ~1.8 billion USD).
+func ConvertMinor(amount Piaster, rateMicro int64) Piaster {
+	if rateMicro == RateMicroUnit {
+		return amount
+	}
+	neg := amount < 0
+	abs := int64(amount)
+	if neg {
+		abs = -abs
+	}
+	prod := new(big.Int).Mul(big.NewInt(abs), big.NewInt(rateMicro))
+	prod.Add(prod, big.NewInt(RateMicroUnit/2))
+	prod.Quo(prod, big.NewInt(RateMicroUnit))
+	out := prod.Int64()
+	if neg {
+		out = -out
+	}
+	return Piaster(out)
 }
