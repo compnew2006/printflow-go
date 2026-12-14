@@ -22,6 +22,9 @@ func TestPermissionKeyDoesNotBreakMidToken(t *testing.T) {
 	if end := strings.Index(card, "}"); end >= 0 {
 		card = card[:end]
 	}
+	if !strings.Contains(card, "flex-wrap: wrap;") {
+		t.Errorf("switch card must flex-wrap so key/note take own lines: %s", card)
+	}
 	if strings.Contains(card, "overflow-wrap: anywhere") {
 		t.Errorf("switch card must not use overflow-wrap:anywhere (breaks keys mid-token): %s", card)
 	}
@@ -33,7 +36,7 @@ func TestPermissionKeyDoesNotBreakMidToken(t *testing.T) {
 	if end := strings.Index(key, "}"); end >= 0 {
 		key = key[:end]
 	}
-	for _, want := range []string{"display: block;", "overflow-wrap: break-word;"} {
+	for _, want := range []string{"flex: 1 1 100%;", "overflow-wrap: break-word;"} {
 		if !strings.Contains(key, want) {
 			t.Errorf(".key rule missing %q: %s", want, key)
 		}

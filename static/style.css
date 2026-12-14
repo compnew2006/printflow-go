@@ -985,6 +985,13 @@ body.users-page .switches {
   margin-block-end: var(--space-2);
 }
 body.users-page .switches label.check {
+  /* label.check is inline-flex (row): wrap so the key and the note
+     can take their own full-width lines under checkbox + label
+     instead of squeezing into the row (review of PR #169). */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
   flex: 1 1 calc(50% - var(--space-2) / 2);
   min-width: 0;
   min-height: var(--touch-min);
@@ -1006,7 +1013,7 @@ body.users-page .switches label.check:has(> input:disabled) { cursor: default; }
 /* The key sits on its own line under the Arabic label, so it never
    has to squeeze into the label's remaining width and split. */
 body.users-page .key {
-  display: block;
+  flex: 1 1 100%;
   margin-top: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -1014,6 +1021,8 @@ body.users-page .key {
   unicode-bidi: embed;
   overflow-wrap: break-word;
 }
+body.users-page .switches label.check .note { flex: 1 1 100%; }
+body.users-page .switches label.check br { display: none; }
 
 /* ---- 15. Work order ---------------------------------------------- */
 
