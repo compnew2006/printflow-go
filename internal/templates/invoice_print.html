@@ -24,7 +24,7 @@
 
 <table class="report-table print-table">
 <thead>
-<tr><th>البند</th><th class="num">الكمية</th><th class="num">الإجمالي (جنيه)</th></tr>
+<tr><th>البند</th><th class="num">الكمية</th><th class="num">الإجمالي ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .Lines}}<tr><td>{{.Label}}</td><td class="num">{{.Qty}}</td><td class="num">{{.Total}}</td></tr>
@@ -33,12 +33,12 @@
 </table>
 
 <div class="totals print-totals">
-{{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} جنيه</p>
-<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
-{{end}}<p class="total-row">المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
-<p class="total-row">ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
-{{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} جنيه</p>
-{{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+{{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} {{.CurrencySymbol}}</p>
+<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} {{.CurrencySymbol}}</p>
+{{end}}<p class="total-row">المجموع قبل الضريبة: {{.Subtotal}} {{.CurrencySymbol}}</p>
+<p class="total-row">ضريبة القيمة المضافة {{.VATPercent}}%: {{.VAT}} {{.CurrencySymbol}}</p>
+{{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</p>
+{{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></p>
 </div>
 {{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 </main>

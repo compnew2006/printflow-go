@@ -36,18 +36,23 @@ const orgLogoMaxBytes = 512 << 10
 // shop and portal pages. LogoURL is surface-specific (each surface
 // resolves the tenant differently); empty fields render nothing.
 type orgHeader struct {
-	OrgName      string
-	OrgTaxNumber string
-	OrgPhone     string
-	OrgMobile    string
-	OrgAddress   string
-	OrgLogoURL   string
+	OrgName        string
+	OrgTaxNumber   string
+	OrgPhone       string
+	OrgMobile      string
+	OrgAddress     string
+	OrgLogoURL     string
+	CurrencySymbol string
 }
 
 func orgHeaderFor(o store.OrgSettings, logoURL string) orgHeader {
 	h := orgHeader{
 		OrgName: o.Name, OrgTaxNumber: o.TaxNumber, OrgPhone: o.Phone,
 		OrgMobile: o.Mobile, OrgAddress: o.Address,
+		CurrencySymbol: o.CurrencySymbol,
+	}
+	if h.CurrencySymbol == "" {
+		h.CurrencySymbol = store.DefaultCurrencySymbol
 	}
 	if o.HasLogo {
 		h.OrgLogoURL = logoURL
@@ -62,21 +67,24 @@ func loadOrgHeader(r *http.Request, st *store.Store, logoURL string) orgHeader {
 	o, err := st.OrgSettings(r.Context())
 	if err != nil {
 		log.Printf("org settings load: %v", err)
-		return orgHeader{}
+		return orgHeader{CurrencySymbol: store.DefaultCurrencySymbol}
 	}
 	return orgHeaderFor(o, logoURL)
 }
 
 type orgSettingsPage struct {
-	Error     string
-	Saved     bool
-	Name      string
-	TaxNumber string
-	Phone     string
-	Mobile    string
-	Address   string
-	HasLogo   bool
-	CSRFToken string
+	Error          string
+	Saved          bool
+	Name           string
+	TaxNumber      string
+	Phone          string
+	Mobile         string
+	Address        string
+	HasLogo        bool
+	VATPercent     string
+	BaseCurrency   string
+	CurrencySymbol string
+	CSRFToken      string
 }
 
 func (s *Server) renderOrgSettings(w http.ResponseWriter, r *http.Request, st *store.Store, status int, errMsg string, form *orgSettingsPage) {
@@ -87,6 +95,7 @@ func (s *Server) renderOrgSettings(w http.ResponseWriter, r *http.Request, st *s
 	} else if o, err := st.OrgSettings(r.Context()); err == nil {
 		page.Name, page.TaxNumber, page.Phone = o.Name, o.TaxNumber, o.Phone
 		page.Mobile, page.Address, page.HasLogo = o.Mobile, o.Address, o.HasLogo
+		page.VATPercent, page.BaseCurrency, page.CurrencySymbol = vatPercentLabel(o.VATBps), o.BaseCurrency, o.CurrencySymbol
 	} else {
 		log.Printf("org settings page load: %v", err)
 	}
@@ -135,7 +144,9 @@ func (s *Server) OrgSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		form := orgSettingsPage{
 			Name: r.FormValue("name"), TaxNumber: r.FormValue("tax_number"),
 			Phone: r.FormValue("phone"), Mobile: r.FormValue("mobile"),
-			Address: r.FormValue("address"),
+			Address:    r.FormValue("address"),
+			VATPercent: r.FormValue("vat_percent"), BaseCurrency: r.FormValue("base_currency"),
+			CurrencySymbol: r.FormValue("currency_symbol"),
 		}
 		fail := func(msg string) {
 			s.renderOrgSettings(w, r, st, http.StatusUnprocessableEntity, msg, &form)
@@ -161,9 +172,28 @@ func (s *Server) OrgSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			fail("حصلت مشكلة في ملف الشعار — حاول تاني")
 			return
 		}
+		// Empty finance fields (identity-only submit) keep the
+		// stored currency instead of failing validation.
+		if form.BaseCurrency == "" || form.CurrencySymbol == "" {
+			if cur, err := st.OrgSettings(r.Context()); err == nil {
+				if form.BaseCurrency == "" {
+					form.BaseCurrency = cur.BaseCurrency
+				}
+				if form.CurrencySymbol == "" {
+					form.CurrencySymbol = cur.CurrencySymbol
+				}
+			}
+		}
+		vatBps, ok := parseVATPercent(form.VATPercent)
+		if !ok {
+			fail("نسبة ضريبة القيمة المضافة لازم تكون رقم من 0 لـ 100 — زي 14 أو 15 أو 14.5")
+			return
+		}
 		err := st.SaveOrgSettings(r.Context(), store.OrgSettings{
 			Name: form.Name, TaxNumber: form.TaxNumber, Phone: form.Phone,
 			Mobile: form.Mobile, Address: form.Address,
+			VATBps: vatBps, BaseCurrency: form.BaseCurrency,
+			CurrencySymbol: form.CurrencySymbol,
 		}, user.ID)
 		if err != nil {
 			if errors.Is(err, store.ErrValidation) {
@@ -227,4 +257,103 @@ func (s *Server) PortalLogoImage(w http.ResponseWriter, r *http.Request) {
 	}
 	setPortalHeaders(w)
 	serveOrgLogo(w, r, st)
+}
+
+// vatPercentLabel renders basis points as a percent label without
+// trailing zeros: 1400 -> "14", 1450 -> "14.5", 1425 -> "14.25".
+func vatPercentLabel(bps int) string {
+	whole, frac := bps/100, bps%100
+	if frac == 0 {
+		return itoa(whole)
+	}
+	if frac%10 == 0 {
+		return itoa(whole) + "." + itoa(frac/10)
+	}
+	return itoa(whole) + "." + pad2(frac)
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
+func pad2(n int) string {
+	if n < 10 {
+		return "0" + itoa(n)
+	}
+	return itoa(n)
+}
+
+// parseVATPercent parses a strict percent string ("14", "15",
+// "14.5", "14.25") to basis points; no sign, no commas, max 2
+// decimals, 0..100. Empty means the Egypt default 14 — a form that
+// predates the field must not zero the rate.
+func parseVATPercent(raw string) (int, bool) {
+	raw = trimSpace(raw)
+	if raw == "" {
+		return store.DefaultVATBps, true
+	}
+	whole, frac, hasDot := raw, "", false
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '.' {
+			if hasDot {
+				return 0, false
+			}
+			hasDot, whole, frac = true, raw[:i], raw[i+1:]
+		}
+	}
+	if whole == "" || len(whole) > 3 || (hasDot && (frac == "" || len(frac) > 2)) {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(whole); i++ {
+		if whole[i] < '0' || whole[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int(whole[i]-'0')
+	}
+	bps := n * 100
+	if len(frac) == 1 {
+		if frac[0] < '0' || frac[0] > '9' {
+			return 0, false
+		}
+		bps += int(frac[0]-'0') * 10
+	} else if len(frac) == 2 {
+		for i := 0; i < 2; i++ {
+			if frac[i] < '0' || frac[i] > '9' {
+				return 0, false
+			}
+		}
+		bps += int(frac[0]-'0')*10 + int(frac[1]-'0')
+	}
+	if bps > 10000 {
+		return 0, false
+	}
+	return bps, true
+}
+
+func trimSpace(s string) string {
+	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
+		s = s[1:]
+	}
+	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t') {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// currencySymbolFor reads the tenant symbol for report pages,
+// degrading to the default on error (display only).
+func currencySymbolFor(r *http.Request, st *store.Store) string {
+	if o, err := st.OrgSettings(r.Context()); err == nil && o.CurrencySymbol != "" {
+		return o.CurrencySymbol
+	}
+	return store.DefaultCurrencySymbol
 }

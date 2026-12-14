@@ -312,7 +312,7 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	defer tx.Rollback()
 	query := `SELECT i.public_id, COALESCE(i.number, ''), i.status,
 	                 COALESCE(c.name, ''), COALESCE(b.name, ''),
-	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct, i.fee_amount,
+	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct, i.fee_amount, i.vat_bps,
 	                 COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id = i.id), 0),
 	                 i.created_at
 	            FROM invoices i
@@ -343,11 +343,11 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	for rows.Next() {
 		var publicID, number, status, customer, branch, createdAt string
 		var subtotal, paid, feeAmount int64
-		var discountPct int
-		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &feeAmount, &paid, &createdAt); err != nil {
+		var discountPct, vatBps int
+		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &feeAmount, &vatBps, &paid, &createdAt); err != nil {
 			return fmt.Errorf("export invoices scan: %w", err)
 		}
-		totals := store.TotalsWithFee(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount))
+		totals := store.TotalsWithFeeVAT(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount), vatBps)
 		rec := []string{
 			csvTextCell(publicID), csvTextCell(number), csvTextCell(status),
 			csvTextCell(customer), csvTextCell(branch),

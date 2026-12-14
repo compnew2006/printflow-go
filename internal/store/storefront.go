@@ -731,7 +731,11 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 		return StorefrontRequest{}, err
 	}
 
-	grand := TotalsFor(netTotal, 0).Grand
+	org, err := s.OrgSettings(ctx)
+	if err != nil {
+		return StorefrontRequest{}, err
+	}
+	grand := TotalsForVAT(netTotal, 0, org.VATBps).Grand
 	quotePublicID, err := newPublicID()
 	if err != nil {
 		return StorefrontRequest{}, fmt.Errorf("generate quotation public id: %w", err)
@@ -758,8 +762,8 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 	// Guarded insert mirrors CreateDraft's invoices/month race guard;
 	// created_by 0 so the draft never becomes a staff cart.
 	res, err = tx.ExecContext(ctx,
-		`INSERT INTO invoices (public_id, customer_id, status, created_by, branch_id)
-		 SELECT ?, ?, ?, 0, ?
+		`INSERT INTO invoices (public_id, customer_id, status, created_by, branch_id, vat_bps)
+		 SELECT ?, ?, ?, 0, ?, COALESCE((SELECT vat_bps FROM org_settings WHERE id = 1), 1400)
 		 WHERE (SELECT COUNT(*) FROM invoices
 		        WHERE strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')) < ?`,
 		invoicePublicID, req.CustomerID, InvoiceStatusDraft, branchID, s.lim.MaxInvoicesMonth,
@@ -994,16 +998,16 @@ func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, s
 	// Re-verify the linked invoice/quotation against the approval.
 	var invStatus, quoteStatus string
 	var invCustomer, quoteCustomer sql.NullInt64
-	var discountPct int
+	var discountPct, vatBps int
 	var feeAmount, lineSum, quoteTotal int64
 	err = tx.QueryRowContext(ctx,
-		`SELECT i.status, i.customer_id, i.discount_pct, i.fee_amount,
+		`SELECT i.status, i.customer_id, i.discount_pct, i.fee_amount, i.vat_bps,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                   WHERE invoice_id = i.id), 0),
 		        q.status, q.customer_id, q.total
 		   FROM invoices i, quotations q
 		  WHERE i.id = ? AND q.id = ?`, req.InvoiceID, req.QuotationID,
-	).Scan(&invStatus, &invCustomer, &discountPct, &feeAmount, &lineSum,
+	).Scan(&invStatus, &invCustomer, &discountPct, &feeAmount, &vatBps, &lineSum,
 		&quoteStatus, &quoteCustomer, &quoteTotal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StorefrontRequest{}, ErrStorefrontState
@@ -1015,7 +1019,7 @@ func (s *Store) ConvertStorefrontRequest(ctx context.Context, publicID string, s
 		!invCustomer.Valid || invCustomer.Int64 != req.CustomerID ||
 		quoteStatus != QuotationStatusSaved ||
 		!quoteCustomer.Valid || quoteCustomer.Int64 != req.CustomerID ||
-		TotalsFor(money.Piaster(lineSum), 0).Grand != money.Piaster(quoteTotal) {
+		TotalsForVAT(money.Piaster(lineSum), 0, vatBps).Grand != money.Piaster(quoteTotal) {
 		return StorefrontRequest{}, ErrStorefrontState
 	}
 	inv, err := s.finaliseTx(ctx, tx, req.InvoiceID, actorID)

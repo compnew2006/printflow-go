@@ -1207,13 +1207,13 @@ func (s *Store) POSClearCart(ctx context.Context, shiftPublicID string, sc Branc
 // that total), so the exact fee was unreachable and ties rounded the
 // customer down. Returns the surcharge (what pos_sales.fee_amount
 // stores) and the final totals.
-func posFee(gross money.Piaster, discountPct, feeBps int) (surcharge money.Piaster, totals Totals) {
-	before := TotalsFor(gross, discountPct)
+func posFee(gross money.Piaster, discountPct, feeBps, vatBps int) (surcharge money.Piaster, totals Totals) {
+	before := TotalsForVAT(gross, discountPct, vatBps)
 	if feeBps <= 0 || before.Grand <= 0 {
 		return 0, before
 	}
 	surcharge = money.Piaster(money.RoundHalfUp(int64(before.Grand)*int64(feeBps), 10000))
-	return surcharge, TotalsWithFee(gross, discountPct, surcharge)
+	return surcharge, TotalsWithFeeVAT(gross, discountPct, surcharge, vatBps)
 }
 
 // POSCheckout sells the shift's cart: in ONE transaction it stores
@@ -1281,18 +1281,18 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	if lineCount == 0 {
 		return POSSale{}, 0, validationErrorf("السلة فاضية — ضيف بند واحد على الأقل")
 	}
-	var discountPct int
+	var discountPct, vatBps int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT discount_pct FROM invoices WHERE id = ?`, draftID).Scan(&discountPct); err != nil {
+		`SELECT discount_pct, vat_bps FROM invoices WHERE id = ?`, draftID).Scan(&discountPct, &vatBps); err != nil {
 		return POSSale{}, 0, fmt.Errorf("read pos cart discount: %w", err)
 	}
-	beforeFee := TotalsFor(money.Piaster(gross), discountPct)
+	beforeFee := TotalsForVAT(money.Piaster(gross), discountPct, vatBps)
 	if beforeFee.Grand <= 0 {
 		// Free lines / 100% discount: a clean refusal that stores
 		// nothing (a zero payment would trip the payments CHECK).
 		return POSSale{}, 0, validationErrorf("إجمالي السلة صفر — ضيف بند بسعر أو امسح السلة، مفيش بيع بمبلغ صفر")
 	}
-	fee, totals := posFee(money.Piaster(gross), discountPct, method.FeeBps)
+	fee, totals := posFee(money.Piaster(gross), discountPct, method.FeeBps, vatBps)
 	if tendered > 0 && tendered < totals.Grand {
 		return POSSale{}, 0, validationErrorf("المبلغ المستلم أقل من الإجمالي %s جنيه", totals.Grand.String())
 	}

@@ -258,10 +258,11 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		subtotal     int64 // gross, before discount
 		discountPct  int
 		fee          int64 // stored POS surcharge (migration 042)
+		vatBps       int   // invoice VAT snapshot (migration 051)
 	}
 	invoices := map[int64]*invoiceRef{}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount
+		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount, i.vat_bps
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
@@ -272,7 +273,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		var id int64
 		var customerID sql.NullInt64
 		ref := &invoiceRef{}
-		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee); err != nil {
+		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee, &ref.vatBps); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan report invoice: %w", err)
 		}
@@ -341,7 +342,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	// direction, and exact when every line's cost is known).
 	customers := map[int64]*TopCustomer{}
 	for _, ref := range invoices {
-		totals := TotalsWithFee(money.Piaster(ref.subtotal), ref.discountPct, money.Piaster(ref.fee))
+		totals := TotalsWithFeeVAT(money.Piaster(ref.subtotal), ref.discountPct, money.Piaster(ref.fee), ref.vatBps)
 		sum.SalesDiscount += totals.Discount
 		// The POS fee is revenue before VAT (never in the VAT base),
 		// so it joins SalesSubtotal and the invariant

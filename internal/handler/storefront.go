@@ -867,6 +867,7 @@ type scopedProofRow struct {
 }
 
 type scopedRequestPage struct {
+	CurrencySymbol      string
 	WorkType            string
 	Description         string
 	Dimensions          string
@@ -904,7 +905,8 @@ func (s *Server) StorefrontRequestPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := scopedRequestPage{
-		WorkType: req.WorkType, Description: req.Description,
+		CurrencySymbol: currencySymbolFor(r, st),
+		WorkType:       req.WorkType, Description: req.Description,
 		Dimensions: req.Dimensions, Qty: req.Qty, Material: req.Material,
 		Finish: req.Finish, NeededBy: req.NeededBy, BranchName: req.BranchName,
 		StatusLabel:         storefrontStatusLabel(req.Status),

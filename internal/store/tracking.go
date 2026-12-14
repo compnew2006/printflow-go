@@ -246,7 +246,7 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		       o.ready_for_delivery, o.created_at,
 		       COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                 WHERE invoice_id = o.invoice_id), 0),
-		       COALESCE(i.discount_pct, 0), COALESCE(i.fee_amount, 0)
+		       COALESCE(i.discount_pct, 0), COALESCE(i.fee_amount, 0), COALESCE(i.vat_bps, 1400)
 		FROM orders o
 		JOIN stages st ON st.id = o.stage_id
 		LEFT JOIN invoices i ON i.id = o.invoice_id
@@ -280,10 +280,11 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 		var subtotal int64
 		var discountPct int
 		var feeAmount int64
+		var vatBps int
 		if err := rows.Scan(&o.ID, &o.PublicID, &invoiceID, &o.InvoicePublicID,
 			&o.InvoiceNumber, &o.CustomerName, &o.StageID, &o.Stage,
 			&o.StageColour, &o.AssigneeName, &o.DueDate, &o.BranchID,
-			&ready, &o.CreatedAt, &subtotal, &discountPct, &feeAmount); err != nil {
+			&ready, &o.CreatedAt, &subtotal, &discountPct, &feeAmount, &vatBps); err != nil {
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
 		o.HasInvoice = invoiceID.Valid
@@ -296,7 +297,7 @@ func (s *Store) listOrders(ctx context.Context, sc BranchScope, lateOnly bool, t
 			// gross from stored lines, discount subtracted, 14%
 			// VAT on the net rounded half up, plus any stored
 			// POS fee.
-			totals := TotalsWithFee(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount))
+			totals := TotalsWithFeeVAT(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount), vatBps)
 			o.TotalPiasters = int64(totals.Grand)
 			o.FeePiasters = int64(totals.Fee)
 		}

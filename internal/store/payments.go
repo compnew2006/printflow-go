@@ -134,7 +134,7 @@ const invoiceSubtotalExpr = `COALESCE((SELECT SUM(qty * unit_price) FROM invoice
 	                 WHERE invoice_id = i.id), 0)`
 const invoiceDiscountExpr = `((` + invoiceSubtotalExpr + ` * i.discount_pct + 50) / 100)`
 const invoiceNetExpr = `(` + invoiceSubtotalExpr + ` - ` + invoiceDiscountExpr + `)`
-const invoiceGrandExpr = `(` + invoiceNetExpr + ` + (` + invoiceNetExpr + ` * 14 + 50) / 100 + i.fee_amount)`
+const invoiceGrandExpr = `(` + invoiceNetExpr + ` + (` + invoiceNetExpr + ` * i.vat_bps + 5000) / 10000 + i.fee_amount)`
 const invoicePaidExpr = `COALESCE((SELECT SUM(amount) FROM payments
 	                 WHERE invoice_id = i.id), 0)`
 

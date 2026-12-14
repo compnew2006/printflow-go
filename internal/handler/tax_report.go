@@ -33,15 +33,16 @@ import (
 var vatReportTemplate = template.Must(template.New("vat_report").Parse(templates.VATReportHTML))
 
 type vatReportPage struct {
-	Error      string
-	From       string
-	To         string
-	PrevFrom   string
-	PrevTo     string
-	HasSummary bool
-	CanExport  bool
-	ExportURL  string
-	Rows       []reportRow
+	CurrencySymbol string
+	Error          string
+	From           string
+	To             string
+	PrevFrom       string
+	PrevTo         string
+	HasSummary     bool
+	CanExport      bool
+	ExportURL      string
+	Rows           []reportRow
 	// Wallet-less recorded input VAT excluded in branch scope.
 	InputNoWalletCount int
 	InputNoWalletLabel string
@@ -137,7 +138,8 @@ func (s *Server) VATReportPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page := vatReportPage{
-			From: from, To: to, PrevFrom: prevFrom, PrevTo: prevTo,
+			CurrencySymbol: currencySymbolFor(r, st),
+			From:           from, To: to, PrevFrom: prevFrom, PrevTo: prevTo,
 			HasSummary:         true,
 			Rows:               vatRows(current, previous),
 			InputNoWalletCount: current.InputNoWalletCount,
@@ -154,6 +156,9 @@ func (s *Server) VATReportPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderVATReport(w http.ResponseWriter, status int, page vatReportPage) {
+	if page.CurrencySymbol == "" {
+		page.CurrencySymbol = store.DefaultCurrencySymbol
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = vatReportTemplate.Execute(w, page)

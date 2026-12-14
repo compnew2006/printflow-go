@@ -21,7 +21,20 @@ type OrgSettings struct {
 	Mobile    string
 	Address   string
 	HasLogo   bool
+	// Finance identity (migration 051): VAT rate in basis points
+	// (1400 = 14%), base currency code and its display symbol.
+	VATBps         int
+	BaseCurrency   string
+	CurrencySymbol string
 }
+
+// Finance defaults: Egypt 14% / EGP / جنيه, applied when no row or a
+// legacy caller saves identity fields only.
+const (
+	DefaultVATBps         = 1400
+	DefaultBaseCurrency   = "EGP"
+	DefaultCurrencySymbol = "جنيه"
+)
 
 // OrgSettings returns the singleton settings row (empty defaults
 // before the first save — migration 050 seeds the row).
@@ -29,11 +42,13 @@ func (s *Store) OrgSettings(ctx context.Context) (OrgSettings, error) {
 	var o OrgSettings
 	var logoLen sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT name, tax_number, phone, mobile, address, LENGTH(logo)
+		`SELECT name, tax_number, phone, mobile, address, LENGTH(logo),
+		        vat_bps, base_currency, currency_symbol
 		 FROM org_settings WHERE id = 1`,
-	).Scan(&o.Name, &o.TaxNumber, &o.Phone, &o.Mobile, &o.Address, &logoLen)
+	).Scan(&o.Name, &o.TaxNumber, &o.Phone, &o.Mobile, &o.Address, &logoLen,
+		&o.VATBps, &o.BaseCurrency, &o.CurrencySymbol)
 	if errors.Is(err, sql.ErrNoRows) {
-		return OrgSettings{}, nil
+		return OrgSettings{VATBps: DefaultVATBps, BaseCurrency: DefaultBaseCurrency, CurrencySymbol: DefaultCurrencySymbol}, nil
 	}
 	if err != nil {
 		return OrgSettings{}, fmt.Errorf("org settings: %w", err)
@@ -58,6 +73,20 @@ func validateOrgSettings(o OrgSettings) error {
 			return validationErrorf("%s طويل زيادة عن اللازم", f.label)
 		}
 	}
+	if o.VATBps < 0 || o.VATBps > 10000 {
+		return validationErrorf("نسبة ضريبة القيمة المضافة لازم تكون من 0 لـ 100")
+	}
+	if len(o.BaseCurrency) < 3 || len(o.BaseCurrency) > 5 {
+		return validationErrorf("كود العملة الأساسية لازم يكون 3 حروف زي EGP أو SAR أو USD")
+	}
+	for _, r := range o.BaseCurrency {
+		if r < 'A' || r > 'Z' {
+			return validationErrorf("كود العملة الأساسية لازم يكون حروف إنجليزية زي EGP أو SAR أو USD")
+		}
+	}
+	if o.CurrencySymbol == "" || utf8.RuneCountInString(o.CurrencySymbol) > 10 {
+		return validationErrorf("رمز العملة مطلوب وقصير — زي جنيه أو ريال أو $")
+	}
 	return nil
 }
 
@@ -69,6 +98,15 @@ func (s *Store) SaveOrgSettings(ctx context.Context, o OrgSettings, actorID int6
 	o.Phone = strings.TrimSpace(o.Phone)
 	o.Mobile = strings.TrimSpace(o.Mobile)
 	o.Address = strings.TrimSpace(o.Address)
+	// Legacy identity-only save (all finance fields zero): keep the
+	// stored finance identity instead of zeroing the VAT rate.
+	if o.VATBps == 0 && o.BaseCurrency == "" && o.CurrencySymbol == "" {
+		if cur, err := s.OrgSettings(ctx); err == nil {
+			o.VATBps, o.BaseCurrency, o.CurrencySymbol = cur.VATBps, cur.BaseCurrency, cur.CurrencySymbol
+		}
+	}
+	o.BaseCurrency = strings.ToUpper(strings.TrimSpace(o.BaseCurrency))
+	o.CurrencySymbol = strings.TrimSpace(o.CurrencySymbol)
 	if err := validateOrgSettings(o); err != nil {
 		return err
 	}
@@ -78,13 +116,15 @@ func (s *Store) SaveOrgSettings(ctx context.Context, o OrgSettings, actorID int6
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO org_settings (id, name, tax_number, phone, mobile, address)
-		 VALUES (1, ?, ?, ?, ?, ?)
+		`INSERT INTO org_settings (id, name, tax_number, phone, mobile, address, vat_bps, base_currency, currency_symbol)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET name = excluded.name,
 		   tax_number = excluded.tax_number, phone = excluded.phone,
 		   mobile = excluded.mobile, address = excluded.address,
+		   vat_bps = excluded.vat_bps, base_currency = excluded.base_currency,
+		   currency_symbol = excluded.currency_symbol,
 		   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-		o.Name, o.TaxNumber, o.Phone, o.Mobile, o.Address,
+		o.Name, o.TaxNumber, o.Phone, o.Mobile, o.Address, o.VATBps, o.BaseCurrency, o.CurrencySymbol,
 	); err != nil {
 		return fmt.Errorf("save org settings: %w", err)
 	}
