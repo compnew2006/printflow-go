@@ -56,6 +56,12 @@ type invoicePaymentRow struct {
 	Method string
 }
 
+type currencyOption struct {
+	Code   string
+	Label  string
+	Symbol string
+}
+
 type invoiceWalletOption struct {
 	PublicID string
 	Name     string
@@ -115,6 +121,16 @@ type invoicePage struct {
 	// invoice is still a draft; a finalised invoice shows no form.
 	FinaliseAction string
 	CSRFToken      string
+	// Multi-currency (migration 052): invoice currency code (""
+	// = base), base-equivalent grand + base symbol for foreign
+	// invoices, currency picker (draft) and payment currencies.
+	CurrencyCode   string
+	BaseGrand      string
+	BaseSymbol     string
+	CurrencyAction string
+	Currencies     []currencyOption
+	PayCurrencies  []currencyOption
+	PaidSymbol     string
 }
 
 // sessionBranchID is the branch the session user belongs to:
@@ -344,6 +360,22 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		CustomerID:   customerID.Int64,
 		CustomerName: customerName.String,
 	}
+	page.CurrencyCode = inv.CurrencyCode
+	page.BaseSymbol = page.CurrencySymbol
+	page.PaidSymbol = page.CurrencySymbol
+	if currencies, err := st.ListCurrencies(r.Context()); err == nil {
+		for _, c := range currencies {
+			opt := currencyOption{Code: c.Code, Symbol: c.Symbol, Label: c.Code + " (" + c.Symbol + ")"}
+			page.Currencies = append(page.Currencies, opt)
+			page.PayCurrencies = append(page.PayCurrencies, opt)
+			if c.Code == inv.CurrencyCode {
+				page.CurrencySymbol = c.Symbol
+			}
+		}
+	}
+	if inv.CurrencyCode != "" {
+		page.BaseGrand = money.ConvertMinor(totals.Grand, inv.ExchangeRateMicro).String()
+	}
 	if totals.Fee > 0 {
 		page.Fee = totals.Fee.String()
 	}
@@ -359,7 +391,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		}
 		page.Paid = paid.String()
 		page.Balance = balance.String()
-		page.PayStatus = store.PayStatusLabel(store.PayStatus(paid, grand))
+		page.PayStatus = store.PayStatusLabel(store.PayStatus(paid, money.ConvertMinor(grand, inv.ExchangeRateMicro)))
 		payments, err := st.ListPayments(r.Context(), inv.ID)
 		if err != nil {
 			log.Printf("invoice payments: %v", err)
@@ -367,9 +399,14 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 			return
 		}
 		for _, payment := range payments {
+			amountLabel := payment.Amount.String()
+			if payment.CurrencyCode != "" {
+				amountLabel = payment.AmountCurrency.String() + " " + payment.CurrencyCode +
+					" (" + payment.Amount.String() + " " + page.BaseSymbol + ")"
+			}
 			page.Payments = append(page.Payments, invoicePaymentRow{
 				PaidAt: formatInvoiceDate(payment.PaidAt),
-				Amount: payment.Amount.String(),
+				Amount: amountLabel,
 				Method: store.PaymentMethodLabel(payment.Method),
 			})
 		}
@@ -422,6 +459,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		// the customer list (names must not render to a denied user).
 		if canCreate, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "create"); err == nil && canCreate {
 			page.DiscountAction = "/invoices/" + inv.PublicID + "/discount"
+			page.CurrencyAction = "/invoices/" + inv.PublicID + "/currency"
 			page.CustomerAction = "/invoices/" + inv.PublicID + "/customer"
 			customers, err := listCustomerOptions(r.Context(), sqldb, page.CustomerID, page.CustomerName)
 			if err != nil {
@@ -533,6 +571,44 @@ func (s *Server) InvoiceSetCustomer(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			log.Printf("invoice customer: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/invoices/"+inv.PublicID, http.StatusSeeOther)
+	})(w, r)
+}
+
+// InvoiceSetCurrency serves POST /invoices/{publicID}/currency:
+// choose the draft invoice's currency ("" = base), snapshotting the
+// exchange rate. Same gate as discount (invoices.create).
+func (s *Server) InvoiceSetCurrency(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			renderForbidden403(w)
+			return
+		}
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			renderForbidden403(w)
+			return
+		}
+		st, sqldb, inv, ok := s.loadAccessibleInvoice(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تعدل عملة الفواتير") {
+			return
+		}
+		if err := st.SetInvoiceCurrency(r.Context(), inv.ID, r.FormValue("currency_code"), UserFromContext(r).ID); err != nil {
+			if errors.Is(err, store.ErrCurrencyNotFound) || errors.Is(err, store.ErrValidation) || errors.Is(err, store.ErrStorefrontState) {
+				s.renderInvoice(w, r, st, sqldb, inv, http.StatusUnprocessableEntity, err.Error(), false)
+				return
+			}
+			log.Printf("invoice currency: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

@@ -125,7 +125,7 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 // customerReconciledExpr is the reconciled-balance SQL expression
 // for a customers row aliased c under scope sc: the opening balance
 // (c.balance) plus the grand totals (lines + 14% VAT, the
-// InvoiceTotals rule via invoiceGrandExpr) of the customer's
+// InvoiceTotals rule via invoiceGrandBaseExpr) of the customer's
 // finalised invoices in scope, minus payments against the
 // customer's invoices in scope — exactly opening + the statement's
 // final running balance (Statement in payments.go), so the list
@@ -144,7 +144,7 @@ func customerReconciledExpr(sc BranchScope) (string, []any) {
 		branchArgs = []any{sc.BranchID}
 	}
 	expr := `c.balance
-		+ COALESCE((SELECT SUM(` + invoiceGrandExpr + `)
+		+ COALESCE((SELECT SUM(` + invoiceGrandBaseExpr + `)
 		              FROM invoices i
 		             WHERE i.customer_id = c.id AND i.status = ?` + branch + `), 0)
 		- COALESCE((SELECT SUM(p.amount)

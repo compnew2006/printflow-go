@@ -719,7 +719,7 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT i.id, i.public_id, COALESCE(i.number, ''), COALESCE(c.name, ''),
-		        i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps,
+		        i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps, i.exchange_rate_micro,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0),
 		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_id = i.id), 0),
 		        COALESCE((SELECT SUM(qty_sheets) FROM stock_consumptions WHERE invoice_id = i.id), 0),
@@ -736,15 +736,16 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	for rows.Next() {
 		var j JobProfit
 		var discountPct, vatBps int
+		var rateMicro int64
 		var fee, gross, material, sheets, refunded int64
 		if err := rows.Scan(&j.InvoiceID, &j.InvoicePublicID, &j.Number, &j.CustomerName,
-			&j.BranchID, &discountPct, &fee, &vatBps, &gross, &material, &sheets, &refunded); err != nil {
+			&j.BranchID, &discountPct, &fee, &vatBps, &rateMicro, &gross, &material, &sheets, &refunded); err != nil {
 			rows.Close()
 			return nil, JobProfitTotals{}, fmt.Errorf("scan job profit: %w", err)
 		}
 		totals := TotalsWithFeeVAT(money.Piaster(gross), discountPct, money.Piaster(fee), vatBps)
-		j.Revenue = totals.Net + totals.Fee
-		j.Refunds = refundExVAT(money.Piaster(refunded), j.Revenue, totals.Grand)
+		j.Revenue = money.ConvertMinor(totals.Net+totals.Fee, rateMicro)
+		j.Refunds = refundExVAT(money.Piaster(refunded), j.Revenue, money.ConvertMinor(totals.Grand, rateMicro))
 		j.MaterialCost = money.Piaster(material)
 		j.ConsumedSheets = sheets
 		jobs = append(jobs, j)

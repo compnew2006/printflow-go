@@ -354,6 +354,7 @@ type PortalInvoice struct {
 	VAT       money.Piaster
 	Fee       money.Piaster // stored POS surcharge (migration 042), 0 normally
 	Grand     money.Piaster
+	GrandBase money.Piaster // grand converted to base (migration 052)
 	Paid      money.Piaster
 	Balance   money.Piaster
 	PayStatus string
@@ -432,7 +433,7 @@ func (s *Store) PortalDataFor(ctx context.Context, customerID, branchID int64) (
 	clause, args = portalBranchClause("i", branchID)
 	rows, err = s.db.QueryContext(ctx,
 		`SELECT i.id, i.public_id, i.number, i.customer_id, i.status,
-		        i.created_by, i.created_at, i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps,
+		        i.created_by, i.created_at, i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps, i.currency_code, i.exchange_rate_micro,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                   WHERE invoice_id = i.id), 0),
 		        `+invoicePaidExpr+`
@@ -540,7 +541,7 @@ func scanPortalInvoice(rows *sql.Rows) (PortalInvoice, error) {
 	var custID sql.NullInt64
 	var subtotal, paid int64
 	if err := rows.Scan(&inv.ID, &inv.PublicID, &number, &custID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps, &subtotal, &paid); err != nil {
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps, &inv.CurrencyCode, &inv.ExchangeRateMicro, &subtotal, &paid); err != nil {
 		return PortalInvoice{}, fmt.Errorf("scan portal invoice: %w", err)
 	}
 	fillPortalInvoiceTotals(&inv, number, custID, subtotal, paid)
@@ -569,7 +570,7 @@ func (s *Store) PortalInvoiceDetail(ctx context.Context, customerID, branchID in
 	var subtotal, paid int64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT i.id, i.public_id, i.number, i.customer_id, i.status,
-		        i.created_by, i.created_at, i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps,
+		        i.created_by, i.created_at, i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps, i.currency_code, i.exchange_rate_micro,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines
 		                   WHERE invoice_id = i.id), 0),
 		        `+invoicePaidExpr+`
@@ -577,7 +578,7 @@ func (s *Store) PortalInvoiceDetail(ctx context.Context, customerID, branchID in
 		  WHERE i.public_id = ? AND i.customer_id = ? AND i.status = ?`+clause,
 		append([]any{publicID, customerID, InvoiceStatusFinalised}, args...)...,
 	).Scan(&inv.ID, &inv.PublicID, &number, &custID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps, &subtotal, &paid)
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps, &inv.CurrencyCode, &inv.ExchangeRateMicro, &subtotal, &paid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PortalInvoice{}, nil, ErrInvoiceNotFound
 	}
@@ -624,7 +625,10 @@ func fillPortalInvoiceTotals(inv *PortalInvoice, number sql.NullString, custID s
 	inv.VAT = totals.VAT
 	inv.Fee = totals.Fee
 	inv.Grand = totals.Grand
+	// Paid/Balance are BASE minor units (payments.amount); pay
+	// status compares against the base-converted grand.
+	inv.GrandBase = money.ConvertMinor(totals.Grand, inv.ExchangeRateMicro)
 	inv.Paid = money.Piaster(paid)
-	inv.Balance = inv.Grand - inv.Paid
-	inv.PayStatus = PayStatus(inv.Paid, inv.Grand)
+	inv.Balance = inv.GrandBase - inv.Paid
+	inv.PayStatus = PayStatus(inv.Paid, inv.GrandBase)
 }

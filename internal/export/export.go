@@ -303,7 +303,15 @@ func CustomersCSV(ctx context.Context, sqldb *sql.DB, w io.Writer) error {
 // stored line_total cannot move them, audit B13) and the stored
 // discount percent: gross, discount %/amount, net before VAT, VAT
 // on the net exactly like store.InvoiceTotals (store.TotalsWithFee),
-// the stored POS fee, and paid/remaining from payments.
+// the stored POS fee, and paid/remaining from payments. Every
+// amount column is BASE currency (foreign invoices convert at
+// their snapshot rate, migration 052) and the columns foot exactly
+// — gross − discount = net, net + VAT + fee = grand, grand − paid
+// = remaining — because net and gross are derived from the
+// converted grand/VAT/fee/discount instead of converting each
+// component independently (which can drift a piaster). The
+// invoice's own currency code and grand ride along in their own
+// columns so a foreign invoice stays readable as issued.
 func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.Writer) error {
 	tx, err := sqldb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -312,8 +320,9 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	defer tx.Rollback()
 	query := `SELECT i.public_id, COALESCE(i.number, ''), i.status,
 	                 COALESCE(c.name, ''), COALESCE(b.name, ''),
-	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct, i.fee_amount, i.vat_bps,
+	                 COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0), i.discount_pct, i.fee_amount, i.vat_bps, i.currency_code, i.exchange_rate_micro,
 	                 COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id = i.id), 0),
+	                 COALESCE((SELECT base_currency FROM org_settings WHERE id = 1), 'EGP'),
 	                 i.created_at
 	            FROM invoices i
 	            LEFT JOIN customers c ON c.id = i.customer_id
@@ -336,7 +345,8 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 	cw := csv.NewWriter(w)
 	header := []string{"الرقم التعريفي", "رقم الفاتورة", "الحالة", "العميل", "الفرع",
 		"قبل الخصم (جنيه)", "نسبة الخصم %", "الخصم (جنيه)", "قبل الضريبة (جنيه)",
-		"الضريبة (جنيه)", "رسوم دفع (جنيه)", "الإجمالي (جنيه)", "المدفوع (جنيه)", "المتبقي (جنيه)", "تاريخ الإنشاء"}
+		"الضريبة (جنيه)", "رسوم دفع (جنيه)", "الإجمالي (جنيه)", "العملة", "الإجمالي بعملة الفاتورة",
+		"المدفوع (جنيه)", "المتبقي (جنيه)", "تاريخ الإنشاء"}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
@@ -344,17 +354,34 @@ func InvoicesCSV(ctx context.Context, sqldb *sql.DB, sc store.BranchScope, w io.
 		var publicID, number, status, customer, branch, createdAt string
 		var subtotal, paid, feeAmount int64
 		var discountPct, vatBps int
-		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &feeAmount, &vatBps, &paid, &createdAt); err != nil {
+		var currencyCode, baseCurrency string
+		var rateMicro int64
+		if err := rows.Scan(&publicID, &number, &status, &customer, &branch, &subtotal, &discountPct, &feeAmount, &vatBps, &currencyCode, &rateMicro, &paid, &baseCurrency, &createdAt); err != nil {
 			return fmt.Errorf("export invoices scan: %w", err)
 		}
 		totals := store.TotalsWithFeeVAT(money.Piaster(subtotal), discountPct, money.Piaster(feeAmount), vatBps)
+		// All amount columns are base currency. Convert grand, VAT,
+		// fee and discount at the invoice snapshot rate, then derive
+		// net (grand − VAT − fee) and gross (net + discount) so the
+		// columns foot exactly; paid is already base (payments.amount).
+		grandBase := money.ConvertMinor(totals.Grand, rateMicro)
+		vatBase := money.ConvertMinor(totals.VAT, rateMicro)
+		feeBase := money.ConvertMinor(totals.Fee, rateMicro)
+		discountBase := money.ConvertMinor(totals.Discount, rateMicro)
+		netBase := grandBase - vatBase - feeBase
+		grossBase := netBase + discountBase
+		code := currencyCode
+		if code == "" {
+			code = baseCurrency
+		}
 		rec := []string{
 			csvTextCell(publicID), csvTextCell(number), csvTextCell(status),
 			csvTextCell(customer), csvTextCell(branch),
-			totals.Gross.String(), fmt.Sprint(totals.DiscountPct), totals.Discount.String(),
-			totals.Net.String(), totals.VAT.String(), totals.Fee.String(),
-			totals.Grand.String(), money.Piaster(paid).String(),
-			money.Piaster(int64(totals.Grand) - paid).String(), csvTextCell(createdAt),
+			grossBase.String(), fmt.Sprint(totals.DiscountPct), discountBase.String(),
+			netBase.String(), vatBase.String(), feeBase.String(),
+			grandBase.String(), csvTextCell(code), totals.Grand.String(),
+			money.Piaster(paid).String(),
+			money.Piaster(int64(grandBase) - paid).String(), csvTextCell(createdAt),
 		}
 		if err := cw.Write(rec); err != nil {
 			return err

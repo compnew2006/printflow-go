@@ -72,6 +72,12 @@ func loadOrgHeader(r *http.Request, st *store.Store, logoURL string) orgHeader {
 	return orgHeaderFor(o, logoURL)
 }
 
+type currencyRow struct {
+	Code   string
+	Symbol string
+	Rate   string
+}
+
 type orgSettingsPage struct {
 	Error          string
 	Saved          bool
@@ -81,6 +87,7 @@ type orgSettingsPage struct {
 	Mobile         string
 	Address        string
 	HasLogo        bool
+	Currencies     []currencyRow
 	VATPercent     string
 	BaseCurrency   string
 	CurrencySymbol string
@@ -104,6 +111,11 @@ func (s *Server) renderOrgSettings(w http.ResponseWriter, r *http.Request, st *s
 		log.Printf("org settings csrf: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
+	}
+	if list, err := st.ListCurrencies(r.Context()); err == nil {
+		for _, c := range list {
+			page.Currencies = append(page.Currencies, currencyRow{Code: c.Code, Symbol: c.Symbol, Rate: rateLabel(c.RateMicro)})
+		}
 	}
 	page.CSRFToken = token
 	page.Saved = r.URL.Query().Get("saved") == "1" && errMsg == ""
@@ -362,4 +374,107 @@ func currencySymbolFor(r *http.Request, st *store.Store) string {
 		return o.CurrencySymbol
 	}
 	return store.DefaultCurrencySymbol
+}
+
+// rateLabel renders rate_micro as a decimal string (50250000 ->
+// "50.25", 1000000 -> "1").
+func rateLabel(micro int64) string {
+	whole, frac := micro/1000000, micro%1000000
+	if frac == 0 {
+		return itoa(int(whole))
+	}
+	fs := pad6(frac)
+	for len(fs) > 0 && fs[len(fs)-1] == '0' {
+		fs = fs[:len(fs)-1]
+	}
+	return itoa(int(whole)) + "." + fs
+}
+
+func pad6(n int64) string {
+	s := itoa(int(n))
+	for len(s) < 6 {
+		s = "0" + s
+	}
+	return s
+}
+
+// parseRateMicro parses a strict positive decimal rate ("50.25",
+// up to 6 decimals) to rate_micro. No sign, no commas, no float.
+func parseRateMicro(raw string) (int64, bool) {
+	raw = trimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	whole, frac := raw, ""
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '.' {
+			if frac != "" || i == 0 {
+				return 0, false
+			}
+			whole, frac = raw[:i], raw[i+1:]
+			if frac == "" || len(frac) > 6 {
+				return 0, false
+			}
+		}
+	}
+	if len(whole) > 4 {
+		return 0, false
+	}
+	var n int64
+	for i := 0; i < len(whole); i++ {
+		if whole[i] < '0' || whole[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int64(whole[i]-'0')
+	}
+	micro := n * 1000000
+	scale := int64(100000)
+	for i := 0; i < len(frac); i++ {
+		if frac[i] < '0' || frac[i] > '9' {
+			return 0, false
+		}
+		micro += int64(frac[i]-'0') * scale
+		scale /= 10
+	}
+	if micro <= 0 {
+		return 0, false
+	}
+	return micro, true
+}
+
+// CurrencyUpsert serves POST /settings/currencies (settings.manage,
+// CSRF): add/update an additional currency + exchange rate to base.
+func (s *Server) CurrencyUpsert(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		st, sqldb, ok := s.pageStore(w, r, "إعدادات المنظمة للمطبعات بس — حساب الإدارة العامة مالوش مطبعة")
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, sqldb, "settings", "manage", "مش مسموح لك تعدّل إعدادات المنظمة") {
+			return
+		}
+		rate, ok := parseRateMicro(r.FormValue("rate"))
+		if !ok {
+			s.renderOrgSettings(w, r, st, http.StatusUnprocessableEntity,
+				"سعر الصرف لازم يكون رقم موجب — وحدة واحدة من العملة تساوي كام من العملة الأساسية؟ زي 50.25", nil)
+			return
+		}
+		err := st.UpsertCurrency(r.Context(), store.Currency{
+			Code: r.FormValue("code"), Symbol: r.FormValue("symbol"), RateMicro: rate,
+		}, user.ID)
+		if err != nil {
+			if errors.Is(err, store.ErrValidation) {
+				s.renderOrgSettings(w, r, st, http.StatusUnprocessableEntity, err.Error(), nil)
+				return
+			}
+			log.Printf("currency upsert: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/settings?saved=1", http.StatusSeeOther)
+	})(w, r)
 }

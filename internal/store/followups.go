@@ -176,7 +176,7 @@ func (s *Store) unchasedInvoices(ctx context.Context, sc BranchScope, now time.T
 	query := `
 		SELECT i.public_id, COALESCE(i.number, ''),
 		       COALESCE(c.name, ''), COALESCE(c.phone, ''),
-		       ` + invoiceGrandExpr + ` - ` + invoicePaidExpr + `,
+		       ` + invoiceGrandBaseExpr + ` - ` + invoicePaidExpr + `,
 		       i.branch_id, ` + invoiceIssuedAtExpr + ` AS issued_at
 		FROM invoices i
 		LEFT JOIN customers c ON c.id = i.customer_id

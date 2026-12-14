@@ -148,7 +148,10 @@ type AssigneePerformance struct {
 }
 
 // MonthlySummary is the whole report for one inclusive period. All
-// money is int64 piasters.
+// money is int64 piasters in the BASE currency: foreign-currency
+// invoices convert at their snapshot rate (per invoice for
+// discount/VAT/grand, per line for TopServices/CostUnknownSubtotal
+// and the cost-known subtotal behind GrossProfit).
 type MonthlySummary struct {
 	From string
 	To   string
@@ -259,10 +262,11 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		discountPct  int
 		fee          int64 // stored POS surcharge (migration 042)
 		vatBps       int   // invoice VAT snapshot (migration 051)
+		rateMicro    int64 // invoice exchange-rate snapshot (migration 052)
 	}
 	invoices := map[int64]*invoiceRef{}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount, i.vat_bps
+		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount, i.vat_bps, i.exchange_rate_micro
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
@@ -273,7 +277,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		var id int64
 		var customerID sql.NullInt64
 		ref := &invoiceRef{}
-		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee, &ref.vatBps); err != nil {
+		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee, &ref.vatBps, &ref.rateMicro); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan report invoice: %w", err)
 		}
@@ -309,8 +313,17 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 			return fmt.Errorf("scan report line: %w", err)
 		}
 		lineSubtotal := int64(qty) * unitPrice
+		// Report figures are base currency: the line subtotal is in
+		// the invoice's currency, so convert it per line at the
+		// invoice's snapshot rate (migration 052) for every
+		// line-derived aggregate below. ref.subtotal stays in
+		// invoice currency — discount/VAT derive from it per
+		// invoice and convert once, below. pricing_json cost is
+		// already base (paper/external cost), never converted.
+		lineBase := money.Piaster(lineSubtotal)
 		if ref := invoices[invoiceID]; ref != nil {
 			ref.subtotal += lineSubtotal
+			lineBase = money.ConvertMinor(lineBase, ref.rateMicro)
 		}
 		svc := services[label]
 		if svc == nil {
@@ -318,14 +331,14 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 			services[label] = svc
 		}
 		svc.LineCount++
-		svc.Amount += money.Piaster(lineSubtotal)
+		svc.Amount += lineBase
 		if cost, ok := pricingJSONCost(pricingJSON); ok {
 			sum.CostKnown += money.Piaster(cost)
 			sum.CostKnownLines++
-			knownSubtotal += lineSubtotal
+			knownSubtotal += int64(lineBase)
 		} else {
 			sum.CostUnknownLines++
-			sum.CostUnknownSubtotal += money.Piaster(lineSubtotal)
+			sum.CostUnknownSubtotal += lineBase
 		}
 	}
 	if err := lineRows.Err(); err != nil {
@@ -343,16 +356,22 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	customers := map[int64]*TopCustomer{}
 	for _, ref := range invoices {
 		totals := TotalsWithFeeVAT(money.Piaster(ref.subtotal), ref.discountPct, money.Piaster(ref.fee), ref.vatBps)
-		sum.SalesDiscount += totals.Discount
+		// Reports are base-currency: convert this invoice's
+		// components at its snapshot rate. Grand and VAT convert
+		// directly; subtotal is derived (grand - VAT) so the
+		// SalesSubtotal + VAT == SalesGrand invariant holds exact.
+		grandBase := money.ConvertMinor(totals.Grand, ref.rateMicro)
+		vatBase := money.ConvertMinor(totals.VAT, ref.rateMicro)
+		sum.SalesDiscount += money.ConvertMinor(totals.Discount, ref.rateMicro)
 		// The POS fee is revenue before VAT (never in the VAT base),
 		// so it joins SalesSubtotal and the invariant
 		// SalesSubtotal + VAT == SalesGrand holds; with no cost of
 		// its own it is also gross profit, like the grossed-up fee
 		// line it replaced.
-		sum.SalesSubtotal += totals.Net + totals.Fee
-		sum.VAT += totals.VAT
-		sum.SalesGrand += totals.Grand
-		sum.GrossProfit += totals.Fee
+		sum.SalesSubtotal += grandBase - vatBase
+		sum.VAT += vatBase
+		sum.SalesGrand += grandBase
+		sum.GrossProfit += money.ConvertMinor(totals.Fee, ref.rateMicro)
 		if ref.customerID > 0 {
 			top := customers[ref.customerID]
 			if top == nil {
@@ -360,7 +379,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 				customers[ref.customerID] = top
 			}
 			top.InvoiceCount++
-			top.Grand += totals.Grand
+			top.Grand += grandBase
 		}
 	}
 	sum.GrossProfit -= sum.SalesDiscount

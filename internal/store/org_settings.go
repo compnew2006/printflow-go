@@ -91,7 +91,12 @@ func validateOrgSettings(o OrgSettings) error {
 }
 
 // SaveOrgSettings persists the identity fields (logo untouched) and
-// logs org_settings.update in the same transaction.
+// logs org_settings.update in the same transaction. Changing the
+// base currency is refused once multi-currency data exists
+// (additional currencies, or any invoice/payment in a foreign
+// currency): every snapshot rate and base amount already stored is
+// denominated in the old base, so relabelling it would silently
+// revalue the books. Symbol/VAT/identity changes stay free.
 func (s *Store) SaveOrgSettings(ctx context.Context, o OrgSettings, actorID int64) error {
 	o.Name = strings.TrimSpace(o.Name)
 	o.TaxNumber = strings.TrimSpace(o.TaxNumber)
@@ -115,6 +120,25 @@ func (s *Store) SaveOrgSettings(ctx context.Context, o OrgSettings, actorID int6
 		return fmt.Errorf("begin save org settings: %w", err)
 	}
 	defer tx.Rollback()
+	storedBase := DefaultBaseCurrency
+	err = tx.QueryRowContext(ctx,
+		`SELECT base_currency FROM org_settings WHERE id = 1`).Scan(&storedBase)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read stored base currency: %w", err)
+	}
+	if o.BaseCurrency != storedBase {
+		var foreign int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT (SELECT COUNT(*) FROM currencies)
+			      + (SELECT COUNT(*) FROM invoices WHERE currency_code <> '')
+			      + (SELECT COUNT(*) FROM payments WHERE currency_code <> '')`,
+		).Scan(&foreign); err != nil {
+			return fmt.Errorf("check multi-currency data: %w", err)
+		}
+		if foreign > 0 {
+			return validationErrorf("ماينفعش تغير العملة الأساسية من %s بعد ما سجلت عملات أو فواتير أو مدفوعات بعملة تانية — كل الأسعار المسجلة محسوبة عليها", storedBase)
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO org_settings (id, name, tax_number, phone, mobile, address, vat_bps, base_currency, currency_symbol)
 		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
