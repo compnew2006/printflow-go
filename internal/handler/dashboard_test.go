@@ -230,3 +230,34 @@ func TestDashboardReceivablesReconciledTenantWide(t *testing.T) {
 		t.Fatalf("dashboard receivables missing reconciled tenant-wide 525.00; body: %s", body)
 	}
 }
+
+// TestSuperAdminDashboardIsPlatformOverview: the platform owner's
+// dashboard shows shop counts and tenant management only — never
+// tenant sales/orders/receivables KPIs or tenant section tiles
+// (owner reports 2026-12-14).
+func TestSuperAdminDashboardIsPlatformOverview(t *testing.T) {
+	env := newTenantEnv(t)
+	cookie := loginSuperAdmin(t, env.ts)
+	req, _ := http.NewRequest(http.MethodGet, env.ts.URL+"/", nil)
+	req.AddCookie(cookie)
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	html := string(body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("super-admin GET / status=%d body=%s", resp.StatusCode, html)
+	}
+	for _, want := range []string{"حساب الإدارة العامة", "المطابع كلها", "مطابع شغالة", "مطابع موقوفة", `href="/admin/tenants"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("platform dashboard lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"مبيعات النهاردة", "أوامر شغل الشهر", "مستحقات العملاء", `href="/pos"`, `href="/customers"`, `href="/work-orders"`} {
+		if strings.Contains(html, banned) {
+			t.Errorf("platform dashboard must not contain %q", banned)
+		}
+	}
+}

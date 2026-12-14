@@ -81,7 +81,7 @@ func writeStyledMessage(w http.ResponseWriter, r *http.Request, status int, mess
 		SecondaryHref: "/login", SecondaryLabel: "صفحة الدخول"}
 	if strings.Contains(message, "مالوش مطبعة") {
 		d.Title = "دي صفحة مطبعة"
-		d.Message = message + " — افتح إدارة المطابع واعمل مطبعة، وبعدين ادخل بحساب أدمن المطبعة نفسها."
+		d.Message = message + ". الحساب ده بيدير المطابع، ومالوش مطبعة خاصة بيه: اعمل مطبعة من إدارة المطابع، وبعدين سجّل خروج وادخل بمعرّف المطبعة وحساب الأدمن بتاعها."
 		d.PrimaryHref, d.PrimaryLabel = "/admin/tenants", "إدارة المطابع"
 		d.SecondaryHref, d.SecondaryLabel = "/", "لوحة التحكم"
 	} else if back := sameOriginRefererPath(r); back != "" && back != r.URL.Path {

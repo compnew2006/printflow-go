@@ -155,7 +155,7 @@ func (s *Server) resolveUploadContext(r *http.Request) (uploadContext, error) {
 func (s *Server) uploadStore(w http.ResponseWriter, r *http.Request) (uploadContext, bool) {
 	uc, err := s.resolveUploadContext(r)
 	if errors.Is(err, errSystemSession) {
-		http.Error(w, "الملفات للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+		http.Error(w, "الصفحة دي للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
 		return uploadContext{}, false
 	}
 	if err != nil {

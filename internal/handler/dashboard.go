@@ -80,6 +80,21 @@ var advancedTiles = map[string]bool{
 	"/purchase-orders": true,
 }
 
+// superAdminTiles: the system account manages print shops, it has
+// no shop of its own — tenant section links would all dead-end on
+// the tenant-only guard (owner report 2026-12-14).
+var superAdminTiles = []dashboardTile{
+	{"إدارة المطابع", "/admin/tenants"},
+	{"لوحة التحكم", "/"},
+}
+
+func tilesFor(user *auth.User, simple bool) []dashboardTile {
+	if user.Role == "super_admin" {
+		return superAdminTiles
+	}
+	return visibleTiles(simple)
+}
+
 func visibleTiles(simple bool) []dashboardTile {
 	if !simple {
 		return dashboardTiles
@@ -224,6 +239,9 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 	if err != nil {
 		log.Printf("dashboard checklist: %v", err)
 	}
+	if user.Role == "super_admin" {
+		allChecklist = nil
+	}
 	var checklist []store.ChecklistItem
 	checklistDone := 0
 	for _, item := range allChecklist {
@@ -267,16 +285,43 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		Checklist      []store.ChecklistItem
 		ChecklistDone  int
 		DueObligations int
+		IsSuperAdmin   bool
+		PlatformKPIs   []kpiCard
 	}{
 		Title:          "لوحة التحكم",
 		Name:           user.Name,
 		CSRFToken:      csrfToken,
 		KPIs:           dashboardKPIs(sqldb, user, sc, prefs.HideAmounts),
-		Tiles:          visibleTiles(prefs.SimpleMode),
+		Tiles:          tilesFor(user, prefs.SimpleMode),
+		IsSuperAdmin:   user.Role == "super_admin",
+		PlatformKPIs:   platformKPIs(sqldb, user),
 		SimpleMode:     prefs.SimpleMode,
 		HideAmounts:    prefs.HideAmounts,
 		Checklist:      checklist,
 		ChecklistDone:  checklistDone,
 		DueObligations: dueObligations,
 	})
+}
+
+// platformKPIs is the super-admin overview: shop counts by status
+// and plan count from the system DB — never tenant sales/orders/
+// receivables (owner report 2026-12-14). Tenant users get nil.
+func platformKPIs(sqldb *sql.DB, user *auth.User) []kpiCard {
+	if user.Role != "super_admin" {
+		return nil
+	}
+	count := func(q string) string {
+		var n int
+		if err := sqldb.QueryRow(q).Scan(&n); err != nil {
+			log.Printf("platform kpi: %v", err)
+			return "—"
+		}
+		return fmt.Sprintf("%d", n)
+	}
+	return []kpiCard{
+		{"المطابع كلها", count("SELECT COUNT(*) FROM tenants")},
+		{"مطابع شغالة", count("SELECT COUNT(*) FROM tenants WHERE status='active'")},
+		{"مطابع موقوفة", count("SELECT COUNT(*) FROM tenants WHERE status='suspended'")},
+		{"الخطط", count("SELECT COUNT(*) FROM plans")},
+	}
 }
