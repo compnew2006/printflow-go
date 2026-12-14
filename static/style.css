@@ -29,7 +29,11 @@
    density follows the EgyPrint gap audit; the palette is
    PrintFlow's own teal-green, no third-party colours or assets.
    CSP default-src 'self' rules out data-URI icons, so the check
-   mark and chevron are drawn with borders/gradients only. */
+   mark and chevron are drawn with borders/gradients only.
+   Design overhaul Group 4 (POS + storefront, section 28): numpad
+   keypad, category chips, dimension/returns dialogs, tablet
+   two-column cashier; storefront hero/categories/product+works
+   grids/cart/FAQ at a 72rem shop measure. Presentation only. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
 
@@ -3533,7 +3537,7 @@ body.tracking-page .stage-form { display: flex; gap: var(--space-2); }
 body.tracking-page .stage-form select { max-width: 9.5rem; }
 body.tracking-page th, body.tracking-page td { padding-inline: var(--space-2); }
 
-/* ---- Tables + forms (design Group 3, 2026-12-14) ------------------
+/* ---- 27. Tables + forms (design Group 3, 2026-12-14) -------------
    One table card, one pill/tabs/filter/pagination language, and
    collapsing form grids for every list/detail screen, in
    PrintFlow's own tokens (light + dark re-theme for free).
@@ -3879,4 +3883,431 @@ tbody tr.empty-row:hover td {
     position: static;
   }
   .tabs, .filters, .filter-bar, .pagination { display: none !important; }
+}
+
+/* ---- 28. POS + storefront responsive polish (Group 4) ----------- */
+/* Presentation only, on the existing tokens (PrintFlow's own
+   teal-green; audit presentation approach, no third-party colours):
+   the cashier numpad/category chips/dialogs that shipped unstyled,
+   a tablet two-column cashier layout, and the public storefront
+   (announcement, hero, categories, product/works grids, cart, FAQ)
+   widened from the old 42rem single column. No logic, pricing or
+   permission surface changes; every rule is a class hook that
+   already exists in pos.html / shop.html / portal.html. */
+
+/* POS: the "·" separators between chips are text nodes; zeroing the
+   container font hides them while chips restore their own size. */
+body.pos-page .pos-nav, body.pos-page .pos-shift-chips,
+body.pos-page .pos-category-chips { font-size: 0; }
+body.pos-page .pos-nav a, body.pos-page .pos-shift-chips a,
+body.pos-page .pos-category-chips a { font-size: var(--text-base); }
+body.pos-page .pos-category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+body.pos-page .pos-category-chips a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-pos);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+body.pos-page .pos-category-chips a:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+body.pos-page .pos-category-chips a.badge--success {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+body.pos-page .pos-shortcuts {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+body.pos-page .pos-shortcuts strong {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tablet cashier (768px): products + sticky cart side by side
+   instead of a long stacked scroll. Capped below the section 23
+   desktop breakpoint (64rem) so the narrower 19rem cart / 10rem
+   tiles never override the desktop 22rem cart / 11rem tiles. */
+@media (min-width: 48rem) and (max-width: 63.99rem) {
+  body.pos-page .pos-layout { grid-template-columns: minmax(0, 1fr) 19rem; }
+  body.pos-page .pos-col-side {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100dvh - var(--space-8));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  body.pos-page .pos-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  }
+}
+
+/* Numpad: a real 3-column keypad (LTR digit order, like every
+   physical keypad) with 56px keys; clear/backspace read as the
+   destructive pair, backspace spans the last row. */
+body.pos-page .pos-numpad {
+  direction: ltr;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-4);
+}
+body.pos-page .pos-numpad button {
+  min-height: 3.5rem;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+body.pos-page .pos-numpad button:hover { background: var(--color-surface-hover); }
+body.pos-page .pos-numpad button:active {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+body.pos-page .pos-numpad button[data-pos-key="C"],
+body.pos-page .pos-numpad button[data-pos-key="⌫"] {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+  font-size: var(--text-lg);
+}
+body.pos-page .pos-numpad button[data-pos-key="⌫"] { grid-column: 1 / -1; }
+body.pos-page #pos-tendered {
+  text-align: center;
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
+/* Dialogs (dimension + returns): one overlay treatment — viewport-
+   capped, scrolls inside, dimmed backdrop — replacing the native
+   black-bordered box. The no-JS server-rendered open fallback
+   keeps the same box in flow. */
+body.pos-page dialog.dim-dialog, body.pos-page dialog.pos-returns-dialog {
+  width: min(30rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  margin: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+}
+body.pos-page dialog.pos-returns-dialog { width: min(56rem, calc(100vw - 2rem)); }
+body.pos-page dialog.dim-dialog::backdrop,
+body.pos-page dialog.pos-returns-dialog::backdrop {
+  background: rgb(18 38 28 / .48);
+}
+body.pos-page dialog.dim-dialog[open] { display: block; }
+body.pos-page .dim-dialog .pos-add-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+body.pos-page .dim-dialog .pos-add-form h3,
+body.pos-page .dim-dialog .pos-level-note,
+body.pos-page .dim-dialog .pos-qty { grid-column: 1 / -1; }
+body.pos-page .dim-dialog .pos-add-form h3 { margin: 0; overflow-wrap: anywhere; }
+body.pos-page .dim-dialog .pos-add-btn,
+body.pos-page .dim-dialog [data-pos-close] { width: 100%; }
+/* The 8-column refund table scrolls inside the dialog at every
+   width instead of clipping against its edge. */
+body.pos-page .pos-returns-dialog .pos-refund-table {
+  display: block;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+body.pos-page .pos-returns-dialog h3 { margin-top: 0; }
+body.pos-page .pos-returns-dialog [data-pos-close] {
+  min-width: 10rem;
+  margin-top: var(--space-2);
+}
+body.pos-page .pos-refund > [data-pos-open] { min-height: var(--touch-pos); }
+
+/* Cart money never wraps mid-amount; the name column keeps a floor
+   so long product names wrap instead of crushing the figures. */
+body.pos-page .pos-cart-table .amount,
+body.pos-page .pos-money-table td { font-variant-numeric: tabular-nums; }
+body.pos-page .pos-cart-table td.amount { white-space: nowrap; }
+body.pos-page .pos-cart-table td:first-child { min-width: 7rem; overflow-wrap: anywhere; }
+
+/* Storefront: a shop measure, not a form measure. Grids use the
+   width; the request form keeps a readable panel of its own. */
+body.shop-page main { max-width: 72rem; }
+body.shop-page .announcement-bar {
+  margin: 0 0 var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: 700;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+body.shop-page .public-title {
+  font-size: clamp(1.75rem, 4.5vw, 2.5rem);
+  line-height: 1.25;
+  margin-bottom: var(--space-2);
+  text-wrap: balance;
+}
+body.shop-page .hero-subtitle {
+  font-size: var(--text-lg);
+  max-width: 65ch;
+}
+body.shop-page .org-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  text-align: start;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+body.shop-page .org-header .org-name { font-weight: 800; margin: 0; }
+body.shop-page .org-header .meta-line { margin: 0; }
+
+/* "منتجات متاحة" catalogue list: cards in a grid, not a stack of
+   full-width rows; ready-size tables scroll inside their card. */
+body.shop-page main > section:not(.portal-section):not(.done-card):not(.banner-card):not(.cart-section) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+body.shop-page main > section:not(.portal-section):not(.done-card):not(.banner-card):not(.cart-section) > h2 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+body.shop-page main > section > .card { margin: 0; min-width: 0; }
+body.shop-page main > section > .card h3 { margin-top: 0; overflow-wrap: anywhere; }
+body.shop-page main > section > .card table { margin-bottom: 0; }
+/* Block + internal scroll only below desktop: display:block on a
+   table shrinks its columns to content width at wide viewports. */
+@media (max-width: 79.99rem) {
+  body.shop-page main > section > .card table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+body.shop-page .banner-card {
+  margin-bottom: var(--space-6);
+  padding: var(--space-6);
+  border-color: var(--color-success-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-accent-soft);
+}
+body.shop-page .banner-card h2 { margin-top: 0; color: var(--color-accent-text); }
+body.shop-page .banner-card img {
+  display: block;
+  width: 100%;
+  max-height: 16rem;
+  object-fit: cover;
+  border-radius: var(--radius-lg);
+}
+body.shop-page .banner-card .btn { min-height: var(--touch-min); }
+
+/* Category + work-type chips: 44px pills, the selected category
+   filled so the current filter reads at a glance. */
+body.shop-page .categories-bar, body.shop-page .work-types-bar {
+  gap: var(--space-2);
+  align-items: center;
+}
+body.shop-page .categories-bar a, body.shop-page .work-types-bar a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  text-decoration: none;
+}
+body.shop-page .categories-bar a.badge--info {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* Product + works grids: two across on a phone, filling the shop
+   measure on desktop; price and add-action pinned to the card foot. */
+body.shop-page .products-grid, body.shop-page .works-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-4);
+}
+body.shop-page .product-card, body.shop-page .work-card {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-width: 0;
+}
+body.shop-page .product-card h3, body.shop-page .work-card h3 {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+body.shop-page .product-card .badge, body.shop-page .work-card .badge {
+  align-self: flex-start;
+}
+body.shop-page .product-card .amount {
+  margin: var(--space-2) 0 var(--space-3);
+  color: var(--color-accent-text);
+  font-size: var(--text-xl);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+body.shop-page .product-card form {
+  display: grid;
+  /* Shrinkable single column: the qty input's intrinsic width
+     otherwise overflows a two-across card at 320px. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin-top: auto;
+}
+body.shop-page .product-card form > * { min-width: 0; }
+body.shop-page .product-card label { margin-bottom: 0; }
+body.shop-page .product-card input[type="number"] {
+  min-height: var(--touch-pos);
+  text-align: center;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+body.shop-page .product-card button {
+  width: 100%;
+  min-height: var(--touch-pos);
+  font-size: var(--text-base);
+}
+body.shop-page .work-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+}
+body.shop-page .work-card p { color: var(--color-text-muted); overflow-wrap: anywhere; }
+
+/* Cart: the money panel — stronger border, amounts unwrapped,
+   total set apart, table scrolls inside the card on a phone. */
+body.shop-page .cart-section {
+  margin-bottom: var(--space-6);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-md);
+}
+body.shop-page .cart-section h2 { margin-top: 0; }
+/* Block + internal scroll only below desktop (see card table). */
+@media (max-width: 79.99rem) {
+  body.shop-page .cart-section table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+body.shop-page .cart-section td { font-variant-numeric: tabular-nums; }
+body.shop-page .cart-section th, body.shop-page .cart-section td {
+  padding-inline: var(--space-2);
+}
+body.shop-page .cart-section td:first-child { min-width: 7rem; overflow-wrap: anywhere; }
+body.pos-page .pos-returns-dialog td.empty-row,
+body.pos-page .pos-returns-dialog .empty-row td,
+body.shop-page .cart-section .empty-row td { min-width: 0; }
+body.shop-page .cart-section td:not(:first-child) { white-space: nowrap; }
+body.shop-page .cart-section .amount {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: var(--text-lg);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+body.shop-page .cart-section button { min-height: var(--touch-min); }
+
+/* Request form as its own panel at a readable measure; 48px fields
+   for one-handed phone entry. */
+body.shop-page .shop-form {
+  max-width: 54rem;
+  margin-inline: auto;
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+body.shop-page .shop-form input, body.shop-page .shop-form select {
+  min-height: var(--touch-pos);
+}
+body.shop-page .shop-form .btn-submit-lg { min-height: 3.5rem; }
+
+body.shop-page .faq-card { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-5); }
+body.shop-page .faq-card summary {
+  min-height: var(--touch-pos);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+body.shop-page .faq-card p { color: var(--color-text-muted); }
+
+/* Portal: decision buttons and tables get the same touch/scroll
+   treatment as the shop (customer approves from a phone). */
+body.portal-page .btn-approve, body.portal-page .btn-reject {
+  min-height: 3.25rem;
+}
+/* Block + internal scroll only below desktop (see card table);
+   the POS refund-dialog table keeps its block at every width. */
+@media (max-width: 79.99rem) {
+  body.portal-page table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+body.portal-page td { overflow-wrap: anywhere; }
+
+@media (max-width: 40rem) {
+  body.pos-page dialog.dim-dialog, body.pos-page dialog.pos-returns-dialog {
+    padding: var(--space-4);
+  }
+  body.pos-page .pos-returns-dialog [data-pos-close] { width: 100%; }
+  body.pos-page .pos-category-chips a { flex: 1 1 auto; justify-content: center; }
+  body.shop-page .products-grid, body.shop-page .works-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+  body.shop-page .product-card, body.shop-page .work-card { padding: var(--space-3); }
+  body.shop-page .product-card .amount { font-size: var(--text-lg); }
+  body.shop-page .banner-card { padding: var(--space-4); }
+  body.shop-page .shop-form { padding: var(--space-4); }
+  body.shop-page .cart-section button { width: 100%; }
+  body.shop-page .categories-bar a, body.shop-page .work-types-bar a {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }
