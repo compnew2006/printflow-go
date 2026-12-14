@@ -994,18 +994,25 @@ body.users-page .switches label.check {
   border-radius: var(--radius-md);
   background: var(--color-surface);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  /* break-word, not anywhere: anywhere split long permission keys
+     mid-token on mobile (work_orders.vie/w). */
+  overflow-wrap: break-word;
 }
 body.users-page .switches label.check:has(> input:checked) {
   background: var(--color-accent-soft);
   border-color: var(--color-accent);
 }
 body.users-page .switches label.check:has(> input:disabled) { cursor: default; }
+/* The key sits on its own line under the Arabic label, so it never
+   has to squeeze into the label's remaining width and split. */
 body.users-page .key {
+  display: block;
+  margin-top: var(--space-1);
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   direction: ltr;
   unicode-bidi: embed;
+  overflow-wrap: break-word;
 }
 
 /* ---- 15. Work order ---------------------------------------------- */
