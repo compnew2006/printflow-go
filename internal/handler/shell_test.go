@@ -194,6 +194,22 @@ func TestShellSuperAdminPlatformMenuOnly(t *testing.T) {
 				t.Errorf("GET %s super-admin shell shows tenant item %s", path, dead)
 			}
 		}
+		if path == "/admin/tenants" {
+			// The shell provides the top bar + back bar; the page
+			// template must not carry its old copies (exactly one
+			// logout form and one top bar).
+			if n := strings.Count(body, `action="/logout"`); n != 1 {
+				t.Errorf("GET %s has %d logout forms, want 1", path, n)
+			}
+			if n := strings.Count(body, `class="shell-topbar"`); n != 1 {
+				t.Errorf("GET %s has %d shell top bars, want 1", path, n)
+			}
+			for _, dead := range []string{`class="topbar"`, `class="back-row"`} {
+				if strings.Contains(body, dead) {
+					t.Errorf("GET %s still carries legacy %s", path, dead)
+				}
+			}
+		}
 	}
 	// Tenant name in the top bar for a tenant session. The
 	// provisioned owner starts must_change=1; clear it so Home
@@ -246,13 +262,25 @@ func TestShellPreferencesReturnToCurrentPage(t *testing.T) {
 	if strings.Contains(body, `class="shell-nav-link" href="/treasury"`) {
 		t.Errorf("simple mode still shows treasury in shell nav")
 	}
-	// An off-site next is refused (open-redirect guard).
-	_, body, _ = getCustomers(t, ts, "/customers", cookie)
-	csrf = extractCSRFToken(t, body)
-	status, _, loc = postCustomerForm(t, ts, "/preferences", url.Values{
-		"csrf_token": {csrf}, "next": {"https://evil.example/"},
-	}, cookie)
-	if status != http.StatusSeeOther || loc != "/" {
-		t.Fatalf("POST /preferences evil next = %d -> %q, want 303 /", status, loc)
+	// An off-site next is refused (open-redirect guard). Browsers
+	// strip tabs/newlines from URLs, so "/\t/evil.com" would
+	// collapse to the protocol-relative "//evil.com" — any
+	// tab/control/space in next is refused, not just "//".
+	for _, evil := range []string{
+		"https://evil.example/",
+		"//evil.com",
+		"/\t/evil.com",
+		"/ /evil.com",
+		"/\x01/evil.com",
+		"/\\evil.com",
+	} {
+		_, body, _ = getCustomers(t, ts, "/customers", cookie)
+		csrf = extractCSRFToken(t, body)
+		status, _, loc = postCustomerForm(t, ts, "/preferences", url.Values{
+			"csrf_token": {csrf}, "next": {evil},
+		}, cookie)
+		if status != http.StatusSeeOther || loc != "/" {
+			t.Fatalf("POST /preferences evil next %q = %d -> %q, want 303 /", evil, status, loc)
+		}
 	}
 }

@@ -15,9 +15,11 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/store"
@@ -54,12 +56,31 @@ func (s *Server) PreferencesUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next := r.FormValue("next")
-		if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") ||
-			strings.ContainsAny(next, "\\\r\n") {
+		if !validSameSiteNext(next) {
 			next = "/"
 		}
 		http.Redirect(w, r, next, http.StatusSeeOther)
 	})(w, r)
+}
+
+// validSameSiteNext reports whether next is a same-site path safe
+// to redirect to. Anything with a scheme or host is refused, as is
+// any tab/control/space: browsers strip tabs and newlines from
+// URLs, so "/\t/evil.com" would collapse to the protocol-relative
+// "//evil.com" and leave the site. Backslashes are refused for
+// the same reason (some browsers treat them as slashes).
+func validSameSiteNext(next string) bool {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") ||
+		strings.Contains(next, "\\") {
+		return false
+	}
+	for _, c := range next {
+		if unicode.IsSpace(c) || unicode.IsControl(c) {
+			return false
+		}
+	}
+	u, err := url.Parse(next)
+	return err == nil && u.Scheme == "" && u.Host == "" && u.Opaque == ""
 }
 
 type obligationRow struct {
