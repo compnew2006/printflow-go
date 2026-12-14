@@ -286,6 +286,7 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		ChecklistDone  int
 		DueObligations int
 		IsSuperAdmin   bool
+		PlatformKPIs   []kpiCard
 	}{
 		Title:          "لوحة التحكم",
 		Name:           user.Name,
@@ -293,10 +294,34 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		KPIs:           dashboardKPIs(sqldb, user, sc, prefs.HideAmounts),
 		Tiles:          tilesFor(user, prefs.SimpleMode),
 		IsSuperAdmin:   user.Role == "super_admin",
+		PlatformKPIs:   platformKPIs(sqldb, user),
 		SimpleMode:     prefs.SimpleMode,
 		HideAmounts:    prefs.HideAmounts,
 		Checklist:      checklist,
 		ChecklistDone:  checklistDone,
 		DueObligations: dueObligations,
 	})
+}
+
+// platformKPIs is the super-admin overview: shop counts by status
+// and plan count from the system DB — never tenant sales/orders/
+// receivables (owner report 2026-12-14). Tenant users get nil.
+func platformKPIs(sqldb *sql.DB, user *auth.User) []kpiCard {
+	if user.Role != "super_admin" {
+		return nil
+	}
+	count := func(q string) string {
+		var n int
+		if err := sqldb.QueryRow(q).Scan(&n); err != nil {
+			log.Printf("platform kpi: %v", err)
+			return "—"
+		}
+		return fmt.Sprintf("%d", n)
+	}
+	return []kpiCard{
+		{"المطابع كلها", count("SELECT COUNT(*) FROM tenants")},
+		{"مطابع شغالة", count("SELECT COUNT(*) FROM tenants WHERE status='active'")},
+		{"مطابع موقوفة", count("SELECT COUNT(*) FROM tenants WHERE status='suspended'")},
+		{"الخطط", count("SELECT COUNT(*) FROM plans")},
+	}
 }
