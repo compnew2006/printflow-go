@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -488,11 +489,17 @@ func buildScenarioBinary(t *testing.T) string {
 		bin := filepath.Join(dir, "printflow-server")
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
-		build := exec.CommandContext(ctx, "go", "build", "-tags", "printflow_testcost", "-o", bin, "./cmd/server")
-		build.Dir = repoRoot(t)
-		if out, err := build.CombinedOutput(); err != nil {
+		root, err := repoRootErr()
+		if err != nil {
 			scenarioBinErr = err
-			t.Logf("go build ./cmd/server: %v\n%s", err, out)
+			return
+		}
+		build := exec.CommandContext(ctx, "go", "build", "-tags", "printflow_testcost", "-o", bin, "./cmd/server")
+		build.Dir = root
+		if out, err := build.CombinedOutput(); err != nil {
+			// Keep the compiler output in the stored error: later
+			// tests only see scenarioBinErr, not this first test's log.
+			scenarioBinErr = fmt.Errorf("go build ./cmd/server: %w\n%s", err, out)
 			return
 		}
 		scenarioBin = bin
@@ -556,17 +563,25 @@ func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, 
 // by walking up from the test's working directory.
 func repoRoot(t *testing.T) string {
 	t.Helper()
+	dir, err := repoRootErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func repoRootErr() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
-		t.Fatalf("Getwd: %v", err)
+		return "", fmt.Errorf("Getwd: %w", err)
 	}
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
+			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			t.Fatalf("go.mod not found above %s", dir)
+			return "", fmt.Errorf("go.mod not found above %s", dir)
 		}
 		dir = parent
 	}
