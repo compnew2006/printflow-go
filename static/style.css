@@ -625,7 +625,8 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
 }
 
 /* KPI strip: a row of plain figures the owner scans, deliberately
-   not hero metrics — modest value size, no accent decoration. */
+   not hero metrics — modest value size, no accent decoration.
+   Flat: border only, no shadow (Instinct note و, 2026-12-14). */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
@@ -637,7 +638,6 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
   padding: var(--space-3) var(--space-4);
   display: flex;
   flex-direction: column;
