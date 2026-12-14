@@ -80,8 +80,8 @@
 
 <p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
 <nav class="pagination" aria-label="صفحات القائمة">
-{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
-{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+{{if .PrevURL}}<a class="pagination-prev" href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
+{{if .NextURL}}<a class="pagination-next" href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
 </nav>
 
 <h2>مورد جديد</h2>

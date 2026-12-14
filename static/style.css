@@ -3606,13 +3606,20 @@ body.tracking-page th, body.tracking-page td { padding-inline: var(--space-2); }
   box-shadow: inset 0 1px 0 var(--color-border-strong);
   border-bottom: none;
 }
-/* In-cell controls keep the compact 36px audit density. */
+/* In-cell controls keep the standard 40px control height (review
+   P3: the compact 36px was under the touch floor inside dense
+   rows). .btn-sm/.input-sm are named explicitly — their class
+   specificity would otherwise beat the td element rules and keep
+   in-cell small buttons/fields at 36px. Checkboxes/radios keep
+   their 20px box: input[type=...] outranks td input. */
 td input, td select, td textarea {
-  min-height: var(--control-height-sm);
+  min-height: var(--control-height);
   padding-block: var(--space-1);
   margin-top: 0;
 }
-td .btn, td button { min-height: var(--control-height-sm); }
+td .btn, td button, td .btn-sm, td .input-sm {
+  min-height: var(--control-height);
+}
 
 /* Status pills: one shape for .badge and .stage, semantic
    variants carry a dot in their own colour so state reads
@@ -3722,12 +3729,18 @@ a.badge:hover { border-color: var(--color-accent); }
 .inline-form label { flex: 1 1 min(100%, 10rem); }
 
 /* Pagination: prev/next pushed to opposite ends, full touch
-   targets, a filled current page when a template renders one. */
+   targets, a filled current page when a template renders one.
+   A lone next link (first page) must stay at the inline end —
+   space-between alone parks a single item at the start, so next
+   would jump sides between pages; its auto inline-start margin
+   pins it to the end whether or not prev renders. A lone prev
+   (last page) stays at the start. */
 .pagination {
   justify-content: space-between;
   align-items: center;
   margin: var(--space-4) 0 var(--space-6);
 }
+.pagination-next { margin-inline-start: auto; }
 .pagination a, .pagination span {
   display: inline-flex;
   align-items: center;
@@ -3794,6 +3807,9 @@ legend {
   .filter-bar { padding: var(--space-3); }
   .filter-bar button { flex: 1 1 100%; }
   .pagination a, .pagination span { min-width: 0; flex: 1 1 0; }
+  /* A single pagination link keeps its half (prev at the start,
+     next at the end) instead of stretching full width. */
+  .pagination a:only-child { flex: 0 1 calc(50% - var(--space-1)); }
   .table-wrap th, .table-wrap td { padding-inline: var(--space-2); }
   .table-wrap th:first-child, .table-wrap td:first-child { padding-inline-start: var(--space-3); }
   .table-wrap th:last-child, .table-wrap td:last-child { padding-inline-end: var(--space-3); }

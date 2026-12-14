@@ -46,8 +46,8 @@
 
 <p class="meta-line">الإجمالي: {{.Total}} فاتورة — صفحة {{.Page}}</p>
 <nav class="pagination" aria-label="صفحات القائمة">
-{{if .PrevURL}}<a href="{{.PrevURL}}">السابق</a>{{end}}
-{{if .NextURL}}<a href="{{.NextURL}}">التالي</a>{{end}}
+{{if .PrevURL}}<a class="pagination-prev" href="{{.PrevURL}}">السابق</a>{{end}}
+{{if .NextURL}}<a class="pagination-next" href="{{.NextURL}}">التالي</a>{{end}}
 </nav>
 </main>
 </body>

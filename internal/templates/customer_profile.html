@@ -53,8 +53,8 @@
 {{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td><span class="badge">{{.Status}}</span></td><td>{{.CreatedAt}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="3">مفيش فواتير للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
-</table>{{end}}
-</div>
+</table>
+</div>{{end}}
 
 {{if eq .Tab "quotes"}}<h2>عروض أسعار العميل</h2>
 <div class="table-wrap" tabindex="0">
@@ -64,8 +64,8 @@
 {{range .Quotes}}<tr><td>عرض سعر رقم {{.Number}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.Total}}</td><td>{{.ValidUntil}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="4">مفيش عروض أسعار للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
-</table>{{end}}
-</div>
+</table>
+</div>{{end}}
 
 {{if eq .Tab "payments"}}<h2>دفعات العميل</h2>
 <div class="table-wrap" tabindex="0">
@@ -107,8 +107,8 @@
 {{range .Jobs}}<tr><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td><span class="badge">{{.Stage}}</span></td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td><td>{{.CreatedAt}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="4">مفيش كروت شغل للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
-</table>{{end}}
-</div>
+</table>
+</div>{{end}}
 
 {{if eq .Tab "overview"}}<h2>كشف حساب العميل</h2>
 <div class="table-wrap" tabindex="0">

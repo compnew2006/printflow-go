@@ -92,3 +92,44 @@ func TestListTablesWrappedForStickyHeader(t *testing.T) {
 		}
 	}
 }
+
+// PR #213 review P3: in-cell controls were 36px (--control-height-sm)
+// and a lone pagination next link sat at the inline start instead of
+// the end. In-cell controls now keep the standard 40px height —
+// .btn-sm/.input-sm named explicitly, since their class specificity
+// would otherwise keep in-cell small buttons/fields at 36px — and
+// prev/next carry classes so next pins to the inline end (auto
+// inline-start margin) whether or not prev renders; on mobile a
+// single link keeps its half instead of stretching full width.
+func TestInCellControlsAndPaginationAlignment(t *testing.T) {
+	for _, rule := range []string{
+		"td input, td select, td textarea {\n  min-height: var(--control-height);",
+		"td .btn, td button, td .btn-sm, td .input-sm {\n  min-height: var(--control-height);",
+		".pagination-next { margin-inline-start: auto; }",
+		".pagination a:only-child { flex: 0 1 calc(50% - var(--space-1)); }",
+	} {
+		if !strings.Contains(static.StyleCSS, rule) {
+			t.Errorf("static/style.css: missing %q (PR #213 review P3)", rule)
+		}
+	}
+	if strings.Contains(static.StyleCSS, "td .btn, td button { min-height: var(--control-height-sm); }") {
+		t.Error("static/style.css: in-cell controls still at 36px")
+	}
+	// Every pagination template classes its prev/next links so the
+	// single-link alignment rule can tell them apart.
+	for name, html := range map[string]string{
+		"activity.html":            ActivityHTML,
+		"customers.html":           CustomersHTML,
+		"expenses.html":            ExpensesHTML,
+		"invoices.html":            InvoicesHTML,
+		"suppliers.html":           SuppliersHTML,
+		"treasury.html":            TreasuryHTML,
+		"storefront_requests.html": StorefrontRequestsHTML,
+	} {
+		for _, class := range []string{`class="pagination-prev"`, `class="pagination-next"`} {
+			if !strings.Contains(html, class) {
+				t.Errorf("%s: missing %s", name, class)
+			}
+		}
+	}
+}

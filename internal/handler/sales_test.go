@@ -115,6 +115,80 @@ func TestCustomerProfileTabsAndEdit(t *testing.T) {
 	}
 }
 
+// TestCustomerProfileTabsDivBalanceShellIntact is the PR #213
+// review P1 regression test: the invoices/quotes/jobs table-wrap
+// </div> sat OUTSIDE its {{if}} (unlike payments), so on every tab
+// the stray closers shut .app-main/.app-shell early and the rest
+// of the page rendered outside the shell. Each tab must render
+// with balanced divs and the page tail inside the shell.
+func TestCustomerProfileTabsDivBalanceShellIntact(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedSalesData(t, sqldb)
+	ts := newSalesServer(t, sqldb)
+	admin := loginAs(t, ts, "admin")
+
+	// divDepth scans <div / </div> in order, returning the minimum
+	// and final nesting depth.
+	divDepth := func(html string) (minDepth, finalDepth int) {
+		rest := html
+		for {
+			open := strings.Index(rest, "<div")
+			closed := strings.Index(rest, "</div>")
+			if open < 0 && closed < 0 {
+				return minDepth, finalDepth
+			}
+			if closed >= 0 && (open < 0 || closed < open) {
+				finalDepth--
+				rest = rest[closed+len("</div>"):]
+			} else {
+				finalDepth++
+				rest = rest[open+len("<div"):]
+			}
+			if finalDepth < minDepth {
+				minDepth = finalDepth
+			}
+		}
+	}
+
+	for _, tab := range []string{"overview", "quotes", "invoices", "payments", "jobs"} {
+		status, body := getPage(t, ts, "/customers/custsalesa00000000000001?tab="+tab, admin)
+		if status != http.StatusOK {
+			t.Fatalf("tab %s status=%d; body: %s", tab, status, body)
+		}
+		if n := strings.Count(body, `class="app-shell theme-`); n != 1 {
+			t.Fatalf("tab %s: %d app-shell wrappers, want 1", tab, n)
+		}
+		// Balanced divs: depth never negative, ends at zero. A stray
+		// </div> leaves the shell-close unmatched, so the scan ends
+		// (and dips) below zero.
+		if minDepth, finalDepth := divDepth(body); minDepth < 0 || finalDepth != 0 {
+			t.Fatalf("tab %s: div depth min=%d final=%d, want min>=0 final=0", tab, minDepth, finalDepth)
+		}
+		// Shell intact: just before the shell-close pair (the two
+		// </div> before the live.js script) exactly .app-shell and
+		// .app-main must still be open — depth 2. The stray closers
+		// shut both early, leaving depth 0 there, with the page tail
+		// (delete section + back link) outside the shell.
+		script := strings.LastIndex(body, `<script src="/static/live.js"`)
+		if script < 0 {
+			t.Fatalf("tab %s: shell-close script missing", tab)
+		}
+		beforeClose := strings.TrimSpace(body[:script])
+		if !strings.HasSuffix(beforeClose, "</div>\n</div>") {
+			t.Fatalf("tab %s: shell-close pair missing before live.js script", tab)
+		}
+		beforeClose = strings.TrimSuffix(beforeClose, "</div>\n</div>")
+		if _, depth := divDepth(beforeClose); depth != 2 {
+			t.Fatalf("tab %s: div depth before shell-close = %d, want 2 (.app-shell + .app-main still open)", tab, depth)
+		}
+		for _, tail := range []string{"حذف العميل", `href="/customers"`} {
+			if i := strings.LastIndex(body, tail); i < 0 || i > script {
+				t.Fatalf("tab %s: page tail %q missing before shell-close", tab, tail)
+			}
+		}
+	}
+}
+
 func TestCustomerMergeAndAllocatePayment(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedSalesData(t, sqldb)
