@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"testing"
+	"time"
 
 	"printflow-go/internal/auth"
 )
@@ -19,4 +20,12 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(scenarioBinDir)
 	}
 	os.Exit(code)
+}
+
+// The cold-cache build bound must stay comfortably above the old
+// 120s that Instinct flagged as tight on a fresh CI runner (#174).
+func TestScenarioBuildTimeoutColdCacheHeadroom(t *testing.T) {
+	if scenarioBuildTimeout < 300*time.Second {
+		t.Fatalf("scenarioBuildTimeout = %v, want >= 300s for cold-cache builds", scenarioBuildTimeout)
+	}
 }

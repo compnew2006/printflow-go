@@ -251,7 +251,7 @@ CGO_ENABLED=0 go vet ./...
 gofmt -l internal cmd
 ```
 
-Beyond unit tests there are **47 real user scenarios** (`cmd/server/scenario_*_test.go`, listed in [`docs/user-scenarios-checklist.md`](docs/user-scenarios-checklist.md)) that drive the actual binary like a browser: tenant creation and limits, branch isolation, workshop/designer/management, reference pricing numbers, customer portal and proofs, backup, and security (tenant isolation, IDOR, CSRF, stored XSS, SQL injection). Run them as the checklist header says (serially, generous timeout — bcrypt cost 12 and a server build per scenario).
+Beyond unit tests there are **47 real user scenarios** (`cmd/server/scenario_*_test.go`, listed in [`docs/user-scenarios-checklist.md`](docs/user-scenarios-checklist.md)) that drive the actual binary like a browser: tenant creation and limits, branch isolation, workshop/designer/management, reference pricing numbers, customer portal and proofs, backup, and security (tenant isolation, IDOR, CSRF, stored XSS, SQL injection). The scenario binary is built once per test run (bcrypt MinCost in test binaries only; production stays cost 12), so the package runs in seconds on a warm cache. On a fully cold Go build cache (fresh CI runner) the first `modernc.org/sqlite` compile can take minutes — the build is allowed 300s, and any future CI should cache `GOCACHE`/`GOMODCACHE` (e.g. `actions/setup-go` with `cache: true`).
 
 Development is TDD (failing test first), `gofmt` + `go vet` clean before every commit, one branch + PR per feature, a fresh reviewer after every task.
 
