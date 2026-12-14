@@ -19,6 +19,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,7 @@ type movementRow struct {
 
 type treasuryPage struct {
 	Error        string
+	Query        string
 	Wallets      []walletRow
 	TotalBalance string
 	Movements    []movementRow
@@ -289,7 +291,8 @@ func (s *Server) renderTreasury(w http.ResponseWriter, r *http.Request, st *stor
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	movements, total, err := st.ListMovements(r.Context(), sc,
+	q := r.FormValue("q")
+	movements, total, err := st.SearchMovements(r.Context(), sc, q,
 		treasuryMovementsPageSize, (page-1)*treasuryMovementsPageSize)
 	if err != nil {
 		log.Printf("list movements: %v", err)
@@ -303,6 +306,7 @@ func (s *Server) renderTreasury(w http.ResponseWriter, r *http.Request, st *stor
 	}
 	data := form
 	data.Error = errMsg
+	data.Query = q
 	data.TotalBalance = totalBalance.String()
 	data.Total = total
 	data.Page = page
@@ -328,11 +332,19 @@ func (s *Server) renderTreasury(w http.ResponseWriter, r *http.Request, st *stor
 			CreatedAt:  formatInvoiceDate(m.CreatedAt),
 		})
 	}
+	pageURL := func(p int) string {
+		values := url.Values{}
+		if strings.TrimSpace(q) != "" {
+			values.Set("q", q)
+		}
+		values.Set("page", strconv.Itoa(p))
+		return "/treasury?" + values.Encode()
+	}
 	if page > 1 {
-		data.PrevURL = "/treasury?page=" + strconv.Itoa(page-1)
+		data.PrevURL = pageURL(page - 1)
 	}
 	if page*treasuryMovementsPageSize < total {
-		data.NextURL = "/treasury?page=" + strconv.Itoa(page+1)
+		data.NextURL = pageURL(page + 1)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

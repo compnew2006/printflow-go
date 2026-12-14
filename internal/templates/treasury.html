@@ -69,6 +69,12 @@
 </form>
 
 <h2>الحركات</h2>
+<form class="filter-bar" method="get" action="/treasury">
+<label>بحث في وصف الحركة أو اسم المحفظة
+<input type="search" name="q" value="{{.Query}}">
+</label>
+<button type="submit">ابحث</button>
+</form>
 <div class="table-wrap">
 <table>
 <thead>
@@ -76,7 +82,7 @@
 </thead>
 <tbody>
 {{range .Movements}}<tr><td>{{.WalletName}}</td><td>{{.Kind}}</td><td>{{.Amount}}</td><td>{{.Label}}</td><td>{{.CreatedAt}}</td></tr>
-{{else}}<tr class="empty-row"><td colspan="5">مفيش حركات لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="5">{{if .Query}}مفيش حركات مطابقة للبحث ده{{else}}مفيش حركات لسه{{end}}</td></tr>
 {{end}}</tbody>
 </table>
 </div>
