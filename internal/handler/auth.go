@@ -259,7 +259,9 @@ func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.H
 			http.Redirect(w, r, "/change-password", http.StatusFound)
 			return
 		}
-		next(w, r.WithContext(auth.WithUser(r.Context(), user)))
+		// App shell (2026-12-14): wrap full HTML pages in the
+		// shared side menu/top bar/back bar (shell.go).
+		s.serveWithShell(w, r.WithContext(auth.WithUser(r.Context(), user)), user, next)
 	}
 }
 

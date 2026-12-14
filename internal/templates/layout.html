@@ -7,14 +7,54 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="topbar">
-<a class="brand" href="/">PrintFlow</a>
-<span class="greeting">أهلاً {{.Name}}</span>
-<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form>
-</header>
 <main class="page">
 {{template "content" .}}
 </main>
 </body>
 </html>
+{{end}}
+{{define "shell-open"}}<a class="shell-skip" href="#shell-content">تخطي للمحتوى</a>
+<div class="app-shell">
+<input class="shell-nav-toggle" type="checkbox" id="shell-nav-toggle" aria-label="فتح أو قفل قائمة الأقسام">
+<aside class="shell-side">
+<a class="shell-brand" href="/">PrintFlow</a>
+<p class="shell-org">{{.OrgName}}</p>
+<nav aria-label="أقسام النظام">
+{{range .Groups}}<p class="shell-nav-group">{{.Label}}</p>
+<ul class="shell-nav-list">
+{{range .Items}}<li><a class="shell-nav-link{{if .Active}} is-active{{end}}" href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a></li>
+{{end}}</ul>
+{{end}}</nav>
+</aside>
+<div class="app-main" id="shell-content">
+<header class="shell-topbar">
+<label class="shell-menu-btn" for="shell-nav-toggle">القائمة</label>
+<span class="shell-topbar-org">{{.OrgName}}</span>
+{{if .ShowSearch}}<form class="shell-search" method="get" action="/customers" role="search">
+<label class="shell-search-label">بحث عن عميل
+<input type="search" name="q" placeholder="الاسم أو رقم الموبايل" aria-label="بحث عن عميل بالاسم أو رقم الموبايل">
+</label>
+<button type="submit">ابحث</button>
+</form>{{end}}
+<span class="shell-user">أهلاً {{.UserName}}{{if .RoleLabel}} <span class="shell-role">{{.RoleLabel}}</span>{{end}}</span>
+{{if .ShowPrefs}}<details class="shell-prefs">
+<summary>العرض</summary>
+<form method="post" action="/preferences">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="next" value="{{.Path}}">
+<label class="check"><input type="checkbox" name="simple_mode" value="1"{{if .SimpleMode}} checked{{end}}> الوضع البسيط</label>
+<label class="check"><input type="checkbox" name="hide_amounts" value="1"{{if .HideAmounts}} checked{{end}}> إخفاء المبالغ</label>
+<button type="submit">احفظ</button>
+</form>
+</details>{{end}}
+<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form>
+</header>
+{{if .BackHref}}<nav class="shell-crumb" aria-label="مسار التنقل">
+<a class="shell-back" href="{{.BackHref}}">رجوع لـ{{.BackLabel}}</a>
+{{if .CrumbCurrent}}<span class="shell-crumb-sep" aria-hidden="true">›</span>
+<span class="shell-crumb-current" aria-current="page">{{.CrumbCurrent}}</span>{{end}}
+</nav>{{end}}
+{{end}}
+{{define "shell-close"}}</div>
+</div>
 {{end}}

@@ -2469,3 +2469,340 @@ body.invoice-print-page .pay-code strong {
     background: none;
   }
 }
+
+/* ---- App shell (2026-12-14): persistent side menu + top bar +
+   back/breadcrumb on every authenticated page. Layout approach
+   (sidebar/topbar/cards, clean density, apps-launcher feel) with
+   PrintFlow's own green identity tokens — no third-party palette
+   or assets. Markup: layout.html shell-open/shell-close partials,
+   applied by handler.serveWithShell. RTL: the sidebar is the
+   first grid column, i.e. the inline-start (right) side. */
+
+.shell-skip {
+  position: absolute;
+  inset-inline-start: var(--space-4);
+  top: -4rem;
+  z-index: 40;
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+  min-height: var(--touch-min);
+  display: inline-flex;
+  align-items: center;
+}
+.shell-skip:focus-visible { top: var(--space-2); }
+
+.app-shell {
+  display: grid;
+  grid-template-columns: 16.5rem minmax(0, 1fr);
+  align-items: start;
+  min-height: 100vh;
+}
+
+/* The mobile menu toggle: a real checkbox (keyboard-focusable,
+   CSP-safe, no JS). Visually hidden; its label in the top bar is
+   the visible button, shown only on narrow screens. */
+.shell-nav-toggle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  margin: 0;
+}
+
+.shell-side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border-inline-end: 1px solid var(--color-border);
+  padding: var(--space-5) var(--space-4) var(--space-8);
+}
+
+.shell-brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--color-accent-text);
+  text-decoration: none;
+  letter-spacing: .01em;
+}
+.shell-brand:hover { color: var(--color-accent-active); }
+
+.shell-org {
+  margin: 0 0 var(--space-5);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.shell-nav-group {
+  margin: var(--space-5) 0 var(--space-2);
+  padding-inline: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.shell-nav-group:first-of-type { margin-top: 0; }
+
+.shell-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.shell-nav-link {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  border-inline-start: 3px solid transparent;
+}
+.shell-nav-link:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-accent-active);
+}
+.shell-nav-link.is-active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: 700;
+  border-inline-start-color: var(--color-accent);
+}
+
+.app-main {
+  min-width: 0;
+  padding-bottom: var(--space-10);
+}
+
+.shell-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-2) var(--space-4);
+}
+
+.shell-menu-btn {
+  display: none;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.shell-nav-toggle:focus-visible ~ .app-main .shell-menu-btn {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.shell-topbar-org {
+  font-weight: 700;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.shell-search {
+  display: flex;
+  align-items: end;
+  gap: var(--space-2);
+  margin: 0;
+}
+.shell-search-label {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+.shell-search input[type="search"] {
+  min-height: var(--touch-min);
+  min-width: min(14rem, 52vw);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.shell-search button, .shell-topbar > form button, .shell-prefs button {
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.shell-search button:hover, .shell-topbar > form button:hover,
+.shell-prefs button:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.shell-user {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.shell-role {
+  display: inline-block;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.shell-prefs { position: relative; }
+.shell-prefs summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.shell-prefs summary::-webkit-details-marker { display: none; }
+.shell-prefs summary:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+.shell-prefs form {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--space-2));
+  z-index: 30;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 14rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: var(--space-4);
+}
+.shell-prefs label.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-min);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.shell-prefs input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--color-accent);
+}
+.shell-topbar > form { margin: 0; }
+
+.shell-crumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
+  max-width: 72rem;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+.shell-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+.shell-back::before {
+  content: "→";
+  margin-inline-end: var(--space-2);
+  font-weight: 700;
+}
+.shell-back:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+.shell-crumb-sep { color: var(--color-text-muted); }
+.shell-crumb-current {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* Page cards sit inside .app-main now; the body padding that used
+   to frame them would double up with the shell gutter. */
+.app-main > main { margin-top: var(--space-4); }
+body:has(> .app-shell) { padding: 0; }
+.app-main { padding-inline: var(--space-4); }
+.shell-crumb { padding-inline: 0; }
+.shell-topbar { margin-inline: calc(-1 * var(--space-4)); }
+
+@media (max-width: 56rem) {
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .shell-side {
+    display: none;
+    position: static;
+    height: auto;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--color-border);
+    padding-bottom: var(--space-5);
+  }
+  .shell-nav-toggle:checked ~ .shell-side { display: block; }
+  .shell-menu-btn { display: inline-flex; }
+  .shell-topbar-org { display: none; }
+  .shell-user { margin-inline-start: 0; font-size: var(--text-xs); }
+  .shell-topbar { gap: var(--space-2); padding-inline: var(--space-3); }
+  .shell-menu-btn, .shell-prefs summary,
+  .shell-topbar > form button { padding-inline: var(--space-3); }
+  .shell-search { order: 5; flex-basis: 100%; }
+  .shell-search-label { flex: 1; }
+  .shell-search input[type="search"] { width: 100%; min-width: 0; }
+}
+
+@media print {
+  .shell-side, .shell-topbar, .shell-crumb, .shell-skip,
+  .shell-nav-toggle { display: none !important; }
+  .app-shell { display: block; min-height: 0; }
+  .app-main { padding: 0; }
+}
