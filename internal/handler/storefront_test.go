@@ -335,8 +335,10 @@ func TestStorefrontRegistryTenantIsolation(t *testing.T) {
 	reg := tenant.NewRegistry(sysdb, dir)
 	srv := handler.NewWithRegistry(reg)
 	mux := http.NewServeMux()
+	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("GET /shop/{slug}", srv.ShopPage)
 	mux.HandleFunc("POST /shop/{slug}/request", srv.ShopRequestCreate)
+	mux.HandleFunc("GET /storefront-requests", srv.StorefrontInbox)
 	mux.HandleFunc("GET /r/{token}", srv.StorefrontRequestPage)
 	mux.HandleFunc("GET /p/{token}", srv.PortalPage)
 	ts := httptest.NewServer(srv.RequireCSRF(mux))
@@ -369,6 +371,20 @@ func TestStorefrontRegistryTenantIsolation(t *testing.T) {
 	status, _, _ = getWithCookies(t, ts, "/p/"+m[1], csrfCookie)
 	if status != http.StatusNotFound {
 		t.Fatalf("registry scoped token on /p/ = %d, want 404", status)
+	}
+	// Tenant aa's staff inbox advertises aa's own shop link.
+	aaDB, err := reg.DB("aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aaDB.Exec("UPDATE users SET must_change = 0 WHERE login = 'admin-a'"); err != nil {
+		t.Fatal(err)
+	}
+	adminA := loginSessionSlug(t, ts, "aa", "admin-a", "pass-a")
+	status, body, _ = getWithCookies(t, ts, "/storefront-requests", adminA)
+	if status != http.StatusOK || !strings.Contains(body, `value="/shop/aa"`) ||
+		strings.Contains(body, `value="/shop/bb"`) {
+		t.Fatalf("tenant aa inbox shop link = %d; body: %s", status, body)
 	}
 	for slug, want := range map[string]int{"aa": 1, "bb": 0} {
 		tenantDB, err := reg.DB(slug)
@@ -418,5 +434,31 @@ func TestStorefrontStaffPermissionAndBranchScope(t *testing.T) {
 	status, body, _ := getWithCookies(t, ts, "/storefront-requests", mgr2)
 	if status != http.StatusOK || strings.Contains(body, "عميل فرع واحد") {
 		t.Fatalf("branch-2 inbox leaked branch-1 request = %d; body: %s", status, body)
+	}
+}
+
+// The staff inbox shows the public shop link copyable (readonly
+// input + open link) with the tenant slug, and that link actually
+// serves the storefront. Legacy single-DB mode has no slug, so the
+// link uses the conventional "legacy" slug ShopPage accepts there.
+func TestStorefrontInboxShowsCopyableShopLink(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts, _ := newStorefrontServer(t, sqldb)
+	admin := loginAs(t, ts, "admin")
+	status, body, _ := getWithCookies(t, ts, "/storefront-requests", admin)
+	if status != http.StatusOK {
+		t.Fatalf("inbox = %d; body: %s", status, body)
+	}
+	for _, want := range []string{
+		`value="/shop/legacy"`, "readonly", `href="/shop/legacy"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("inbox missing shop link %q; body: %s", want, body)
+		}
+	}
+	// The advertised link works.
+	status, body, _ = getWithCookies(t, ts, "/shop/legacy")
+	if status != http.StatusOK || !strings.Contains(body, "اطلب شغل طباعة مخصص") {
+		t.Fatalf("GET advertised shop link = %d; body: %s", status, body)
 	}
 }
