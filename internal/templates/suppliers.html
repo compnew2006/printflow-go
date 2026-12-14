@@ -14,6 +14,7 @@
 
 <p class="summary">إجمالي اللي علينا للموردين: <strong>{{.TotalOwed}} جنيه</strong></p>
 
+<div class="table-wrap">
 <table>
 <thead>
 <tr><th>الاسم</th><th>الموبايل</th><th>الرصيد (جنيه)</th></tr>
@@ -23,6 +24,7 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش موردين لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
 <nav class="pagination" aria-label="صفحات القائمة">

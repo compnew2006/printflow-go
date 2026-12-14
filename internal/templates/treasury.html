@@ -14,6 +14,7 @@
 
 <p class="summary">إجمالي أرصدة المحافظ: <strong>{{.TotalBalance}} جنيه</strong></p>
 
+<div class="table-wrap">
 <table>
 <thead>
 <tr><th>المحفظة</th><th>النوع</th><th>الرصيد (جنيه)</th></tr>
@@ -23,6 +24,7 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش محافظ لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <h2>محفظة جديدة</h2>
 <form method="post" action="/treasury/wallets">
@@ -67,6 +69,7 @@
 </form>
 
 <h2>الحركات</h2>
+<div class="table-wrap">
 <table>
 <thead>
 <tr><th>المحفظة</th><th>النوع</th><th>المبلغ (جنيه)</th><th>الوصف</th><th>التاريخ</th></tr>
@@ -76,6 +79,7 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش حركات لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
 <nav class="pagination" aria-label="صفحات القائمة">
