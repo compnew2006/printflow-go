@@ -70,6 +70,11 @@ func writeStyledMessage(w http.ResponseWriter, r *http.Request, status int, mess
 		title = "الحالة اتغيرت"
 	case http.StatusNotImplemented:
 		title = "مش متاح هنا"
+	case http.StatusMethodNotAllowed:
+		title = "الطريقة دي مش متاحة"
+		if message == "method not allowed" {
+			message = "الرابط ده مش بيفتح كده — ارجع للوحة التحكم وادخل من هناك."
+		}
 	}
 	d := errorPageData{Title: title, Message: message,
 		PrimaryHref: "/", PrimaryLabel: "ارجع للوحة التحكم",
@@ -133,7 +138,7 @@ var styledStatuses = map[int]bool{
 	http.StatusBadRequest: true, http.StatusForbidden: true,
 	http.StatusNotFound: true, http.StatusConflict: true,
 	http.StatusUnprocessableEntity: true, http.StatusNotImplemented: true,
-	http.StatusInternalServerError: true,
+	http.StatusMethodNotAllowed: true,
 }
 
 func browserHTMLRequest(r *http.Request) bool {
