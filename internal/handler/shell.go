@@ -269,16 +269,6 @@ func (s *Server) renderShell(r *http.Request, user *auth.User) (string, string, 
 				}
 			}
 		}
-		crows, err := sqldb.QueryContext(r.Context(), "SELECT name FROM customers ORDER BY id DESC LIMIT 8")
-		if err == nil {
-			defer crows.Close()
-			for crows.Next() {
-				var n string
-				if crows.Scan(&n) == nil {
-					data.Suggestions = append(data.Suggestions, n)
-				}
-			}
-		}
 	}
 	data.Apps, data.CurrentApp, data.SubBar = shellApps(data.Groups, r.URL.Path)
 	data.BackHref, data.BackLabel, data.CrumbCurrent = shellBack(r.URL.Path, data.Groups)
