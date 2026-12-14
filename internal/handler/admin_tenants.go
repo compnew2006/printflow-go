@@ -132,7 +132,8 @@ func (s *Server) requireSuperAdmin(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, "/change-password", http.StatusFound)
 			return
 		}
-		next(w, r.WithContext(auth.WithUser(r.Context(), user)))
+		// App shell (2026-12-14): platform menu only (shell.go).
+		s.serveWithShell(w, r.WithContext(auth.WithUser(r.Context(), user)), user, next)
 	}
 }
 

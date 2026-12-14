@@ -30,7 +30,10 @@ var (
 )
 
 // PreferencesUpdate serves POST /preferences (CSRF): saves the
-// session user's simple-mode / hide-amounts toggles, PRG to /.
+// session user's simple-mode / hide-amounts toggles, PRG back to
+// the page the toggle was flipped on (the app shell's top bar
+// sends its path as next; validated same-site below, anything else
+// falls back to / — the dashboard prefs bar sends no next).
 func (s *Server) PreferencesUpdate(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkCustomerCSRF(w, r) {
@@ -50,7 +53,12 @@ func (s *Server) PreferencesUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		next := r.FormValue("next")
+		if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") ||
+			strings.ContainsAny(next, "\\\r\n") {
+			next = "/"
+		}
+		http.Redirect(w, r, next, http.StatusSeeOther)
 	})(w, r)
 }
 

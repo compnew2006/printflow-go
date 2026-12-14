@@ -48,10 +48,11 @@ var ExpensesHTML string
 //go:embed treasury.html
 var TreasuryHTML string
 
-// LayoutHTML is the shared page shell (Task 9): header with the
-// greeting and logout form, plus the external stylesheet link. It
-// defines the "layout" template and renders the "content" template
-// defined by the page template parsed alongside it (dashboard.html).
+// LayoutHTML is the shared page shell: it defines the "layout"
+// template (dashboard document rendering dashboard.html's
+// "content") plus the app-shell partials "shell-open"/"shell-close"
+// (side menu, top bar, back/breadcrumb) that handler.serveWithShell
+// wraps around every authenticated page (2026-12-14).
 // The stylesheet itself is embedded by the static package at the
 // repository root — go:embed cannot reference parent directories, so
 // it cannot be embedded from here.
