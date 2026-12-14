@@ -714,14 +714,18 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 		requireNotContains(t, "<form", "print view has no forms")
 
 	// CSV export: the finalised row carries gross, discount % and
-	// amount, net, VAT, payment fee (0.00 here — no POS fee),
-	// grand, paid and remaining in column order.
+	// amount, net, VAT, payment fee (0.00 here — no POS fee) and
+	// grand in base currency, then the invoice currency columns
+	// (EGP here, so the invoice-currency grand matches the base
+	// grand), then paid and remaining, in column order.
 	csv := owner.get("/export/invoices.csv").
 		requireStatus(t, http.StatusOK, "GET /export/invoices.csv")
 	csv.requireContains(t, invoiceID, "CSV invoice id").
 		requireContains(t, "finalised", "CSV status").
-		requireContains(t, ",1212.00,10,121.20,1090.80,152.71,0.00,1243.51,0.00,1243.51,",
-			"CSV totals gross/discount/net/VAT/fee/grand/paid/remaining")
+		requireContains(t, "الإجمالي (جنيه),العملة,الإجمالي بعملة الفاتورة,المدفوع (جنيه),المتبقي (جنيه)",
+			"CSV currency column headers").
+		requireContains(t, ",1212.00,10,121.20,1090.80,152.71,0.00,1243.51,EGP,1243.51,0.00,1243.51,",
+			"CSV totals gross/discount/net/VAT/fee/grand/currency/invoice-grand/paid/remaining")
 }
 
 // All 11 pricing tabs each produce a draft line; the nine basis

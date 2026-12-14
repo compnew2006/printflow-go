@@ -1008,7 +1008,7 @@ func TestScenarioBatch3_Security_CrossTenantIDORAndSuspension(t *testing.T) {
 	shop.super.post("/admin/tenants/other-shop/suspend", url.Values{}).
 		requireStatus(t, http.StatusFound, "POST suspend tenant B").
 		requireLocation(t, "/admin/tenants", "POST suspend tenant B")
-	shop.super.get("/admin/tenants").requireContains(t, "الحالة: <span class=\"badge\">suspended</span>", "tenant B suspended")
+	shop.super.get("/admin/tenants").requireContains(t, "الحالة: <span class=\"badge\">موقوفة</span>", "tenant B suspended")
 
 	locked := newScenarioClient(t, shop.base)
 	resp := locked.login("other-shop", "boss2", scenarioOwnerPassword)
