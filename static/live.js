@@ -44,8 +44,77 @@
 //
 // No pricing logic here, ever: the fragment carries the stage only,
 // and this script only swaps server-rendered markup.
+//
+// Shell chrome (design Group 1): the shell loads this file on every
+// authenticated page, so the top-bar <details> menus (apps launcher,
+// notifications, user menu, display prefs) behave like menus —
+// opening one closes the others, an outside click closes all, and
+// Esc closes all and returns focus to the summary. Selects mirror
+// their chosen option into title= so a long machine/price label
+// ellipsised by the custom select is still readable in full.
 (function () {
   'use strict';
+
+  // The shell and a page template must never run this twice
+  // (double EventSource streams on the tracking page).
+  if (window.__printflowLive) {
+    return;
+  }
+  window.__printflowLive = true;
+
+  var menus = document.querySelectorAll(
+    '.shell-apps, .shell-notifications, .shell-user-menu, .shell-prefs'
+  );
+  function closeMenus(except) {
+    menus.forEach(function (menu) {
+      if (menu !== except) {
+        menu.open = false;
+      }
+    });
+  }
+  menus.forEach(function (menu) {
+    menu.addEventListener('toggle', function () {
+      if (menu.open) {
+        closeMenus(menu);
+      }
+    });
+  });
+  if (menus.length > 0) {
+    document.addEventListener('click', function (event) {
+      var inside = false;
+      menus.forEach(function (menu) {
+        if (menu.contains(event.target)) {
+          inside = true;
+        }
+      });
+      if (!inside) {
+        closeMenus(null);
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      menus.forEach(function (menu) {
+        if (menu.open) {
+          menu.open = false;
+          var summary = menu.querySelector('summary');
+          if (summary) {
+            summary.focus();
+          }
+        }
+      });
+    });
+  }
+
+  document.querySelectorAll('select').forEach(function (select) {
+    function syncTitle() {
+      var option = select.options[select.selectedIndex];
+      select.title = option ? option.text : '';
+    }
+    syncTitle();
+    select.addEventListener('change', syncTitle);
+  });
 
   var rows = document.querySelectorAll('[data-order-id]');
   if (rows.length === 0) {

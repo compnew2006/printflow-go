@@ -21,43 +21,63 @@
    price/proof decision hierarchy, upload areas, login + error.
    Polish PR 6 (reports + remaining detail): reports, purchase
    order, invoice print copy, work ticket — all 45 templates.
-   There is no dark mode in the product, so none is added here. */
+   Design overhaul Group 1 (tokens + controls): one token set for
+   light and dark (.app-shell.theme-dark overrides the same custom
+   properties, so every component re-themes with no per-page dark
+   rules), 36-40px buttons/fields at 8-10px radius, custom
+   checkbox/radio/toggle, custom RTL select chevron. Presentation
+   density follows the EgyPrint gap audit; the palette is
+   PrintFlow's own teal-green, no third-party colours or assets.
+   CSP default-src 'self' rules out data-URI icons, so the check
+   mark and chevron are drawn with borders/gradients only. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
 
 :root {
-  /* Colour: green accent family, neutrals tinted toward it. */
-  --color-bg: #f3f5f2;
+  color-scheme: light;
+
+  /* Colour — PrintFlow teal-green identity on green-tinted
+     neutrals. Every text/background pair below clears WCAG AA
+     4.5:1 (pinned by static/style_test.go, both themes). */
+  --color-bg: #f4f6f3;
   --color-surface: #fff;
-  --color-surface-muted: #eef2ee;
-  --color-text: #1c2420;
-  --color-text-muted: #4e5d55; /* ≥4.5:1 on bg and surface */
-  --color-border: #d7ded8;
-  --color-border-strong: #aebdb2;
+  --color-surface-raised: #fff;
+  --color-surface-muted: #edf1ec;
+  --color-surface-hover: #e4eae3;
+  --color-text: #17211b;
+  --color-text-muted: #52645a; /* 6.3:1 on surface, 5.8:1 on bg */
+  --color-placeholder: #66766c; /* 4.8:1 on surface + italic (below) */
+  --color-border: #d9e0d8;
+  --color-border-strong: #a9b8ab;
+  --color-control-border: #8fa294; /* field edge reads at a glance */
 
-  --color-accent: #166534;
-  --color-accent-hover: #14532d;
-  --color-accent-active: #0f4023;
-  --color-accent-soft: #e6f4ea;
-  --color-accent-text: #14532d;
+  --color-accent: #0b6e4f; /* primary fill, white text 6.25:1 */
+  --color-accent-hover: #095c42;
+  --color-accent-active: #074c36;
+  --color-accent-soft: #e6f3ed;
+  --color-accent-text: #0a5c42; /* 7.1:1 on accent-soft */
   --color-on-accent: #fff;
-  --color-focus: #15803d;
+  --color-focus: #0b6e4f;
 
-  /* Semantic: text / background / border triples. */
+  /* Semantic: solid fill + text/background/border triples. */
+  --color-success: #177245; /* white text 5.6:1 */
+  --color-success-hover: #125c37;
   --color-success-text: #14532d;
   --color-success-bg: #e6f4ea;
   --color-success-border: #a9d3b5;
   --color-warning-text: #7a4d00;
   --color-warning-bg: #fff4d6;
   --color-warning-border: #e3c878;
-  --color-danger: #b00020;
-  --color-danger-hover: #8f001a;
-  --color-danger-text: #8f001a;
+  --color-danger: #b42318; /* white text 6.57:1 */
+  --color-danger-hover: #912018;
+  --color-danger-active: #7a271a;
+  --color-danger-text: #912018;
   --color-danger-bg: #fdecea;
   --color-danger-border: #f0b8c0;
   --color-info-text: #175d8a;
   --color-info-bg: #e8f1f8;
   --color-info-border: #aecfe6;
+  --color-required: #b42318;
 
   /* Stage badges: seeded hues, purple/green darkened one step so
      white badge text clears 4.5:1 (seeded #8b5cf6 was 4.23:1 and
@@ -77,21 +97,25 @@
   --space-4: 1rem;
   --space-5: 1.25rem;
   --space-6: 1.5rem;
+  --space-7: 1.75rem;
   --space-8: 2rem;
   --space-10: 2.5rem;
   --space-12: 3rem;
 
-  /* Radius. */
+  /* Radius: controls 9px, cards 14px, overlays 16px. */
   --radius-sm: .375rem;
+  --radius-control: .5625rem;
   --radius-md: .625rem;
   --radius-lg: .875rem;
+  --radius-xl: 1rem;
   --radius-pill: 999px;
 
   /* Shadows: always offset + soft blur, tinted green-black. */
-  --shadow-sm: 0 1px 2px rgb(20 40 28 / .06), 0 1px 3px rgb(20 40 28 / .08);
-  --shadow-md: 0 2px 6px rgb(20 40 28 / .08), 0 8px 20px rgb(20 40 28 / .08);
-  --shadow-focus: 0 0 0 3px rgb(21 128 61 / .28);
-  --shadow-focus-danger: 0 0 0 3px rgb(176 0 32 / .22);
+  --shadow-sm: 0 1px 2px rgb(18 38 28 / .07), 0 1px 3px rgb(18 38 28 / .09);
+  --shadow-md: 0 2px 6px rgb(18 38 28 / .09), 0 10px 24px rgb(18 38 28 / .10);
+  --shadow-lg: 0 8px 16px rgb(18 38 28 / .12), 0 24px 48px rgb(18 38 28 / .16);
+  --shadow-focus: 0 0 0 3px rgb(11 110 79 / .30);
+  --shadow-focus-danger: 0 0 0 3px rgb(180 35 24 / .26);
 
   /* Type: system Arabic stack only, no webfont (CSP + offline). */
   --font-sans: system-ui, "Segoe UI", Tahoma, "Noto Kufi Arabic",
@@ -102,18 +126,88 @@
   --text-lg: 1.125rem;
   --text-xl: 1.375rem;
   --text-2xl: 1.75rem;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
   --leading-body: 1.65; /* Arabic needs the extra leading */
   --leading-heading: 1.35;
+  --leading-control: 1.4;
 
   /* Motion: one ease, short durations; killed under reduced-motion. */
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --duration-fast: 120ms;
   --duration-base: 180ms;
 
-  /* Minimum touch target for every control. */
+  /* Controls: 40px standard, 36px compact — the audit density.
+     --touch-min stays 44px for nav/list touch targets; POS keeps
+     its 48px cashier targets. */
+  --control-height: 2.5rem; /* 40px */
+  --control-height-sm: 2.25rem; /* 36px */
+  --control-padding-inline: 1rem;
   --touch-min: 2.75rem; /* 44px */
   --touch-pos: 3rem; /* 48px: cashier targets, hit fast all shift */
 }
+
+/* Dark theme: the shell carries .theme-dark (user preference,
+   persisted server-side); overriding the same tokens re-themes
+   every component. Accent fills go bright with dark text on top
+   (white on a bright green would fail AA); semantic tints flip
+   to deep backgrounds with light text. */
+.app-shell.theme-dark {
+  color-scheme: dark;
+  --color-bg: #121713;
+  --color-surface: #1b231e;
+  --color-surface-raised: #232d26;
+  --color-surface-muted: #232d26;
+  --color-surface-hover: #2b372e;
+  --color-text: #edf4ef;
+  --color-text-muted: #b9c8be; /* 9.2:1 on surface */
+  --color-placeholder: #9db3a4; /* 6.9:1 on surface */
+  --color-border: #33413a;
+  --color-border-strong: #4c5f52;
+  --color-control-border: #5f7566;
+
+  --color-accent: #35c26e;
+  --color-accent-hover: #4ade80;
+  --color-accent-active: #2aa95e;
+  --color-accent-soft: #173d27;
+  --color-accent-text: #7fd6a4; /* 9.2:1 on surface */
+  --color-on-accent: #06281a; /* 8.1:1 on accent */
+  --color-focus: #4ade80;
+
+  --color-success: #35c26e;
+  --color-success-hover: #4ade80;
+  --color-success-text: #86efac;
+  --color-success-bg: #173d27;
+  --color-success-border: #2f6b45;
+  --color-warning-text: #fcd34d;
+  --color-warning-bg: #3a2c10;
+  --color-warning-border: #7a5c14;
+  --color-danger: #d92d20; /* white button text 4.83:1 */
+  --color-danger-hover: #b42318;
+  --color-danger-active: #912018;
+  --color-danger-text: #fca5a5;
+  --color-danger-bg: #3a1717;
+  --color-danger-border: #7a2e2e;
+  --color-info-text: #93c5fd;
+  --color-info-bg: #16283d;
+  --color-info-border: #2c4a6b;
+  --color-required: #fca5a5;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / .35), 0 1px 3px rgb(0 0 0 / .40);
+  --shadow-md: 0 2px 6px rgb(0 0 0 / .40), 0 10px 24px rgb(0 0 0 / .45);
+  --shadow-lg: 0 8px 16px rgb(0 0 0 / .45), 0 24px 48px rgb(0 0 0 / .55);
+  --shadow-focus: 0 0 0 3px rgb(74 222 128 / .40);
+  --shadow-focus-danger: 0 0 0 3px rgb(249 112 102 / .50);
+
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+/* The page edge/overscroll area matches the shell theme instead
+   of flashing the light body background around a dark shell. */
+body:has(> .app-shell.theme-dark) { background: #121713; }
 
 /* ---- 2. Base ----------------------------------------------------- */
 
@@ -134,6 +228,9 @@ body {
   color: var(--color-text);
   margin: 0;
   caret-color: var(--color-accent);
+  /* clip, not hidden: no page-level horizontal scroll, and
+     position: sticky keeps working (hidden would break it). */
+  overflow-x: clip;
 }
 
 h1, h2, h3 {
@@ -172,7 +269,7 @@ a:not(.btn):visited { color: var(--color-accent-text); }
 
 ::selection {
   background: var(--color-accent-soft);
-  color: var(--color-accent-active);
+  color: var(--color-accent-text);
 }
 
 ::-webkit-scrollbar { width: .625rem; height: .625rem; }
@@ -200,23 +297,27 @@ td, .kpi-value, .totals, .price, input[type="number"] {
 
 /* ---- 3. Buttons -------------------------------------------------- */
 /* A bare <button> is the primary action (every existing submit);
-   .btn-secondary/.btn-danger/.btn-ghost opt out explicitly. */
+   .btn-primary/.btn-secondary/.btn-success/.btn-danger/.btn-ghost
+   name the same system explicitly. 40px tall (36px .btn-sm),
+   9px radius, icon+text via inline-flex gap. */
 
 button, .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: var(--touch-min);
-  padding: var(--space-2) var(--space-5);
+  min-height: var(--control-height);
+  max-width: 100%;
+  padding: var(--space-2) var(--control-padding-inline);
   font: inherit;
-  font-size: var(--text-base);
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: .9375rem;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-control);
+  white-space: nowrap;
   color: var(--color-on-accent);
   background: var(--color-accent);
   border: 1px solid var(--color-accent);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   cursor: pointer;
   text-decoration: none;
   transition: background-color var(--duration-fast) var(--ease-out),
@@ -226,30 +327,65 @@ button, .btn {
     transform var(--duration-fast) var(--ease-out);
 }
 
+/* Inline SVG icons sit on the text baseline at one size/stroke. */
+button svg, .btn svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+
 button:hover, .btn:hover, .btn-primary:hover {
   background: var(--color-accent-hover);
   border-color: var(--color-accent-hover);
+  box-shadow: var(--shadow-sm);
 }
 
-button:active, .btn:active {
+button:active, .btn:active, .btn-primary:active {
   background: var(--color-accent-active);
   border-color: var(--color-accent-active);
+  box-shadow: none;
   transform: translateY(1px);
 }
 
+button:focus-visible, .btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: var(--shadow-focus);
+}
+
 .btn-secondary {
-  color: var(--color-accent-text);
+  color: var(--color-text);
   background: var(--color-surface);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-control-border);
 }
 
 .btn-secondary:hover {
-  color: var(--color-accent-active);
+  color: var(--color-accent-text);
   background: var(--color-accent-soft);
   border-color: var(--color-accent);
 }
 
-.btn-secondary:active { background: var(--color-accent-soft); }
+.btn-secondary:active {
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.btn-success {
+  color: var(--color-on-accent);
+  background: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.btn-success:hover {
+  background: var(--color-success-hover);
+  border-color: var(--color-success-hover);
+}
+
+.btn-success:active {
+  background: var(--color-success-hover);
+  border-color: var(--color-success-hover);
+}
 
 .btn-danger {
   color: #fff;
@@ -257,9 +393,19 @@ button:active, .btn:active {
   border-color: var(--color-danger);
 }
 
-.btn-danger:hover, .btn-danger:active {
+.btn-danger:hover {
   background: var(--color-danger-hover);
   border-color: var(--color-danger-hover);
+}
+
+.btn-danger:active {
+  background: var(--color-danger-active);
+  border-color: var(--color-danger-active);
+}
+
+.btn-danger:focus-visible {
+  outline-color: var(--color-danger);
+  box-shadow: var(--shadow-focus-danger);
 }
 
 .btn-ghost {
@@ -268,45 +414,84 @@ button:active, .btn:active {
   border-color: transparent;
 }
 
-.btn-ghost:hover { background: var(--color-accent-soft); border-color: transparent; }
+.btn-ghost:hover {
+  background: var(--color-accent-soft);
+  border-color: transparent;
+  box-shadow: none;
+}
 
-/* Compact table action; the 44px touch height is not negotiable. */
+.btn-ghost:active { background: var(--color-accent-soft); border-color: transparent; }
+
+/* Compact table action: 36px, the audit floor. */
 .btn-sm {
+  min-height: var(--control-height-sm);
   padding: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
 }
-.btn-ghost:active { background: var(--color-accent-soft); border-color: transparent; }
+
+/* Icon-only square button. */
+.btn-icon {
+  width: var(--control-height);
+  padding-inline: 0;
+}
 
 button:disabled, .btn:disabled, .btn[aria-disabled="true"] {
-  opacity: .55;
+  color: var(--color-text-muted);
+  background: var(--color-surface-muted);
+  border-color: var(--color-border);
+  box-shadow: none;
   cursor: not-allowed;
   transform: none;
 }
 
+.btn[aria-disabled="true"] { pointer-events: none; }
+
 /* ---- 4. Forms ---------------------------------------------------- */
+/* Fields are 40px (36px .input-sm) at 9px radius with a visible
+   control border; labels are 14px semibold, help is muted 14px,
+   errors are danger 14px semibold. A required field's label gets
+   a red star automatically (pure CSS :has on the [required]
+   control the templates already render). */
 
 label {
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--color-text);
+  min-width: 0;
+}
+
+label:has(> :is(input, select, textarea)[required]:not([type="checkbox"]):not([type="radio"]):not([type="file"]))::before,
+.required-mark {
+  content: "* ";
+  color: var(--color-required);
+  font-weight: var(--weight-bold);
 }
 
 input, select, textarea {
   font: inherit;
   font-size: var(--text-base); /* ≥16px: no iOS focus zoom */
+  font-weight: var(--weight-medium);
   line-height: 1.5;
   color: var(--color-text);
   background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-3);
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
+  max-width: 100%;
   transition: border-color var(--duration-fast) var(--ease-out),
-    box-shadow var(--duration-fast) var(--ease-out);
+    box-shadow var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
 }
 
+.input-sm, select.input-sm { min-height: var(--control-height-sm); }
+
+/* Placeholder ≠ entered value: lighter, italic, regular weight
+   against the field's medium-weight text (paper-form defect). */
 input::placeholder, textarea::placeholder {
-  color: var(--color-text-muted);
+  color: var(--color-placeholder);
+  font-style: italic;
+  font-weight: var(--weight-normal);
   opacity: 1;
 }
 
@@ -318,10 +503,75 @@ input:focus, select:focus, textarea:focus {
   box-shadow: var(--shadow-focus);
 }
 
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+/* Custom select: native arrow removed, chevron drawn with two
+   gradients at the inline-end side (left in RTL, right in LTR),
+   text ellipsised instead of clipped mid-price, and live.js
+   mirrors the chosen option into title= for the full text. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 2.5rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
+    linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 1.05rem) calc(50% - .12rem),
+    calc(100% - .72rem) calc(50% - .12rem);
+  background-size: .34rem .34rem;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+[dir="rtl"] select {
+  background-position:
+    .72rem calc(50% - .12rem),
+    1.05rem calc(50% - .12rem);
+}
+
+select[multiple], select[size]:not([size="1"]) {
+  appearance: auto;
+  -webkit-appearance: auto;
+  padding-inline-end: var(--space-3);
+  background-image: none;
+  white-space: normal;
+}
+
+select option {
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-weight: var(--weight-normal);
+}
+
+/* Help + error text under a field. */
+.field-help, .help-text, .form-help {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  color: var(--color-text-muted);
+}
+
+.field-error {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-danger-text);
+}
+
 /* Error state: server adds aria-invalid (or .input-error). */
 input[aria-invalid="true"], select[aria-invalid="true"],
 textarea[aria-invalid="true"], .input-error {
   border-color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger-bg) 45%, var(--color-surface));
 }
 
 input[aria-invalid="true"]:focus, select[aria-invalid="true"]:focus,
@@ -330,28 +580,154 @@ textarea[aria-invalid="true"]:focus, .input-error:focus {
   box-shadow: var(--shadow-focus-danger);
 }
 
-.field-error {
-  display: block;
-  margin-top: var(--space-1);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-danger-text);
-}
-
 input:disabled, select:disabled, textarea:disabled {
   background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+input[readonly], textarea[readonly] {
+  background: var(--color-surface-muted);
+}
+
+/* Custom checkbox / radio: 20px box, accent fill + border-drawn
+   check (CSP blocks data-URI icons). The label stays the touch
+   target (label.check keeps its 44px row). */
+input[type="checkbox"], input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-control-border);
+  border-radius: .375rem;
+  vertical-align: -.2em;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+input[type="radio"] { border-radius: 50%; }
+
+input[type="checkbox"]:hover, input[type="radio"]:hover {
+  border-color: var(--color-accent);
+}
+
+input[type="checkbox"]:checked, input[type="radio"]:checked {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: .36rem;
+  top: .13rem;
+  width: .34rem;
+  height: .62rem;
+  border: solid var(--color-on-accent);
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg);
+}
+
+input[type="radio"]:checked::after {
+  content: "";
+  position: absolute;
+  inset: .3rem;
+  border-radius: 50%;
+  background: var(--color-on-accent);
+}
+
+input[type="checkbox"]:indeterminate {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+input[type="checkbox"]:indeterminate::after {
+  content: "";
+  position: absolute;
+  inset-inline: .22rem;
+  top: 50%;
+  height: 2.5px;
+  margin-top: -1.25px;
+  background: var(--color-on-accent);
+  border: 0;
+  transform: none;
+}
+
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: var(--shadow-focus);
+}
+
+input[type="checkbox"]:disabled, input[type="radio"]:disabled {
+  background: var(--color-surface-muted);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+input[type="checkbox"]:disabled:checked, input[type="radio"]:disabled:checked {
+  background: var(--color-border-strong);
+  border-color: var(--color-border-strong);
+}
+
+label:has(> input[type="checkbox"]:disabled),
+label:has(> input[type="radio"]:disabled) {
   color: var(--color-text-muted);
   cursor: not-allowed;
 }
 
-input[type="checkbox"], input[type="radio"] {
-  width: 1.125rem;
-  height: 1.125rem;
-  min-height: 0;
-  padding: 0;
-  accent-color: var(--color-accent);
-  vertical-align: -.15em;
-  cursor: pointer;
+/* Toggle switch: <input type="checkbox" class="toggle"> or a
+   label.toggle wrapping a plain checkbox. Knob travels toward
+   the inline-end (left in RTL) when on. */
+input[type="checkbox"].toggle, label.toggle > input[type="checkbox"] {
+  width: 2.75rem;
+  height: 1.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-hover);
+  border-color: var(--color-control-border);
+  vertical-align: middle;
+}
+
+input[type="checkbox"].toggle::after,
+label.toggle > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-start: .16rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-50%);
+  transition: transform var(--duration-base) var(--ease-out);
+}
+
+input[type="checkbox"].toggle:checked,
+label.toggle > input[type="checkbox"]:checked {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+input[type="checkbox"].toggle:checked::after,
+label.toggle > input[type="checkbox"]:checked::after {
+  background: var(--color-on-accent);
+  transform: translateY(-50%) translateX(1.25rem);
+}
+
+[dir="rtl"] input[type="checkbox"].toggle:checked::after,
+[dir="rtl"] label.toggle > input[type="checkbox"]:checked::after {
+  transform: translateY(-50%) translateX(-1.25rem);
 }
 
 input[type="file"] { padding: var(--space-2) var(--space-3); }
@@ -362,6 +738,7 @@ fieldset {
   border-radius: var(--radius-md);
   padding: var(--space-4);
   margin: 0 0 var(--space-4);
+  min-width: 0;
 }
 
 legend { font-weight: 700; padding: 0 var(--space-2); }
@@ -372,6 +749,12 @@ summary {
   min-height: var(--touch-min);
   cursor: pointer;
   font-weight: 600;
+}
+
+summary:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* ---- 5. Tables --------------------------------------------------- */
@@ -787,9 +1170,11 @@ main input, main select, main textarea {
 
 main input[type="checkbox"], main input[type="radio"] {
   display: inline-block;
-  width: 1.125rem;
+  width: 1.25rem;
   margin-top: 0;
 }
+
+main input[type="checkbox"].toggle { width: 2.75rem; }
 
 main label.check { display: inline-flex; margin-bottom: var(--space-2); }
 main label.check input[type="checkbox"] { margin-inline-end: 0; }
@@ -2064,7 +2449,7 @@ body.shop-page .shop-form { margin-bottom: 0; }
   color: var(--color-accent-text);
   background: var(--color-accent-soft);
   border: 1px solid var(--color-success-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 
@@ -2139,6 +2524,14 @@ td.price-cell { min-width: 13rem; }
   width: 100%;
   min-height: 3rem;
   font-size: var(--text-lg);
+  color: var(--color-on-accent);
+  background: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.btn-approve:hover, .btn-approve:active {
+  background: var(--color-success-hover);
+  border-color: var(--color-success-hover);
 }
 .btn-reject {
   color: var(--color-danger-text);
@@ -2503,13 +2896,19 @@ body.invoice-print-page .pay-code strong {
 
 /* The mobile menu toggle: a real checkbox (keyboard-focusable,
    CSP-safe, no JS). Visually hidden; its label in the top bar is
-   the visible button, shown only on narrow screens. */
-.shell-nav-toggle {
+   the visible button, shown only on narrow screens. The child
+   selector outranks the custom-checkbox position:relative —
+   otherwise the toggle becomes a grid item and shoves the
+   sidebar into the content column (Group 1 screenshot catch). */
+.app-shell > .shell-nav-toggle {
   position: absolute;
   width: 1px;
   height: 1px;
+  min-height: 0;
   opacity: 0;
   margin: 0;
+  border: 0;
+  background: transparent;
 }
 
 .shell-side {
@@ -2629,6 +3028,24 @@ body.invoice-print-page .pay-code strong {
   align-items: end;
   gap: var(--space-2);
   margin: 0;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+/* Top-bar controls never wrap their own label onto a second line
+   (the logout button did); the bar wraps between controls, and
+   only the search field flexes/shrinks. */
+.shell-topbar > * { flex: none; min-width: 0; }
+.shell-topbar > .shell-search { flex: 1 1 14rem; }
+.shell-topbar button, .shell-topbar summary,
+.shell-menu-btn, .shell-current-app {
+  white-space: nowrap;
+}
+.shell-user {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 16rem;
 }
 .shell-search-label {
   display: grid;
@@ -2649,10 +3066,10 @@ body.invoice-print-page .pay-code strong {
   font-size: var(--text-sm);
 }
 .shell-search button, .shell-topbar > form button, .shell-prefs button {
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
   background: var(--color-surface);
   color: var(--color-accent-text);
   font: inherit;
@@ -2726,7 +3143,6 @@ body.invoice-print-page .pay-code strong {
 .shell-prefs input[type="checkbox"] {
   width: 1.25rem;
   height: 1.25rem;
-  accent-color: var(--color-accent);
 }
 .shell-topbar > form { margin: 0; }
 
@@ -2812,18 +3228,18 @@ body:has(> .app-shell) { padding: 0; }
 .org-logo { max-height: 5rem; max-width: 12rem; object-fit: contain; }
 .org-name { font-size: var(--text-lg); font-weight: 700; margin: var(--space-2) 0; }
 
-/* Shell v2 (EgyPrint presentation, own commercial green identity) */
-.app-shell{--color-accent:#0f7a3d;--color-accent-hover:#0b5f30}
-.app-shell.theme-dark{--color-bg:#101613;--color-surface:#1a211d;--color-surface-muted:#232c27;--color-text:#eef4f0;--color-text-muted:#b7c4bb;--color-border:#34413a;--color-border-strong:#4a5a50;--color-accent-soft:#173d27;--color-accent-text:#7fd6a4;background:var(--color-bg);color:var(--color-text)}
-.theme-dark .card,.theme-dark table,.theme-dark input,.theme-dark select,.theme-dark textarea{background:var(--color-surface);color:var(--color-text)}
+/* Shell v2 (EgyPrint presentation, own commercial identity).
+   Dark colours live in the token block at the top (Group 1). */
 .shell-apps,.shell-notifications,.shell-user-menu{position:relative}
-.shell-apps summary,.shell-notifications summary,.shell-user-menu summary{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 .75rem;border:1px solid var(--color-border);border-radius:10px;background:var(--color-surface)}
-.shell-apps-grid{position:absolute;inset-inline-start:0;top:calc(100% + 8px);z-index:60;display:grid;grid-template-columns:repeat(4,7rem);gap:.5rem;padding:.75rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:16px;box-shadow:var(--shadow-md)}
+.shell-apps summary,.shell-notifications summary,.shell-user-menu summary{cursor:pointer;min-height:var(--control-height);display:inline-flex;align-items:center;padding:0 .75rem;border:1px solid var(--color-control-border);border-radius:var(--radius-control);background:var(--color-surface);color:var(--color-text);font-size:var(--text-sm);font-weight:var(--weight-semibold);white-space:nowrap;list-style:none}
+.shell-apps summary::-webkit-details-marker,.shell-notifications summary::-webkit-details-marker,.shell-user-menu summary::-webkit-details-marker{display:none}
+.shell-apps summary:hover,.shell-notifications summary:hover,.shell-user-menu summary:hover{background:var(--color-accent-soft);border-color:var(--color-accent)}
+.shell-apps-grid{position:absolute;inset-inline-start:0;top:calc(100% + 8px);z-index:60;display:grid;grid-template-columns:repeat(4,7rem);gap:.5rem;padding:.75rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg)}
 .shell-app{display:flex;flex-direction:column;align-items:center;gap:.35rem;padding:.8rem .4rem;border-radius:12px;text-decoration:none;color:var(--color-text)}
 .shell-app:hover,.shell-app.is-active{background:var(--color-accent-soft)}
-.shell-drawer{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:60;width:min(22rem,90vw);padding:1rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:16px;box-shadow:var(--shadow-md);display:grid;gap:.5rem}
+.shell-drawer{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:60;width:min(22rem,90vw);padding:1rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);display:grid;gap:.5rem}
 .shell-subbar{display:flex;gap:.5rem;flex-wrap:wrap;padding:.6rem 1rem;background:var(--color-surface-muted);border-bottom:1px solid var(--color-border)}
 .shell-chip{padding:.4rem .9rem;border-radius:999px;border:1px solid var(--color-border);background:var(--color-surface);text-decoration:none}
-.shell-chip.is-active{background:var(--color-accent);color:#fff}
+.shell-chip.is-active{background:var(--color-accent);color:var(--color-on-accent);border-color:var(--color-accent)}
 .shell-current-app{font-weight:700;color:var(--color-accent-text)}
 @media(max-width:640px){.shell-apps-grid{grid-template-columns:repeat(2,7rem)}}
