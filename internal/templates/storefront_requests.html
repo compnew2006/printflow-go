@@ -11,6 +11,15 @@
 <h1>طلبات المتجر</h1>
 <p class="lede">طلبات الطباعة المخصصة اللي وصلت من صفحة المتجر العامة. سعّر الطلب، والعميل هيعتمد السعر والبروفة من رابط طلبه الخاص قبل التحويل لفاتورة وأمر شغل.</p>
 
+{{if .ShopPath}}<section class="shop-link">
+<h2>رابط متجرك العام</h2>
+<p class="lede">ابعت الرابط ده لعملائك — يطلبوا شغل طباعة مخصص من غير حساب، وطلباتهم هتوصلك هنا.</p>
+<label>رابط المتجر
+<input type="text" dir="ltr" readonly value="{{.ShopPath}}">
+</label>
+<p><a class="btn" href="{{.ShopPath}}" target="_blank" rel="noopener">افتح صفحة المتجر</a></p>
+</section>
+{{end}}
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 

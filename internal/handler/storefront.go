@@ -472,8 +472,12 @@ type storefrontRow struct {
 }
 
 type storefrontInboxPage struct {
-	Error             string
-	Notice            string
+	Error  string
+	Notice string
+	// ShopPath is the public storefront link for this tenant
+	// (/shop/{slug}), shown copyable so staff can share it; empty
+	// hides the section (slug unresolvable — never show a wrong link).
+	ShopPath          string
 	Requests          []storefrontRow
 	CSRFToken         string
 	DefaultValidUntil string
@@ -524,6 +528,30 @@ func (s *Server) storefrontStaffStore(w http.ResponseWriter, r *http.Request, op
 	return st, sc, true
 }
 
+// shopPath is the public storefront path for the session's tenant:
+// /shop/{slug} in registry mode (slug from the session row, never
+// the request), /shop/legacy in legacy single-DB mode (no slug;
+// ShopPage serves any slug there and "legacy" is the established
+// convention). "legacy" is substituted only when s.Reg == nil: in
+// registry mode an empty slug (no live session) or the reserved
+// "system" slug (super-admin session) names no tenant storefront,
+// so shopPath returns "" and the inbox hides the link section
+// instead of advertising a wrong one.
+func (s *Server) shopPath(r *http.Request) string {
+	if s.Reg == nil {
+		return "/shop/legacy"
+	}
+	slug, err := s.sessionTenantSlug(r)
+	if err != nil {
+		log.Printf("shop path slug: %v", err)
+		return ""
+	}
+	if slug == "" || slug == "system" {
+		return ""
+	}
+	return "/shop/" + slug
+}
+
 func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, notice string) {
 	pageNum, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if pageNum < 1 {
@@ -553,6 +581,7 @@ func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, s
 	}
 	page := storefrontInboxPage{
 		Error: errMsg, Notice: notice, CSRFToken: token,
+		ShopPath:          s.shopPath(r),
 		DefaultValidUntil: time.Now().AddDate(0, 0, 14).Format("2006-01-02"),
 		Page:              pageNum, TotalPages: totalPages,
 	}
