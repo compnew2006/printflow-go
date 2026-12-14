@@ -12,31 +12,31 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>الحالة: <strong>{{.StatusLabel}}</strong></p>
-<p>مرجع تأكيد المورد: {{.ConfirmationRef}}</p>
-<p>الإجمالي: <strong>{{.Total}} جنيه</strong></p>
-<p>التاريخ: {{.CreatedAt}}</p>
+<p class="meta-line">الحالة: <span class="badge">{{.StatusLabel}}</span></p>
+<p class="meta-line">مرجع تأكيد المورد: {{.ConfirmationRef}}</p>
+<p class="po-total">الإجمالي: <strong>{{.Total}} جنيه</strong></p>
+<p class="meta-line">التاريخ: {{.CreatedAt}}</p>
 
-<table>
+<table class="report-table po-table">
 <thead>
-<tr><th>الورق</th><th>المطلوب</th><th>المستلم</th><th>الباقي</th><th>سعر الورقة (جنيه)</th><th>إجمالي البند (جنيه)</th><th>استلام</th></tr>
+<tr><th>الورق</th><th class="num">المطلوب</th><th class="num">المستلم</th><th class="num">الباقي</th><th class="num">سعر الورقة (جنيه)</th><th class="num">إجمالي البند (جنيه)</th><th>استلام</th></tr>
 </thead>
 <tbody>
 {{range .Lines}}<tr>
-<td>{{.PaperLabel}}</td><td>{{.QtyOrdered}}</td><td>{{.QtyReceived}}</td><td>{{.QtyRemaining}}</td><td>{{.UnitPrice}}</td><td>{{.LineTotal}}</td>
-<td>{{if .CanReceive}}<form method="post" action="{{$.ReceiveURL}}">
+<td>{{.PaperLabel}}</td><td class="num">{{.QtyOrdered}}</td><td class="num">{{.QtyReceived}}</td><td class="num">{{.QtyRemaining}}</td><td class="num">{{.UnitPrice}}</td><td class="num">{{.LineTotal}}</td>
+<td class="receive-cell">{{if .CanReceive}}<form class="receive-form" method="post" action="{{$.ReceiveURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="line" value="{{.PublicID}}">
 <label>كمية الاستلام
 <input type="number" name="qty" min="1" max="{{.QtyRemaining}}" step="1" required>
 </label>
 <button type="submit">استلم</button>
-</form>{{else}}اكتمل{{end}}</td>
+</form>{{else}}<span class="badge badge--success">اكتمل</span>{{end}}</td>
 </tr>
 {{end}}</tbody>
 </table>
 
-<p><a href="/purchase-orders">رجوع لأوامر الشراء</a></p>
+<p class="back-row"><a class="back-link" href="/purchase-orders">رجوع لأوامر الشراء</a></p>
 </main>
 </body>
 </html>

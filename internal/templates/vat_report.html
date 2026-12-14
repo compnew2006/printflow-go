@@ -10,7 +10,7 @@
 <main>
 <h1>تقرير ضريبة القيمة المضافة</h1>
 
-<form method="get" action="/reports/vat">
+<form class="filter-bar report-filter" method="get" action="/reports/vat">
 <label>من تاريخ
 <input type="date" name="from" value="{{.From}}">
 </label>
@@ -23,20 +23,20 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 {{if .HasSummary}}
-<p>الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
+<p class="report-period">الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
 
-{{if .CanExport}}<p><a href="{{.ExportURL}}">تصدير التقرير CSV</a></p>{{end}}
+{{if .CanExport}}<p class="report-actions"><a class="btn btn-secondary" href="{{.ExportURL}}">تصدير التقرير CSV</a></p>{{end}}
 
-<table>
+<table class="report-table">
 <thead>
-<tr><th>البند</th><th>الفترة دي</th><th>فترة المقارنة</th><th>التغير</th></tr>
+<tr><th>البند</th><th class="num">الفترة دي</th><th class="num">فترة المقارنة</th><th class="num">التغير</th></tr>
 </thead>
 <tbody>
 {{range .Rows}}<tr>
 <td>{{.Label}}</td>
-<td>{{.Current}}</td>
-<td>{{.Previous}}</td>
-<td>{{.Change}}</td>
+<td class="num">{{.Current}}</td>
+<td class="num">{{.Previous}}</td>
+<td class="num change">{{.Change}}</td>
 </tr>
 {{end}}</tbody>
 </table>
@@ -44,7 +44,7 @@
 <p class="note">ضريبة المخرجات محسوبة 14% من مبيعات كل فاتورة مقفولة لوحدها (تقريب لكل فاتورة) وبعدين متجمعة — زي الفاتورة نفسها بالظبط.</p>
 <p class="note">ضريبة المدخلات هي اللي اتسجلت مع المصروف من فاتورة المورد وقت تسجيله، مش محسوبة بنسبة من مبلغ المصروف. المصروف اللي ضريبته مش مسجلة بيتحسب صفر مدخلات، فالصافي ممكن يكون أعلى من الحقيقي لو فيه فواتير موردين ضريبتها ما اتسجلتش.</p>
 {{if .ShowNoWalletNote}}<p class="note">فيه {{.InputNoWalletLabel}} من غير محفظة — الضريبة المسجلة {{.InputNoWalletVAT}} جنيه — بره مدخلات الفرع ده لعدم الربط بفرع.</p>{{end}}
-<p><a href="/reports?from={{.From}}&amp;to={{.To}}">التقارير العامة لنفس الفترة</a></p>
+<p class="report-actions"><a class="back-link" href="/reports?from={{.From}}&amp;to={{.To}}">التقارير العامة لنفس الفترة</a></p>
 {{end}}
 </main>
 </body>

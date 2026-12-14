@@ -9,10 +9,10 @@
 <body class="work-ticket-page">
 <main>
 <h1>تذكرة شغل</h1>
-<table>
+<table class="detail-table ticket-table">
 <tbody>
 <tr><th>أمر الشغل</th><td>{{.OrderPublicID}}</td></tr>
-<tr><th>كود مسح الورشة</th><td><strong dir="ltr">{{.JobCode}}</strong></td></tr>
+<tr><th>كود مسح الورشة</th><td class="job-code"><strong dir="ltr">{{.JobCode}}</strong></td></tr>
 <tr><th>العميل</th><td>{{if .CustomerName}}{{.CustomerName}}{{else}}—{{end}}</td></tr>
 <tr><th>الفاتورة</th><td>{{if .InvoiceNumber}}{{.InvoiceNumber}}{{else}}—{{end}}</td></tr>
 <tr><th>المرحلة</th><td>{{.Stage}}</td></tr>

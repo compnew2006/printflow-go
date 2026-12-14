@@ -10,7 +10,7 @@
 <main>
 <h1>التقارير</h1>
 
-<form method="get" action="/reports">
+<form class="filter-bar report-filter" method="get" action="/reports">
 <label>من تاريخ
 <input type="date" name="from" value="{{.From}}">
 </label>
@@ -23,23 +23,22 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 {{if .HasSummary}}
-<p>الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
+<p class="report-period">الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
 
-{{if .CanExport}}<p><a href="{{.ExportURL}}">تصدير التقرير CSV</a></p>{{end}}
-<p><a href="/reports/vat?from={{.From}}&amp;to={{.To}}">تقرير ضريبة القيمة المضافة لنفس الفترة</a></p>
+<p class="report-actions">{{if .CanExport}}<a class="btn btn-secondary" href="{{.ExportURL}}">تصدير التقرير CSV</a>{{end}}<a class="back-link" href="/reports/vat?from={{.From}}&amp;to={{.To}}">تقرير ضريبة القيمة المضافة لنفس الفترة</a></p>
 
 <h2>الملخص والمقارنة</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>البند</th><th>الفترة دي</th><th>فترة المقارنة</th><th>التغير</th><th>رسم</th></tr>
+<tr><th>البند</th><th class="num">الفترة دي</th><th class="num">فترة المقارنة</th><th class="num">التغير</th><th>رسم</th></tr>
 </thead>
 <tbody>
 {{range .Rows}}<tr>
 <td>{{.Label}}</td>
-<td>{{.Current}}</td>
-<td>{{.Previous}}</td>
-<td>{{.Change}}</td>
-<td><svg class="bar bar-current" width="200" height="10" viewBox="0 0 200 10" role="img" aria-label="الفترة دي"><rect width="{{.CurrentBar}}" height="10"></rect></svg><br><svg class="bar bar-previous" width="200" height="10" viewBox="0 0 200 10" role="img" aria-label="فترة المقارنة"><rect width="{{.PreviousBar}}" height="10"></rect></svg></td>
+<td class="num">{{.Current}}</td>
+<td class="num">{{.Previous}}</td>
+<td class="num change">{{.Change}}</td>
+<td class="bar-cell"><span class="bar-pair"><svg class="bar bar-current" width="200" height="10" viewBox="0 0 200 10" preserveAspectRatio="none" role="img" aria-label="الفترة دي"><rect width="{{.CurrentBar}}" height="10"></rect></svg><svg class="bar bar-previous" width="200" height="10" viewBox="0 0 200 10" preserveAspectRatio="none" role="img" aria-label="فترة المقارنة"><rect width="{{.PreviousBar}}" height="10"></rect></svg></span></td>
 </tr>
 {{end}}</tbody>
 </table>
@@ -48,84 +47,84 @@
 {{if .ShowNoWalletNote}}<p class="note">فيه {{.ExpensesNoWalletLabel}} من غير محفظة بإجمالي {{.ExpensesNoWalletTotal}} جنيه — بره مصروفات الفرع ده لعدم الربط بفرع.</p>{{end}}
 
 <h2>التحصيلات بمكوناتها</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>المكون</th><th>عدد الحركات</th><th>المبلغ</th></tr>
+<tr><th>المكون</th><th class="num">عدد الحركات</th><th class="num">المبلغ</th></tr>
 </thead>
 <tbody>
-{{range .Collections}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>
-{{end}}<tr><td><strong>الصافي</strong></td><td></td><td><strong>{{.CollectionsTotal}}</strong></td></tr>
+{{range .Collections}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td><td class="num">{{.Amount}}</td></tr>
+{{end}}<tr class="total-tr"><td><strong>الصافي</strong></td><td></td><td class="num"><strong>{{.CollectionsTotal}}</strong></td></tr>
 </tbody>
 </table>
 <p class="note">كل حركة محفظة في الفترة داخلة في مكون واحد من دول، ومجموعهم هو الصافي بالظبط.</p>
 
 <h2>تسوية المحافظ</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>المحفظة</th><th>الرصيد الافتتاحي</th><th>رصيد أول الفترة</th><th>وارد الفترة</th><th>صادر الفترة</th><th>رصيد آخر الفترة</th><th>الرصيد الحالي</th></tr>
+<tr><th>المحفظة</th><th class="num">الرصيد الافتتاحي</th><th class="num">رصيد أول الفترة</th><th class="num">وارد الفترة</th><th class="num">صادر الفترة</th><th class="num">رصيد آخر الفترة</th><th class="num">الرصيد الحالي</th></tr>
 </thead>
 <tbody>
-{{range .Wallets}}<tr><td>{{.Name}}</td><td>{{.Opening}}</td><td>{{.StartBalance}}</td><td>{{.PeriodIn}}</td><td>{{.PeriodOut}}</td><td>{{.EndBalance}}</td><td>{{.CurrentBalance}}</td></tr>
-{{else}}<tr><td colspan="7">مفيش محافظ في النطاق ده</td></tr>
+{{range .Wallets}}<tr><td>{{.Name}}</td><td class="num">{{.Opening}}</td><td class="num">{{.StartBalance}}</td><td class="num">{{.PeriodIn}}</td><td class="num">{{.PeriodOut}}</td><td class="num">{{.EndBalance}}</td><td class="num">{{.CurrentBalance}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش محافظ في النطاق ده</td></tr>
 {{end}}</tbody>
 </table>
 
 <h2>أعلى العملاء</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>العميل</th><th>عدد الفواتير</th><th>الإجمالي</th></tr>
+<tr><th>العميل</th><th class="num">عدد الفواتير</th><th class="num">الإجمالي</th></tr>
 </thead>
 <tbody>
-{{range .TopCustomers}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش فواتير مقفولة مربوطة بعملاء في الفترة دي</td></tr>
+{{range .TopCustomers}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td><td class="num">{{.Amount}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش فواتير مقفولة مربوطة بعملاء في الفترة دي</td></tr>
 {{end}}</tbody>
 </table>
 
 <h2>أعلى الخدمات</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>الخدمة</th><th>عدد البنود</th><th>المبيعات قبل الخصم والضريبة</th></tr>
+<tr><th>الخدمة</th><th class="num">عدد البنود</th><th class="num">المبيعات قبل الخصم والضريبة</th></tr>
 </thead>
 <tbody>
-{{range .TopServices}}<tr><td>{{.Name}}</td><td>{{.Count}}</td><td>{{.Amount}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش بنود فواتير مقفولة في الفترة دي</td></tr>
+{{range .TopServices}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td><td class="num">{{.Amount}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش بنود فواتير مقفولة في الفترة دي</td></tr>
 {{end}}</tbody>
 </table>
 
 <h2>أداء الموظفين</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>الموظف</th><th>أوامر الشغل المسندة</th></tr>
+<tr><th>الموظف</th><th class="num">أوامر الشغل المسندة</th></tr>
 </thead>
 <tbody>
-{{range .Employees}}<tr><td>{{.Name}}</td><td>{{.OrderCount}}</td></tr>
-{{else}}<tr><td colspan="2">مفيش موظفين في النطاق ده</td></tr>
+{{range .Employees}}<tr><td>{{.Name}}</td><td class="num">{{.OrderCount}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="2">مفيش موظفين في النطاق ده</td></tr>
 {{end}}</tbody>
 </table>
 <p class="note">عدد الأوامر المسندة لكل موظف على الإطلاق، مش فترة التقرير بس. الموظف اللي مش مربوط بمستخدم دخول بيظهر — لحد ما يتربط من صفحة المستخدمين.</p>
 
 <h2>أوامر الشغل المسندة للمستخدمين</h2>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>المستخدم المسند إليه</th><th>أوامر الشغل المسندة</th></tr>
+<tr><th>المستخدم المسند إليه</th><th class="num">أوامر الشغل المسندة</th></tr>
 </thead>
 <tbody>
-{{range .Assignees}}<tr><td>{{.Name}}</td><td>{{.OrderCount}}</td></tr>
-{{else}}<tr><td colspan="2">مفيش مستخدمين في النطاق ده</td></tr>
+{{range .Assignees}}<tr><td>{{.Name}}</td><td class="num">{{.OrderCount}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="2">مفيش مستخدمين في النطاق ده</td></tr>
 {{end}}</tbody>
 </table>
 <p class="note">العدد ده بحساب المستخدم اللي الأوامر اتسندت له على الإطلاق في النطاق ده، مش فترة التقرير بس — ده رقم حساب مستخدم، مش رقم أداء موظفين.</p>
 
 <h2>ربحية الشغلانات</h2>
 <p class="note">كل شغلانة (فاتورة مقفولة) في الفترة: الإيراد بعد الخصم ومن غير ضريبة القيمة المضافة، ناقص استردادات نقطة البيع بحصتها من غير ضريبة (الاسترداد بيرجع فلوس مش مخزون، فتكلفة الخامة بتفضل)، ناقص تكلفة الخامة المخصومة من المخزون فعلًا (BOM)، ناقص تكاليف الشغلانة التانية المسجلة في التسعير (وجزء الورق بيتلغي منها بس على قد الخامة المخصومة فعلًا — شغلانة أوفست من غير خصم مخزون ورقها بيبقى محسوب كامل).</p>
-<table>
+<table class="report-table">
 <thead>
-<tr><th>فاتورة</th><th>العميل</th><th>الإيراد</th><th>استردادات POS</th><th>تكلفة الخامة</th><th>أفرخ مخصومة</th><th>تكاليف تانية</th><th>الربح</th></tr>
+<tr><th>فاتورة</th><th>العميل</th><th class="num">الإيراد</th><th class="num">استردادات POS</th><th class="num">تكلفة الخامة</th><th class="num">أفرخ مخصومة</th><th class="num">تكاليف تانية</th><th class="num">الربح</th></tr>
 </thead>
 <tbody>
-{{range .Jobs}}<tr><td>{{.Number}}</td><td>{{.Customer}}</td><td>{{.Revenue}}</td><td>{{.Refunds}}</td><td>{{.MaterialCost}}</td><td>{{.ConsumedSheets}}</td><td>{{.OtherCost}}</td><td>{{.Profit}}</td></tr>
-{{else}}<tr><td colspan="8">مفيش شغلانات مقفولة في الفترة دي</td></tr>
-{{end}}<tr><td colspan="2"><strong>الإجمالي</strong></td><td><strong>{{.JobsRevenue}}</strong></td><td><strong>{{.JobsRefunds}}</strong></td><td><strong>{{.JobsMaterial}}</strong></td><td></td><td><strong>{{.JobsOther}}</strong></td><td><strong>{{.JobsProfit}}</strong></td></tr>
+{{range .Jobs}}<tr><td class="num">{{.Number}}</td><td>{{.Customer}}</td><td class="num">{{.Revenue}}</td><td class="num">{{.Refunds}}</td><td class="num">{{.MaterialCost}}</td><td class="num">{{.ConsumedSheets}}</td><td class="num">{{.OtherCost}}</td><td class="num">{{.Profit}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="8">مفيش شغلانات مقفولة في الفترة دي</td></tr>
+{{end}}<tr class="total-tr"><td colspan="2"><strong>الإجمالي</strong></td><td class="num"><strong>{{.JobsRevenue}}</strong></td><td class="num"><strong>{{.JobsRefunds}}</strong></td><td class="num"><strong>{{.JobsMaterial}}</strong></td><td></td><td class="num"><strong>{{.JobsOther}}</strong></td><td class="num"><strong>{{.JobsProfit}}</strong></td></tr>
 </tbody>
 </table>
 <p class="note">حدود معروفة: لو شغلانة فيها أكتر من خامة/ورق، طرح جزء الورق من التكاليف التانية سقفه إجمالي تكلفة الخامة المخصومة على الفاتورة كلها — مش بيفرق بين نوع ورق والتاني، فممكن خامة تغطي ورق مسجل لخامة تانية في نفس الشغلانة. وبنود كاشير اتعملت قبل ربط المنتج بالفاتورة (قبل تحديث BOM) مالها ربط منتج، فبتعدي من غير خصم مخزون ومش بتتخمن — الخصم بيبدأ من البنود اللي اتسجلت بعد التحديث.</p>

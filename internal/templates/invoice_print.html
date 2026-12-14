@@ -10,28 +10,30 @@
 <main>
 <h1>فاتورة</h1>
 
-{{if .Finalised}}<p>رقم الفاتورة: {{.Number}}</p>{{else}}<p>مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
-<p>الحالة: {{.Status}}</p>
-<p>تاريخ الإنشاء: {{.CreatedAt}}</p>
-<p>العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
+{{if .Finalised}}<p class="meta-line">رقم الفاتورة: {{.Number}}</p>{{else}}<p class="meta-line">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
+<p class="meta-line">الحالة: {{.Status}}</p>
+<p class="meta-line">تاريخ الإنشاء: {{.CreatedAt}}</p>
+<p class="meta-line">العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
 
-<table>
+<table class="report-table print-table">
 <thead>
-<tr><th>البند</th><th>الكمية</th><th>الإجمالي (جنيه)</th></tr>
+<tr><th>البند</th><th class="num">الكمية</th><th class="num">الإجمالي (جنيه)</th></tr>
 </thead>
 <tbody>
-{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Total}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
+{{range .Lines}}<tr><td>{{.Label}}</td><td class="num">{{.Qty}}</td><td class="num">{{.Total}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
-{{if .DiscountPct}}<p>المجموع قبل الخصم: {{.Gross}} جنيه</p>
-<p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
-{{end}}<p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
-<p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
-{{if .Fee}}<p>رسوم دفع: {{.Fee}} جنيه</p>
-{{end}}<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
-{{if .PayCode}}<p>كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
+<div class="totals print-totals">
+{{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} جنيه</p>
+<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
+{{end}}<p class="total-row">المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
+<p class="total-row">ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
+{{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} جنيه</p>
+{{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+</div>
+{{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 </main>
 </body>
 </html>
