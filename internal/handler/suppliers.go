@@ -25,9 +25,19 @@ var suppliersTemplate = template.Must(template.New("suppliers").Parse(templates.
 const suppliersPageSize = 20
 
 type supplierRow struct {
-	Name    string
-	Phone   string
-	Balance string
+	PublicID string
+	Name     string
+	Phone    string
+	Balance  string
+}
+
+type supplierTxnRow struct {
+	SupplierName string
+	KindLabel    string
+	NoteNumber   string
+	Amount       string
+	Note         string
+	CreatedAt    string
 }
 
 type suppliersPage struct {
@@ -42,6 +52,11 @@ type suppliersPage struct {
 	CSRFToken string
 	FormName  string
 	FormPhone string
+	// Wallets feeds the payment wallet picker (only for users who
+	// may move treasury money); Transactions is the recent
+	// payments/adjustment-notes ledger (053).
+	Wallets      []walletRow
+	Transactions []supplierTxnRow
 }
 
 // sectionStore builds the tenant store for the session, writing the
@@ -73,7 +88,7 @@ func (s *Server) SuppliersList(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "suppliers", "view", "مش مسموح لك تشوف الموردين") {
 			return
 		}
-		s.renderSuppliers(w, r, st, http.StatusOK, "", "", "")
+		s.renderSuppliers(w, r, st, sqldb, http.StatusOK, "", "", "")
 	})(w, r)
 }
 
@@ -95,11 +110,11 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 		phone := r.FormValue("phone")
 		if _, err := st.AddSupplier(r.Context(), store.Supplier{Name: name, Phone: phone}); err != nil {
 			if errors.Is(err, store.ErrValidation) {
-				s.renderSuppliers(w, r, st, http.StatusUnprocessableEntity, err.Error(), name, phone)
+				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), name, phone)
 				return
 			}
 			log.Printf("create supplier: %v", err)
-			s.renderSuppliers(w, r, st, http.StatusInternalServerError,
+			s.renderSuppliers(w, r, st, sqldb, http.StatusInternalServerError,
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
 			return
 		}
@@ -108,7 +123,7 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderSuppliers renders the list at status with pagination.
-func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *store.Store, status int, errMsg, formName, formPhone string) {
+func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string) {
 	page := 1
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
@@ -137,10 +152,35 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 	}
 	for _, sup := range suppliers {
 		data.Suppliers = append(data.Suppliers, supplierRow{
-			Name:    sup.Name,
-			Phone:   sup.Phone,
-			Balance: sup.Balance.String(),
+			PublicID: sup.PublicID,
+			Name:     sup.Name,
+			Phone:    sup.Phone,
+			Balance:  sup.Balance.String(),
 		})
+	}
+	if hasTreasuryMovementPermission(r, sqldb) {
+		if sc, ok := quietBranchScope(r, sqldb); ok {
+			if wallets, _, err := st.ListWallets(r.Context(), sc); err == nil {
+				for _, wallet := range wallets {
+					data.Wallets = append(data.Wallets, walletRow{
+						PublicID: wallet.PublicID, Name: wallet.Name,
+						Kind: walletKindLabel(wallet.Kind), Balance: wallet.Balance.String(),
+					})
+				}
+			}
+		}
+	}
+	if txns, err := st.ListSupplierTransactions(r.Context(), 20); err == nil {
+		for _, txn := range txns {
+			data.Transactions = append(data.Transactions, supplierTxnRow{
+				SupplierName: txn.SupplierName,
+				KindLabel:    store.SupplierTransactionKindLabel(txn.Kind),
+				NoteNumber:   txn.NoteNumber,
+				Amount:       txn.Amount.String(),
+				Note:         txn.Note,
+				CreatedAt:    formatInvoiceDate(txn.CreatedAt),
+			})
+		}
 	}
 	pageURL := func(p int) string {
 		values := url.Values{}

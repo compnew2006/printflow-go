@@ -27,6 +27,12 @@ type Paper struct {
 	PriceTrade     *money.Piaster
 	PriceWholesale *money.Piaster
 	StockSheets    int
+	// Unit is the counting unit of branch_stock.qty (migration
+	// 053): sheet (default), ream, pack, roll, kg, meter,
+	// square_meter, piece or liter.
+	Unit string
+	// MinStock is the low-stock threshold in Unit; 0 = none set.
+	MinStock int
 }
 
 // ErrPaperDuplicate marks an AddPaper refused because the same
@@ -62,9 +68,14 @@ func (s *Store) addPaper(ctx context.Context, p Paper, branchID int64) error {
 	if p.GSM <= 0 || p.WidthMM <= 0 || p.HeightMM <= 0 {
 		return validationErrorf("الجرام ومقاس الفرخ لازم يكونوا أكبر من صفر")
 	}
-	if p.PricePerSheet < 0 || p.StockSheets < 0 {
+	if p.PricePerSheet < 0 || p.StockSheets < 0 || p.MinStock < 0 {
 		return validationErrorf("سعر الفرخ والمخزون ما ينفعش يكونوا بالسالب")
 	}
+	unit, err := normalizeUnit(p.Unit)
+	if err != nil {
+		return err
+	}
+	p.Unit = unit
 	publicID, err := newPublicID()
 	if err != nil {
 		return fmt.Errorf("generate paper public id: %w", err)
@@ -75,10 +86,10 @@ func (s *Store) addPaper(ctx context.Context, p Paper, branchID int64) error {
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO papers (public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO papers (public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale, unit, min_stock)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		publicID, p.Kind, p.GSM, p.WidthMM, p.HeightMM, int64(p.PricePerSheet), p.StockSheets,
-		levelArg(p.PriceTrade), levelArg(p.PriceWholesale),
+		levelArg(p.PriceTrade), levelArg(p.PriceWholesale), p.Unit, p.MinStock,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: papers.") {
@@ -91,11 +102,10 @@ func (s *Store) addPaper(ctx context.Context, p Paper, branchID int64) error {
 		if err != nil {
 			return fmt.Errorf("add paper id: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)`,
-			paperID, branchID, p.StockSheets,
-		); err != nil {
-			return fmt.Errorf("seed paper branch stock: %w", err)
+		// Opening balance through the ledger (053): branch_stock,
+		// display total and the 'opening' movement commit together.
+		if err := ledgerStockTx(ctx, tx, paperID, branchID, StockOpening, p.StockSheets, "رصيد افتتاحي عند إضافة الصنف", 0); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -135,12 +145,19 @@ func (s *Store) UpdatePaper(ctx context.Context, publicID string, pricePerSheet 
 		return fmt.Errorf("update paper lookup: %w", err)
 	}
 	if branchID > 0 {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)
-			 ON CONFLICT (paper_id, branch_id) DO UPDATE SET qty = excluded.qty`,
-			paperID, branchID, stockSheets,
-		); err != nil {
-			return fmt.Errorf("update paper branch stock: %w", err)
+		// Setting the branch balance is an adjustment of
+		// (new - current); ledger it (053) so the edit is never an
+		// unexplained balance change. No delta = no ledger row.
+		var current int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE((SELECT qty FROM branch_stock WHERE paper_id = ? AND branch_id = ?), 0)`,
+			paperID, branchID).Scan(&current); err != nil {
+			return fmt.Errorf("read current branch stock: %w", err)
+		}
+		if delta := stockSheets - current; delta != 0 {
+			if err := ledgerStockTx(ctx, tx, paperID, branchID, StockAdjustment, delta, "تعديل مخزون من الكتالوج", 0); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE papers SET price_per_sheet = ?,
@@ -165,7 +182,7 @@ func (s *Store) UpdatePaper(ctx context.Context, publicID string, pricePerSheet 
 // ListPapers returns the tenant's whole paper catalog in id order.
 func (s *Store) ListPapers(ctx context.Context) ([]Paper, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale
+		`SELECT id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, price_trade, price_wholesale, unit, min_stock
 		 FROM papers ORDER BY id`,
 	)
 	if err != nil {
@@ -177,7 +194,7 @@ func (s *Store) ListPapers(ctx context.Context) ([]Paper, error) {
 		var p Paper
 		var price int64
 		var trade, wholesale sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.PublicID, &p.Kind, &p.GSM, &p.WidthMM, &p.HeightMM, &price, &p.StockSheets, &trade, &wholesale); err != nil {
+		if err := rows.Scan(&p.ID, &p.PublicID, &p.Kind, &p.GSM, &p.WidthMM, &p.HeightMM, &price, &p.StockSheets, &trade, &wholesale, &p.Unit, &p.MinStock); err != nil {
 			return nil, fmt.Errorf("scan paper: %w", err)
 		}
 		p.PricePerSheet = money.Piaster(price)
@@ -198,10 +215,10 @@ func (s *Store) ListPapers(ctx context.Context) ([]Paper, error) {
 // not change the tenant total.
 func (s *Store) TransferStock(ctx context.Context, paperID, fromBranchID, toBranchID int64, qty int) error {
 	if qty <= 0 {
-		return fmt.Errorf("كمية التحويل يجب أن تكون أكبر من صفر")
+		return validationErrorf("كمية التحويل يجب أن تكون أكبر من صفر")
 	}
 	if fromBranchID == toBranchID {
-		return fmt.Errorf("لا يمكن التحويل لنفس الفرع")
+		return validationErrorf("لا يمكن التحويل لنفس الفرع")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -222,17 +239,54 @@ func (s *Store) TransferStock(ctx context.Context, paperID, fromBranchID, toBran
 		return fmt.Errorf("debit branch stock rows affected: %w", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("رصيد الفرع المصدر غير كافٍ لتحويل %s", pricing.ArabicCountLabel(qty, "ورقة", "ورقتان", "ورقات"))
+		return validationErrorf("رصيد الفرع المصدر غير كافٍ لتحويل %s", pricing.ArabicCountLabel(qty, "ورقة", "ورقتان", "ورقات"))
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)
-		 ON CONFLICT (paper_id, branch_id) DO UPDATE SET qty = qty + excluded.qty`,
-		paperID, toBranchID, qty,
-	); err != nil {
-		return fmt.Errorf("credit branch stock: %w", err)
+	// Paired ledger rows (053) in the same transaction: the debit
+	// above is transfer_out, the credit below is transfer_in.
+	var fromBalance int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT qty FROM branch_stock WHERE paper_id = ? AND branch_id = ?`,
+		paperID, fromBranchID).Scan(&fromBalance); err != nil {
+		return fmt.Errorf("read source stock balance: %w", err)
+	}
+	if err := insertStockLedgerTx(ctx, tx, &StockMovement{
+		PaperID: paperID, BranchID: fromBranchID, Kind: StockTransferOut,
+		Delta: -qty, BalanceAfter: fromBalance, Reason: "تحويل بين الفروع",
+	}); err != nil {
+		return err
+	}
+	if err := ledgerStockTx(ctx, tx, paperID, toBranchID, StockTransferIn, qty, "تحويل بين الفروع", 0); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit transfer stock: %w", err)
+	}
+	return nil
+}
+
+// SetPaperUnitMinStock edits a paper's counting unit and low-stock
+// threshold by public_id (the catalog edit form). Identity and
+// balances are untouched; an unknown public_id is sql.ErrNoRows.
+func (s *Store) SetPaperUnitMinStock(ctx context.Context, publicID, unit string, minStock int) error {
+	normalized, err := normalizeUnit(unit)
+	if err != nil {
+		return err
+	}
+	if minStock < 0 {
+		return validationErrorf("حد التنبيه للمخزون ما ينفعش يكون بالسالب")
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE papers SET unit = ?, min_stock = ? WHERE public_id = ?`,
+		normalized, minStock, publicID)
+	if err != nil {
+		return fmt.Errorf("update paper unit/min_stock: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update paper unit rows: %w", err)
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
 	}
 	return nil
 }

@@ -533,13 +533,36 @@ type catalogPaperRow struct {
 	// the edit form (whose stock field sets that branch), while
 	// StockSheets is the all-branches display total.
 	BranchStock int
-	Photos      []uploadRow
+	// Unit/UnitLabel/MinStock: counting unit + low-stock
+	// threshold (053); LowStock flags branch balance at/below it.
+	Unit      string
+	UnitLabel string
+	MinStock  int
+	LowStock  bool
+	Photos    []uploadRow
+}
+
+type stockMovementRow struct {
+	PaperLabel   string
+	KindLabel    string
+	Delta        int
+	UnitLabel    string
+	BalanceAfter int
+	Reason       string
+	CreatedAt    string
+}
+
+type unitOption struct {
+	Value string
+	Label string
 }
 
 type catalogPage struct {
-	Error     string
-	Papers    []catalogPaperRow
-	CSRFToken string
+	Error          string
+	Papers         []catalogPaperRow
+	Units          []unitOption
+	StockMovements []stockMovementRow
+	CSRFToken      string
 }
 
 func (s *Server) renderCatalog(w http.ResponseWriter, r *http.Request, uc uploadContext, status int, errMsg string) {
@@ -600,13 +623,33 @@ func (s *Server) renderCatalog(w http.ResponseWriter, r *http.Request, uc upload
 		return
 	}
 	page := catalogPage{Error: errMsg, CSRFToken: token}
+	for _, u := range store.PaperUnits {
+		page.Units = append(page.Units, unitOption{Value: u, Label: store.UnitLabel(u)})
+	}
 	for _, p := range papers {
 		page.Papers = append(page.Papers, catalogPaperRow{
 			PublicID: p.PublicID, Kind: p.Kind, GSM: p.GSM,
 			WidthMM: p.WidthMM, HeightMM: p.HeightMM,
 			PricePerSheet: p.PricePerSheet.String(), StockSheets: p.StockSheets,
 			BranchStock: branchStock[p.ID],
-			Photos:      toUploadRows(photosByPaper[p.ID], "/catalog/papers", true),
+			Unit:        p.Unit, UnitLabel: store.UnitLabel(p.Unit), MinStock: p.MinStock,
+			LowStock: p.MinStock > 0 && branchStock[p.ID] <= p.MinStock,
+			Photos:   toUploadRows(photosByPaper[p.ID], "/catalog/papers", true),
+		})
+	}
+	// Stock ledger (053), branch-scoped like the balances above.
+	moves, _, err := uc.st.ListStockMovements(r.Context(), sc, 50, 0)
+	if err != nil {
+		log.Printf("list stock movements for catalog: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	for _, m := range moves {
+		page.StockMovements = append(page.StockMovements, stockMovementRow{
+			PaperLabel: m.PaperLabel, KindLabel: store.StockMovementKindLabel(m.Kind),
+			Delta: m.Delta, UnitLabel: store.UnitLabel(m.Unit),
+			BalanceAfter: m.BalanceAfter, Reason: m.Reason,
+			CreatedAt: formatInvoiceDate(m.CreatedAt),
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -721,9 +764,19 @@ func (s *Server) CatalogPaperCreate(w http.ResponseWriter, r *http.Request) {
 			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, msg)
 			return
 		}
+		minStock := 0
+		if strings.TrimSpace(r.FormValue("min_stock")) != "" {
+			n, m := intField(r, "min_stock", "حد التنبيه للمخزون", 0, 10_000_000)
+			if m != "" {
+				s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, m)
+				return
+			}
+			minStock = n
+		}
 		err := uc.st.AddPaperWithBranchStock(r.Context(), store.Paper{
 			Kind: kind, GSM: gsm, WidthMM: widthMM, HeightMM: heightMM,
 			PricePerSheet: price, StockSheets: stock,
+			Unit: strings.TrimSpace(r.FormValue("unit")), MinStock: minStock,
 		}, sessionBranchID(user))
 		if errors.Is(err, store.ErrPaperDuplicate) {
 			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity,
@@ -765,6 +818,31 @@ func (s *Server) CatalogPaperUpdate(w http.ResponseWriter, r *http.Request) {
 		if msg != "" {
 			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, msg)
 			return
+		}
+		if unit := strings.TrimSpace(r.FormValue("unit")); unit != "" {
+			minStock := 0
+			if strings.TrimSpace(r.FormValue("min_stock")) != "" {
+				n, m := intField(r, "min_stock", "حد التنبيه للمخزون", 0, 10_000_000)
+				if m != "" {
+					s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, m)
+					return
+				}
+				minStock = n
+			}
+			if err := uc.st.SetPaperUnitMinStock(r.Context(), r.PathValue("publicID"), unit, minStock); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					http.Error(w, "الصنف غير موجود في الكتالوج", http.StatusNotFound)
+					return
+				}
+				if errors.Is(err, store.ErrValidation) {
+					s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, err.Error())
+					return
+				}
+				log.Printf("update catalog paper unit: %v", err)
+				s.renderCatalog(w, r, uc, http.StatusInternalServerError,
+					"حصلت مشكلة من عندنا — حاول تاني بعد شوية")
+				return
+			}
 		}
 		err := uc.st.UpdatePaper(r.Context(), r.PathValue("publicID"), price, stock, sessionBranchID(user))
 		if errors.Is(err, sql.ErrNoRows) {
