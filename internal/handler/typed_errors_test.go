@@ -49,10 +49,10 @@ func TestProvisionErrorMessageIsTyped(t *testing.T) {
 	}
 	// Wrapped sentinels with reworded text still map to their
 	// specific Arabic message.
-	if got := provisionErrorMessage(fmt.Errorf("reworded: %w", tenant.ErrTenantSlugExists)); got != "الـ slug ده مستخدَم قبل كده — اختار slug تاني" {
+	if got := provisionErrorMessage(fmt.Errorf("reworded: %w", tenant.ErrTenantSlugExists)); got != "المعرّف ده مستخدَم قبل كده — اختار معرّف تاني" {
 		t.Errorf("provisionErrorMessage(ErrTenantSlugExists) = %q", got)
 	}
-	if got := provisionErrorMessage(fmt.Errorf("reworded: %w", tenant.ErrInvalidTenantSlug)); got != "الـ slug لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system" {
+	if got := provisionErrorMessage(fmt.Errorf("reworded: %w", tenant.ErrInvalidTenantSlug)); got != "معرّف المطبعة لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system" {
 		t.Errorf("provisionErrorMessage(ErrInvalidTenantSlug) = %q", got)
 	}
 }
