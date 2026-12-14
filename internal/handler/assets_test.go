@@ -27,10 +27,22 @@ func newAssetsCostsServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	return ts
 }
 
+// assertNoInline pins the CSP contract (default-src 'self'): no
+// inline style/script anywhere on the page. The same-origin
+// external clients are allowed — the shell loads live.js on every
+// page, kanban/pos on theirs (same allowlist as templates_test).
 func assertNoInline(t *testing.T, body string) {
 	t.Helper()
+	rest := body
+	for _, allowed := range []string{
+		`<script src="/static/live.js" defer></script>`,
+		`<script src="/static/kanban.js" defer></script>`,
+		`<script src="/static/pos.js" defer></script>`,
+	} {
+		rest = strings.ReplaceAll(rest, allowed, "")
+	}
 	for _, banned := range []string{"<style", "style=", "<script"} {
-		if strings.Contains(body, banned) {
+		if strings.Contains(rest, banned) {
 			t.Fatalf("page contains %q (CSP would block it); body: %s", banned, body)
 		}
 	}

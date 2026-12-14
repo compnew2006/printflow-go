@@ -111,11 +111,7 @@ func TestReportsPricingGate(t *testing.T) {
 		t.Fatalf("reports note still claims sales come from invoice lines only; body: %s", body)
 	}
 	// CSP default-src 'self': no inline style or script, ever.
-	for _, banned := range []string{"<style", "style=", "<script"} {
-		if strings.Contains(body, banned) {
-			t.Fatalf("reports page contains %q (CSP would block it); body: %s", banned, body)
-		}
-	}
+	assertNoInline(t, body)
 }
 
 // Bad dates are a 422 with an Arabic message (documented choice);

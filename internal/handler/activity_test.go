@@ -76,11 +76,7 @@ func TestActivityAnonymousAndWorkshopGate(t *testing.T) {
 			t.Fatalf("activity page missing %q; body: %s", want, body)
 		}
 	}
-	for _, banned := range []string{"<style", "style=", "<script"} {
-		if strings.Contains(body, banned) {
-			t.Fatalf("activity page contains %q (CSP); body: %s", banned, body)
-		}
-	}
+	assertNoInline(t, body)
 }
 
 // Filters actually filter server-side and are preserved in the form.

@@ -82,11 +82,7 @@ func TestReportDetailPageAndCSV(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, "طباعة") || !strings.Contains(body, "200.00") {
 		t.Fatalf("top-products = %d; body: %s", status, body)
 	}
-	for _, banned := range []string{"<style", "style=", "<script"} {
-		if strings.Contains(body, banned) {
-			t.Fatalf("detail page contains %q (CSP)", banned)
-		}
-	}
+	assertNoInline(t, body)
 	// CSV mirrors the page table, BOM + Arabic header.
 	status, body, _ = getCustomers(t, ts, "/reports/top-products/export.csv?from=2026-12-01&to=2026-12-31", mgr)
 	if status != http.StatusOK || !strings.HasPrefix(body, "\ufeff") ||

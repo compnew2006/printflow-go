@@ -80,11 +80,7 @@ func TestVATReportPageAndCSV(t *testing.T) {
 			t.Fatalf("vat page missing %q; body: %s", want, body)
 		}
 	}
-	for _, banned := range []string{"<style", "style=", "<script"} {
-		if strings.Contains(body, banned) {
-			t.Fatalf("vat page contains %q (CSP); body: %s", banned, body)
-		}
-	}
+	assertNoInline(t, body)
 
 	status, header, csvBody := getExport(t, ts, "/reports/vat.csv?from=2026-12-01&to=2026-12-31", mgr)
 	if status != http.StatusOK {

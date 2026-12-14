@@ -99,11 +99,7 @@ func TestSheetCutCalculatorExactExample(t *testing.T) {
 		t.Fatalf("SVG piece rects = %d, want 48; body: %s", n, body)
 	}
 	// CSP-safe: no inline style/script anywhere on the page.
-	for _, banned := range []string{"<style", "style=", "<script"} {
-		if strings.Contains(body, banned) {
-			t.Fatalf("page contains CSP-blocked %q; body: %s", banned, body)
-		}
-	}
+	assertNoInline(t, body)
 	// Form echoes survive the result render.
 	if !strings.Contains(body, `value="122"`) || !strings.Contains(body, `value="300"`) {
 		t.Fatalf("result page lost form echoes; body: %s", body)

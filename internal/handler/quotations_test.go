@@ -102,9 +102,8 @@ func TestQuotationsCreateListConvertDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Validity is required server-side and marked required in the UI.
-	if !strings.Contains(body, "صالح لحد تاريخ (مطلوب") ||
-		!strings.Contains(body, `name="valid_until" value="" required`) &&
-			!strings.Contains(body, `name="valid_until"`) {
+	if !strings.Contains(body, "صالح لحد تاريخ") ||
+		!strings.Contains(body, `name="valid_until" value="" required`) {
 		t.Fatalf("valid_until not marked required; body: %s", body)
 	}
 	// Convert -> PRG to the created draft invoice (convert used to
