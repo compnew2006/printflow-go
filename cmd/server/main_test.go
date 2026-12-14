@@ -517,8 +517,11 @@ func buildScenarioBinary(t *testing.T) string {
 // cleanup so a failure path never leaves a stray server behind.
 func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, <-chan error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// Build first: the 60s server-lifetime clock must not tick
+	// during the once-only build (allowed 120s on a cold cache),
+	// or the first scenario's server starts with an expired context.
 	bin := buildScenarioBinary(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 
 	cmd := exec.CommandContext(ctx, bin)
 	// Drop any inherited PRINTFLOW_ADMIN_PASSWORD so only a test that
