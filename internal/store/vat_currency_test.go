@@ -88,3 +88,41 @@ func TestConfigurableVATAndCurrency(t *testing.T) {
 		t.Fatalf("pay 1150.00 at 15%%: balance %d err %v", balance, err)
 	}
 }
+
+// Quotation conversion snapshots the tenant VAT rate onto the draft
+// it creates, exactly like CreateDraft — a 15% tenant's converted
+// invoice must not fall back to the 1400 column default.
+func TestQuotationConvertSnapshotsVAT(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxCustomers: 500, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
+	org, err := s.OrgSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org.VATBps = 1500
+	if err := s.SaveOrgSettings(ctx, org, 1); err != nil {
+		t.Fatal(err)
+	}
+	cust, err := s.AddCustomer(ctx, store.Customer{Name: "عميل تحويل الضريبة"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.AddQuotationWithLines(ctx, store.Quotation{
+		CustomerID: cust.ID, ValidUntil: "2026-12-31", BranchID: 1, CreatedBy: 1,
+	}, []store.SizedLineInput{{Label: "فلاير", Mode: "unit", Qty: 10, UnitPrice: 1000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := s.ConvertQuotation(ctx, q.PublicID, 7, store.BranchScope{BranchID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := s.InvoiceByPublicID(ctx, conv.InvoicePublicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.VATBps != 1500 {
+		t.Fatalf("converted draft VATBps = %d, want 1500 snapshot from org_settings", inv.VATBps)
+	}
+}

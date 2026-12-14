@@ -173,14 +173,19 @@ func (s *Server) OrgSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Empty finance fields (identity-only submit) keep the
-		// stored currency instead of failing validation.
-		if form.BaseCurrency == "" || form.CurrencySymbol == "" {
+		// stored values instead of failing validation or resetting
+		// to defaults: an empty vat_percent keeps the stored rate
+		// (a tenant on 15% must not silently drop to 14%).
+		if form.BaseCurrency == "" || form.CurrencySymbol == "" || trimSpace(form.VATPercent) == "" {
 			if cur, err := st.OrgSettings(r.Context()); err == nil {
 				if form.BaseCurrency == "" {
 					form.BaseCurrency = cur.BaseCurrency
 				}
 				if form.CurrencySymbol == "" {
 					form.CurrencySymbol = cur.CurrencySymbol
+				}
+				if trimSpace(form.VATPercent) == "" {
+					form.VATPercent = vatPercentLabel(cur.VATBps)
 				}
 			}
 		}
@@ -293,8 +298,9 @@ func pad2(n int) string {
 
 // parseVATPercent parses a strict percent string ("14", "15",
 // "14.5", "14.25") to basis points; no sign, no commas, max 2
-// decimals, 0..100. Empty means the Egypt default 14 — a form that
-// predates the field must not zero the rate.
+// decimals, 0..100. Empty reaches here only when the stored rate
+// could not be loaded (the handler fills it from org_settings
+// first); then the Egypt default 14 applies rather than zeroing.
 func parseVATPercent(raw string) (int, bool) {
 	raw = trimSpace(raw)
 	if raw == "" {

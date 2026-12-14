@@ -72,3 +72,43 @@ func TestSettingsVATCurrencyRenderOnInvoice(t *testing.T) {
 		}
 	}
 }
+
+// An identity-only submit (empty vat_percent) keeps the stored VAT
+// rate instead of resetting it to the 14% default.
+func TestSettingsEmptyVATPercentKeepsStoredRate(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234572", "mgr-finance2", "management")
+	srv := handler.New(sqldb)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("/logout", srv.Logout)
+	mux.HandleFunc("GET /settings", srv.OrgSettingsPage)
+	mux.HandleFunc("POST /settings", srv.OrgSettingsUpdate)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+
+	mgr := loginAs(t, ts, "mgr-finance2")
+	_, body, _ := getCustomers(t, ts, "/settings", mgr)
+	csrf := extractCSRFToken(t, body)
+	if status, body, _ := postCustomerForm(t, ts, "/settings", url.Values{
+		"csrf_token": {csrf}, "vat_percent": {"15"},
+		"base_currency": {"SAR"}, "currency_symbol": {"ريال"},
+	}, mgr); status != http.StatusSeeOther {
+		t.Fatalf("save 15%% = %d; body: %s", status, body)
+	}
+	// Empty vat_percent (and empty currency fields): identity only.
+	if status, body, _ := postCustomerForm(t, ts, "/settings", url.Values{
+		"csrf_token": {csrf}, "name": {"مطبعة الرياض"},
+		"vat_percent": {""}, "base_currency": {""}, "currency_symbol": {""},
+	}, mgr); status != http.StatusSeeOther {
+		t.Fatalf("identity-only save = %d; body: %s", status, body)
+	}
+	var vatBps int
+	var baseCurrency string
+	if err := sqldb.QueryRow(`SELECT vat_bps, base_currency FROM org_settings WHERE id = 1`).Scan(&vatBps, &baseCurrency); err != nil {
+		t.Fatal(err)
+	}
+	if vatBps != 1500 || baseCurrency != "SAR" {
+		t.Fatalf("stored finance after empty submit = %d bps %s, want 1500 SAR", vatBps, baseCurrency)
+	}
+}
