@@ -65,6 +65,7 @@
 
   /* Semantic: solid fill + text/background/border triples. */
   --color-success: #177245; /* white text 5.6:1 */
+  --color-on-success: #fff; /* semantic fill text: never the tenant on-accent, which flips dark on a light primary colour */
   --color-success-hover: #125c37;
   --color-success-text: #14532d;
   --color-success-bg: #e6f4ea;
@@ -181,6 +182,7 @@
   --color-focus: #4ade80;
 
   --color-success: #35c26e;
+  --color-on-success: #06281a;
   --color-success-hover: #4ade80;
   --color-success-text: #86efac;
   --color-success-bg: #173d27;
@@ -376,7 +378,7 @@ button:focus-visible, .btn:focus-visible {
 }
 
 .btn-success {
-  color: var(--color-on-accent);
+  color: var(--color-on-success);
   background: var(--color-success);
   border-color: var(--color-success);
 }
@@ -2528,7 +2530,7 @@ td.price-cell { min-width: 13rem; }
   width: 100%;
   min-height: 3rem;
   font-size: var(--text-lg);
-  color: var(--color-on-accent);
+  color: var(--color-on-success);
   background: var(--color-success);
   border-color: var(--color-success);
 }
@@ -4310,4 +4312,59 @@ body.portal-page td { overflow-wrap: anywhere; }
     flex: 1 1 auto;
     justify-content: center;
   }
+}
+
+/* ---- 29. Primary colour (appearance settings) -------------------- */
+/* Preset swatches carry their colour as classes: the CSP blocks
+   inline style, and the palette is fixed (store.PrimaryColorPresets
+   — keep these hexes in sync). The custom swatch and the live
+   preview are painted by live.js through CSSOM, which CSP allows. */
+body.settings-page .primary-presets {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-3);
+}
+body.settings-page .primary-preset {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-min);
+  cursor: pointer;
+}
+body.settings-page .primary-swatch {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-sm);
+}
+body.settings-page .primary-swatch-0b6e4f { background: #0b6e4f; }
+body.settings-page .primary-swatch-1d4ed8 { background: #1d4ed8; }
+body.settings-page .primary-swatch-6d28d9 { background: #6d28d9; }
+body.settings-page .primary-swatch-c2410c { background: #c2410c; }
+body.settings-page .primary-swatch-0f766e { background: #0f766e; }
+body.settings-page .primary-swatch-be123c { background: #be123c; }
+body.settings-page .primary-swatch-475569 { background: #475569; }
+body.settings-page .primary-swatch-custom { background: var(--color-accent); }
+body.settings-page .primary-hex {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+body.settings-page .primary-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+body.settings-page .primary-preview-chip {
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-semibold);
 }

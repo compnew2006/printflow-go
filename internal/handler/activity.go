@@ -70,6 +70,8 @@ var activityActionLabels = map[string]string{
 	"pos.product.create":       "أضاف منتج نقطة بيع",
 	"bom.create":               "ربط خامة بمنتج (BOM)",
 	"bom.delete":               "حذف خامة منتج (BOM)",
+	"settings.appearance":      "غيّر المظهر الافتراضي",
+	"settings.primary_color":   "غيّر اللون الأساسي",
 }
 
 var activityEntityLabels = map[string]string{
@@ -86,6 +88,7 @@ var activityEntityLabels = map[string]string{
 	"asset":                "أصل ثابت",
 	"proof":                "بروفة",
 	"product_bom_line":     "خامة منتج",
+	"org_settings":         "إعدادات المنظمة",
 }
 
 func activityLabel(labels map[string]string, code string) string {

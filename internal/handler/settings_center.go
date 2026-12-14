@@ -44,6 +44,9 @@ type settingsCenterPage struct {
 	InvoicePreview string
 	QuotePreview   string
 	Theme          string
+	PrimaryColor   string
+	Presets        []primaryPresetOption
+	IsCustomColor  bool
 	Branches       []store.Branch
 	Templates      []store.WhatsAppTemplate
 
@@ -77,6 +80,10 @@ func (s *Server) renderSettingsCenter(w http.ResponseWriter, r *http.Request, st
 		page.QuotePreview = page.Numbering.Preview("quote")
 	case "appearance":
 		page.Theme, loadErr = st.ThemeDefault(ctx)
+		if loadErr == nil {
+			page.PrimaryColor, loadErr = st.PrimaryColor(ctx)
+		}
+		page.Presets, page.IsCustomColor = primaryPresetOptions(page.PrimaryColor)
 	case "branches":
 		page.Branches, loadErr = st.ListBranches(ctx)
 	case "templates":
@@ -220,11 +227,57 @@ func (s *Server) SettingsNumberingUpdate(w http.ResponseWriter, r *http.Request)
 		})(w, r)
 }
 
-// SettingsAppearanceUpdate serves POST /settings/appearance.
+// primaryPresetOption is one palette radio on the appearance page.
+type primaryPresetOption struct {
+	Name    string
+	Hex     string
+	Swatch  string // style.css class carrying the swatch colour (CSP: no inline style)
+	Checked bool
+}
+
+// primaryPresetOptions marks the stored colour's preset, or
+// reports it as custom when it matches no preset.
+func primaryPresetOptions(current string) ([]primaryPresetOption, bool) {
+	options := make([]primaryPresetOption, 0, len(store.PrimaryColorPresets))
+	isCustom := true
+	for _, preset := range store.PrimaryColorPresets {
+		checked := preset.Hex == current
+		if checked {
+			isCustom = false
+		}
+		options = append(options, primaryPresetOption{
+			Name: preset.Name, Hex: preset.Hex,
+			Swatch:  "primary-swatch-" + strings.TrimPrefix(preset.Hex, "#"),
+			Checked: checked,
+		})
+	}
+	return options, isCustom
+}
+
+// SettingsAppearanceUpdate serves POST /settings/appearance:
+// theme default + primary colour (preset radio, custom hex, or
+// the reset button back to the default green), one transaction
+// in store.SaveAppearance. Fields absent from the form keep
+// their stored values.
 func (s *Server) SettingsAppearanceUpdate(w http.ResponseWriter, r *http.Request) {
 	s.settingsCenterPost("appearance", "/settings/appearance?saved=1",
 		func(r *http.Request, st *store.Store, userID int64) error {
-			return st.SaveThemeDefault(r.Context(), r.FormValue("theme_default"), userID)
+			if r.FormValue("primary_reset") == "1" {
+				return st.SaveAppearance(r.Context(), "", store.DefaultPrimaryColor, userID)
+			}
+			color := ""
+			switch preset := r.FormValue("primary_preset"); preset {
+			case "":
+				// No colour field: theme-only save (older form).
+			case "custom":
+				color = strings.TrimSpace(r.FormValue("primary_custom"))
+				if color == "" {
+					color = r.FormValue("primary_picker")
+				}
+			default:
+				color = preset
+			}
+			return st.SaveAppearance(r.Context(), r.FormValue("theme_default"), color, userID)
 		})(w, r)
 }
 

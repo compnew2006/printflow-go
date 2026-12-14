@@ -22,6 +22,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -42,6 +43,11 @@ type orgHeader struct {
 	OrgMobile      string
 	OrgAddress     string
 	OrgLogoURL     string
+	// PrimaryCSSURL is this surface's tenant colour stylesheet
+	// (primary_color.go), derived from the logo URL: every logo
+	// surface (/settings/logo, /shop/{slug}/logo, /p/{token}/logo)
+	// has a sibling primary.css resolving the tenant the same way.
+	PrimaryCSSURL  string
 	CurrencySymbol string
 }
 
@@ -56,6 +62,9 @@ func orgHeaderFor(o store.OrgSettings, logoURL string) orgHeader {
 	}
 	if o.HasLogo {
 		h.OrgLogoURL = logoURL
+	}
+	if strings.HasSuffix(logoURL, "/logo") {
+		h.PrimaryCSSURL = strings.TrimSuffix(logoURL, "/logo") + "/primary.css"
 	}
 	return h
 }
