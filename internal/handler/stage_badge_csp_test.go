@@ -99,16 +99,19 @@ func TestStageBadgeCustomColourFallsBackNeutral(t *testing.T) {
 }
 
 // TestStageBadgeCSSClasses: every badge class the handler can emit
-// exists in the external stylesheet with its seeded colour, plus the
+// exists in the external stylesheet with its badge colour, plus the
 // base .stage badge shape (it used to live in tracking.html's inline
-// <style> block, which CSP blocks too).
+// <style> block, which CSP blocks too). Purple/green are the seeded
+// hues darkened one step (polish PR 3) so white badge text clears
+// 4.5:1 contrast; the handler still maps the seeded DB colours
+// (#8b5cf6 / #059669) to these classes.
 func TestStageBadgeCSSClasses(t *testing.T) {
 	for class, colour := range map[string]string{
 		".stage-badge--grey":    "#6b7280",
-		".stage-badge--purple":  "#8b5cf6",
+		".stage-badge--purple":  "#7c3aed",
 		".stage-badge--blue":    "#2563eb",
 		".stage-badge--amber":   "#d97706",
-		".stage-badge--green":   "#059669",
+		".stage-badge--green":   "#047857",
 		".stage-badge--dark":    "#374151",
 		".stage-badge--neutral": "#6b7280",
 	} {

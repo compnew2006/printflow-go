@@ -12,6 +12,9 @@
    Polish PR 2 (dashboard + lists): KPI strip, tiles, table
    density/zebra/sticky header, filter bars, pagination/back
    links, empty states and status badges on the list pages.
+   Polish PR 3 (work order + tracking + order views): scrollable
+   pricing tab bar, form grids, totals hierarchy, stage-badge
+   contrast, scan/sheet-cut/die-cut, customer profile, invoice.
    There is no dark mode in the product, so none is added here. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
@@ -49,6 +52,17 @@
   --color-info-text: #175d8a;
   --color-info-bg: #e8f1f8;
   --color-info-border: #aecfe6;
+
+  /* Stage badges: seeded hues, purple/green darkened one step so
+     white badge text clears 4.5:1 (seeded #8b5cf6 was 4.23:1 and
+     #059669 was 3.77:1; these are 5.70:1 and 5.48:1). */
+  --color-stage-grey: #6b7280;
+  --color-stage-purple: #7c3aed;
+  --color-stage-blue: #2563eb;
+  --color-stage-amber: #d97706;
+  --color-stage-amber-text: #3a2400;
+  --color-stage-green: #047857;
+  --color-stage-dark: #374151;
 
   /* Spacing: 4px base scale. */
   --space-1: .25rem;
@@ -429,25 +443,25 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
 /* Stage badges (FIX-BADGE-CSP): CSP blocks inline style attributes,
    so badge colours are classes here, never inline. Seeded stage
    colours (migration 022) map one class each; a tenant-custom
-   colour falls back to --neutral. Colours are pinned by tests —
-   do not retune them here. */
+   colour falls back to --neutral. The hues live in the stage
+   tokens above (purple/green darkened for contrast, PR 3). */
 .stage {
   display: inline-block;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
   color: #fff;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.5;
   white-space: nowrap;
 }
-.stage-badge--grey { background: #6b7280; }
-.stage-badge--purple { background: #8b5cf6; }
-.stage-badge--blue { background: #2563eb; }
-.stage-badge--amber { background: #d97706; color: #3a2400; }
-.stage-badge--green { background: #059669; }
-.stage-badge--dark { background: #374151; }
-.stage-badge--neutral { background: #6b7280; }
+.stage-badge--grey { background: var(--color-stage-grey); }
+.stage-badge--purple { background: var(--color-stage-purple); }
+.stage-badge--blue { background: var(--color-stage-blue); }
+.stage-badge--amber { background: var(--color-stage-amber); color: var(--color-stage-amber-text); }
+.stage-badge--green { background: var(--color-stage-green); }
+.stage-badge--dark { background: var(--color-stage-dark); }
+.stage-badge--neutral { background: var(--color-stage-grey); }
 
 /* Generic soft badge for later PRs. */
 .badge {
@@ -694,7 +708,7 @@ body.sheetcut-page, body.portal-page, body.portal-link-page,
 body.followups-page, body.proofs-page, body.purchase-orders-page,
 body.purchase-order-page, body.scan-page, body.shipments-page,
 body.work-ticket-page, body.obligations-page,
-body.installation-calendar-page {
+body.installation-calendar-page, body.invoice-page {
   padding: var(--space-4);
 }
 
@@ -712,7 +726,8 @@ body.portal-link-page main, body.followups-page main,
 body.proofs-page main, body.purchase-orders-page main,
 body.purchase-order-page main, body.scan-page main,
 body.shipments-page main, body.work-ticket-page main,
-body.obligations-page main, body.installation-calendar-page main {
+body.obligations-page main, body.installation-calendar-page main,
+body.invoice-page main {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -737,7 +752,7 @@ body.diecut-page main, body.catalog-page main,
 body.sheetcut-page main, body.portal-page main,
 body.followups-page main, body.proofs-page main,
 body.purchase-order-page main, body.shipments-page main,
-body.obligations-page main,
+body.obligations-page main, body.invoice-page main,
 body.installation-calendar-page main { max-width: 64rem; }
 body.invoice-print-page main, body.work-ticket-page main { max-width: 48rem; }
 body.portal-link-page main, body.scan-page main { max-width: 40rem; }
@@ -1121,7 +1136,7 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   body.followups-page, body.proofs-page, body.purchase-orders-page,
   body.purchase-order-page, body.scan-page, body.shipments-page,
   body.work-ticket-page, body.obligations-page,
-  body.installation-calendar-page {
+  body.installation-calendar-page, body.invoice-page {
     padding: var(--space-2);
   }
 
@@ -1139,7 +1154,8 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   body.proofs-page main, body.purchase-orders-page main,
   body.purchase-order-page main, body.scan-page main,
   body.shipments-page main, body.work-ticket-page main,
-  body.obligations-page main, body.installation-calendar-page main {
+  body.obligations-page main, body.installation-calendar-page main,
+  body.invoice-page main {
     padding: var(--space-4);
     border-radius: var(--radius-md);
   }
@@ -1194,7 +1210,11 @@ body.purchase-orders-page main > h1, body.shipments-page main > h1,
 body.activity-page main > h1, body.followups-page main > h1,
 body.obligations-page main > h1,
 body.installation-calendar-page main > h1, body.users-page main > h1,
-body.admin-page main > h1 {
+body.admin-page main > h1, body.workorder-page main > h1,
+body.tracking-page main > h1, body.order-page main > h1,
+body.scan-page main > h1, body.sheetcut-page main > h1,
+body.diecut-page main > h1, body.customer-profile-page main > h1,
+body.invoice-page main > h1 {
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--color-border);
   margin-bottom: var(--space-5);
@@ -1210,7 +1230,10 @@ body.purchase-orders-page main h2, body.shipments-page main h2,
 body.activity-page main h2, body.followups-page main h2,
 body.obligations-page main h2,
 body.installation-calendar-page main h2, body.users-page main h2,
-body.admin-page main h2 {
+body.admin-page main h2, body.tracking-page main h2,
+body.order-page main h2, body.sheetcut-page main h2,
+body.diecut-page main h2, body.customer-profile-page main h2,
+body.invoice-page main h2 {
   margin-top: var(--space-8);
 }
 
@@ -1328,4 +1351,280 @@ body.users-page h4 { margin: var(--space-5) 0 var(--space-2); }
 @media (max-width: 40rem) {
   body.users-page section { padding: var(--space-4); }
   .prefs-bar button { width: 100%; }
+}
+
+/* ---- 22. Work order + tracking + order views (polish PR 3) ------ */
+/* Pricing tabs, form grids, totals hierarchy, and the scan /
+   sheet-cut / die-cut / customer-profile / invoice staff pages.
+   Class hooks only: no Arabic copy or pricing logic changed. */
+
+/* Quiet meta line (customer / invoice header facts). */
+.meta-line { margin-bottom: var(--space-2); overflow-wrap: anywhere; }
+.amount { font-variant-numeric: tabular-nums; }
+
+/* Two-column form grid (sheet-cut); the check row and the submit
+   span the full width. Number fields stay paired at 390px. */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.form-grid label { margin-bottom: 0; min-width: 0; }
+.form-grid label.check, .form-grid button { grid-column: 1 / -1; }
+.form-grid button { justify-self: start; }
+
+/* Totals hierarchy: one tinted box at the inline end, ruled rows,
+   the grand total set apart by size, weight and a stronger rule.
+   Row text stays one contiguous string (tests pin it), so the
+   hierarchy is carried by the box, not by splitting label/amount. */
+body.workorder-page .totals, body.invoice-page .totals {
+  max-width: 30rem;
+  margin: var(--space-4) 0 var(--space-5);
+  margin-inline-start: auto;
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.6;
+}
+.total-row {
+  padding-block: var(--space-1);
+  border-bottom: 1px dashed var(--color-success-border);
+  overflow-wrap: anywhere;
+}
+.total-row--grand {
+  border-bottom: none;
+  border-top: 2px solid var(--color-accent);
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  font-size: var(--text-lg);
+  color: var(--color-accent-text);
+}
+
+/* Work order: the 12 pricing tabs are anchor links to their
+   sections. One scrollable row (never wraps into a wall of pills
+   on mobile), sticky under the card top while the long page
+   scrolls, 44px targets. The active tab follows :target in pure
+   CSS — no script, CSP-safe; offset is active before any jump. */
+body.workorder-page .tabs {
+  position: sticky;
+  top: var(--space-2);
+  z-index: 6;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  padding-block: var(--space-2);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+body.workorder-page .tabs a {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-height: var(--touch-min);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  /* No background transition: the :target active state below must
+     land instantly on the jump, not fade in after it. */
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+body.workorder-page .tabs a:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+body.workorder-page main:not(:has(> h2:target)) .tabs a[href="#tab-offset"],
+body.workorder-page main:has(> #tab-offset:target) .tabs a[href="#tab-offset"],
+body.workorder-page main:has(> #tab-digital:target) .tabs a[href="#tab-digital"],
+body.workorder-page main:has(> #tab-outdoor:target) .tabs a[href="#tab-outdoor"],
+body.workorder-page main:has(> #tab-silkscreen:target) .tabs a[href="#tab-silkscreen"],
+body.workorder-page main:has(> #tab-laser:target) .tabs a[href="#tab-laser"],
+body.workorder-page main:has(> #tab-carton:target) .tabs a[href="#tab-carton"],
+body.workorder-page main:has(> #tab-external:target) .tabs a[href="#tab-external"],
+body.workorder-page main:has(> #tab-direct:target) .tabs a[href="#tab-direct"],
+body.workorder-page main:has(> #tab-services:target) .tabs a[href="#tab-services"],
+body.workorder-page main:has(> #tab-ncr:target) .tabs a[href="#tab-ncr"],
+body.workorder-page main:has(> #tab-books:target) .tabs a[href="#tab-books"],
+body.workorder-page main:has(> #tab-sized:target) .tabs a[href="#tab-sized"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* Each pricing section: ruled heading clear of the sticky tab bar. */
+body.workorder-page main > h2 {
+  margin-top: var(--space-10);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+  scroll-margin-top: 5rem;
+}
+body.workorder-page main > h2:target { color: var(--color-accent-text); }
+body.workorder-page .row { gap: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
+body.workorder-page .row label { margin-bottom: 0; min-width: 0; }
+/* Price tiers read as من / لحد / السعر triples at every width. */
+body.workorder-page .tier-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+body.workorder-page fieldset { background: var(--color-surface-muted); }
+/* Finishing options: check chips, checked state reads at a glance. */
+body.workorder-page fieldset label.check {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  padding-inline: var(--space-3);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+body.workorder-page fieldset label.check:has(> input:checked) {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: 600;
+}
+
+/* Tracking: filter pills get a border so the inactive state still
+   reads as a control; row links stack with full touch height. */
+body.tracking-page .filters a { border: 1px solid var(--color-border-strong); }
+body.tracking-page .filters a.active { border-color: var(--color-accent); }
+body.tracking-page td.row-links { min-width: 9rem; }
+body.tracking-page td.row-links a {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding-block: var(--space-1);
+}
+body.tracking-page form.stage-form { align-items: center; min-width: 13rem; }
+body.tracking-page form.stage-form select { min-width: 0; }
+body.tracking-page form.settings label:nth-of-type(1) { flex: 2 1 12rem; }
+body.tracking-page form.settings label:nth-of-type(2),
+body.tracking-page form.settings label:nth-of-type(3) { flex: 0 1 8rem; }
+body.tracking-page form.settings input[type="color"] { width: 100%; min-height: var(--touch-min); }
+
+/* Workshop / management order view: ruled fact rows, stage pills
+   centred, price/profit as tabular amounts. */
+body.order-page dl { gap: 0 var(--space-4); }
+body.order-page dt, body.order-page dd {
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+body.order-page dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+body.order-page dd.amount { font-weight: 700; color: var(--color-accent-text); }
+body.order-page .stages li {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+}
+body.order-page .stages li.current { box-shadow: var(--shadow-sm); }
+
+/* Scan: one big code field, full-width submit, result notices. */
+body.scan-page .scan-form { margin: var(--space-5) 0; }
+body.scan-page .scan-form input {
+  font-size: var(--text-lg);
+  padding: var(--space-3) var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+body.scan-page .scan-form button { width: 100%; margin-top: var(--space-2); }
+body.scan-page .notice strong, body.scan-page .warning strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sheet-cut result: tinted panel, ruled result rows. */
+body.sheetcut-page .result {
+  margin-top: var(--space-6);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+}
+body.sheetcut-page .result h2 { margin-top: 0; }
+body.sheetcut-page .result-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+body.sheetcut-page .result-list li {
+  padding-block: var(--space-2);
+  border-bottom: 1px dashed var(--color-success-border);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+body.sheetcut-page .result-list li:last-child { border-bottom: none; }
+
+/* Die-cut: upload row like catalog's; delete confirm inline. */
+body.diecut-page .upload-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+}
+body.diecut-page .upload-form label { flex: 1 1 min(100%, 16rem); margin-bottom: 0; }
+body.diecut-page .delete-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+}
+body.diecut-page td label.check { margin: 0; }
+
+/* Customer profile: live portal links as rows, delete in a
+   danger-tinted zone so it never reads as a routine action. */
+body.customer-profile-page .portal-token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+body.customer-profile-page .portal-token form { margin: 0; }
+.danger-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  background: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.danger-zone label.check { margin: 0; }
+
+/* Invoice staff view: pay code and the finalise action set apart. */
+body.invoice-page .pay-code { margin-bottom: var(--space-5); }
+body.invoice-page .pay-code strong { letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+body.invoice-page .finalise-form {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+
+@media (max-width: 40rem) {
+  body.workorder-page .tabs { top: var(--space-1); }
+  body.workorder-page main > h2 { margin-top: var(--space-8); }
+  body.workorder-page .tier-row { gap: var(--space-2); }
+  body.workorder-page .totals, body.invoice-page .totals { max-width: none; }
+  .form-grid { gap: var(--space-3); }
+  .form-grid button { justify-self: stretch; }
+  body.sheetcut-page .result { padding: var(--space-4); }
+  body.customer-profile-page .portal-token button { width: 100%; }
+  .danger-zone button { width: 100%; }
+  body.order-page dl { grid-template-columns: minmax(5.5rem, auto) 1fr; }
 }

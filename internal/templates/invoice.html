@@ -4,24 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>فاتورة — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="invoice-page">
 <main>
 <h1>فاتورة</h1>
 
-{{if .Error}}<p>{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-{{if .Finalised}}<p>رقم الفاتورة: {{.Number}}</p>{{else}}<p>مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
-<p>الحالة: {{.Status}}</p>
-<p>تاريخ الإنشاء: {{.CreatedAt}}</p>
-<p>العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
-{{if .CustomerAction}}<form method="post" action="{{.CustomerAction}}">
+{{if .Finalised}}<p class="meta-line">رقم الفاتورة: {{.Number}}</p>{{else}}<p class="warning">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
+<p class="meta-line">الحالة: {{.Status}}</p>
+<p class="meta-line">تاريخ الإنشاء: {{.CreatedAt}}</p>
+<p class="meta-line">العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
+{{if .CustomerAction}}<form class="inline-form" method="post" action="{{.CustomerAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>العميل <select name="customer_id">
 <option value=""{{if not .CustomerID}} selected{{end}}>— من غير عميل (زبون عابر) —</option>
 {{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.CustomerID}} selected{{end}}>{{.Name}}</option>
 {{end}}</select></label>
-<button type="submit">سجل العميل</button>
+<button class="btn-secondary" type="submit">سجل العميل</button>
 </form>
 {{end}}
 
@@ -31,30 +32,32 @@
 </thead>
 <tbody>
 {{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Total}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
 
-{{if .DiscountPct}}<p>المجموع قبل الخصم: {{.Gross}} جنيه</p>
-<p>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
-{{end}}<p>المجموع قبل الضريبة: {{.Subtotal}} جنيه</p>
-<p>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</p>
-{{if .Fee}}<p>رسوم دفع: {{.Fee}} جنيه</p>
-{{end}}<p><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
-{{if .PayCode}}<p>كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
+<div class="totals">
+{{if .DiscountPct}}<div class="total-row">المجموع قبل الخصم: {{.Gross}} جنيه</div>
+<div class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>
+{{end}}<div class="total-row">المجموع قبل الضريبة: {{.Subtotal}} جنيه</div>
+<div class="total-row">ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
+{{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} جنيه</div>
+{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
+</div>
+{{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 
 {{if .Finalised}}<h2>الدفعات</h2>
-<p>حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
+<p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
 <table>
 <thead>
 <tr><th>التاريخ</th><th>المبلغ (جنيه)</th><th>الطريقة</th></tr>
 </thead>
 <tbody>
 {{range .Payments}}<tr><td>{{.PaidAt}}</td><td>{{.Amount}}</td><td>{{.Method}}</td></tr>
-{{else}}<tr><td colspan="3">مفيش دفعات متسجلة على الفاتورة دي لحد دلوقتي</td></tr>
+{{else}}<tr class="empty-row"><td colspan="3">مفيش دفعات متسجلة على الفاتورة دي لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
-{{if .PaymentAction}}<form method="post" action="{{.PaymentAction}}">
+{{if .PaymentAction}}<form class="inline-form" method="post" action="{{.PaymentAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>مبلغ الدفعة (جنيه) <input type="text" name="amount" inputmode="decimal" required></label>
 <label>الطريقة <select name="method">
@@ -70,14 +73,14 @@
 <button type="submit">سجل الدفعة</button>
 </form>
 {{end}}{{end}}
-<p><a href="/invoices/{{.PublicID}}/print">نسخة الطباعة</a></p>
+<p class="back-row"><a class="btn btn-secondary" href="/invoices/{{.PublicID}}/print">نسخة الطباعة</a></p>
 
-{{if .DiscountAction}}<form method="post" action="{{.DiscountAction}}">
+{{if .DiscountAction}}<form class="inline-form" method="post" action="{{.DiscountAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>نسبة الخصم % <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}"></label>
-<button type="submit">سجل الخصم</button>
+<button class="btn-secondary" type="submit">سجل الخصم</button>
 </form>
-{{end}}{{if .FinaliseAction}}<form method="post" action="{{.FinaliseAction}}">
+{{end}}{{if .FinaliseAction}}<form class="finalise-form" method="post" action="{{.FinaliseAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit">قفل الفاتورة وإصدار الرقم</button>
 </form>

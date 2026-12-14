@@ -11,18 +11,18 @@
 <h1>أمر شغل جديد</h1>
 
 <nav class="tabs" aria-label="أنواع الشغل">
-  <span>أوفست</span>
-  <span>ديجيتال</span>
-  <span>أوت دور / إن دور + DTF</span>
-  <span>سلك سكرين</span>
-  <span>ليزر</span>
-  <span>كرتون</span>
-  <span>شغل خارجي</span>
-  <span>منتجات بيع مباشر</span>
-  <span>مطبوعات ورقية وخدمات</span>
-  <span>دفاتر NCR</span>
-  <span>كتب ونوتات</span>
-  <span>تسعير بالمقاس</span>
+  <a href="#tab-offset">أوفست</a>
+  <a href="#tab-digital">ديجيتال</a>
+  <a href="#tab-outdoor">أوت دور / إن دور + DTF</a>
+  <a href="#tab-silkscreen">سلك سكرين</a>
+  <a href="#tab-laser">ليزر</a>
+  <a href="#tab-carton">كرتون</a>
+  <a href="#tab-external">شغل خارجي</a>
+  <a href="#tab-direct">منتجات بيع مباشر</a>
+  <a href="#tab-services">مطبوعات ورقية وخدمات</a>
+  <a href="#tab-ncr">دفاتر NCR</a>
+  <a href="#tab-books">كتب ونوتات</a>
+  <a href="#tab-sized">تسعير بالمقاس</a>
 </nav>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -31,8 +31,8 @@
 {{if .Warning}}<p class="warning">{{.Warning}}</p>{{end}}
 
 {{if .CanEditDraft}}<h2>العميل</h2>
-<p>العميل الحالي: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل (زبون عابر){{end}}</p>
-<form method="post" action="/work-orders/new/customer">
+<p class="meta-line">العميل الحالي: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل (زبون عابر){{end}}</p>
+<form class="inline-form" method="post" action="/work-orders/new/customer">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اختار العميل
 <select name="customer_id">
@@ -40,11 +40,11 @@
 {{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.CustomerID}} selected{{end}}>{{.Name}}</option>
 {{end}}</select>
 </label>
-<button type="submit">سجل العميل</button>
+<button class="btn-secondary" type="submit">سجل العميل</button>
 </form>
 {{end}}
 
-<h2>أوفست</h2>
+<h2 id="tab-offset">أوفست</h2>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="tab" value="offset">
@@ -86,12 +86,12 @@
 </div>
 <fieldset>
 <legend>التشطيب</legend>
-{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
+{{range .Finishing}}<label class="check"><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
 {{end}}</fieldset>
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>ديجيتال</h2>
+<h2 id="tab-digital">ديجيتال</h2>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="tab" value="digital">
@@ -120,7 +120,7 @@
 </div>
 <fieldset>
 <legend>شرائح سعر الفرخ (من فرخ — لفرخ — السعر بالجنيه)</legend>
-<div class="row">
+<div class="row tier-row">
 <label>من <input type="number" name="tier_min_1" min="0"></label>
 <label>لحد <input type="number" name="tier_max_1" min="0"></label>
 <label>السعر <input type="text" name="tier_price_1" inputmode="decimal"></label>
@@ -134,12 +134,12 @@
 </fieldset>
 <fieldset>
 <legend>التشطيب</legend>
-{{range .Finishing}}<label><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
+{{range .Finishing}}<label class="check"><input type="checkbox" name="finishing_id" value="{{.ID}}"> {{.Label}} — {{.Rate}} جنيه ({{.BasisLabel}})</label>
 {{end}}</fieldset>
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>أوت دور / إن دور + DTF</h2>
+<h2 id="tab-outdoor">أوت دور / إن دور + DTF</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده بالمساحة × سعر المتر × الكمية، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -167,8 +167,8 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>تسعير بالمقاس (مساحة / متر طولي)</h2>
-<p>بالمساحة: الكمية × (الطول × العرض بالمتر المربع) × سعر المتر. بالمتر الطولي: الكمية × الطول بالمتر × سعر المتر الطولي. لو اخترت منتج من الكتالوج، السعر بييجي من الكتالوج بمستوى سعر العميل الحالي ({{.CustomerLevel}}) والسعر المكتوب بيتلغي.</p>
+<h2 id="tab-sized">تسعير بالمقاس (مساحة / متر طولي)</h2>
+<p class="lede">بالمساحة: الكمية × (الطول × العرض بالمتر المربع) × سعر المتر. بالمتر الطولي: الكمية × الطول بالمتر × سعر المتر الطولي. لو اخترت منتج من الكتالوج، السعر بييجي من الكتالوج بمستوى سعر العميل الحالي ({{.CustomerLevel}}) والسعر المكتوب بيتلغي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="tab" value="sized">
@@ -210,7 +210,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>سلك سكرين</h2>
+<h2 id="tab-silkscreen">سلك سكرين</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده ألوان × كمية × سعر اللون، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -235,7 +235,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>ليزر</h2>
+<h2 id="tab-laser">ليزر</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده دقايق الليزر × سعر الدقيقة، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -265,7 +265,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>كرتون</h2>
+<h2 id="tab-carton">كرتون</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده كمية × سعر العلبة، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -287,7 +287,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>شغل خارجي</h2>
+<h2 id="tab-external">شغل خارجي</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده تكلفة الشغل الخارجي + نسبة هامش عليها، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -312,7 +312,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>منتجات بيع مباشر</h2>
+<h2 id="tab-direct">منتجات بيع مباشر</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده كمية × سعر الوحدة من شريحة الكمية، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -330,7 +330,7 @@
 </div>
 <fieldset>
 <legend>شرائح سعر الوحدة (من كمية — لكمية — السعر بالجنيه؛ سيب «لحد» فاضية لآخر شريحة مفتوحة)</legend>
-<div class="row">
+<div class="row tier-row">
 <label>من <input type="number" name="tier_min_1" min="0"></label>
 <label>لحد <input type="number" name="tier_max_1" min="0"></label>
 <label>السعر <input type="text" name="tier_price_1" inputmode="decimal"></label>
@@ -345,7 +345,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>مطبوعات ورقية وخدمات</h2>
+<h2 id="tab-services">مطبوعات ورقية وخدمات</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: دي خدمة بسعر وحدة بتكتبه بنفسك (كمية × سعر الوحدة)، ولسه ما اتأكدش شكل التبويب ده من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -367,7 +367,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>دفاتر NCR</h2>
+<h2 id="tab-ncr">دفاتر NCR</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده نسخ × ألوان × كمية × سعر الوحدة، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -395,7 +395,7 @@
 <button type="submit">ضيف للمسودة</button>
 </form>
 
-<h2>كتب ونوتات</h2>
+<h2 id="tab-books">كتب ونوتات</h2>
 <p class="warning">تسعير مبدئي — لسه بيتراجع: الحساب ده صفحات × كمية × سعر التجليد، ولسه ما اتأكدش من البرنامج الأصلي.</p>
 <form method="post" action="/work-orders/new/lines">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -429,22 +429,22 @@
 {{end}}</tbody>
 </table>
 <div class="totals">
-{{if .DiscountPct}}<div>الإجمالي قبل الخصم: {{.Gross}} جنيه</div>
-<div>خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>
-{{end}}<div>الإجمالي قبل الضريبة: {{.Subtotal}} جنيه</div>
-<div>ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
-{{if .Fee}}<div>رسوم دفع: {{.Fee}} جنيه</div>
-{{end}}<div><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
+{{if .DiscountPct}}<div class="total-row">الإجمالي قبل الخصم: {{.Gross}} جنيه</div>
+<div class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>
+{{end}}<div class="total-row">الإجمالي قبل الضريبة: {{.Subtotal}} جنيه</div>
+<div class="total-row">ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
+{{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} جنيه</div>
+{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
 </div>
 {{else}}
-<p>المسودة فاضية لسه — ضيف شغلانة من فوق.</p>
+<p class="empty">المسودة فاضية لسه — ضيف شغلانة من فوق.</p>
 {{end}}
-{{if .CanEditDraft}}<form method="post" action="/work-orders/new/discount">
+{{if .CanEditDraft}}<form class="inline-form" method="post" action="/work-orders/new/discount">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>نسبة الخصم %
 <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}">
 </label>
-<button type="submit">سجل الخصم</button>
+<button class="btn-secondary" type="submit">سجل الخصم</button>
 </form>
 {{end}}
 </main>

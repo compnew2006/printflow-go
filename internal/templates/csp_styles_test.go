@@ -79,6 +79,7 @@ func TestMigratedPagesHaveBodyClassAndScopedCSS(t *testing.T) {
 		{"diecut.html", DieCutHTML, "diecut-page"},
 		{"catalog.html", CatalogHTML, "catalog-page"},
 		{"sheetcut.html", SheetCutHTML, "sheetcut-page"},
+		{"invoice.html", InvoiceHTML, "invoice-page"},
 	}
 	for _, p := range pages {
 		if !strings.Contains(p.html, `<body class="`+p.class+`">`) {
