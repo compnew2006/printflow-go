@@ -69,24 +69,37 @@ func (s *Store) AddSupplier(ctx context.Context, sup Supplier) (Supplier, error)
 // TotalCustomerDebt). A limit <= 0 falls back to 20 and a negative
 // offset is treated as 0.
 func (s *Store) ListSuppliers(ctx context.Context, limit, offset int) ([]Supplier, int, money.Piaster, error) {
+	return s.SearchSuppliers(ctx, "", limit, offset)
+}
+
+// SearchSuppliers is ListSuppliers filtered by q (name OR phone
+// contains q, LIKE-escaped like SearchCustomers). The total counts
+// matching suppliers only; total owed stays tenant-wide, matching
+// the customers page where total debt ignores the search.
+func (s *Store) SearchSuppliers(ctx context.Context, q string, limit, offset int) ([]Supplier, int, money.Piaster, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	if offset < 0 {
 		offset = 0
 	}
+	pattern := "%" + escapeLike(strings.TrimSpace(q)) + "%"
 	var total int
 	var owed int64
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*),
 		        COALESCE((SELECT SUM(balance) FROM suppliers WHERE balance > 0), 0)
-		 FROM suppliers`,
+		 FROM suppliers
+		 WHERE name LIKE ? ESCAPE '\' OR phone LIKE ? ESCAPE '\'`,
+		pattern, pattern,
 	).Scan(&total, &owed); err != nil {
 		return nil, 0, 0, fmt.Errorf("count suppliers: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, public_id, name, phone, balance, created_at
-		 FROM suppliers ORDER BY id LIMIT ? OFFSET ?`, limit, offset,
+		 FROM suppliers
+		 WHERE name LIKE ? ESCAPE '\' OR phone LIKE ? ESCAPE '\'
+		 ORDER BY id LIMIT ? OFFSET ?`, pattern, pattern, limit, offset,
 	)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("list suppliers: %w", err)

@@ -308,6 +308,13 @@ func addMovementTx(ctx context.Context, tx *sql.Tx, walletID int64, m Movement) 
 // scope), newest first, plus the total count under the same scope. A
 // limit <= 0 falls back to 100 and a negative offset is treated as 0.
 func (s *Store) ListMovements(ctx context.Context, sc BranchScope, limit, offset int) ([]Movement, int, error) {
+	return s.SearchMovements(ctx, sc, "", limit, offset)
+}
+
+// SearchMovements is ListMovements filtered by q (movement label OR
+// wallet name contains q, LIKE-escaped like SearchCustomers). The
+// branch scope still applies first — search never widens it.
+func (s *Store) SearchMovements(ctx context.Context, sc BranchScope, q string, limit, offset int) ([]Movement, int, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -320,9 +327,17 @@ func (s *Store) ListMovements(ctx context.Context, sc BranchScope, limit, offset
 		where = " WHERE movements." + clause
 		args = append(args, cargs...)
 	}
+	pattern := "%" + escapeLike(strings.TrimSpace(q)) + "%"
+	search := `(movements.label LIKE ? ESCAPE '\' OR wallets.name LIKE ? ESCAPE '\')`
+	if where == "" {
+		where = " WHERE " + search
+	} else {
+		where += " AND " + search
+	}
+	args = append(args, pattern, pattern)
 	var total int
 	if err := s.db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM movements"+where, args...,
+		"SELECT COUNT(*) FROM movements JOIN wallets ON wallets.id = movements.wallet_id"+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count movements: %w", err)
 	}

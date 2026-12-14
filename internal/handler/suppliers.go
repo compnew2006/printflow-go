@@ -12,7 +12,9 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -30,6 +32,7 @@ type supplierRow struct {
 
 type suppliersPage struct {
 	Error     string
+	Query     string
 	Suppliers []supplierRow
 	Total     int
 	TotalOwed string
@@ -110,7 +113,8 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
 	}
-	suppliers, total, owed, err := st.ListSuppliers(r.Context(), suppliersPageSize, (page-1)*suppliersPageSize)
+	q := r.FormValue("q")
+	suppliers, total, owed, err := st.SearchSuppliers(r.Context(), q, suppliersPageSize, (page-1)*suppliersPageSize)
 	if err != nil {
 		log.Printf("list suppliers: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -123,6 +127,7 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 	}
 	data := suppliersPage{
 		Error:     errMsg,
+		Query:     q,
 		Total:     total,
 		TotalOwed: owed.String(),
 		Page:      page,
@@ -137,11 +142,19 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 			Balance: sup.Balance.String(),
 		})
 	}
+	pageURL := func(p int) string {
+		values := url.Values{}
+		if strings.TrimSpace(q) != "" {
+			values.Set("q", q)
+		}
+		values.Set("page", strconv.Itoa(p))
+		return "/suppliers?" + values.Encode()
+	}
 	if page > 1 {
-		data.PrevURL = "/suppliers?page=" + strconv.Itoa(page-1)
+		data.PrevURL = pageURL(page - 1)
 	}
 	if page*suppliersPageSize < total {
-		data.NextURL = "/suppliers?page=" + strconv.Itoa(page+1)
+		data.NextURL = pageURL(page + 1)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

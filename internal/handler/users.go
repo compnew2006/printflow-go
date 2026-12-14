@@ -92,6 +92,7 @@ type employeeOption struct {
 
 type usersPage struct {
 	Error         string
+	Query         string
 	Users         []userSection
 	Branches      []store.Branch
 	Employees     []employeeOption
@@ -420,8 +421,10 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, st *store.S
 		loginByID[u.ID] = u.Login
 	}
 	employeePublicByUser := map[int64]string{}
+	q := strings.TrimSpace(r.FormValue("q"))
 	data := usersPage{
 		Error:         errMsg,
+		Query:         q,
 		Branches:      branches,
 		CanAdminister: auth.CanAdministerUsers(actor.Role),
 		CSRFToken:     token,
@@ -442,6 +445,9 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, st *store.S
 		data.Employees = append(data.Employees, opt)
 	}
 	for _, u := range users {
+		if q != "" && !strings.Contains(strings.ToLower(u.Name+" "+u.Login+" "+roleLabel(u.Role)), strings.ToLower(q)) {
+			continue
+		}
 		effective, err := auth.EffectivePermissions(sqldb,
 			&auth.User{ID: u.ID, Login: u.Login, Role: u.Role})
 		if err != nil {
