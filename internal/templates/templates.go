@@ -89,6 +89,13 @@ var ReportsHTML string
 //go:embed vat_report.html
 var VATReportHTML string
 
+// ReportDetailHTML is the uniform operational-report page (reports
+// index): one table set + notes + CSV link, styled by the existing
+// reports-page CSS.
+//
+//go:embed report_detail.html
+var ReportDetailHTML string
+
 //go:embed activity.html
 var ActivityHTML string
 
