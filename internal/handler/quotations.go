@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -185,7 +186,8 @@ func (s *Server) QuotationCreate(w http.ResponseWriter, r *http.Request) {
 
 // QuotationConvert serves POST /quotations/{publicID}/convert:
 // converts the quote into a linked draft invoice + work order and
-// redirects to the draft. Double convert is 422 Arabic.
+// redirects to the draft. Double convert and a plan-limit refusal
+// (invoices/work-orders per month) are 422 Arabic, never 500.
 func (s *Server) QuotationConvert(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -209,7 +211,8 @@ func (s *Server) QuotationConvert(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/invoices/"+conv.InvoicePublicID, http.StatusSeeOther)
 		case errors.Is(err, store.ErrQuotationNotFound):
 			http.Error(w, err.Error(), http.StatusNotFound)
-		case errors.Is(err, store.ErrQuotationAlreadyConverted), errors.Is(err, store.ErrStorefrontState):
+		case errors.Is(err, store.ErrQuotationAlreadyConverted), errors.Is(err, store.ErrStorefrontState),
+			limits.IsLimitError(err):
 			s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error(), quotationsPage{})
 		default:
 			log.Printf("convert quotation: %v", err)
@@ -252,7 +255,7 @@ func (s *Server) QuotationDelete(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/quotations", http.StatusSeeOther)
 		case errors.Is(err, store.ErrQuotationNotFound):
 			http.Error(w, err.Error(), http.StatusNotFound)
-		case errors.Is(err, store.ErrStorefrontState):
+		case errors.Is(err, store.ErrStorefrontState), errors.Is(err, store.ErrValidation):
 			s.renderQuotations(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error(), quotationsPage{})
 		default:
 			log.Printf("delete quotation: %v", err)

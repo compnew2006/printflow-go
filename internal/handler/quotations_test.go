@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"printflow-go/internal/db"
 	"printflow-go/internal/handler"
 	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
+	"printflow-go/internal/tenant"
 )
 
 func newQuotationsServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
@@ -159,5 +161,124 @@ func TestQuotationsCreateListConvertDelete(t *testing.T) {
 	}
 	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM activity_log WHERE action='quotation.delete'`).Scan(&logs); err != nil || logs != 1 {
 		t.Fatalf("delete logs = %d, %v; want 1", logs, err)
+	}
+}
+
+// TestQuotationConvertLimitHitReturns422: converting when the tenant
+// is at its invoices/month plan limit is a user-facing refusal —
+// 422 with the Arabic limit message, never a bare 500 — and the
+// refused convert creates nothing (quote stays saved).
+func TestQuotationConvertLimitHitReturns422(t *testing.T) {
+	sysdb, err := db.OpenSystem(t.TempDir() + "/system.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sysdb.Close() })
+	dir := t.TempDir()
+	if _, err := tenant.Provision(sysdb, dir, "مطبعة ألفا", "aa", "default", "admin-a", "pass-a"); err != nil {
+		t.Fatal(err)
+	}
+	// Cap invoices/month at 1; the one seeded invoice below fills it.
+	var tenantID int64
+	if err := sysdb.QueryRow("SELECT id FROM tenants WHERE slug = 'aa'").Scan(&tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sysdb.Exec(
+		`INSERT INTO tenant_limits (tenant_id, "key", value) VALUES (?, 'max_invoices_month', 1)`,
+		tenantID); err != nil {
+		t.Fatal(err)
+	}
+	reg := tenant.NewRegistry(sysdb, dir)
+	aaDB, err := reg.DB("aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aaDB.Exec("UPDATE users SET must_change = 0 WHERE login = 'admin-a'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aaDB.Exec(
+		`INSERT INTO invoices (public_id, status, created_by, branch_id)
+		 VALUES ('0123456789abcdef01234599', 'draft', 0, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	st := store.NewStore(aaDB, limits.Limits{
+		MaxBranches: 3, MaxCustomers: 500, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500,
+	})
+	q, err := st.AddQuotation(context.Background(), store.Quotation{
+		CustomerName: "عميل الحد", Total: money.Piaster(10000),
+		ValidUntil: "2099-01-01", BranchID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := handler.NewWithRegistry(reg)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", srv.Login)
+	mux.HandleFunc("GET /quotations", srv.QuotationsList)
+	mux.HandleFunc("POST /quotations/{publicID}/convert", srv.QuotationConvert)
+	ts := httptest.NewServer(srv.RequireCSRF(mux))
+	t.Cleanup(ts.Close)
+
+	adminA := loginSessionSlug(t, ts, "aa", "admin-a", "pass-a")
+	status, body, _ := getCustomers(t, ts, "/quotations", adminA)
+	if status != http.StatusOK {
+		t.Fatalf("GET /quotations = %d; body: %s", status, body)
+	}
+	csrf := extractCSRFToken(t, body)
+	status, body, _ = postCustomerForm(t, ts, "/quotations/"+q.PublicID+"/convert",
+		url.Values{"csrf_token": {csrf}}, adminA)
+	if status != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "وصلت للحد الأقصى لعدد الفواتير") {
+		t.Fatalf("limit-hit convert = %d, want 422 Arabic limit message; body: %s", status, body)
+	}
+	var invoices int
+	var quoteStatus string
+	if err := aaDB.QueryRow("SELECT COUNT(*) FROM invoices").Scan(&invoices); err != nil || invoices != 1 {
+		t.Fatalf("invoices after refused convert = %d, %v; want 1 (nothing created)", invoices, err)
+	}
+	if err := aaDB.QueryRow(
+		"SELECT status FROM quotations WHERE public_id = ?", q.PublicID).Scan(&quoteStatus); err != nil ||
+		quoteStatus != store.QuotationStatusSaved {
+		t.Fatalf("quote status after refused convert = %q, %v; want saved", quoteStatus, err)
+	}
+}
+
+// TestQuotationDeleteConvertedReturns422: a converted quote is
+// linked to its draft invoice, so deleting it is refused — 422 with
+// the Arabic validation message, never a bare 500 — and the row
+// survives.
+func TestQuotationDeleteConvertedReturns422(t *testing.T) {
+	sqldb := openTestDB(t)
+	st := store.NewStore(sqldb, limits.Limits{
+		MaxBranches: 3, MaxCustomers: 500, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500,
+	})
+	q, err := st.AddQuotation(context.Background(), store.Quotation{
+		CustomerName: "عميل اتحوّل", Total: money.Piaster(10000),
+		ValidUntil: "2099-01-01", BranchID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ConvertQuotation(context.Background(), q.PublicID, 1,
+		store.BranchScope{BranchID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ts := newQuotationsServer(t, sqldb)
+	admin := loginAs(t, ts, "admin")
+	status, body, _ := getCustomers(t, ts, "/quotations", admin)
+	if status != http.StatusOK {
+		t.Fatalf("GET /quotations = %d; body: %s", status, body)
+	}
+	csrf := extractCSRFToken(t, body)
+	status, body, _ = postCustomerForm(t, ts, "/quotations/"+q.PublicID+"/delete",
+		url.Values{"csrf_token": {csrf}, "confirm": {"1"}}, admin)
+	if status != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "ما ينفعش يتمسح") {
+		t.Fatalf("delete converted quote = %d, want 422 Arabic refusal; body: %s", status, body)
+	}
+	var n int
+	if err := sqldb.QueryRow(
+		"SELECT COUNT(*) FROM quotations WHERE public_id = ?", q.PublicID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("converted quote rows after refused delete = %d, %v; want 1", n, err)
 	}
 }
