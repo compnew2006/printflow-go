@@ -15,9 +15,9 @@ Arabic RTL first. Go + SQLite. Every shop sees only its own data, branch-scoped 
 ![Platforms: Windows | macOS | Linux](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-455A64)
 [![GitHub stars](https://img.shields.io/github/stars/compnew2006/printflow-go?style=flat&label=Stars)](https://github.com/compnew2006/printflow-go)
 
-![PrintFlow Go dashboard — demo seed data, as of 13 December 2026](docs/assets/dashboard.png)
+![PrintFlow Go dashboard — demo seed data, as of 14 December 2026](docs/assets/dashboard.png)
 
-*Dashboard with demo seed data, as of 13 December 2026 — the UI may have changed since; refresh this screenshot when it does.*
+*Dashboard with demo seed data, as of 14 December 2026 — the UI may have changed since; refresh this screenshot when it does.*
 
 > The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. There is **no production deployment and no official release binary yet** — intended use today is local evaluation by authorised users. Note the server binds `":PORT"` (all interfaces), **not loopback (`127.0.0.1`) only**, so do not expose it to a network you do not trust. The licence is **proprietary, evaluation only** (see [Licence](#licence)).
 

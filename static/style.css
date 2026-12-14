@@ -19,6 +19,8 @@
    columns on desktop, stacked at 390px, 48px touch targets.
    Polish PR 5 (storefront + portal + auth): public measure,
    price/proof decision hierarchy, upload areas, login + error.
+   Polish PR 6 (reports + remaining detail): reports, purchase
+   order, invoice print copy, work ticket — all 45 templates.
    There is no dark mode in the product, so none is added here. */
 
 /* ---- 1. Design tokens ------------------------------------------- */
@@ -157,8 +159,10 @@ a {
   transition: color var(--duration-fast) var(--ease-out);
 }
 
-a:hover { color: var(--color-accent-active); }
-a:visited { color: var(--color-accent-text); }
+/* :not(.btn) — a:hover/a:visited outrank .btn on specificity, so an
+   anchor-button would take dark-green text on its green fill. */
+a:not(.btn):hover { color: var(--color-accent-active); }
+a:not(.btn):visited { color: var(--color-accent-text); }
 
 /* Keyboard focus is always visible, on every interactive element. */
 :focus-visible {
