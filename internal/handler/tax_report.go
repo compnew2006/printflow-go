@@ -50,9 +50,9 @@ type vatReportPage struct {
 	ShowNoWalletNote   bool
 }
 
-// vatGate applies the shared reports gates. export adds
+// reportsGate applies the shared reports gates. export adds
 // reports.export. Returns the store, DB and branch scope.
-func (s *Server) vatGate(w http.ResponseWriter, r *http.Request, export bool) (*store.Store, *sql.DB, store.BranchScope, bool) {
+func (s *Server) reportsGate(w http.ResponseWriter, r *http.Request, export bool) (*store.Store, *sql.DB, store.BranchScope, bool) {
 	user := UserFromContext(r)
 	st, sqldb, ok := s.reportsStore(w, r)
 	if !ok {
@@ -114,7 +114,7 @@ func vatRows(cur, prev store.VATSummary) []reportRow {
 func (s *Server) VATReportPage(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
-		st, sqldb, sc, ok := s.vatGate(w, r, false)
+		st, sqldb, sc, ok := s.reportsGate(w, r, false)
 		if !ok {
 			return
 		}
@@ -169,7 +169,7 @@ func (s *Server) renderVATReport(w http.ResponseWriter, status int, page vatRepo
 // cells, numeric amounts via money.Piaster.String).
 func (s *Server) VATReportCSV(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
-		st, _, sc, ok := s.vatGate(w, r, true)
+		st, _, sc, ok := s.reportsGate(w, r, true)
 		if !ok {
 			return
 		}

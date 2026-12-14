@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تقارير نقطة البيع — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="pos-page">
+<main>
+<h1>تقارير نقطة البيع</h1>
+<p class="filters pos-nav"><a href="/pos">نقطة البيع</a></p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<form method="get" action="/pos/reports" class="search-form">
+<label>من يوم
+<input type="date" name="from" value="{{.From}}">
+</label>
+<label>لحد يوم
+<input type="date" name="to" value="{{.To}}">
+</label>
+<button type="submit">اعرض</button>
+</form>
+<p>الصافي = المبيعات ناقص الاستردادات (الرسوم جوه مبلغ البيع أصلًا، وبتظهر لوحدها للمراجعة). سيب التاريخ فاضي لعرض كل الفترة.</p>
+
+<section class="pos-panel pos-report-methods">
+<h2>حسب وسيلة الدفع</h2>
+<table class="pos-money-table">
+<thead>
+<tr><th>الوسيلة</th><th>النوع</th><th>عدد المبيعات</th><th>المبيعات</th><th>الاستردادات</th><th>الرسوم</th><th>الصافي</th></tr>
+</thead>
+<tbody>
+{{range .ByMethod}}<tr>
+<td>{{.Label}}</td><td>{{.KindLabel}}</td><td>{{.SalesCount}}</td><td>{{.Sales}}</td><td>{{.Refunds}}</td><td>{{.Fees}}</td><td>{{.Net}}</td>
+</tr>
+{{else}}<tr class="empty-row"><td colspan="7">مفيش عمليات في الفترة دي</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+
+<section class="pos-panel pos-report-terminals">
+<h2>حسب نقطة البيع</h2>
+<table class="pos-money-table">
+<thead>
+<tr><th>النقطة</th><th>عدد المبيعات</th><th>المبيعات</th><th>الاستردادات</th><th>الرسوم</th><th>الصافي</th></tr>
+</thead>
+<tbody>
+{{range .ByTerminal}}<tr>
+<td>{{.Label}}</td><td>{{.SalesCount}}</td><td>{{.Sales}}</td><td>{{.Refunds}}</td><td>{{.Fees}}</td><td>{{.Net}}</td>
+</tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش عمليات في الفترة دي</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+
+<section class="pos-panel pos-report-days">
+<h2>حسب اليوم</h2>
+<table class="pos-money-table">
+<thead>
+<tr><th>اليوم</th><th>عدد المبيعات</th><th>المبيعات</th><th>الاستردادات</th><th>الرسوم</th><th>الصافي</th></tr>
+</thead>
+<tbody>
+{{range .ByDay}}<tr>
+<td>{{.Label}}</td><td>{{.SalesCount}}</td><td>{{.Sales}}</td><td>{{.Refunds}}</td><td>{{.Fees}}</td><td>{{.Net}}</td>
+</tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش عمليات في الفترة دي</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+</main>
+</body>
+</html>

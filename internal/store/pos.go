@@ -189,6 +189,7 @@ type POSSale struct {
 	InvoiceNumber string
 	MethodKind    string
 	MethodName    string
+	Caption       string // sale statement (بيان), "" when none
 	Kind          string
 	Amount        money.Piaster
 	FeeAmount     money.Piaster
@@ -1224,6 +1225,32 @@ func posFee(gross money.Piaster, discountPct, feeBps, vatBps int) (surcharge mon
 // tendered amount below the grand total refuses before anything is
 // stored, and the change is returned for the cashier.
 func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc BranchScope, methodPublicID string, tendered money.Piaster, actorID int64) (POSSale, money.Piaster, error) {
+	return s.posCheckout(ctx, shiftPublicID, sc, methodPublicID, tendered, "", "", actorID)
+}
+
+// POSCheckoutDetails is POSCheckout plus the two checkout fields
+// from the EgyPrint audit: an optional installation date
+// (YYYY-MM-DD, "" = none) stamped on the sale's work order
+// (orders.installation_date for the installation calendar, and
+// orders.due_date as the promised date) and an optional sale
+// statement/caption (بيان, invoices.caption, max 80 characters,
+// whitespace collapsed). Both land in the checkout transaction —
+// a bad date or an over-long statement refuses the whole sale
+// before anything is stored, never a sold invoice with lost fields.
+func (s *Store) POSCheckoutDetails(ctx context.Context, shiftPublicID string, sc BranchScope, methodPublicID string, tendered money.Piaster, installationDate, caption string, actorID int64) (POSSale, money.Piaster, error) {
+	return s.posCheckout(ctx, shiftPublicID, sc, methodPublicID, tendered,
+		strings.TrimSpace(installationDate), strings.Join(strings.Fields(caption), " "), actorID)
+}
+
+func (s *Store) posCheckout(ctx context.Context, shiftPublicID string, sc BranchScope, methodPublicID string, tendered money.Piaster, installationDate, caption string, actorID int64) (POSSale, money.Piaster, error) {
+	if installationDate != "" {
+		if _, err := time.Parse("2006-01-02", installationDate); err != nil {
+			return POSSale{}, 0, validationErrorf("تاريخ التركيب لازم يكون بصيغة سنة-شهر-يوم")
+		}
+	}
+	if len([]rune(caption)) > 80 {
+		return POSSale{}, 0, validationErrorf("البيان لازم يكون 80 حرف أو أقل")
+	}
 	sh, err := s.posOpenShift(ctx, shiftPublicID, sc)
 	if err != nil {
 		return POSSale{}, 0, err
@@ -1326,6 +1353,26 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	if err != nil {
 		return POSSale{}, 0, err
 	}
+	if caption != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE invoices SET caption = ? WHERE id = ?`, caption, inv.ID); err != nil {
+			return POSSale{}, 0, fmt.Errorf("store pos caption: %w", err)
+		}
+	}
+	if installationDate != "" {
+		// finaliseTx created (or already had) the work order for
+		// this invoice; stamp the installation/promised date on it
+		// here so the sale and its calendar entry commit together.
+		res, err := tx.ExecContext(ctx,
+			`UPDATE orders SET installation_date = ?, due_date = ? WHERE invoice_id = ?`,
+			installationDate, installationDate, inv.ID)
+		if err != nil {
+			return POSSale{}, 0, fmt.Errorf("set pos installation date: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return POSSale{}, 0, fmt.Errorf("set pos installation date: %d rows, err %v", n, err)
+		}
+	}
 	paymentMethod := method.Kind
 	if paymentMethod == POSMethodTransfer {
 		paymentMethod = PaymentMethodBank
@@ -1383,7 +1430,7 @@ func (s *Store) POSCheckout(ctx context.Context, shiftPublicID string, sc Branch
 // posSaleCols is the shared pos_sales projection (sale rows carry
 // how much was already refunded against them).
 const posSaleCols = `ps.id, ps.public_id, ps.shift_id, ps.invoice_id, COALESCE(i.number, ''),
-		        ps.method_kind, COALESCE(m.name, ''), ps.kind, ps.amount, ps.fee_amount,
+		        ps.method_kind, COALESCE(m.name, ''), COALESCE(i.caption, ''), ps.kind, ps.amount, ps.fee_amount,
 		        COALESCE((SELECT SUM(r.amount) FROM pos_sales r WHERE r.refund_of_id = ps.id), 0),
 		        ps.branch_id, ps.created_by, ps.created_at`
 
@@ -1394,7 +1441,7 @@ func scanPOSSales(rows *sql.Rows) ([]POSSale, error) {
 		var sale POSSale
 		var amount, fee, refunded int64
 		if err := rows.Scan(&sale.ID, &sale.PublicID, &sale.ShiftID, &sale.InvoiceID,
-			&sale.InvoiceNumber, &sale.MethodKind, &sale.MethodName, &sale.Kind,
+			&sale.InvoiceNumber, &sale.MethodKind, &sale.MethodName, &sale.Caption, &sale.Kind,
 			&amount, &fee, &refunded, &sale.BranchID, &sale.CreatedBy, &sale.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan pos sale: %w", err)
 		}
