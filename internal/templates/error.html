@@ -10,7 +10,7 @@
 <main class="error-card">
 <h1>{{.Title}}</h1>
 <p class="error-message">{{.Message}}</p>
-<p class="error-actions"><a class="btn" href="/">ارجع للوحة التحكم</a> <a class="btn btn-secondary" href="/login">صفحة الدخول</a></p>
+<p class="error-actions"><a class="btn" href="{{.PrimaryHref}}">{{.PrimaryLabel}}</a> <a class="btn btn-secondary" href="{{.SecondaryHref}}">{{.SecondaryLabel}}</a></p>
 </main>
 </body>
 </html>
