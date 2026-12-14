@@ -416,3 +416,10 @@ printflow-go/
 
 ## EgyPrint gap closure (2026-12-14)
 PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /search, notifications drawer, dark/light persisted theme, favorites, sub-bar, user menu; customer-name suggestions removed #204 branch leak); POS F2/F9/numpad/dialogs/category chips/caption+install date/shift detail/POS reports (#200, migration 071); reports index + 11 operational reports (#201); inventory units/min-stock/stock ledger, supplier payments/notes, treasury transfer, expense categories (#202, 072); settings center/setup wizard/numbering applied/WhatsApp templates/appearance/branches CRUD (#203, 073); store admin banners/works/FAQs/zones/coupons + storefront cart/coupon (#205, 074); catalog product tabs/ready sizes/availability + kanban drag/auto-refresh (#206, 075); customer tabs/merge/credit limit/company fields, invoice list/KPIs, payment allocation (#207, 076). Full accounting (journal/chart/ZATCA/payroll) still deferred. Known limits: credit limit warning-only; allocation base-currency; POS split payments/held sales not built; banner/work images URL-only; employee holds storefront.manage by default.
+
+## Design overhaul complete 2026-12-14
+- #209 tokens+controls, #210 layout+overflow, #212 POS+storefront, #213 tables+forms merged; main 0fa99de.
+- Zero page horizontal overflow verified 390/768/1280/1440 (group3 84 checks, group4 POS/shop).
+- Full go test -p 1 ./... green 2026-12-14 (cmd/server 49s, handler 100s, store 101s).
+- Screenshots: ~/workspace/your_files/printflow-design3/, printflow-design4/.
+- No release published in this batch; parent publishes.
