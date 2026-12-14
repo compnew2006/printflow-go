@@ -25,6 +25,21 @@
 <p class="note">الدفع بيكون في المحل أو تحويل بنكي بعد اعتمادك للسعر والبروفة — مفيش دفع أونلاين هنا.</p>
 </section>
 {{else}}
+{{if .Products}}
+<section>
+<h2>منتجات متاحة</h2>
+{{range .Products}}<article class="card">
+<h3>{{.Name}}</h3>
+<p class="meta-line">{{.KindLabel}} — {{.Price}} جنيه{{if .BranchName}} — {{.BranchName}}{{end}}</p>
+{{if .Sizes}}<table>
+<thead><tr><th>المقاس الجاهز</th><th>الأبعاد</th><th>السعر (جنيه)</th></tr></thead>
+<tbody>
+{{range .Sizes}}<tr><td>{{.Label}}</td><td>{{.Dims}}</td><td>{{.Price}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}</article>
+{{end}}</section>
+{{end}}
 <p class="lede">اطلب شغل طباعة مخصص من غير ما تعمل حساب: املأ الطلب، وهنسعّره ونبعتلك بروفة تعتمدها قبل التنفيذ. الدفع في المحل أو تحويل بنكي بعد الاعتماد.</p>
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}

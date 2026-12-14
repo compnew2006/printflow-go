@@ -107,6 +107,20 @@ var DieCutHTML string
 //go:embed catalog.html
 var CatalogHTML string
 
+// CatalogProductsHTML is the catalog product list (EgyPrint gap
+// audit: product tabs + ready sizes + availability) over the
+// existing pos_products rows, inactive included and marked.
+//
+//go:embed catalog_products.html
+var CatalogProductsHTML string
+
+// CatalogProductHTML is one catalog product's tabbed page
+// (details/prices/ready sizes/BOM/availability), server-rendered
+// tabs, no JavaScript.
+//
+//go:embed catalog_product.html
+var CatalogProductHTML string
+
 // PortalHTML is the customer portal page (Tasks F1+F2): Arabic RTL,
 // no JavaScript, no admin navigation — the customer's own quotes,
 // proofs (approve/reject), invoices and in-production jobs only.

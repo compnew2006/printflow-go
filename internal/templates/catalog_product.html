@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}} — منتجات الكتالوج — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="catalog-page">
+<main>
+<h1>{{.Name}}</h1>
+<p class="meta-line">{{.KindLabel}} — السعر: {{.Price}} جنيه — {{if .Active}}متاح{{else}}غير متاح{{end}}</p>
+
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<p class="filters">
+<a href="/catalog/products">كل المنتجات</a>
+<a href="/catalog/products/{{.PublicID}}?tab=details"{{if eq .Tab "details"}} class="active" aria-current="page"{{end}}>التفاصيل</a>
+<a href="/catalog/products/{{.PublicID}}?tab=prices"{{if eq .Tab "prices"}} class="active" aria-current="page"{{end}}>الأسعار</a>
+<a href="/catalog/products/{{.PublicID}}?tab=sizes"{{if eq .Tab "sizes"}} class="active" aria-current="page"{{end}}>المقاسات الجاهزة</a>
+<a href="/catalog/products/{{.PublicID}}?tab=bom"{{if eq .Tab "bom"}} class="active" aria-current="page"{{end}}>الخامات (BOM)</a>
+<a href="/catalog/products/{{.PublicID}}?tab=availability"{{if eq .Tab "availability"}} class="active" aria-current="page"{{end}}>التوفر</a>
+</p>
+
+{{if eq .Tab "details"}}
+<h2>بيانات المنتج</h2>
+<form method="post" action="/catalog/products/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="details">
+<div class="row">
+<label>اسم المنتج
+<input type="text" name="name" value="{{.Name}}" required>
+</label>
+<label>طريقة التسعير
+<select name="kind">
+<option value="unit"{{if eq .Kind "unit"}} selected{{end}}>بالقطعة</option>
+<option value="area"{{if eq .Kind "area"}} selected{{end}}>بالمتر المربع</option>
+<option value="linear"{{if eq .Kind "linear"}} selected{{end}}>بالمتر الطولي</option>
+</select>
+</label>
+<label>الحد الأدنى للمساحة (م²، اختياري)
+<input type="text" name="min_area_m2" inputmode="decimal" value="{{.MinAreaM2}}">
+</label>
+</div>
+{{if .CanManage}}<button type="submit">احفظ البيانات</button>{{end}}
+</form>
+{{end}}
+
+{{if eq .Tab "prices"}}
+<h2>أسعار المنتج</h2>
+<p class="note">السعر الأساسي قطاعي، وسعر التجاري والجملة اختياريين — لو سيبتهم فاضيين بيتحسب القطاعي. الأسعار بتتقرأ من هنا وقت البيع، مش من فورم البيع.</p>
+<form method="post" action="/catalog/products/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="tab" value="prices">
+<div class="row">
+<label>سعر القطاعي (جنيه)
+<input type="text" name="price" inputmode="decimal" value="{{.Price}}" required>
+</label>
+<label>سعر التجاري (جنيه، اختياري)
+<input type="text" name="price_trade" inputmode="decimal" value="{{.PriceTrade}}">
+</label>
+<label>سعر الجملة (جنيه، اختياري)
+<input type="text" name="price_wholesale" inputmode="decimal" value="{{.PriceWholesale}}">
+</label>
+</div>
+{{if .CanManage}}<button type="submit">احفظ الأسعار</button>{{end}}
+</form>
+{{end}}
+
+{{if eq .Tab "sizes"}}
+<h2>المقاسات الجاهزة</h2>
+<p class="note">مقاسات معدة مسبقًا للمنتج ده. السعر اختياري: لو سيبته فاضي بيتحسب من سعر المنتج وطريقة تسعيره.</p>
+<table>
+<thead>
+<tr><th>المقاس</th><th>العرض × الطول</th><th>السعر (جنيه)</th>{{if .CanManage}}<th></th>{{end}}</tr>
+</thead>
+<tbody>
+{{range .Sizes}}<tr>
+<td>{{.Label}}</td>
+<td>{{.DimsLabel}}</td>
+<td>{{.EffectivePrice}}{{if .HasOverride}} (سعر ثابت){{end}}{{if .Levels}}<br>{{.Levels}}{{end}}{{if not .Active}}<br>غير متاح{{end}}</td>
+{{if $.CanManage}}<td class="row-links">
+<form class="inline-form" method="post" action="/catalog/products/{{$.PublicID}}/sizes/{{.PublicID}}/toggle">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="active" value="{{if .Active}}0{{else}}1{{end}}">
+<button class="btn-secondary btn-sm" type="submit">{{if .Active}}عطّل{{else}}شغّل{{end}}</button>
+</form>
+<form class="delete-form" method="post" action="/catalog/products/{{$.PublicID}}/sizes/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-danger" type="submit">احذف</button>
+</form>
+</td>{{end}}
+</tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش مقاسات جاهزة للمنتج ده لسه</td></tr>
+{{end}}</tbody>
+</table>
+{{if .CanManage}}
+<form method="post" action="/catalog/products/{{.PublicID}}/sizes">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<div class="row">
+<label>اسم المقاس
+<input type="text" name="label" placeholder="A5" required>
+</label>
+<label>العرض (سم)
+<input type="text" name="width_cm" inputmode="decimal" placeholder="14.8" required>
+</label>
+<label>الطول (سم)
+<input type="text" name="height_cm" inputmode="decimal" placeholder="21" required>
+</label>
+<label>السعر (جنيه، اختياري)
+<input type="text" name="price" inputmode="decimal" placeholder="سيبه فاضي للحساب التلقائي">
+</label>
+<label>سعر التجاري (اختياري)
+<input type="text" name="price_trade" inputmode="decimal">
+</label>
+<label>سعر الجملة (اختياري)
+<input type="text" name="price_wholesale" inputmode="decimal">
+</label>
+<label>الترتيب
+<input type="number" name="sort_order" value="0">
+</label>
+</div>
+<button type="submit">ضيف المقاس</button>
+</form>
+{{end}}
+{{end}}
+
+{{if eq .Tab "bom"}}
+<h2>خامات المنتج</h2>
+<p class="note">الخامات اللي بتتخصم من المخزون لما المنتج ده يتباع ويتجهز — نفس سطور الخامات بتاعة نقطة البيع.</p>
+<table>
+<thead>
+<tr><th>الخامة</th><th>طريقة الاستهلاك</th><th>الكمية (فرخ)</th><th>الهالك %</th><th>الحالة</th>{{if .CanManage}}<th></th>{{end}}</tr>
+</thead>
+<tbody>
+{{range .BOMLines}}<tr>
+<td>{{.PaperLabel}}</td>
+<td>{{.BasisLabel}}</td>
+<td>{{.Qty}}</td>
+<td>{{.WastePct}}</td>
+<td>{{if .Active}}شغالة{{else}}معطلة{{end}}</td>
+{{if $.CanManage}}<td class="row-links">
+<form class="inline-form" method="post" action="/catalog/products/{{$.PublicID}}/bom/{{.PublicID}}/toggle">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="active" value="{{if .Active}}0{{else}}1{{end}}">
+<button class="btn-secondary btn-sm" type="submit">{{if .Active}}عطّل{{else}}شغّل{{end}}</button>
+</form>
+<form class="delete-form" method="post" action="/catalog/products/{{$.PublicID}}/bom/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button class="btn-danger" type="submit">احذف</button>
+</form>
+</td>{{end}}
+</tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش خامات مربوطة بالمنتج ده لسه</td></tr>
+{{end}}</tbody>
+</table>
+{{if .CanManage}}
+<form method="post" action="/catalog/products/{{.PublicID}}/bom">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<div class="row">
+<label>الخامة
+<select name="paper">
+{{range .Papers}}<option value="{{.PublicID}}">{{.Name}}</option>
+{{end}}</select>
+</label>
+<label>طريقة الاستهلاك
+<select name="basis">
+<option value="per_unit">لكل وحدة</option>
+<option value="per_m2">لكل متر مربع</option>
+<option value="per_linear">لكل متر طولي</option>
+<option value="fixed">ثابت لكل بند فاتورة</option>
+</select>
+</label>
+<label>الكمية (فرخ)
+<input type="text" name="qty" inputmode="decimal" placeholder="0.5" required>
+</label>
+<label>الهالك %
+<input type="number" name="waste_pct" min="0" max="1000" value="0">
+</label>
+</div>
+<button type="submit">اربط الخامة</button>
+</form>
+{{end}}
+{{end}}
+
+{{if eq .Tab "availability"}}
+<h2>توفر المنتج</h2>
+<p class="note">المنتج دلوقتي <strong>{{if .Active}}متاح{{else}}غير متاح{{end}}</strong>. لما تقفله بيختفي من شبكة نقطة البيع ومن المتجر، ومش هيتقبل في أي بند جديد — بياناته وخاماته ومقاساته بتفضل موجودة وتقدر ترجعه في أي وقت.</p>
+{{if .CanManage}}
+<form method="post" action="/catalog/products/{{.PublicID}}/availability">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="active" value="{{if .Active}}0{{else}}1{{end}}">
+<button type="submit">{{if .Active}}اقفل التوفر{{else}}فعّل التوفر{{end}}</button>
+</form>
+{{end}}
+{{end}}
+</main>
+</body>
+</html>

@@ -106,6 +106,7 @@ var tableSpecs = []tableSpec{
 	{"finishing_services", []string{"id", "public_id", "label", "basis", "rate", "price_trade", "price_wholesale"}, ""},
 	{"branch_stock", []string{"paper_id", "branch_id", "qty"}, "branch"},
 	{"product_bom_lines", []string{"id", "public_id", "product_id", "paper_id", "basis", "qty_x10000", "waste_pct", "branch_id", "created_at", "active"}, "branch"},
+	{"product_ready_sizes", []string{"id", "public_id", "product_id", "label", "width_mm", "height_mm", "price", "price_trade", "price_wholesale", "sort_order", "active", "branch_id", "created_at"}, "branch"},
 	{"bom_recipe_snapshots", []string{"id", "invoice_id", "invoice_line_id", "bom_line_id", "product_id", "paper_id", "basis", "qty_x10000", "waste_pct", "branch_id", "created_at"}, "branch"},
 	{"stock_consumptions", []string{"id", "public_id", "order_id", "invoice_id", "invoice_line_id", "bom_line_id", "product_id", "paper_id", "branch_id", "basis", "qty_sheets", "unit_cost", "total_cost", "created_at"}, "branch"},
 	{"customers", []string{"id", "public_id", "name", "phone", "balance", "created_at", "price_level"}, ""},

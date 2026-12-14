@@ -15,10 +15,31 @@
 <p class="filters">
 <a href="/work-orders"{{if not .LateOnly}} class="active" aria-current="page"{{end}}>كل الأوامر</a>
 <a href="/work-orders?late=1"{{if .LateOnly}} class="active" aria-current="page"{{end}}>المتأخرة بس</a>
+<a href="/work-orders?view=board"{{if .Board}} class="active" aria-current="page"{{end}}>لوحة الإنتاج</a>
 <a href="/counters">عدادات الماكينات</a>{{if .CanScan}}
 <a href="/scan">مسح باركود الورشة</a>{{end}}
 </p>
 
+{{if .Board}}
+<h2>لوحة الإنتاج</h2>
+<p class="note">اسحب بطاقة الشغلانة لعمود المرحلة اللي عايز تنقلها ليها. النقل بيتم بنفس قواعد الصلاحيات والمراحل بتاعة القائمة، واللوحة بتتحدث لوحدها لما أي مرحلة تتغير.</p>
+<p class="error" data-kanban-error hidden></p>
+<div data-kanban-board data-csrf-token="{{.CSRFToken}}">
+{{range .Columns}}<section class="card" data-kanban-column="{{.Canonical}}">
+<h3><span class="stage {{.StageClass}}">{{.Display}}</span> (<span data-kanban-count>{{len .Orders}}</span>)</h3>
+{{range .Orders}}<article class="card" draggable="true" data-order-id="{{.PublicID}}">
+<p class="meta-line">{{.PublicID}}{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}</p>
+<p>{{if .CustomerName}}{{.CustomerName}}{{else}}—{{end}}</p>
+<p data-stage-cell><span class="stage {{.StageClass}}" data-stage="{{.CanonicalStage}}">{{.Stage}}</span></p>
+<p class="meta-line">التسليم: {{if .DueDate}}{{.DueDate}}{{else}}—{{end}}{{if .Overdue}} — <span class="late">{{.OverdueLabel}}</span>{{end}}</p>
+<p class="meta-line">المسؤول: {{if .AssigneeName}}{{.AssigneeName}}{{else}}—{{end}}</p>
+{{if $.ShowPricing}}{{if .HasInvoice}}<p class="meta-line">الإجمالي: {{.Total}} جنيه{{if .Fee}} — رسوم دفع: {{.Fee}}{{end}}</p>{{end}}{{end}}
+<p class="row-links"><a href="/work-orders/{{.PublicID}}/ticket">تذكرة الشغل</a><a href="/work-orders/{{.PublicID}}/proofs">البروفات</a>{{if $.CanShipments}}<a href="/work-orders/{{.PublicID}}/shipments">الشحن والتسليم</a>{{end}}</p>
+</article>
+{{else}}<p class="empty">مفيش شغل في المرحلة دي</p>
+{{end}}</section>
+{{end}}</div>
+{{else}}
 <table>
 <thead>
 <tr>
@@ -47,6 +68,7 @@
 {{else}}<tr class="empty-row"><td colspan="8">مفيش أوامر شغل{{if .LateOnly}} متأخرة{{end}} لسه</td></tr>
 {{end}}</tbody>
 </table>
+{{end}}
 
 {{if .CanManageStages}}
 <h2>إعدادات المراحل</h2>
@@ -67,6 +89,7 @@
 {{end}}
 {{end}}
 </main>
-<script src="/static/live.js" defer></script>
+<script src="/static/live.js" defer></script>{{if .Board}}
+<script src="/static/kanban.js" defer></script>{{end}}
 </body>
 </html>

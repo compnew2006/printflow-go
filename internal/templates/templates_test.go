@@ -40,6 +40,8 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 		"CostsHTML":           templates.CostsHTML,
 		"DieCutHTML":          templates.DieCutHTML,
 		"CatalogHTML":         templates.CatalogHTML,
+		"CatalogProductsHTML": templates.CatalogProductsHTML,
+		"CatalogProductHTML":  templates.CatalogProductHTML,
 		"ErrorHTML":           templates.ErrorHTML,
 	}
 	for name, src := range all {
@@ -56,9 +58,12 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 			t.Errorf("%s does not parse: %v", name, err)
 		}
 		// No template may carry an inline style/script (CSP
-		// default-src 'self'); the stylesheet is the only asset.
-		if strings.Contains(src, "<script") && !strings.Contains(src, `src="/static/live.js"`) {
-			t.Errorf("%s carries a script other than /static/live.js", name)
+		// default-src 'self'); the only scripts allowed are the
+		// same-origin external clients live.js and kanban.js.
+		rest := strings.ReplaceAll(src, `<script src="/static/live.js" defer></script>`, "")
+		rest = strings.ReplaceAll(rest, `<script src="/static/kanban.js" defer></script>`, "")
+		if strings.Contains(rest, "<script") {
+			t.Errorf("%s carries a script other than /static/live.js or /static/kanban.js", name)
 		}
 	}
 }

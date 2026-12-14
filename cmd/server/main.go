@@ -129,6 +129,11 @@ func main() {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(static.LiveJS))
 	})
+	// Production kanban drag client, embedded like live.js.
+	mux.HandleFunc("GET /static/kanban.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.KanbanJS))
+	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	// robots.txt (Task 38): default deny-all; PRINTFLOW_ROBOTS_ALLOW
 	// opens crawling for a public marketing site only.
@@ -331,6 +336,20 @@ func main() {
 	// inventory.view gate as the page, inside the handlers.
 	mux.HandleFunc("POST /catalog/papers", srv.CatalogPaperCreate)
 	mux.HandleFunc("POST /catalog/papers/{publicID}/edit", srv.CatalogPaperUpdate)
+	// Catalog product tabs (EgyPrint gap audit): details/prices/
+	// ready sizes/BOM/availability over pos_products; pos.view to
+	// read, pos.manage to edit, inside the handlers.
+	mux.HandleFunc("GET /catalog/products", srv.CatalogProductsPage)
+	mux.HandleFunc("POST /catalog/products", srv.CatalogProductCreate)
+	mux.HandleFunc("GET /catalog/products/{publicID}", srv.CatalogProductPage)
+	mux.HandleFunc("POST /catalog/products/{publicID}/edit", srv.CatalogProductUpdate)
+	mux.HandleFunc("POST /catalog/products/{publicID}/availability", srv.CatalogProductAvailability)
+	mux.HandleFunc("POST /catalog/products/{publicID}/sizes", srv.CatalogReadySizeCreate)
+	mux.HandleFunc("POST /catalog/products/{publicID}/sizes/{sizeID}/delete", srv.CatalogReadySizeDelete)
+	mux.HandleFunc("POST /catalog/products/{publicID}/sizes/{sizeID}/toggle", srv.CatalogReadySizeToggle)
+	mux.HandleFunc("POST /catalog/products/{publicID}/bom", srv.CatalogBOMCreate)
+	mux.HandleFunc("POST /catalog/products/{publicID}/bom/{bomID}/delete", srv.CatalogBOMDelete)
+	mux.HandleFunc("POST /catalog/products/{publicID}/bom/{bomID}/toggle", srv.CatalogBOMToggle)
 	// Sheet-cut calculator (EgyPrint item 5): stateless layout/cost
 	// calculation + server-rendered SVG; gated inside the handlers
 	// by the existing catalog screen permission (inventory.view).

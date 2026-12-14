@@ -418,28 +418,38 @@ func (s *Store) ListPOSPaymentMethods(ctx context.Context, sc BranchScope) ([]PO
 	return out, rows.Err()
 }
 
-// CreatePOSProduct adds a grid product (unit or area-priced).
-func (s *Store) CreatePOSProduct(ctx context.Context, p POSProduct, actorID int64) (POSProduct, error) {
+// validatePOSProduct is the shared create/edit field validation for
+// a pos_products row (catalog tabs edit the same row the POS grid
+// sells — one validation, never two copies drifting apart).
+func validatePOSProduct(p *POSProduct) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
-		return POSProduct{}, validationErrorf("اسم المنتج مطلوب")
+		return validationErrorf("اسم المنتج مطلوب")
 	}
 	if p.Kind == "" {
 		p.Kind = POSProductUnit
 	}
 	if p.Kind != POSProductUnit && p.Kind != POSProductArea && p.Kind != POSProductLinear {
-		return POSProduct{}, validationErrorf("نوع المنتج لازم يكون بالقطعة أو بالمتر المربع أو بالمتر الطولي")
+		return validationErrorf("نوع المنتج لازم يكون بالقطعة أو بالمتر المربع أو بالمتر الطولي")
 	}
 	for _, lp := range []*money.Piaster{p.PriceTrade, p.PriceWholesale} {
 		if lp != nil && *lp < 0 {
-			return POSProduct{}, validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
+			return validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
 		}
 	}
 	if p.MinAreaM2 < 0 {
-		return POSProduct{}, validationErrorf("الحد الأدنى للمساحة ما ينفعش يكون بالسالب")
+		return validationErrorf("الحد الأدنى للمساحة ما ينفعش يكون بالسالب")
 	}
 	if p.Price < 0 {
-		return POSProduct{}, validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
+		return validationErrorf("سعر المنتج ما ينفعش يكون بالسالب")
+	}
+	return nil
+}
+
+// CreatePOSProduct adds a grid product (unit or area-priced).
+func (s *Store) CreatePOSProduct(ctx context.Context, p POSProduct, actorID int64) (POSProduct, error) {
+	if err := validatePOSProduct(&p); err != nil {
+		return POSProduct{}, err
 	}
 	p.BranchID = posBranch(p.BranchID)
 	publicID, err := newPublicID()

@@ -92,8 +92,26 @@ const (
 
 const storefrontRateWindow = time.Hour
 
+// shopProductRow is one available catalog product on the public
+// shop (availability = pos_products.active; unavailable products
+// never render here). Prices are the retail catalog prices.
+type shopProductRow struct {
+	Name       string
+	KindLabel  string
+	Price      string
+	BranchName string
+	Sizes      []shopSizeRow
+}
+
+type shopSizeRow struct {
+	Label string
+	Dims  string
+	Price string
+}
+
 type shopPage struct {
 	orgHeader
+	Products        []shopProductRow
 	ShopName        string
 	Slug            string
 	Branches        []store.Branch
@@ -177,6 +195,30 @@ func (s *Server) renderShop(w http.ResponseWriter, r *http.Request, uc uploadCon
 	}
 	page.Slug = r.PathValue("slug")
 	page.Branches = branches
+	// Available catalog products (ready sizes attached). A load
+	// failure hides the section, never the request form.
+	if shopProducts, err := uc.st.ListShopProducts(r.Context()); err == nil {
+		branchName := make(map[int64]string, len(branches))
+		for _, b := range branches {
+			branchName[b.ID] = b.Name
+		}
+		for _, sp := range shopProducts {
+			row := shopProductRow{
+				Name: sp.Product.Name, KindLabel: posKindLabel(sp.Product.Kind),
+				Price: sp.Product.Price.String(), BranchName: branchName[sp.Product.BranchID],
+			}
+			for _, size := range sp.Sizes {
+				row.Sizes = append(row.Sizes, shopSizeRow{
+					Label: size.Label,
+					Dims:  trimCM(size.WidthMM) + "×" + trimCM(size.HeightMM) + " سم",
+					Price: size.EffectivePrice(sp.Product).String(),
+				})
+			}
+			page.Products = append(page.Products, row)
+		}
+	} else {
+		log.Printf("shop products: %v", err)
+	}
 	page.WorkTypes = store.StorefrontWorkTypes
 	page.CSRFToken = s.portalCSRFToken(w, r)
 	if page.FormQty == "" {
