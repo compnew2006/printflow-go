@@ -80,6 +80,21 @@ var advancedTiles = map[string]bool{
 	"/purchase-orders": true,
 }
 
+// superAdminTiles: the system account manages print shops, it has
+// no shop of its own — tenant section links would all dead-end on
+// the tenant-only guard (owner report 2026-12-14).
+var superAdminTiles = []dashboardTile{
+	{"إدارة المطابع", "/admin/tenants"},
+	{"لوحة التحكم", "/"},
+}
+
+func tilesFor(user *auth.User, simple bool) []dashboardTile {
+	if user.Role == "super_admin" {
+		return superAdminTiles
+	}
+	return visibleTiles(simple)
+}
+
 func visibleTiles(simple bool) []dashboardTile {
 	if !simple {
 		return dashboardTiles
@@ -224,6 +239,9 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 	if err != nil {
 		log.Printf("dashboard checklist: %v", err)
 	}
+	if user.Role == "super_admin" {
+		allChecklist = nil
+	}
 	var checklist []store.ChecklistItem
 	checklistDone := 0
 	for _, item := range allChecklist {
@@ -267,12 +285,14 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		Checklist      []store.ChecklistItem
 		ChecklistDone  int
 		DueObligations int
+		IsSuperAdmin   bool
 	}{
 		Title:          "لوحة التحكم",
 		Name:           user.Name,
 		CSRFToken:      csrfToken,
 		KPIs:           dashboardKPIs(sqldb, user, sc, prefs.HideAmounts),
-		Tiles:          visibleTiles(prefs.SimpleMode),
+		Tiles:          tilesFor(user, prefs.SimpleMode),
+		IsSuperAdmin:   user.Role == "super_admin",
 		SimpleMode:     prefs.SimpleMode,
 		HideAmounts:    prefs.HideAmounts,
 		Checklist:      checklist,

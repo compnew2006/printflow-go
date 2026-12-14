@@ -1,15 +1,16 @@
 {{define "content"}}
 <h1>لوحة التحكم</h1>
-<section class="kpi-grid" aria-label="مؤشرات">
+{{if .IsSuperAdmin}}<section class="card"><h2>حساب الإدارة العامة</h2><p>الحساب ده بيدير المطابع نفسها، ومالوش مطبعة خاصة بيه. اعمل مطبعة من إدارة المطابع، وبعدين سجّل خروج وادخل بمعرّف المطبعة وحساب الأدمن بتاعها عشان تشتغل على أوامر الشغل ونقطة البيع وباقي الأقسام.</p><p><a class="btn" href="/admin/tenants">إدارة المطابع</a></p></section>{{end}}
+{{if not .IsSuperAdmin}}<section class="kpi-grid" aria-label="مؤشرات">
 {{range .KPIs}}<div class="kpi-card"><span class="kpi-label">{{.Label}}</span><span class="kpi-value">{{.Value}}</span></div>
-{{end}}</section>
-{{if .DueObligations}}<p class="error">التزامات قربت تستحق: {{.DueObligations}} — <a href="/obligations">شوف الالتزامات المتكررة</a></p>{{end}}
-<form class="prefs-bar" method="post" action="/preferences">
+{{end}}</section>{{end}}
+{{if and .DueObligations (not .IsSuperAdmin)}}<p class="error">التزامات قربت تستحق: {{.DueObligations}} — <a href="/obligations">شوف الالتزامات المتكررة</a></p>{{end}}
+{{if not .IsSuperAdmin}}<form class="prefs-bar" method="post" action="/preferences">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label class="check"><input type="checkbox" name="simple_mode" value="1"{{if .SimpleMode}} checked{{end}}> الوضع البسيط (إخفاء شاشات المحاسبة المتقدمة)</label>
 <label class="check"><input type="checkbox" name="hide_amounts" value="1"{{if .HideAmounts}} checked{{end}}> إخفاء المبالغ</label>
 <button type="submit">احفظ</button>
-</form>
+</form>{{end}}
 {{if .Checklist}}<section class="checklist" aria-label="قائمة تجهيز المطبعة">
 <h2>قائمة تجهيز المطبعة ({{.ChecklistDone}}/{{len .Checklist}})</h2>
 <ul>
