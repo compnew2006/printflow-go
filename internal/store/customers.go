@@ -36,12 +36,46 @@ type Customer struct {
 	// PriceLevel is retail/trade/wholesale (migration 044); "" on
 	// create means retail.
 	PriceLevel string
+	// Company fields + credit limit (migration 053). CreditLimit is
+	// int64 piasters, 0 = no limit recorded; it is displayed with an
+	// over-limit warning, never a finalise block (owner policy).
+	CreditLimit   money.Piaster
+	TaxNumber     string
+	CommercialReg string
+	Address       string
+	Email         string
+	WhatsApp      string
+	Notes         string
 	// ActorID/ActorBranchID are create-input only (not stored on the
 	// customer row): who creates it, for the in-transaction activity
 	// log. Customers are tenant-level, so the log branch is the
 	// actor's session branch. ActorID 0 skips the log row.
 	ActorID       int64
 	ActorBranchID int64
+}
+
+// validateCustomerCompanyFields trims and validates the migration-053
+// company fields in place: credit limit never negative, email (when
+// given) minimally shaped, text fields length-capped. Shared by
+// create and edit so the rules cannot drift.
+func validateCustomerCompanyFields(c *Customer) error {
+	c.TaxNumber = strings.TrimSpace(c.TaxNumber)
+	c.CommercialReg = strings.TrimSpace(c.CommercialReg)
+	c.Address = strings.TrimSpace(c.Address)
+	c.Email = strings.TrimSpace(c.Email)
+	c.WhatsApp = strings.TrimSpace(c.WhatsApp)
+	c.Notes = strings.TrimSpace(c.Notes)
+	if c.CreditLimit < 0 {
+		return validationErrorf("حد الائتمان ما ينفعش يكون بالسالب")
+	}
+	if c.Email != "" && (strings.Count(c.Email, "@") != 1 || strings.Contains(c.Email, " ") ||
+		strings.HasPrefix(c.Email, "@") || strings.HasSuffix(c.Email, "@")) {
+		return validationErrorf("البريد الإلكتروني مش صالح")
+	}
+	if len(c.TaxNumber) > 50 || len(c.CommercialReg) > 50 || len(c.Email) > 200 || len(c.Address) > 500 || len(c.WhatsApp) > 30 || len(c.Notes) > 2000 {
+		return validationErrorf("بيانات الشركة طويلة زيادة — اختصرها شوية")
+	}
+	return nil
 }
 
 // AddCustomer inserts one customer, enforcing the tenant customers
@@ -62,6 +96,9 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		return Customer{}, validationErrorf("اسم العميل مطلوب")
 	}
 	c.Phone = strings.TrimSpace(c.Phone)
+	if err := validateCustomerCompanyFields(&c); err != nil {
+		return Customer{}, err
+	}
 	if !ValidPriceLevel(c.PriceLevel) {
 		return Customer{}, validationErrorf("مستوى السعر لازم يكون قطاعي أو تجاري أو جملة")
 	}
@@ -81,9 +118,12 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		return Customer{}, fmt.Errorf("generate customer public id: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO customers (public_id, name, phone, balance, price_level)
-		 SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?`,
-		publicID, c.Name, c.Phone, int64(c.Balance), c.PriceLevel, s.lim.MaxCustomers,
+		`INSERT INTO customers (public_id, name, phone, balance, price_level,
+		                        credit_limit, tax_number, commercial_reg, address, email, whatsapp, notes)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?`,
+		publicID, c.Name, c.Phone, int64(c.Balance), c.PriceLevel,
+		int64(c.CreditLimit), c.TaxNumber, c.CommercialReg, c.Address, c.Email, c.WhatsApp, c.Notes,
+		s.lim.MaxCustomers,
 	)
 	if err != nil {
 		return Customer{}, fmt.Errorf("insert customer: %w", err)
@@ -190,7 +230,7 @@ func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, l
 	reconciled, reconciledArgs := customerReconciledExpr(sc)
 	args := append(reconciledArgs, pattern, pattern, limit, offset)
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT c.id, c.public_id, c.name, c.phone, `+reconciled+`, c.created_at, c.price_level
+		`SELECT c.id, c.public_id, c.name, c.phone, `+reconciled+`, c.created_at, c.price_level, c.credit_limit, c.tax_number, c.commercial_reg, c.address, c.email, c.whatsapp, c.notes
 		 FROM customers c
 		 WHERE c.name LIKE ? ESCAPE '\' OR c.phone LIKE ? ESCAPE '\'
 		 ORDER BY c.id LIMIT ? OFFSET ?`,
@@ -204,7 +244,7 @@ func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, l
 	for rows.Next() {
 		var c Customer
 		var balance int64
-		if err := rows.Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt, &c.PriceLevel); err != nil {
+		if err := rows.Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt, &c.PriceLevel, &c.CreditLimit, &c.TaxNumber, &c.CommercialReg, &c.Address, &c.Email, &c.WhatsApp, &c.Notes); err != nil {
 			return nil, 0, fmt.Errorf("scan customer: %w", err)
 		}
 		c.Balance = money.Piaster(balance)
@@ -249,9 +289,11 @@ func (s *Store) CustomerByPublicID(ctx context.Context, publicID string) (Custom
 	var c Customer
 	var balance int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, name, phone, balance, created_at, price_level
+		`SELECT id, public_id, name, phone, balance, created_at, price_level,
+		        credit_limit, tax_number, commercial_reg, address, email, whatsapp, notes
 		 FROM customers WHERE public_id = ?`, publicID,
-	).Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt, &c.PriceLevel)
+	).Scan(&c.ID, &c.PublicID, &c.Name, &c.Phone, &balance, &c.CreatedAt, &c.PriceLevel,
+		&c.CreditLimit, &c.TaxNumber, &c.CommercialReg, &c.Address, &c.Email, &c.WhatsApp, &c.Notes)
 	if err == sql.ErrNoRows {
 		return Customer{}, ErrCustomerNotFound
 	}

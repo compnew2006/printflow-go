@@ -12,10 +12,25 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
+<nav class="tabs">
+<a href="/customers/{{.PublicID}}?tab=overview"{{if eq .Tab "overview"}} class="active"{{end}}>نظرة عامة</a>
+<a href="/customers/{{.PublicID}}?tab=quotes"{{if eq .Tab "quotes"}} class="active"{{end}}>عروض الأسعار</a>
+<a href="/customers/{{.PublicID}}?tab=invoices"{{if eq .Tab "invoices"}} class="active"{{end}}>الفواتير</a>
+<a href="/customers/{{.PublicID}}?tab=payments"{{if eq .Tab "payments"}} class="active"{{end}}>الدفعات</a>
+<a href="/customers/{{.PublicID}}?tab=jobs"{{if eq .Tab "jobs"}} class="active"{{end}}>كروت الشغل</a>
+</nav>
+
 <p class="meta-line">الموبايل: {{if .Phone}}{{.Phone}}{{else}}—{{end}}</p>
 <p class="summary">الرصيد: <strong>{{.Balance}} جنيه</strong>{{.BalanceNote}}</p>
 <p class="meta-line">تاريخ الإضافة: {{.CreatedAt}}</p>
 <p class="meta-line">مستوى السعر: <strong>{{.PriceLevelLabel}}</strong></p>
+{{if .HasCreditLimit}}<p class="meta-line">حد الائتمان: <strong>{{.CreditLimit}} جنيه</strong> — المتاح: {{.AvailableCredit}} جنيه{{if .OverCredit}} <span class="warning">الرصيد عدّى حد الائتمان</span>{{end}}</p>{{end}}
+{{if .TaxNumber}}<p class="meta-line">الرقم الضريبي: {{.TaxNumber}}</p>{{end}}
+{{if .CommercialReg}}<p class="meta-line">السجل التجاري: {{.CommercialReg}}</p>{{end}}
+{{if .Address}}<p class="meta-line">العنوان: {{.Address}}</p>{{end}}
+{{if .Email}}<p class="meta-line">البريد الإلكتروني: {{.Email}}</p>{{end}}
+{{if .WhatsApp}}<p class="meta-line">واتساب: {{.WhatsApp}}</p>{{end}}
+{{if .Notes}}<p class="meta-line">ملاحظات: {{.Notes}}</p>{{end}}
 {{if .CanEditLevel}}<form class="inline-form" method="post" action="{{.LevelAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>غيّر مستوى السعر
@@ -28,7 +43,7 @@
 <button class="btn-secondary" type="submit">احفظ المستوى</button>
 </form>{{end}}
 
-<h2>فواتير العميل</h2>
+{{if or (eq .Tab "invoices") (eq .Tab "overview")}}<h2>فواتير العميل</h2>
 <table>
 <thead>
 <tr><th>رقم الفاتورة</th><th>الحالة</th><th>تاريخ الإنشاء</th></tr>
@@ -37,9 +52,57 @@
 {{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td><span class="badge">{{.Status}}</span></td><td>{{.CreatedAt}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="3">مفيش فواتير للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
-</table>
+</table>{{end}}
 
-<h2>كشف حساب العميل</h2>
+{{if eq .Tab "quotes"}}<h2>عروض أسعار العميل</h2>
+<table>
+<thead><tr><th>عرض السعر</th><th>الحالة</th><th>الإجمالي (جنيه)</th><th>صالح لحد</th></tr></thead>
+<tbody>
+{{range .Quotes}}<tr><td>عرض سعر رقم {{.Number}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.Total}}</td><td>{{.ValidUntil}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش عروض أسعار للعميل ده لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+
+{{if eq .Tab "payments"}}<h2>دفعات العميل</h2>
+<table>
+<thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المبلغ (جنيه)</th><th>الطريقة</th></tr></thead>
+<tbody>
+{{range .Payments}}<tr><td>{{.PaidAt}}</td><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td>{{.Amount}}</td><td>{{.Method}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش دفعات للعميل ده لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>
+{{if .CanAllocate}}<h3>دفعة واحدة على الفواتير المفتوحة</h3>
+<p>الدفعة بتتوزع على أقدم فواتير مفتوحة الأول لحد ما تخلص.</p>
+<form method="post" action="{{.AllocateAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>المبلغ (جنيه) <input type="text" name="amount" inputmode="decimal" required></label>
+<label>الطريقة
+<select name="method">
+<option value="cash">كاش</option>
+<option value="bank">تحويل بنكي</option>
+<option value="card">كارت</option>
+<option value="other">أخرى</option>
+</select>
+</label>
+<label>المحفظة
+<select name="wallet">
+<option value="">من غير محفظة</option>
+{{range .Wallets}}<option value="{{.PublicID}}">{{.Name}}</option>{{end}}
+</select>
+</label>
+<button type="submit">سجّل ووزّع الدفعة</button>
+</form>{{end}}{{end}}
+
+{{if eq .Tab "jobs"}}<h2>كروت شغل العميل</h2>
+<table>
+<thead><tr><th>الفاتورة</th><th>المرحلة</th><th>تاريخ التسليم</th><th>تاريخ الإنشاء</th></tr></thead>
+<tbody>
+{{range .Jobs}}<tr><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td><span class="badge">{{.Stage}}</span></td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td><td>{{.CreatedAt}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="4">مفيش كروت شغل للعميل ده لحد دلوقتي</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+
+{{if eq .Tab "overview"}}<h2>كشف حساب العميل</h2>
 <table>
 <thead>
 <tr><th>التاريخ</th><th>البيان</th><th>مدين (جنيه)</th><th>دائن (جنيه)</th><th>الرصيد المتبقي (جنيه)</th></tr>
@@ -49,6 +112,35 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش فواتير مقفولة ولا دفعات للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+
+{{if .CanEditLevel}}<h2>تعديل بيانات العميل والشركة</h2>
+<form method="post" action="{{.EditAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الاسم <input type="text" name="name" value="{{.Name}}" required></label>
+<label>الموبايل <input type="text" name="phone" value="{{.Phone}}"></label>
+<label>حد الائتمان (جنيه، فاضي = من غير حد) <input type="text" name="credit_limit" inputmode="decimal" value="{{if .HasCreditLimit}}{{.CreditLimit}}{{end}}"></label>
+<label>الرقم الضريبي <input type="text" name="tax_number" value="{{.TaxNumber}}" maxlength="50"></label>
+<label>السجل التجاري <input type="text" name="commercial_reg" value="{{.CommercialReg}}" maxlength="50"></label>
+<label>العنوان <input type="text" name="address" value="{{.Address}}" maxlength="500"></label>
+<label>البريد الإلكتروني <input type="email" name="email" value="{{.Email}}" maxlength="200"></label>
+<label>واتساب <input type="text" name="whatsapp" value="{{.WhatsApp}}" maxlength="30"></label>
+<label>ملاحظات <textarea name="notes" maxlength="2000">{{.Notes}}</textarea></label>
+<button type="submit">احفظ البيانات</button>
+</form>{{end}}
+
+{{if .CanMerge}}{{if .MergeTargets}}<h2>دمج العميل ده في عميل تاني</h2>
+<p>الفواتير والعروض والدفعات وكروت الشغل ورابط البوابة هيتنقلوا للعميل التاني، والعميل ده هيتمسح. الدمج ما بيترجعش فيه.</p>
+<form class="danger-zone" method="post" action="{{.MergeAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>ادمج في
+<select name="target" required>
+{{range .MergeTargets}}<option value="{{.PublicID}}">{{.Name}}{{if .Phone}} — {{.Phone}}{{end}}</option>{{end}}
+</select>
+</label>
+<label class="check"><input type="checkbox" name="confirm" value="1"> متأكد إني عايز أدمج العميل ده</label>
+<button class="btn-danger" type="submit">ادمج العميل</button>
+</form>{{end}}{{end}}
+{{end}}
 
 {{if .CanPortal}}<h2>رابط بوابة العميل</h2>
 <p>رابط خاص بالعميل يشوف بيه عروضه وفواتيره وحالة شغله من غير تسجيل دخول، صالح 30 يوم.</p>

@@ -30,9 +30,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
+	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -113,6 +115,30 @@ type customerProfilePage struct {
 	PriceLevelLabel string
 	CanEditLevel    bool
 	LevelAction     string
+	// Sales tabs + company fields (EgyPrint audit 2026-12-14):
+	// overview/quotes/invoices/payments/jobs, all branch-scoped.
+	PublicID        string
+	Tab             string
+	Quotes          []customerQuoteRow
+	Payments        []customerPaymentRow
+	Jobs            []customerJobRow
+	CreditLimit     string
+	HasCreditLimit  bool
+	OverCredit      bool
+	TaxNumber       string
+	CommercialReg   string
+	Address         string
+	Email           string
+	WhatsApp        string
+	Notes           string
+	AvailableCredit string
+	EditAction      string
+	CanMerge        bool
+	MergeAction     string
+	MergeTargets    []customerOption
+	CanAllocate     bool
+	AllocateAction  string
+	Wallets         []invoiceWalletOption
 }
 
 // customerStore builds the tenant store for the session, writing the
@@ -195,8 +221,26 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		name := r.FormValue("name")
 		phone := r.FormValue("phone")
+		var credit money.Piaster
+		if raw := strings.TrimSpace(r.FormValue("credit_limit")); raw != "" {
+			// Setting a credit limit is an edit act (like a non-retail
+			// price level): customers.create alone cannot mint one.
+			if !requirePermission(w, r, sqldb, "customers", "edit", "مش مسموح لك تحدد حد ائتمان للعميل") {
+				return
+			}
+			parsed, ok := parseMoneyEGP(raw)
+			if !ok {
+				s.renderCustomers(w, r, st, sqldb, http.StatusUnprocessableEntity,
+					"حد الائتمان مش صالح — اكتبه زي 5000 أو 5000.50", name, phone)
+				return
+			}
+			credit = parsed
+		}
 		_, err := st.AddCustomer(r.Context(), store.Customer{
 			Name: name, Phone: phone, PriceLevel: priceLevel,
+			CreditLimit: credit, TaxNumber: r.FormValue("tax_number"),
+			CommercialReg: r.FormValue("commercial_reg"), Address: r.FormValue("address"),
+			Email: r.FormValue("email"), WhatsApp: r.FormValue("whatsapp"),
 			ActorID: user.ID, ActorBranchID: sessionBranchID(user),
 		})
 		if err != nil {
@@ -444,6 +488,32 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 	if err != nil {
 		canEditLevel = false
 	}
+	canMerge, err := auth.HasPermission(sqldb, UserFromContext(r), "customers", "delete")
+	if err != nil {
+		canMerge = false
+	}
+	canAllocate, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "payment")
+	if err != nil {
+		canAllocate = false
+	}
+	quotes, err := st.ListCustomerQuotations(r.Context(), sc, cust.ID)
+	if err != nil {
+		log.Printf("customer quotations: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	custPayments, err := st.ListCustomerPayments(r.Context(), sc, cust.ID)
+	if err != nil {
+		log.Printf("customer payments: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	jobs, err := st.ListCustomerJobCards(r.Context(), sc, cust.ID)
+	if err != nil {
+		log.Printf("customer job cards: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	data := customerProfilePage{
 		CanPortal:            canPortal,
 		PortalTokens:         portalTokens,
@@ -461,6 +531,65 @@ func (s *Server) renderCustomerProfile(w http.ResponseWriter, r *http.Request, s
 		PriceLevelLabel:      store.PriceLevelLabel(cust.PriceLevel),
 		CanEditLevel:         canEditLevel,
 		LevelAction:          "/customers/" + cust.PublicID + "/price-level",
+		PublicID:             cust.PublicID,
+		Tab:                  customerTab(r),
+		CreditLimit:          cust.CreditLimit.String(),
+		HasCreditLimit:       cust.CreditLimit > 0,
+		OverCredit:           cust.CreditLimit > 0 && balance > cust.CreditLimit,
+		TaxNumber:            cust.TaxNumber,
+		CommercialReg:        cust.CommercialReg,
+		Address:              cust.Address,
+		Email:                cust.Email,
+		WhatsApp:             cust.WhatsApp,
+		Notes:                cust.Notes,
+		AvailableCredit:      availableCredit(cust.CreditLimit, balance),
+		EditAction:           "/customers/" + cust.PublicID + "/edit",
+		CanMerge:             canMerge,
+		MergeAction:          "/customers/" + cust.PublicID + "/merge",
+		CanAllocate:          canAllocate,
+		AllocateAction:       "/customers/" + cust.PublicID + "/allocate-payment",
+	}
+	today := time.Now().Format("2006-01-02")
+	for _, q := range quotes {
+		data.Quotes = append(data.Quotes, customerQuoteRow{
+			Number: q.Number, Status: q.DisplayStatus(today),
+			Total: q.Total.String(), ValidUntil: q.ValidUntil,
+		})
+	}
+	for _, pay := range custPayments {
+		data.Payments = append(data.Payments, customerPaymentRow{
+			PaidAt: formatInvoiceDate(pay.PaidAt), InvoiceNumber: pay.InvoiceNumber,
+			InvoiceURL: "/invoices/" + pay.InvoicePublicID,
+			Amount:     pay.Amount.String(), Method: store.PaymentMethodLabel(pay.Method),
+		})
+	}
+	for _, job := range jobs {
+		data.Jobs = append(data.Jobs, customerJobRow{
+			InvoiceNumber: job.InvoiceNumber, InvoiceURL: "/invoices/" + job.InvoicePublicID,
+			Stage: job.Stage, DueDate: job.DueDate, CreatedAt: formatInvoiceDate(job.CreatedAt),
+		})
+	}
+	if canMerge {
+		others, _, err := st.SearchCustomers(r.Context(), sc, "", 200, 0)
+		if err == nil {
+			for _, other := range others {
+				if other.PublicID != cust.PublicID {
+					data.MergeTargets = append(data.MergeTargets, customerOption{
+						PublicID: other.PublicID, Name: other.Name, Phone: other.Phone,
+					})
+				}
+			}
+		}
+	}
+	if canAllocate {
+		wallets, _, err := st.ListWallets(r.Context(), sc)
+		if err == nil {
+			for _, wallet := range wallets {
+				data.Wallets = append(data.Wallets, invoiceWalletOption{
+					PublicID: wallet.PublicID, Name: wallet.Name,
+				})
+			}
+		}
 	}
 	for _, inv := range invoices {
 		row := customerInvoiceRow{
@@ -531,4 +660,17 @@ func (s *Server) CustomerPriceLevelUpdate(w http.ResponseWriter, r *http.Request
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		}
 	})(w, r)
+}
+
+// availableCredit is limit minus reconciled balance, floored at 0
+// ("" when no limit recorded) — display only, never a block.
+func availableCredit(limit, balance money.Piaster) string {
+	if limit <= 0 {
+		return ""
+	}
+	avail := limit - balance
+	if avail < 0 {
+		avail = 0
+	}
+	return avail.String()
 }

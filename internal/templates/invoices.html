@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الفواتير — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="invoices-page">
+<main>
+<h1>الفواتير</h1>
+
+<section class="kpi-row">
+<div class="kpi-card"><span>المتبقي للتحصيل</span><strong>{{.Receivable}} جنيه</strong><small>{{.OpenCount}} فاتورة مفتوحة</small></div>
+<div class="kpi-card"><span>اتحصّل</span><strong>{{.Collected}} جنيه</strong>{{if .CollectionRate}}<small>نسبة التحصيل {{.CollectionRate}}</small>{{end}}</div>
+<div class="kpi-card"><span>متأخر أكتر من 30 يوم</span><strong>{{.Overdue}} جنيه</strong><small>{{.OverdueCount}} فاتورة</small></div>
+</section>
+
+<nav class="tabs">
+<a href="/invoices?tab=all"{{if eq .Tab "all"}} class="active"{{end}}>الكل</a>
+<a href="/invoices?tab=open"{{if eq .Tab "open"}} class="active"{{end}}>مفتوحة</a>
+<a href="/invoices?tab=paid"{{if eq .Tab "paid"}} class="active"{{end}}>مدفوعة</a>
+<a href="/invoices?tab=draft"{{if eq .Tab "draft"}} class="active"{{end}}>مسودات</a>
+<a href="/invoices?tab=overdue"{{if eq .Tab "overdue"}} class="active"{{end}}>متأخرة</a>
+</nav>
+
+<form method="get" action="/invoices">
+<input type="hidden" name="tab" value="{{.Tab}}">
+<label>ابحث برقم الفاتورة أو اسم العميل
+<input type="search" name="q" value="{{.Query}}">
+</label>
+<button type="submit">ابحث</button>
+</form>
+
+<table>
+<thead>
+<tr><th>رقم الفاتورة</th><th>العميل</th><th>الحالة</th><th>الدفع</th><th>التاريخ</th><th>الإجمالي (جنيه)</th><th>المدفوع (جنيه)</th><th>المتبقي (جنيه)</th></tr>
+</thead>
+<tbody>
+{{range .Rows}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.CustomerName}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.PayStatus}}</td><td>{{.IssuedAt}}</td><td>{{.Grand}}</td><td>{{.Paid}}</td><td>{{.Balance}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="8">مفيش فواتير في التبويب ده</td></tr>
+{{end}}</tbody>
+</table>
+
+<p class="meta-line">الإجمالي: {{.Total}} فاتورة — صفحة {{.Page}}</p>
+{{if .PrevURL}}<a href="{{.PrevURL}}">السابق</a>{{end}}
+{{if .NextURL}}<a href="{{.NextURL}}">التالي</a>{{end}}
+</main>
+</body>
+</html>
