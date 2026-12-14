@@ -12,7 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p class="filters"><a href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
+<p class="back-row"><a class="back-link" href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
 
 {{if .CanUpload}}
 <h2>رفع ملف قص جديد</h2>
@@ -35,17 +35,17 @@
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
 <td>{{.CreatedAt}}</td>
-<td><a href="/uploads/{{.PublicID}}">نزّل</a></td>
+<td><a class="btn btn-secondary btn-sm" href="/uploads/{{.PublicID}}">نزّل</a></td>
 {{if .CanDelete}}<td>
 <form class="delete-form" method="post" action="/uploads/{{.PublicID}}/delete">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="return_to" value="{{.ReturnTo}}">
-<label><input type="checkbox" name="confirm" value="1"> تأكيد الحذف</label>
-<button type="submit">احذف</button>
+<label class="check"><input type="checkbox" name="confirm" value="1"> تأكيد الحذف</label>
+<button class="btn-danger" type="submit">احذف</button>
 </form>
 </td>{{end}}
 </tr>
-{{else}}<tr><td colspan="5">مفيش ملفات قص مرفوعة لأمر الشغل ده لسه</td></tr>
+{{else}}<tr class="empty-row"><td colspan="5">مفيش ملفات قص مرفوعة لأمر الشغل ده لسه</td></tr>
 {{end}}</tbody>
 </table>
 </main>

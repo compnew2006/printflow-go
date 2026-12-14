@@ -14,11 +14,11 @@
 <dt>الماكينة</dt><dd>{{.Machine}}</dd>
 <dt>الموظف</dt><dd>{{.Assignee}}</dd>
 <dt>تاريخ التسليم</dt><dd>{{.DeliveryDate}}</dd>
-<dt>الدفع</dt><dd>{{if .Paid}}مدفوع{{else}}غير مدفوع{{end}}</dd>
+<dt>الدفع</dt><dd>{{if .Paid}}<span class="badge badge--success">مدفوع</span>{{else}}<span class="badge badge--warning">غير مدفوع</span>{{end}}</dd>
 </dl>
 <h2>مراحل الشغل</h2>
 <ol class="stages">
-{{range $stage := .Stages}}<li{{if eq $.Stage $stage}} class="current"{{end}}>{{$stage}}</li>
+{{range $stage := .Stages}}<li{{if eq $.Stage $stage}} class="current" aria-current="step"{{end}}>{{$stage}}</li>
 {{end}}
 </ol>
 </main>

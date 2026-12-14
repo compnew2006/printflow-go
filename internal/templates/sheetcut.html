@@ -14,7 +14,7 @@
 
 <p class="note">كل المقاسات بالسنتيمتر، وسمك القص (الكيرف) بالمليمتر وبيتخصم بين القطع بس، مش من حواف الفرخ.</p>
 
-<form method="post" action="/sheet-cut-calculator">
+<form class="form-grid" method="post" action="/sheet-cut-calculator">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>عرض الفرخ (سم)
 <input type="number" name="sheet_w" min="0" step="any" value="{{.FormSheetW}}" required>
@@ -44,7 +44,7 @@
 {{if .HasResult}}
 <section class="result">
 <h2>النتيجة</h2>
-<ul>
+<ul class="result-list">
 <li>{{.PiecesLabel}} في الفرخ ({{.ColsLabel}} × {{.RowsLabel}}{{if .Result.Rotated}} — القطعة مدوّرة 90 درجة{{end}})</li>
 <li>عدد الأفرخ المطلوبة: {{.Result.SheetsNeeded}}</li>
 <li>الهالك: {{.WastePct}}%</li>
