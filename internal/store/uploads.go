@@ -192,9 +192,9 @@ func (s *Store) PaperByPublicID(ctx context.Context, publicID string) (Paper, er
 	var p Paper
 	var price int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets
+		`SELECT id, public_id, kind, gsm, width_mm, height_mm, price_per_sheet, stock_sheets, unit, min_stock
 		   FROM papers WHERE public_id = ?`, publicID,
-	).Scan(&p.ID, &p.PublicID, &p.Kind, &p.GSM, &p.WidthMM, &p.HeightMM, &price, &p.StockSheets)
+	).Scan(&p.ID, &p.PublicID, &p.Kind, &p.GSM, &p.WidthMM, &p.HeightMM, &price, &p.StockSheets, &p.Unit, &p.MinStock)
 	if err != nil {
 		return Paper{}, err
 	}
