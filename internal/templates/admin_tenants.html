@@ -7,7 +7,8 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="admin-page">
-<main>
+<header class="topbar"><a class="brand" href="/">PrintFlow</a><form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form></header>
+<main class="page">
 <h1>إدارة المستأجرين</h1>
 <p class="back-row"><a class="back-link" href="/">رجوع للرئيسية</a></p>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -19,12 +20,12 @@
 <label>اسم المطبعة
 <input type="text" name="name" autocomplete="off" required>
 </label>
-<label>الـ slug (حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف)
+<label>معرّف المطبعة (حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف)
 <input type="text" name="slug" autocomplete="off" required>
 </label>
 <label>الخطة
 <select name="plan">
-{{range .Plans}}<option value="{{.}}">{{.}}</option>{{end}}
+{{range .Plans}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
 </select>
 </label>
 <label>اسم دخول أدمن المستأجر
@@ -42,7 +43,7 @@
 {{range .Tenants}}
 <div class="tenant">
 <h3>{{.Name}} — {{.Slug}}</h3>
-<p class="summary">الخطة: {{.Plan}} — الحالة: <span class="badge">{{.Status}}</span></p>
+<p class="summary">الخطة: {{.PlanLabel}} — الحالة: <span class="badge">{{.StatusLabel}}</span></p>
 <form method="post" action="/admin/tenants/{{.Slug}}/limits">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <div class="limits">
