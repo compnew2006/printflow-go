@@ -92,8 +92,28 @@ const (
 
 const storefrontRateWindow = time.Hour
 
+// shopProductRow is one available catalog product on the public
+// shop (availability = pos_products.active; unavailable products
+// never render here). Prices are the retail catalog prices.
+type shopProductRow struct {
+	PublicID   string
+	Name       string
+	KindLabel  string
+	Price      string
+	BranchName string
+	Category   string
+	Sizes      []shopSizeRow
+}
+
+type shopSizeRow struct {
+	Label string
+	Dims  string
+	Price string
+}
+
 type shopPage struct {
 	orgHeader
+	Products        []shopProductRow
 	ShopName        string
 	Slug            string
 	Branches        []store.Branch
@@ -112,6 +132,25 @@ type shopPage struct {
 	FormMaterial    string
 	FormFinish      string
 	FormNeededBy    string
+	// Storefront polish (migration 074): announcement/hero, banners,
+	// category chips, product grid, works grid, FAQs, delivery
+	// zones and the cookie cart — all admin-managed content,
+	// rendered escaped by html/template.
+	Announcement       string
+	HeroTitle          string
+	HeroSubtitle       string
+	StoreOpen          bool
+	MinOrder           string
+	Banners            []store.StoreBanner
+	Categories         []string
+	SelectedCategory   string
+	Works              []store.StoreWork
+	FAQs               []store.StoreFAQ
+	DeliveryZones      []store.StoreDeliveryZone
+	CartLines          []store.CartLine
+	CartSubtotal       string
+	FormCouponCode     string
+	FormDeliveryZoneID string
 }
 
 // resolveShopTenant resolves the {slug} path value to that tenant's
@@ -177,7 +216,32 @@ func (s *Server) renderShop(w http.ResponseWriter, r *http.Request, uc uploadCon
 	}
 	page.Slug = r.PathValue("slug")
 	page.Branches = branches
+	// Available catalog products (ready sizes attached). A load
+	// failure hides the section, never the request form.
+	if shopProducts, err := uc.st.ListShopProducts(r.Context()); err == nil {
+		branchName := make(map[int64]string, len(branches))
+		for _, b := range branches {
+			branchName[b.ID] = b.Name
+		}
+		for _, sp := range shopProducts {
+			row := shopProductRow{
+				PublicID: sp.Product.PublicID, Name: sp.Product.Name, KindLabel: posKindLabel(sp.Product.Kind),
+				Price: sp.Product.Price.String(), BranchName: branchName[sp.Product.BranchID], Category: sp.Product.Category,
+			}
+			for _, size := range sp.Sizes {
+				row.Sizes = append(row.Sizes, shopSizeRow{
+					Label: size.Label,
+					Dims:  trimCM(size.WidthMM) + "×" + trimCM(size.HeightMM) + " سم",
+					Price: size.EffectivePrice(sp.Product).String(),
+				})
+			}
+			page.Products = append(page.Products, row)
+		}
+	} else {
+		log.Printf("shop products: %v", err)
+	}
 	page.WorkTypes = store.StorefrontWorkTypes
+	s.loadShopContent(r, uc, &page)
 	page.CSRFToken = s.portalCSRFToken(w, r)
 	if page.FormQty == "" {
 		page.FormQty = "100"
@@ -330,7 +394,9 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 		FormWorkType: r.FormValue("work_type"), FormDescription: r.FormValue("description"),
 		FormDimensions: r.FormValue("dimensions"), FormQty: r.FormValue("qty"),
 		FormMaterial: r.FormValue("material"), FormFinish: r.FormValue("finish"),
-		FormNeededBy: r.FormValue("needed_by"),
+		FormNeededBy:       r.FormValue("needed_by"),
+		FormCouponCode:     r.FormValue("coupon_code"),
+		FormDeliveryZoneID: r.FormValue("delivery_zone_id"),
 	}
 	qty, qtyErr := strconv.Atoi(strings.TrimSpace(form.FormQty))
 	branchID, branchErr := strconv.ParseInt(strings.TrimSpace(r.FormValue("branch_id")), 10, 64)
@@ -347,6 +413,11 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 		WorkType: form.FormWorkType, Description: form.FormDescription,
 		Dimensions: form.FormDimensions, Qty: qty, Material: form.FormMaterial,
 		Finish: form.FormFinish, NeededBy: form.FormNeededBy,
+		// Cart claims from the cookie + coupon/zone from the form;
+		// every amount is resolved server-side in the store.
+		CartItems:            readCartCookie(r, r.PathValue("slug")),
+		CouponCode:           form.FormCouponCode,
+		DeliveryZonePublicID: form.FormDeliveryZoneID,
 	}
 	// Validate before any file bytes are stored.
 	validated, err := store.ValidateStorefrontInput(in)
@@ -436,7 +507,9 @@ func (s *Server) ShopRequestCreate(w http.ResponseWriter, r *http.Request) {
 
 	// The scoped link for THIS request only (issued in the create
 	// transaction). No portal token is issued or revoked by a public
-	// submit — a typed phone number proves no identity.
+	// submit — a typed phone number proves no identity. The cart
+	// is consumed by the request, so its cookie clears.
+	writeCartCookie(w, r.PathValue("slug"), nil)
 	s.renderShop(w, r, uc, shopName, http.StatusOK,
 		shopPage{Done: true, RequestURL: "/r/" + scopedRaw})
 }
@@ -474,6 +547,10 @@ type storefrontRow struct {
 	CanPrice            bool
 	CanConvert          bool
 	Branches            []storefrontBranchOption
+	// CartSummary is the cart/coupon/delivery snapshot (migration
+	// 074) staff see before pricing: pricing applies the discount
+	// and fee server-side to the gross total they enter.
+	CartSummary string
 }
 
 type storefrontInboxPage struct {
@@ -612,6 +689,22 @@ func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, s
 		}
 		if req.QuotationID > 0 {
 			row.QuotationTotal = req.QuotationTotal.String()
+		}
+		if len(req.CartItems) > 0 || req.CouponCode != "" || req.DeliveryZoneName != "" {
+			var parts []string
+			for _, line := range req.CartItems {
+				parts = append(parts, line.Name+" × "+strconv.Itoa(line.Qty))
+			}
+			if req.CartSubtotal > 0 {
+				parts = append(parts, "سلة "+req.CartSubtotal.String()+" جنيه")
+			}
+			if req.CouponDiscount > 0 {
+				parts = append(parts, "خصم كوبون "+req.CouponCode+" -"+req.CouponDiscount.String())
+			}
+			if req.DeliveryZoneName != "" {
+				parts = append(parts, "توصيل "+req.DeliveryZoneName+" +"+req.DeliveryFee.String())
+			}
+			row.CartSummary = strings.Join(parts, " — ")
 		}
 		if req.LatestProofStatus != "" {
 			row.ProofLabel = proofStatusLabel(req.LatestProofStatus)

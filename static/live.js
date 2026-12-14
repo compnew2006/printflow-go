@@ -154,10 +154,47 @@
       if (cell) {
         cell.innerHTML = html;
         syncSelect(row, cell);
+        moveKanbanCard(row, cell);
       }
     }).catch(function () {
       // Offline or aborted: keep the current cell.
     });
+  }
+
+  // moveKanbanCard: on the production board (?view=board) the row
+  // is a card inside a [data-kanban-column]; after the fragment
+  // re-read, move it to the column matching the fragment's
+  // canonical data-stage. This is the board's auto-refresh: the
+  // same SSE event / 15s polling fallback that updates list rows.
+  function moveKanbanCard(card, cell) {
+    if (!card.closest || !card.closest('[data-kanban-board]')) {
+      return;
+    }
+    var badge = cell.querySelector('[data-stage]');
+    if (!badge) {
+      return;
+    }
+    var stage = badge.getAttribute('data-stage');
+    var columns = document.querySelectorAll('[data-kanban-column]');
+    for (var i = 0; i < columns.length; i++) {
+      if (columns[i].getAttribute('data-kanban-column') === stage &&
+          card.parentElement !== columns[i]) {
+        var empty = columns[i].querySelector('.empty');
+        if (empty) {
+          empty.remove();
+        }
+        var from = card.parentElement;
+        columns[i].appendChild(card);
+        [from, columns[i]].forEach(function (column) {
+          var badge = column && column.querySelector('[data-kanban-count]');
+          if (badge) {
+            badge.textContent =
+              column.querySelectorAll('[data-order-id]').length;
+          }
+        });
+        return;
+      }
+    }
   }
 
   function refreshAll() {

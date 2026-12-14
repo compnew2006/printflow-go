@@ -367,16 +367,11 @@ func (s *Store) ReceivePO(ctx context.Context, poID, lineID int64, qty int) erro
 		`SELECT paper_id FROM purchase_order_lines WHERE id = ?`, lineID).Scan(&paperID); err != nil {
 		return fmt.Errorf("load received paper: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO branch_stock (paper_id, branch_id, qty) VALUES (?, ?, ?)
-		 ON CONFLICT (paper_id, branch_id) DO UPDATE SET qty = qty + excluded.qty`,
-		paperID, branchID, qty); err != nil {
-		return fmt.Errorf("credit branch stock on receive: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE papers SET stock_sheets = stock_sheets + ? WHERE id = ?`,
-		qty, paperID); err != nil {
-		return fmt.Errorf("credit paper stock total on receive: %w", err)
+	// Receiving credits branch_stock through the stock ledger
+	// (053): balance, display total and the 'purchase' movement
+	// commit with the line/status update.
+	if err := ledgerStockTx(ctx, tx, paperID, branchID, StockPurchase, qty, "استلام أمر شراء", 0); err != nil {
+		return err
 	}
 
 	// Status from the lines, in the same transaction.

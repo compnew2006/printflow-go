@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="assets-page settings-page">
+<main>
+<h1>{{.Title}}</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Saved}}<p class="summary">اتحفظت الإعدادات.</p>{{end}}
+
+{{if eq .Section "hub"}}
+<p class="lede">كل إعدادات المطبعة في مكان واحد.</p>
+<p class="summary">إعداد المطبعة: {{.SetupDone}} من {{.SetupTotal}} خطوة ({{.SetupPercent}}%) — <a href="/settings/setup">كمّل معالج الإعداد</a></p>
+<progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
+<table>
+<thead><tr><th>القسم</th><th>بيعمل إيه</th></tr></thead>
+<tbody>
+<tr><td><a href="/settings/setup">معالج الإعداد</a></td><td>خطوات تجهيز المطبعة وتقدمها من بياناتك الفعلية</td></tr>
+<tr><td><a href="/settings">بيانات المنظمة</a></td><td>الاسم والرقم الضريبي والتواصل والشعار والضريبة والعملة</td></tr>
+<tr><td><a href="/settings/branches">الفروع</a></td><td>إضافة وتعديل وحذف الفروع</td></tr>
+<tr><td><a href="/settings/numbering">الترقيم</a></td><td>بادئة والرقم الجاي للفواتير وعروض الأسعار</td></tr>
+<tr><td><a href="/settings/whatsapp-templates">قوالب واتساب</a></td><td>نصوص رسايل العملاء والمتابعات</td></tr>
+<tr><td><a href="/settings/appearance">المظهر</a></td><td>المظهر الافتراضي للمطبعة</td></tr>
+<tr><td><a href="/users">المستخدمون والصلاحيات</a></td><td>حسابات الموظفين وصلاحياتهم وفروعهم</td></tr>
+<tr><td><a href="/activity">سجل النشاط</a></td><td>مين عمل إيه وإمتى</td></tr>
+<tr><td><a href="/admin/backup">النسخ الاحتياطي</a></td><td>تنزيل نسخة من بيانات المطبعة (للمالك/المدير)</td></tr>
+</tbody>
+</table>
+{{end}}
+
+{{if eq .Section "setup"}}
+<p class="lede">الخطوات دي بتتحسب من بيانات مطبعتك الفعلية — كل ما تكمّل خطوة هتتعلم لوحدها.</p>
+<p class="summary">التقدم: {{.SetupDone}} من {{.SetupTotal}} ({{.SetupPercent}}%)</p>
+<progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
+<table>
+<thead><tr><th>الحالة</th><th>الخطوة</th><th>توضيح</th><th></th></tr></thead>
+<tbody>
+{{range .Steps}}<tr>
+<td>{{if .Done}}✅ تمت{{else}}⏳ لسه{{end}}</td>
+<td>{{.Label}}</td>
+<td>{{.Hint}}</td>
+<td><a href="{{.Href}}">{{if .Done}}مراجعة{{else}}ابدأ{{end}}</a></td>
+</tr>
+{{end}}</tbody>
+</table>
+{{end}}
+
+{{if eq .Section "numbering"}}
+<p class="lede">الترقيم بيُطبق فعلًا: الفاتورة الجاية هتاخد <strong>{{.InvoicePreview}}</strong> وعرض السعر الجاي <strong>{{.QuotePreview}}</strong>. سيب البادئة فاضية لو عايز أرقام صافية، والأصفار هي عدد خانات الرقم (5 يعني 00100).</p>
+<form class="form-grid" method="post" action="/settings/numbering">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>بادئة الفاتورة
+<input type="text" name="invoice_prefix" value="{{.Numbering.InvoicePrefix}}" maxlength="12" placeholder="INV-">
+</label>
+<label>رقم الفاتورة الجاي
+<input type="number" name="invoice_next" value="{{.Numbering.InvoiceNext}}" min="1" required>
+</label>
+<label>أصفار قبل رقم الفاتورة
+<input type="number" name="invoice_padding" value="{{.Numbering.InvoicePadding}}" min="0" max="10">
+</label>
+<label>بادئة عرض السعر
+<input type="text" name="quote_prefix" value="{{.Numbering.QuotePrefix}}" maxlength="12" placeholder="Q-">
+</label>
+<label>رقم عرض السعر الجاي
+<input type="number" name="quote_next" value="{{.Numbering.QuoteNext}}" min="1" required>
+</label>
+<label>أصفار قبل رقم العرض
+<input type="number" name="quote_padding" value="{{.Numbering.QuotePadding}}" min="0" max="10">
+</label>
+<button type="submit">حفظ الترقيم</button>
+</form>
+<p class="lede">ما ينفعش ترجع بالرقم الجاي لرقم صدر قبل كده — النظام هيرفض عشان ما يحصلش تكرار.</p>
+{{end}}
+
+{{if eq .Section "appearance"}}
+<p class="lede">ده المظهر الافتراضي للمطبعة كلها وبيتحفظ هنا. كل مستخدم يقدر يبدّل مظهره هو من الشريط العلوي، واختياره الشخصي بيغلب الافتراضي ده.</p>
+<form class="form-grid" method="post" action="/settings/appearance">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>المظهر الافتراضي
+<select name="theme_default">
+<option value="light"{{if eq .Theme "light"}} selected{{end}}>فاتح</option>
+<option value="dark"{{if eq .Theme "dark"}} selected{{end}}>غامق</option>
+<option value="system"{{if eq .Theme "system"}} selected{{end}}>حسب الجهاز</option>
+</select>
+</label>
+<button type="submit">حفظ المظهر</button>
+</form>
+{{end}}
+
+{{if eq .Section "branches"}}
+<p class="lede">فروع المطبعة ({{len .Branches}} من حد خطتك). الفرع الرئيسي ما ينفعش يتحذف، والفرع اللي عليه شغل أو مستخدمين حذفه هيترفض بالسبب.</p>
+{{range .Branches}}
+<form class="form-grid" method="post" action="/settings/branches/{{.PublicID}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>اسم الفرع
+<input type="text" name="name" value="{{.Name}}" maxlength="100" required>
+</label>
+<label>العنوان
+<input type="text" name="address" value="{{.Address}}" maxlength="500">
+</label>
+<label>التليفون
+<input type="tel" name="phone" value="{{.Phone}}" maxlength="30">
+</label>
+<button type="submit">حفظ الفرع</button>
+</form>
+<form method="post" action="/settings/branches/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">حذف {{.Name}}</button>
+</form>
+{{end}}
+<h2>فرع جديد</h2>
+<form class="form-grid" method="post" action="/settings/branches">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم الفرع
+<input type="text" name="name" maxlength="100" required>
+</label>
+<label>العنوان
+<input type="text" name="address" maxlength="500">
+</label>
+<label>التليفون
+<input type="tel" name="phone" maxlength="30">
+</label>
+<button type="submit">إضافة الفرع</button>
+</form>
+{{end}}
+
+{{if eq .Section "templates"}}
+<p class="lede">نصوص رسايل الواتساب اللي بتتبعت للعملاء (المتابعات والإشعارات التلقائية). المتغيرات المتاحة: {customer_name} و{invoice_number} و{quote_number} و{total}. القالب المفعّل بيحل محل النص الافتراضي، وحذفه أو تعطيله بيرجع للافتراضي.</p>
+{{range .Templates}}
+<form class="form-grid" method="post" action="/settings/whatsapp-templates/{{.PublicID}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>الكود
+<input type="text" name="code" value="{{.Code}}" maxlength="50" required>
+</label>
+<label>الاسم
+<input type="text" name="name" value="{{.Name}}" maxlength="100" required>
+</label>
+<label class="span-2">نص الرسالة
+<textarea name="body" rows="3" maxlength="1000" required>{{.Body}}</textarea>
+</label>
+<label>مفعّل
+<input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}>
+</label>
+<button type="submit">حفظ القالب</button>
+</form>
+<form method="post" action="/settings/whatsapp-templates/{{.PublicID}}/delete">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<button type="submit">حذف {{.Name}}</button>
+</form>
+{{end}}
+<h2>قالب جديد</h2>
+<form class="form-grid" method="post" action="/settings/whatsapp-templates">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>الكود
+<input type="text" name="code" maxlength="50" placeholder="welcome" required>
+</label>
+<label>الاسم
+<input type="text" name="name" maxlength="100" required>
+</label>
+<label class="span-2">نص الرسالة
+<textarea name="body" rows="3" maxlength="1000" required></textarea>
+</label>
+<label>مفعّل
+<input type="checkbox" name="active" value="1" checked>
+</label>
+<button type="submit">إضافة القالب</button>
+</form>
+{{end}}
+
+<p class="back-row"><a class="btn btn-secondary" href="/settings/center">رجوع لمركز الإعدادات</a> <a class="btn btn-secondary" href="/">رجوع للوحة التحكم</a></p>
+</main>
+</body>
+</html>

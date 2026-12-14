@@ -69,7 +69,25 @@ func (s *Server) sendNotification(ctx context.Context, st *store.Store, template
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	defer cancel()
-	sendErr := n.Send(sendCtx, phone, templateCode, params)
+	// Settings center: an active shop-edited template for this code
+	// wins over the built-in text (follow-up chase and the automatic
+	// notifications share this path). Lookup failure or a notifier
+	// without raw-text support falls back to the built-in render.
+	sendErr := error(nil)
+	sentCustom := false
+	if raw, ok := n.(interface {
+		SendText(context.Context, string, string, string) error
+	}); ok {
+		if tpl, found, err := st.ActiveWhatsAppTemplate(ctx, templateCode); err != nil {
+			log.Printf("notify %s: template lookup: %v", templateCode, err)
+		} else if found {
+			sendErr = raw.SendText(sendCtx, phone, templateCode, notify.RenderCustom(tpl.Body, params))
+			sentCustom = true
+		}
+	}
+	if !sentCustom {
+		sendErr = n.Send(sendCtx, phone, templateCode, params)
+	}
 	rec := store.NotificationRecord{
 		Template: templateCode, Entity: entity, EntityPublicID: entityPublicID,
 		Recipient: phone, Status: store.NotificationSent,

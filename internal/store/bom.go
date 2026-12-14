@@ -154,8 +154,11 @@ func (s *Store) CreateBOMLine(ctx context.Context, in BOMLineInput, sc BranchSco
 
 	var productID, branchID int64
 	var productName string
+	// No active=1 filter: an unavailable product's BOM is prepared in
+	// the catalog before it is switched on (availability gates
+	// selling — POS grid/price resolve/shop — not recipe editing).
 	err = tx.QueryRowContext(ctx,
-		`SELECT id, name, branch_id FROM pos_products WHERE public_id = ? AND active = 1`,
+		`SELECT id, name, branch_id FROM pos_products WHERE public_id = ?`,
 		strings.TrimSpace(in.ProductPublicID)).Scan(&productID, &productName, &branchID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !sc.CrossBranch && branchID != sc.BranchID) {
 		return BOMLine{}, ErrPOSNotFound
@@ -656,6 +659,29 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64, freeze bool)
 				publicID, orderArg, invoiceID, l.id, b.id, b.productID, b.paperID, branchID,
 				b.basis, sheets, b.unitCost, sheets*b.unitCost); err != nil {
 				return fmt.Errorf("insert stock consumption: %w", err)
+			}
+			// Stock ledger (053): the guarded debit above is a
+			// 'consumption' movement; balance_after reads back the
+			// debited branch balance and the display total is
+			// recomputed from branch balances.
+			var balanceAfter int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COALESCE((SELECT qty FROM branch_stock WHERE paper_id = ? AND branch_id = ?), 0)`,
+				b.paperID, branchID).Scan(&balanceAfter); err != nil {
+				return fmt.Errorf("read stock balance after consumption: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE papers SET stock_sheets =
+				   COALESCE((SELECT SUM(qty) FROM branch_stock WHERE paper_id = ?), 0)
+				 WHERE id = ?`, b.paperID, b.paperID); err != nil {
+				return fmt.Errorf("recompute paper stock total: %w", err)
+			}
+			if err := insertStockLedgerTx(ctx, tx, &StockMovement{
+				PaperID: b.paperID, BranchID: branchID, Kind: StockConsumption,
+				Delta: -int(sheets), BalanceAfter: balanceAfter,
+				Reason: "استهلاك خامة لمنتج " + b.productName,
+			}); err != nil {
+				return err
 			}
 		}
 	}

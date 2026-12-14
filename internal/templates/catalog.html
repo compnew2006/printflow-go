@@ -33,8 +33,16 @@
 <label>سعر الفرخ (جنيه)
 <input type="text" name="price_per_sheet" inputmode="decimal" placeholder="6.00" required>
 </label>
-<label>المخزون في فرعك (فرخ)
+<label>المخزون في فرعك
 <input type="number" name="stock_sheets" min="0" value="0">
+</label>
+<label>وحدة الصنف
+<select name="unit">
+{{range .Units}}<option value="{{.Value}}">{{.Label}}</option>
+{{end}}</select>
+</label>
+<label>حد التنبيه للمخزون (اختياري)
+<input type="number" name="min_stock" min="0" value="0">
 </label>
 </div>
 <button type="submit">ضيف للكتالوج</button>
@@ -43,16 +51,41 @@
 {{range .Papers}}
 <section class="paper">
 <h2>{{.Kind}} — {{.GSM}} جرام ({{.WidthMM}}×{{.HeightMM}} مم)</h2>
-<p class="meta-line">سعر الفرخ: {{.PricePerSheet}} جنيه — المخزون الكلي: {{.StockSheets}} فرخ (في فرعك: {{.BranchStock}})</p>
+<p class="meta-line">سعر الوحدة: {{.PricePerSheet}} جنيه — المخزون الكلي: {{.StockSheets}} {{.UnitLabel}} (في فرعك: {{.BranchStock}} {{.UnitLabel}}){{if .LowStock}} — <strong>المخزون وصل لحد التنبيه ({{.MinStock}})</strong>{{end}}</p>
 <form class="inline-form" method="post" action="/catalog/papers/{{.PublicID}}/edit">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>سعر الفرخ (جنيه)
 <input type="text" name="price_per_sheet" inputmode="decimal" value="{{.PricePerSheet}}" required>
 </label>
-<label>المخزون في فرعك (فرخ)
+<label>المخزون في فرعك ({{.UnitLabel}})
 <input type="number" name="stock_sheets" min="0" value="{{.BranchStock}}">
 </label>
+<label>وحدة الصنف
+<select name="unit">
+{{$unit := .Unit}}{{range $.Units}}<option value="{{.Value}}"{{if eq .Value $unit}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+</label>
+<label>حد التنبيه للمخزون
+<input type="number" name="min_stock" min="0" value="{{.MinStock}}">
+</label>
 <button class="btn-secondary" type="submit">سجل السعر والمخزون</button>
+</form>
+<form class="inline-form" method="post" action="/catalog/papers/{{.PublicID}}/stock-movement">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>حركة مخزون في فرعك
+<select name="kind">
+<option value="in">إضافة</option>
+<option value="out">صرف</option>
+<option value="adjustment">تسوية جرد (+/-)</option>
+</select>
+</label>
+<label>الكمية ({{.UnitLabel}})
+<input type="number" name="qty" required>
+</label>
+<label>السبب
+<input type="text" name="reason" required>
+</label>
+<button class="btn-secondary" type="submit">سجّل الحركة</button>
 </form>
 <form class="upload-form" method="post" action="/catalog/papers/{{.PublicID}}/photo" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -88,6 +121,19 @@
 </section>
 {{else}}<p class="empty">الكتالوج فاضي لسه — ضيف أول صنف ورق من الفورم اللي فوق عشان تقدر تسعّر أوفست</p>
 {{end}}
+
+<h2>حركات المخزون</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>الرصيد بعدها</th><th>السبب</th><th>التاريخ</th></tr>
+</thead>
+<tbody>
+{{range .StockMovements}}<tr><td>{{.PaperLabel}}</td><td>{{.KindLabel}}</td><td>{{.Delta}} {{.UnitLabel}}</td><td>{{.BalanceAfter}} {{.UnitLabel}}</td><td>{{.Reason}}</td><td>{{.CreatedAt}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش حركات مخزون لسه</td></tr>
+{{end}}</tbody>
+</table>
+</div>
 </main>
 </body>
 </html>

@@ -62,9 +62,21 @@ type Branch struct {
 // the preceding check also runs under the write lock; the guarded
 // insert stays as belt-and-braces. An empty name is rejected.
 func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
+	return s.createBranch(ctx, name, "", "", 0)
+}
+
+// CreateBranchDetails is CreateBranch with address/phone (settings
+// center branches page), same limit enforcement, activity-logged.
+func (s *Store) CreateBranchDetails(ctx context.Context, name, address, phone string, actorID int64) (Branch, error) {
+	return s.createBranch(ctx, name, address, phone, actorID)
+}
+
+func (s *Store) createBranch(ctx context.Context, name, address, phone string, actorID int64) (Branch, error) {
 	name = strings.TrimSpace(name)
+	address = strings.TrimSpace(address)
+	phone = strings.TrimSpace(phone)
 	if name == "" {
-		return Branch{}, fmt.Errorf("اسم الفرع مطلوب")
+		return Branch{}, validationErrorf("اسم الفرع مطلوب")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -79,9 +91,9 @@ func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
 		return Branch{}, fmt.Errorf("generate branch public id: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO branches (public_id, name)
-		 SELECT ?, ? WHERE (SELECT COUNT(*) FROM branches) < ?`,
-		publicID, name, s.lim.MaxBranches,
+		`INSERT INTO branches (public_id, name, address, phone)
+		 SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM branches) < ?`,
+		publicID, name, address, phone, s.lim.MaxBranches,
 	)
 	if err != nil {
 		return Branch{}, fmt.Errorf("insert branch: %w", err)
@@ -104,10 +116,17 @@ func (s *Store) CreateBranch(ctx context.Context, name string) (Branch, error) {
 	if err != nil {
 		return Branch{}, fmt.Errorf("branch row id: %w", err)
 	}
+	if actorID > 0 {
+		// Audit under branch 1: an audit row in the new branch would
+		// FK-block deleting it while it is still unused.
+		if err := s.LogTx(ctx, tx, actorID, "settings.branch.create", "branch", publicID, 1); err != nil {
+			return Branch{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Branch{}, fmt.Errorf("commit create branch: %w", err)
 	}
-	return Branch{ID: id, PublicID: publicID, Name: name}, nil
+	return Branch{ID: id, PublicID: publicID, Name: name, Address: address, Phone: phone}, nil
 }
 
 // ListBranches returns all of the tenant's branches in id order — the

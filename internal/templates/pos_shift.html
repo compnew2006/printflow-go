@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تفاصيل الوردية — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="pos-page">
+<main>
+<h1>وردية {{.TerminalName}}</h1>
+<p class="filters pos-nav"><a href="/pos">نقطة البيع</a> · <a href="/pos/reports">تقارير نقطة البيع</a></p>
+<p>الحالة: <span class="badge">{{.StatusLabel}}</span> · اتفتحت {{.OpenedAt}}{{if .ClosedAt}} · اتقفلت {{.ClosedAt}}{{end}} · عهدة افتتاحية {{.OpeningFloat}} جنيه</p>
+
+<nav class="filters pos-shift-tabs">
+<a href="/pos/shifts/{{.ShiftID}}?tab=ops"{{if eq .Tab "ops"}} class="badge badge--success"{{end}}>العمليات</a> ·
+<a href="/pos/shifts/{{.ShiftID}}?tab=methods"{{if eq .Tab "methods"}} class="badge badge--success"{{end}}>حسب وسيلة الدفع</a> ·
+<a href="/pos/shifts/{{.ShiftID}}?tab=recon"{{if eq .Tab "recon"}} class="badge badge--success"{{end}}>المطابقة</a>
+</nav>
+
+{{if eq .Tab "ops"}}
+<section class="pos-panel pos-sales">
+<h2>عمليات الوردية</h2>
+<table class="pos-money-table">
+<thead>
+<tr><th>فاتورة</th><th>البيان</th><th>النوع</th><th>الوسيلة</th><th>المبلغ</th><th>الرسوم</th><th>المسترجع</th><th>المتبقي</th></tr>
+</thead>
+<tbody>
+{{range .Sales}}<tr>
+<td class="amount">{{.InvoiceNumber}}</td><td>{{.Caption}}</td><td><span class="badge">{{.KindLabel}}</span></td><td>{{.MethodName}}</td>
+<td>{{.Amount}}</td><td>{{.FeeAmount}}</td><td>{{.Refunded}}</td><td>{{.Remaining}}</td>
+</tr>
+{{else}}<tr class="empty-row"><td colspan="8">مفيش عمليات في الوردية دي</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+{{end}}
+
+{{if eq .Tab "methods"}}
+<section class="pos-panel pos-shift-methods">
+<h2>حسب وسيلة الدفع</h2>
+<table class="pos-money-table">
+<thead>
+<tr><th>الوسيلة</th><th>عدد المبيعات</th><th>المبيعات</th><th>الاستردادات</th><th>الرسوم</th><th>الصافي</th></tr>
+</thead>
+<tbody>
+{{range .ByMethod}}<tr>
+<td>{{.Label}}</td><td>{{.SalesCount}}</td><td>{{.Sales}}</td><td>{{.Refunds}}</td><td>{{.Fees}}</td><td>{{.Net}}</td>
+</tr>
+{{else}}<tr class="empty-row"><td colspan="6">مفيش عمليات في الوردية دي</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+{{end}}
+
+{{if eq .Tab "recon"}}
+<section class="pos-panel pos-shift-recon">
+<h2>المطابقة (متوقع / معدود / فرق)</h2>
+<table class="pos-money-table">
+<thead>
+<tr><th>النوع</th><th>متوقع</th><th>معدود</th><th>فرق</th></tr>
+</thead>
+<tbody>
+<tr><td>كاش (شامل العهدة)</td><td>{{.ExpectedCash}}</td><td>{{.ActualCash}}</td><td>{{.VarianceCash}}</td></tr>
+<tr><td>كارت</td><td>{{.ExpectedCard}}</td><td>{{.ActualCard}}</td><td>{{.VarianceCard}}</td></tr>
+<tr><td>تحويل</td><td>{{.ExpectedTr}}</td><td>{{.ActualTr}}</td><td>{{.VarianceTr}}</td></tr>
+</tbody>
+</table>
+{{if not .ClosedAt}}<p>الوردية لسه مفتوحة — المتوقع ده لحظي، والمعدود والفرق بيظهروا بعد القفل.</p>{{end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>

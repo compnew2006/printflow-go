@@ -18,6 +18,21 @@ var StyleCSS string
 //go:embed live.js
 var LiveJS string
 
+// KanbanJS is the production-board drag-and-drop client, served
+// embedded at /static/kanban.js like live.js: same-origin, CSP
+// default-src 'self' allows it, no inline script.
+//
+//go:embed kanban.js
+var KanbanJS string
+
+// PosJS is the POS cashier client (F2/F9 shortcuts, on-screen
+// numpad, dimension/returns dialogs), served embedded at
+// /static/pos.js like live.js: same-origin, so CSP default-src
+// 'self' allows it and no inline script is needed.
+//
+//go:embed pos.js
+var PosJS string
+
 // RobotsTXT is the default-deny robots.txt (Task 38), served at
 // /robots.txt unless PRINTFLOW_ROBOTS_ALLOW opens crawling.
 //

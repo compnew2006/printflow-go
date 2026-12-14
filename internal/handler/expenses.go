@@ -39,10 +39,16 @@ var expensesTemplate = template.Must(template.New("expenses").Parse(templates.Ex
 const expensesPageSize = 20
 
 type expenseRow struct {
-	Label   string
-	Amount  string
-	VAT     string
-	SpentAt string
+	Label    string
+	Category string
+	Amount   string
+	VAT      string
+	SpentAt  string
+}
+
+type expenseCategoryRow struct {
+	PublicID string
+	Name     string
 }
 
 type expensesPage struct {
@@ -63,6 +69,12 @@ type expensesPage struct {
 	// selected wallet public id echoed back after a 422.
 	Wallets    []walletRow
 	FormWallet string
+	// Categories feeds the create picker + filter (053);
+	// FilterCategory echoes the active ?category= filter
+	// ('' = all, 'none' = uncategorized, else a public id).
+	Categories     []expenseCategoryRow
+	FilterCategory string
+	FormCategory   string
 }
 
 // expenseStore builds the tenant store for the session (403 Arabic
@@ -151,6 +163,16 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 				"اختار محفظة للمصروف — المصروف من غير محفظة بيظهر للإدارة العامة بس", label, amountRaw, walletPublicID, vatRaw)
 			return
 		}
+		var categoryID int64
+		if categoryPublicID := strings.TrimSpace(r.FormValue("category")); categoryPublicID != "" {
+			category, err := st.ExpenseCategoryByPublicID(r.Context(), categoryPublicID)
+			if err != nil {
+				s.renderExpenses(w, r, st, sc, http.StatusUnprocessableEntity,
+					"تصنيف المصروف غير موجود — اختار تصنيف من القائمة", label, amountRaw, walletPublicID, vatRaw)
+				return
+			}
+			categoryID = category.ID
+		}
 		var walletID int64
 		walletBranchID := sessionBranchID(user)
 		if walletPublicID != "" {
@@ -169,7 +191,7 @@ func (s *Server) ExpenseCreate(w http.ResponseWriter, r *http.Request) {
 			walletBranchID = wallet.BranchID
 		}
 		_, err := st.AddExpense(r.Context(), store.Expense{
-			Label: label, Amount: amount, VATAmount: vatAmount, WalletID: walletID, CreatedBy: user.ID,
+			Label: label, Amount: amount, VATAmount: vatAmount, WalletID: walletID, CategoryID: categoryID, CreatedBy: user.ID,
 			ActorBranchID: walletBranchID,
 		})
 		if err != nil {
@@ -196,7 +218,30 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
 	}
-	expenses, total, spent, err := st.ListExpenses(r.Context(), sc, expensesPageSize, (page-1)*expensesPageSize)
+	// Category filter (053) applies to GET only — the create form
+	// posts its own category field, and a 422 re-render must not
+	// silently filter the list by it.
+	filterCategory := ""
+	if r.Method == http.MethodGet {
+		filterCategory = strings.TrimSpace(r.FormValue("category"))
+	}
+	var expenses []store.Expense
+	var total int
+	var spent money.Piaster
+	var err error
+	switch {
+	case filterCategory == "":
+		expenses, total, spent, err = st.ListExpenses(r.Context(), sc, expensesPageSize, (page-1)*expensesPageSize)
+	case filterCategory == "none":
+		expenses, total, spent, err = st.ListExpensesByCategory(r.Context(), sc, 0, expensesPageSize, (page-1)*expensesPageSize)
+	default:
+		category, cerr := st.ExpenseCategoryByPublicID(r.Context(), filterCategory)
+		if cerr != nil {
+			s.renderExpensesUnknownCategory(w, r, st, sc)
+			return
+		}
+		expenses, total, spent, err = st.ListExpensesByCategory(r.Context(), sc, category.ID, expensesPageSize, (page-1)*expensesPageSize)
+	}
 	if err != nil {
 		log.Printf("list expenses: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -214,15 +259,24 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 		return
 	}
 	data := expensesPage{
-		Error:      errMsg,
-		Total:      total,
-		TotalSpent: spent.String(),
-		Page:       page,
-		CSRFToken:  token,
-		FormLabel:  formLabel,
-		FormAmount: formAmount,
-		FormWallet: formWallet,
-		FormVAT:    formVAT,
+		Error:          errMsg,
+		Total:          total,
+		TotalSpent:     spent.String(),
+		Page:           page,
+		CSRFToken:      token,
+		FormLabel:      formLabel,
+		FormAmount:     formAmount,
+		FormWallet:     formWallet,
+		FormVAT:        formVAT,
+		FilterCategory: filterCategory,
+		FormCategory:   strings.TrimSpace(r.FormValue("category")),
+	}
+	if categories, err := st.ListExpenseCategories(r.Context()); err == nil {
+		for _, c := range categories {
+			if c.IsActive {
+				data.Categories = append(data.Categories, expenseCategoryRow{PublicID: c.PublicID, Name: c.Name})
+			}
+		}
 	}
 	for _, wallet := range wallets {
 		data.Wallets = append(data.Wallets, walletRow{
@@ -234,19 +288,34 @@ func (s *Server) renderExpenses(w http.ResponseWriter, r *http.Request, st *stor
 	}
 	for _, e := range expenses {
 		data.Expenses = append(data.Expenses, expenseRow{
-			Label:   e.Label,
-			Amount:  e.Amount.String(),
-			VAT:     e.VATAmount.String(),
-			SpentAt: formatInvoiceDate(e.SpentAt),
+			Label:    e.Label,
+			Category: e.CategoryName,
+			Amount:   e.Amount.String(),
+			VAT:      e.VATAmount.String(),
+			SpentAt:  formatInvoiceDate(e.SpentAt),
 		})
 	}
+	pageURL := func(p int) string {
+		u := "/expenses?page=" + strconv.Itoa(p)
+		if filterCategory != "" {
+			u += "&category=" + filterCategory
+		}
+		return u
+	}
 	if page > 1 {
-		data.PrevURL = "/expenses?page=" + strconv.Itoa(page-1)
+		data.PrevURL = pageURL(page - 1)
 	}
 	if page*expensesPageSize < total {
-		data.NextURL = "/expenses?page=" + strconv.Itoa(page+1)
+		data.NextURL = pageURL(page + 1)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = expensesTemplate.Execute(w, data)
+}
+
+// renderExpensesUnknownCategory answers an unknown ?category=
+// filter with a 422 plain message rather than silently showing
+// every expense under a filter that does not exist.
+func (s *Server) renderExpensesUnknownCategory(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope) {
+	http.Error(w, "تصنيف المصروف غير موجود", http.StatusUnprocessableEntity)
 }

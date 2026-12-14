@@ -80,8 +80,9 @@ func (q Quotation) DisplayStatus(today string) string {
 }
 
 // AddQuotation stores one saved quotation, assigning the next
-// integer number per tenant (as text, like invoice numbers) inside
-// the insert statement so concurrent creates cannot collide.
+// number per tenant (numbering settings prefix + counter, like
+// invoice numbers) inside the same transaction so concurrent
+// creates cannot collide.
 // Validations (all Arabic, nothing stored): total >= 0, valid_until
 // a real YYYY-MM-DD date, customer_name non-empty (after snapshot
 // fill), and a given customer_id must exist.
@@ -134,12 +135,15 @@ func (s *Store) addQuotation(ctx context.Context, q Quotation, priced []pricedSi
 		return Quotation{}, fmt.Errorf("begin add quotation: %w", err)
 	}
 	defer tx.Rollback()
+	numberText, err := claimNumberTx(ctx, tx, "quote")
+	if err != nil {
+		return Quotation{}, err
+	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO quotations
 		   (public_id, number, customer_id, customer_name, total, valid_until, status, branch_id, created_by)
-		 SELECT ?, CAST(COALESCE((SELECT MAX(CAST(number AS INTEGER)) FROM quotations), 0) + 1 AS TEXT),
-		        ?, ?, ?, ?, 'saved', ?, ?`,
-		publicID, customerID, q.CustomerName, int64(q.Total), q.ValidUntil, q.BranchID, q.CreatedBy,
+		 VALUES (?, ?, ?, ?, ?, ?, 'saved', ?, ?)`,
+		publicID, numberText, customerID, q.CustomerName, int64(q.Total), q.ValidUntil, q.BranchID, q.CreatedBy,
 	)
 	if err != nil {
 		return Quotation{}, fmt.Errorf("insert quotation: %w", err)

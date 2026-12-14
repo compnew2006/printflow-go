@@ -92,6 +92,13 @@ var ReportsHTML string
 //go:embed vat_report.html
 var VATReportHTML string
 
+// ReportDetailHTML is the uniform operational-report page (reports
+// index): one table set + notes + CSV link, styled by the existing
+// reports-page CSS.
+//
+//go:embed report_detail.html
+var ReportDetailHTML string
+
 //go:embed activity.html
 var ActivityHTML string
 
@@ -109,6 +116,20 @@ var DieCutHTML string
 
 //go:embed catalog.html
 var CatalogHTML string
+
+// CatalogProductsHTML is the catalog product list (EgyPrint gap
+// audit: product tabs + ready sizes + availability) over the
+// existing pos_products rows, inactive included and marked.
+//
+//go:embed catalog_products.html
+var CatalogProductsHTML string
+
+// CatalogProductHTML is one catalog product's tabbed page
+// (details/prices/ready sizes/BOM/availability), server-rendered
+// tabs, no JavaScript.
+//
+//go:embed catalog_product.html
+var CatalogProductHTML string
 
 // PortalHTML is the customer portal page (Tasks F1+F2): Arabic RTL,
 // no JavaScript, no admin navigation — the customer's own quotes,
@@ -181,12 +202,25 @@ var ShipmentsHTML string
 var ScanHTML string
 
 // POSHTML is the POS cashier page (EgyPrint item 1): product grid +
-// search, dimension dialog (<details>) for area products, cart,
-// checkout, shift open/close reconciliation, refunds and settings —
-// server-rendered Arabic RTL, no JavaScript.
+// search, dimension dialog for area products, cart, checkout, shift
+// open/close reconciliation, refunds and settings — server-rendered
+// Arabic RTL; /static/pos.js adds F2/F9, the numpad and modal
+// dialogs as progressive enhancement (forms work without it).
 //
 //go:embed pos.html
 var POSHTML string
+
+// POSShiftHTML is the POS shift detail page (operations / by-method
+// / reconciliation tabs over one shift, open or closed).
+//
+//go:embed pos_shift.html
+var POSShiftHTML string
+
+// POSReportsHTML is the POS reports page (sales by payment method,
+// terminal and day over an inclusive period).
+//
+//go:embed pos_reports.html
+var POSReportsHTML string
 
 // ShopHTML is the public storefront page (EgyPrint item 2): tenant
 // name + custom-print request form, Arabic RTL, no account, no
@@ -238,3 +272,16 @@ var InstallationCalendarHTML string
 //
 //go:embed org_settings.html
 var OrgSettingsHTML string
+
+// SettingsCenterHTML is the settings center (hub + setup wizard +
+// numbering + WhatsApp templates + appearance + branches), one
+// template rendering every section.
+//
+//go:embed settings_center.html
+var SettingsCenterHTML string
+// StoreAdminHTML is the store admin page (EgyPrint gap audit
+// 2026-12-14): settings, banners, works, product categories, FAQs,
+// delivery zones and coupons behind storefront.manage.
+//
+//go:embed store_admin.html
+var StoreAdminHTML string

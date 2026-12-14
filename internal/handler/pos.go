@@ -1,6 +1,7 @@
 // POS cashier (EgyPrint item 1): the /pos surface.
 //
 //	GET  /pos                                  grid + cart + shift (pos.view)
+//	GET  /pos/shifts/{id}, GET /pos/reports    detail tabs + reports (pos_detail_reports.go)
 //	POST /pos/terminals|methods|products       settings (pos.manage)
 //	POST /pos/bom, /pos/bom/{id}/delete|edit|toggle  product BOM (pos.manage)
 //	POST /pos/shifts/open                      open shift (pos.shift)
@@ -17,8 +18,10 @@
 // scope is the session branch unless branches.cross — a foreign
 // shift/terminal/method is a generic refusal, never a leak. Prices
 // are read server-side from the DB; only a custom line's price comes
-// from the form. No JavaScript: the dimension dialog is a <details>
-// form per area product, search is a GET form.
+// from the form. /static/pos.js (same-origin, CSP-safe) only adds
+// F2/F9, the tendered numpad and modal dimension/returns dialogs
+// over the same server forms — search/category chips are GET links
+// and every form still works without JS (dialogs render open).
 package handler
 
 import (
@@ -75,6 +78,7 @@ type posSaleRow struct {
 	Date          string
 	ShiftLabel    string
 	MethodName    string
+	Caption       string
 	KindLabel     string
 	Amount        string
 	FeeAmount     string
@@ -84,6 +88,7 @@ type posSaleRow struct {
 }
 
 type posClosedRow struct {
+	PublicID     string
 	TerminalName string
 	ClosedAt     string
 	ExpectedCash string
@@ -109,10 +114,21 @@ type posBOMRow struct {
 	Active        bool
 }
 
+// posCategoryChip is one grid filter chip. Categories are derived
+// from what a grid row already is (POS product / catalog paper /
+// catalog finishing / per-metre), so no category column exists.
+type posCategoryChip struct {
+	Key    string
+	Label  string
+	Active bool
+}
+
 type posPage struct {
 	Error       string
 	Notice      string
 	Query       string
+	Category    string
+	Categories  []posCategoryChip
 	RefundQuery string
 	CSRF        string
 	CanSell     bool
@@ -231,6 +247,7 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	page := posPage{
 		Error:         errMsg,
 		Query:         strings.TrimSpace(r.URL.Query().Get("q")),
+		Category:      posCategory(r.URL.Query().Get("cat")),
 		RefundQuery:   strings.TrimSpace(r.URL.Query().Get("rq")),
 		CustomerQuery: strings.TrimSpace(r.URL.Query().Get("cq")),
 		CSRF:          csrf,
@@ -250,6 +267,16 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	if errMsg == "" {
 		page.Notice = posNotice(r.URL.Query().Get("msg"),
 			r.URL.Query().Get("invoice"), r.URL.Query().Get("change"))
+	}
+	for _, chip := range []posCategoryChip{
+		{Key: "all", Label: "الكل"},
+		{Key: "product", Label: "منتجات نقطة البيع"},
+		{Key: "paper", Label: "ورق"},
+		{Key: "finishing", Label: "تشطيبات"},
+		{Key: "meter", Label: "بالمتر"},
+	} {
+		chip.Active = chip.Key == page.Category
+		page.Categories = append(page.Categories, chip)
 	}
 	for _, gate := range []struct {
 		op  string
@@ -292,6 +319,7 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	if closed, err := st.ListClosedPOSShifts(r.Context(), sc, 10); err == nil {
 		for _, sh := range closed {
 			page.Closed = append(page.Closed, posClosedRow{
+				PublicID:     sh.PublicID,
 				TerminalName: sh.TerminalName, ClosedAt: formatInvoiceDate(sh.ClosedAt),
 				ExpectedCash: sh.ExpectedCash.String(), ActualCash: sh.ActualCash.String(), VarianceCash: sh.VarianceCash().String(),
 				ExpectedCard: sh.ExpectedCard.String(), ActualCard: sh.ActualCard.String(), VarianceCard: sh.VarianceCard().String(),
@@ -364,6 +392,9 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			log.Printf("pos products: %v", err)
 		}
 		for _, p := range products {
+			if !posInCategory(page.Category, p) {
+				continue
+			}
 			row := posProductRow{
 				PublicID: p.PublicID, Source: p.Source, Name: p.Name,
 				Price: p.Price.String(), Area: p.Kind == store.POSProductArea,
@@ -771,7 +802,9 @@ func (s *Server) POSCartClear(w http.ResponseWriter, r *http.Request) {
 }
 
 // POSCheckout serves POST /pos/shifts/{shiftID}/checkout (pos.sell):
-// method + tendered EGP (empty = exact).
+// method + tendered EGP (empty = exact) + optional installation_date
+// (YYYY-MM-DD) stamped on the sale's work order + optional
+// sale_caption statement (بيان, max 80 chars) on the invoice.
 func (s *Server) POSCheckout(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
@@ -793,8 +826,9 @@ func (s *Server) POSCheckout(w http.ResponseWriter, r *http.Request) {
 			}
 			tendered = parsed
 		}
-		sale, change, err := st.POSCheckout(r.Context(), shiftID, sc,
-			strings.TrimSpace(r.FormValue("method")), tendered, user.ID)
+		sale, change, err := st.POSCheckoutDetails(r.Context(), shiftID, sc,
+			strings.TrimSpace(r.FormValue("method")), tendered,
+			r.FormValue("installation_date"), r.FormValue("sale_caption"), user.ID)
 		if err != nil {
 			s.posError(w, r, st, sqldb, sc, err)
 			return
@@ -868,6 +902,33 @@ func (s *Server) posShiftAction(w http.ResponseWriter, r *http.Request, op, msg 
 		}
 		posRedirect(w, r, shiftID, notice)
 	})(w, r)
+}
+
+// posCategory whitelists the ?cat= grid filter (unknown = all).
+func posCategory(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "product", "paper", "finishing", "meter":
+		return strings.TrimSpace(raw)
+	default:
+		return "all"
+	}
+}
+
+// posInCategory reports whether a grid row belongs to a chip:
+// source for product/paper/finishing, per-metre kind for meter.
+func posInCategory(category string, p store.POSProduct) bool {
+	switch category {
+	case "product":
+		return p.Source == store.POSSourceProduct
+	case "paper":
+		return p.Source == store.POSSourcePaper
+	case "finishing":
+		return p.Source == store.POSSourceFinishing
+	case "meter":
+		return p.Kind == store.POSProductArea || p.Kind == store.POSProductLinear
+	default:
+		return true
+	}
 }
 
 // parsePercentBps parses a percent text ("2", "2.5", "2.55", empty =

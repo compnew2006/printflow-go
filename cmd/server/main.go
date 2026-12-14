@@ -115,6 +115,7 @@ func main() {
 	// redirect to /login — rotating the login CSRF token and breaking
 	// a form already open in the browser (Instinct finding 2 [P0]).
 	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("GET /search", srv.GlobalSearch)
 	// The one hand-written stylesheet, embedded (Task 9). Public:
 	// the login page needs it before any session exists. No external
 	// fonts or assets, so CSP default-src 'self' is satisfied.
@@ -128,6 +129,17 @@ func main() {
 	mux.HandleFunc("GET /static/live.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(static.LiveJS))
+	})
+	// Production kanban drag client, embedded like live.js.
+	mux.HandleFunc("GET /static/kanban.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.KanbanJS))
+	})
+	// The POS cashier client, embedded and served like live.js:
+	// same-origin, so CSP default-src 'self' allows it.
+	mux.HandleFunc("GET /static/pos.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.PosJS))
 	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	// robots.txt (Task 38): default deny-all; PRINTFLOW_ROBOTS_ALLOW
@@ -204,6 +216,14 @@ func main() {
 	mux.HandleFunc("POST /storefront-requests/{publicID}/convert", srv.StorefrontConvert)
 	mux.HandleFunc("GET /storefront-requests/{publicID}/file", srv.StorefrontFileDownload)
 	mux.HandleFunc("POST /p/{token}/storefront/{publicID}/approve-price", srv.PortalStorefrontApprovePrice)
+	mux.HandleFunc("POST /shop/{slug}/cart/add", srv.ShopCartAdd)
+	mux.HandleFunc("POST /shop/{slug}/cart/clear", srv.ShopCartClear)
+	mux.HandleFunc("GET /store-admin", srv.StoreAdminPage)
+	mux.HandleFunc("POST /store-admin/settings", srv.StoreAdminSettingsSave)
+	mux.HandleFunc("POST /store-admin/{kind}", srv.StoreAdminCreate)
+	mux.HandleFunc("POST /store-admin/{kind}/{publicID}/edit", srv.StoreAdminUpdate)
+	mux.HandleFunc("POST /store-admin/{kind}/{publicID}/delete", srv.StoreAdminDelete)
+	mux.HandleFunc("POST /store-admin/products/{publicID}/category", srv.StoreAdminProductCategory)
 	mux.HandleFunc("POST /p/{token}/proofs/{publicID}/decide", srv.PortalProofDecide)
 	mux.HandleFunc("GET /work-orders/{publicID}/proofs", srv.ProofsPage)
 	// Shipments (Stage 10, Task F8): management parcels per work
@@ -225,6 +245,8 @@ func main() {
 	// refunds — all on the existing invoice/payment/treasury flow
 	// (pos.* permission gates + CSRF inside the handlers).
 	mux.HandleFunc("GET /pos", srv.POSPage)
+	mux.HandleFunc("GET /pos/reports", srv.POSReportsPage)
+	mux.HandleFunc("GET /pos/shifts/{shiftID}", srv.POSShiftDetail)
 	mux.HandleFunc("POST /pos/terminals", srv.POSTerminalCreate)
 	mux.HandleFunc("POST /pos/methods", srv.POSMethodCreate)
 	mux.HandleFunc("POST /pos/products", srv.POSProductCreate)
@@ -248,6 +270,11 @@ func main() {
 	// paid from a treasury wallet (Task 25 picker + balance check).
 	mux.HandleFunc("GET /suppliers", srv.SuppliersList)
 	mux.HandleFunc("POST /suppliers", srv.SupplierCreate)
+	// Supplier payments + adjustment notes (EgyPrint gap audit,
+	// migration 053): suppliers.create inside the handlers; paying
+	// from a wallet also requires treasury.movement.create.
+	mux.HandleFunc("POST /suppliers/{publicID}/payment", srv.SupplierPaymentCreate)
+	mux.HandleFunc("POST /suppliers/{publicID}/adjustment", srv.SupplierAdjustmentCreate)
 	// Purchase orders (Stage 10, Task F5): management list/create/
 	// detail/partial-receive, branch-scoped unless branches.cross
 	// (purchase_orders.* + CSRF inside the handlers).
@@ -257,11 +284,13 @@ func main() {
 	mux.HandleFunc("POST /purchase-orders/{publicID}/receive", srv.PurchaseOrderReceive)
 	mux.HandleFunc("GET /expenses", srv.ExpensesList)
 	mux.HandleFunc("POST /expenses", srv.ExpenseCreate)
+	mux.HandleFunc("POST /expenses/categories", srv.ExpenseCategoryCreate)
 	// Treasury (Task 25): wallets with computed balances + movements,
 	// branch-scoped unless branches.cross.
 	mux.HandleFunc("GET /treasury", srv.TreasuryList)
 	mux.HandleFunc("POST /treasury/wallets", srv.TreasuryWalletCreate)
 	mux.HandleFunc("POST /treasury/movements", srv.TreasuryMovementCreate)
+	mux.HandleFunc("POST /treasury/transfer", srv.TreasuryTransferCreate)
 	// Employees + payroll settings (Task 27): branch-scoped list/create
 	// plus the attendance-import stub (validates extension/size, stores
 	// nothing — Stage 8 parses for real).
@@ -298,6 +327,13 @@ func main() {
 	// reports.export (inside the handlers).
 	mux.HandleFunc("GET /reports/vat", srv.VATReportPage)
 	mux.HandleFunc("GET /reports/vat.csv", srv.VATReportCSV)
+	// Operational reports (reports index on GET /reports, grouped
+	// sales/customers/inventory/finance/production): one uniform
+	// page + CSV per slug, same gates as /reports, CSV adds
+	// reports.export. Literal /reports/vat and /reports/export.csv
+	// above stay more specific than {slug}.
+	mux.HandleFunc("GET /reports/{slug}", srv.ReportDetailPage)
+	mux.HandleFunc("GET /reports/{slug}/export.csv", srv.ReportDetailCSV)
 	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
 	// inside the handler (workshop/designer 403), branch-scoped.
 	mux.HandleFunc("GET /activity", srv.ActivityPage)
@@ -314,6 +350,24 @@ func main() {
 	// gates inside the handlers.
 	mux.HandleFunc("GET /settings", srv.OrgSettingsPage)
 	mux.HandleFunc("POST /settings", srv.OrgSettingsUpdate)
+	// Settings center (EgyPrint gap audit): hub linking org/users/
+	// activity/backup + setup wizard, numbering, WhatsApp templates,
+	// appearance and branches CRUD. settings.view/manage + CSRF
+	// inside the handlers.
+	mux.HandleFunc("GET /settings/center", srv.SettingsCenterPage)
+	mux.HandleFunc("GET /settings/setup", srv.SettingsSetupPage)
+	mux.HandleFunc("GET /settings/numbering", srv.SettingsNumberingPage)
+	mux.HandleFunc("POST /settings/numbering", srv.SettingsNumberingUpdate)
+	mux.HandleFunc("GET /settings/whatsapp-templates", srv.SettingsWhatsAppTemplatesPage)
+	mux.HandleFunc("POST /settings/whatsapp-templates", srv.SettingsWhatsAppTemplateCreate)
+	mux.HandleFunc("POST /settings/whatsapp-templates/{publicID}", srv.SettingsWhatsAppTemplateUpdate)
+	mux.HandleFunc("POST /settings/whatsapp-templates/{publicID}/delete", srv.SettingsWhatsAppTemplateDelete)
+	mux.HandleFunc("GET /settings/appearance", srv.SettingsAppearancePage)
+	mux.HandleFunc("POST /settings/appearance", srv.SettingsAppearanceUpdate)
+	mux.HandleFunc("GET /settings/branches", srv.SettingsBranchesPage)
+	mux.HandleFunc("POST /settings/branches", srv.SettingsBranchCreate)
+	mux.HandleFunc("POST /settings/branches/{publicID}", srv.SettingsBranchUpdate)
+	mux.HandleFunc("POST /settings/branches/{publicID}/delete", srv.SettingsBranchDelete)
 	mux.HandleFunc("GET /settings/logo", srv.OrgLogoImage)
 	mux.HandleFunc("POST /settings/currencies", srv.CurrencyUpsert)
 	mux.HandleFunc("POST /invoices/{publicID}/currency", srv.InvoiceSetCurrency)
@@ -335,6 +389,21 @@ func main() {
 	// inventory.view gate as the page, inside the handlers.
 	mux.HandleFunc("POST /catalog/papers", srv.CatalogPaperCreate)
 	mux.HandleFunc("POST /catalog/papers/{publicID}/edit", srv.CatalogPaperUpdate)
+	// Catalog product tabs (EgyPrint gap audit): details/prices/
+	// ready sizes/BOM/availability over pos_products; pos.view to
+	// read, pos.manage to edit, inside the handlers.
+	mux.HandleFunc("GET /catalog/products", srv.CatalogProductsPage)
+	mux.HandleFunc("POST /catalog/products", srv.CatalogProductCreate)
+	mux.HandleFunc("GET /catalog/products/{publicID}", srv.CatalogProductPage)
+	mux.HandleFunc("POST /catalog/products/{publicID}/edit", srv.CatalogProductUpdate)
+	mux.HandleFunc("POST /catalog/products/{publicID}/availability", srv.CatalogProductAvailability)
+	mux.HandleFunc("POST /catalog/products/{publicID}/sizes", srv.CatalogReadySizeCreate)
+	mux.HandleFunc("POST /catalog/products/{publicID}/sizes/{sizeID}/delete", srv.CatalogReadySizeDelete)
+	mux.HandleFunc("POST /catalog/products/{publicID}/sizes/{sizeID}/toggle", srv.CatalogReadySizeToggle)
+	mux.HandleFunc("POST /catalog/products/{publicID}/bom", srv.CatalogBOMCreate)
+	mux.HandleFunc("POST /catalog/products/{publicID}/bom/{bomID}/delete", srv.CatalogBOMDelete)
+	mux.HandleFunc("POST /catalog/products/{publicID}/bom/{bomID}/toggle", srv.CatalogBOMToggle)
+	mux.HandleFunc("POST /catalog/papers/{publicID}/stock-movement", srv.CatalogStockMovementCreate)
 	// Sheet-cut calculator (EgyPrint item 5): stateless layout/cost
 	// calculation + server-rendered SVG; gated inside the handlers
 	// by the existing catalog screen permission (inventory.view).
