@@ -65,9 +65,12 @@ function runPortal(rowCount, fetchStatus) {
     document: {
       activeElement: null,
       querySelectorAll(sel) {
-        assert.strictEqual(sel, '[data-order-id]');
-        return rows;
+        if (sel === '[data-order-id]') {
+          return rows;
+        }
+        return []; // shell menus / selects: none on a portal page
       },
+      addEventListener() {},
       querySelector(sel) {
         const m = sel.match(/^\[data-order-id="(.+)"\]$/);
         return m ? rows.find((r) => r.id === m[1]) || null : null;
@@ -112,6 +115,82 @@ async function flush() {
   // Let the fetch promise chains in refreshRow settle.
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
+}
+
+// Shell chrome (design Group 1): top-bar menus close each other, an
+// outside click and Esc close all, and selects mirror the chosen
+// option into title=.
+function runShell() {
+  function fakeMenu() {
+    const listeners = {};
+    const summary = {
+      focused: false,
+      focus() { this.focused = true; },
+    };
+    return {
+      open: false,
+      summary,
+      listeners,
+      addEventListener(type, fn) { listeners[type] = fn; },
+      contains(target) { return target === this; },
+      querySelector(sel) { return sel === 'summary' ? summary : null; },
+    };
+  }
+  const menus = [fakeMenu(), fakeMenu()];
+  const selectListeners = {};
+  const select = {
+    options: [{ text: 'SM102 — 1010' }, { text: 'ماكينة طويلة الاسم — سعر الورقة 6.00' }],
+    selectedIndex: 1,
+    title: '',
+    addEventListener(type, fn) { selectListeners[type] = fn; },
+  };
+  const docListeners = {};
+  const sandbox = {
+    window: { location: { pathname: '/customers' } },
+    document: {
+      activeElement: null,
+      querySelectorAll(sel) {
+        if (sel.includes('.shell-apps')) return menus;
+        if (sel === 'select') return [select];
+        return [];
+      },
+      querySelector() { return null; },
+      addEventListener(type, fn) { docListeners[type] = fn; },
+    },
+    CSS: { escape: (x) => x },
+    EventSource: class {},
+    fetch: () => Promise.reject(new Error('no fetch in shell test')),
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  vm.runInNewContext(SOURCE, sandbox, { filename: 'live.js' });
+  return { menus, select, selectListeners, docListeners };
+}
+
+function shellAssertions() {
+  const { menus, select, selectListeners, docListeners } = runShell();
+  // Opening one menu closes the other.
+  menus[0].open = true;
+  menus[0].listeners.toggle();
+  menus[1].open = true;
+  menus[1].listeners.toggle();
+  assert.strictEqual(menus[0].open, false, 'opening prefs closes apps launcher');
+  assert.strictEqual(menus[1].open, true);
+  // A click inside a menu keeps it open; outside closes all.
+  docListeners.click({ target: menus[1] });
+  assert.strictEqual(menus[1].open, true, 'inside click keeps menu open');
+  docListeners.click({ target: {} });
+  assert.strictEqual(menus[1].open, false, 'outside click closes menus');
+  // Esc closes and refocuses the summary.
+  menus[0].open = true;
+  docListeners.keydown({ key: 'Escape' });
+  assert.strictEqual(menus[0].open, false, 'Esc closes menus');
+  assert.strictEqual(menus[0].summary.focused, true, 'Esc refocuses summary');
+  // Select title mirrors the full chosen option, and follows change.
+  assert.strictEqual(select.title, 'ماكينة طويلة الاسم — سعر الورقة 6.00');
+  select.selectedIndex = 0;
+  selectListeners.change();
+  assert.strictEqual(select.title, 'SM102 — 1010');
 }
 
 async function main() {
@@ -181,7 +260,8 @@ async function main() {
     assert.strictEqual(intervals.size, 0);
   }
 
-  console.log('live.test.js: all portal stream-cap assertions passed');
+  shellAssertions();
+  console.log('live.test.js: all portal stream-cap + shell-menu assertions passed');
 }
 
 main().catch((err) => {

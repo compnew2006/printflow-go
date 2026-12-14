@@ -1,0 +1,158 @@
+package static
+
+import (
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Design overhaul Group 1 (tokens + controls): the one stylesheet
+// carries a light token set and a dark override of the same tokens,
+// the full button/field control system, and no CSP-hostile assets
+// (no @import, no url(), no data: URIs — default-src 'self').
+func TestStyleTokensAndControls(t *testing.T) {
+	for _, want := range []string{
+		// Tokens, both themes.
+		"--color-bg:", "--color-surface:", "--color-surface-raised:",
+		"--color-text:", "--color-text-muted:", "--color-placeholder:",
+		"--color-border:", "--color-control-border:",
+		"--color-accent:", "--color-accent-hover:", "--color-accent-active:",
+		"--color-on-accent:", "--color-focus:", "--color-required:",
+		"--color-success:", "--color-danger:", "--color-warning-text:",
+		"--color-info-text:", "--space-4:", "--radius-control:",
+		"--radius-lg:", "--radius-xl:", "--shadow-sm:", "--shadow-md:",
+		"--shadow-lg:", "--shadow-focus:", "--font-sans:",
+		"--text-base:", "--weight-semibold:", "--control-height: 2.5rem",
+		"--control-height-sm: 2.25rem", "color-scheme: light",
+		".app-shell.theme-dark {", "color-scheme: dark",
+		"body:has(> .app-shell.theme-dark)",
+		// Buttons: every variant + states + icon sizing.
+		".btn-primary", ".btn-secondary", ".btn-success", ".btn-danger",
+		".btn-ghost", ".btn-sm", ".btn-icon", "button svg, .btn svg",
+		"button:focus-visible, .btn:focus-visible",
+		"button:disabled, .btn:disabled",
+		// Fields: custom select, checkbox/radio/toggle, help/error.
+		"select {", "appearance: none", "text-overflow: ellipsis",
+		`[dir="rtl"] select`, "input::placeholder",
+		"font-style: italic", ".field-help", ".field-error",
+		`input[aria-invalid="true"]`,
+		`input[type="checkbox"]:checked::after`,
+		`input[type="radio"]:checked::after`,
+		`input[type="checkbox"]:indeterminate`,
+		`input[type="checkbox"].toggle`,
+		"[required]:not([type=\"checkbox\"])",
+		// Top-bar controls never wrap their label (logout defect).
+		".shell-topbar button, .shell-topbar summary",
+		"white-space: nowrap",
+		"overflow-x: clip",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+	for _, banned := range []string{"@import", "url(", "data:", "http://", "https://"} {
+		if strings.Contains(StyleCSS, banned) {
+			t.Errorf("style.css contains %q (CSP default-src 'self' / no external assets)", banned)
+		}
+	}
+}
+
+// tokenValue extracts --name: #hex from the first block whose
+// selector contains marker (":root {" or ".app-shell.theme-dark {").
+func tokenValue(t *testing.T, marker, name string) string {
+	t.Helper()
+	start := strings.Index(StyleCSS, marker)
+	if start < 0 {
+		t.Fatalf("block %q not found", marker)
+	}
+	block := StyleCSS[start:]
+	if end := strings.Index(block, "\n}\n"); end >= 0 {
+		block = block[:end]
+	}
+	re := regexp.MustCompile(regexp.QuoteMeta(name) + `:\s*(#[0-9a-fA-F]{3,6})`)
+	m := re.FindStringSubmatch(block)
+	if m == nil {
+		t.Fatalf("token %s not a hex colour in %q block", name, marker)
+	}
+	return m[1]
+}
+
+func contrastRatio(t *testing.T, a, b string) float64 {
+	t.Helper()
+	lum := func(hex string) float64 {
+		hex = strings.TrimPrefix(hex, "#")
+		if len(hex) == 3 {
+			hex = strings.Repeat(hex[:1], 2) + strings.Repeat(hex[1:2], 2) + strings.Repeat(hex[2:], 2)
+		}
+		var ch [3]float64
+		for i := 0; i < 3; i++ {
+			v, err := strconv.ParseInt(hex[i*2:i*2+2], 16, 0)
+			if err != nil {
+				t.Fatalf("bad hex %q: %v", hex, err)
+			}
+			c := float64(v) / 255
+			if c <= 0.03928 {
+				ch[i] = c / 12.92
+			} else {
+				ch[i] = math.Pow((c+0.055)/1.055, 2.4)
+			}
+		}
+		return 0.2126*ch[0] + 0.7152*ch[1] + 0.0722*ch[2]
+	}
+	l1, l2 := lum(a), lum(b)
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
+}
+
+// Every text/background token pair the controls render clears
+// WCAG AA 4.5:1 in BOTH themes.
+func TestStyleContrastBothThemes(t *testing.T) {
+	pairs := [][2]string{
+		{"--color-text", "--color-bg"},
+		{"--color-text", "--color-surface"},
+		{"--color-text", "--color-surface-muted"},
+		{"--color-text-muted", "--color-bg"},
+		{"--color-text-muted", "--color-surface"},
+		{"--color-placeholder", "--color-surface"},
+		{"--color-on-accent", "--color-accent"},
+		{"--color-on-accent", "--color-accent-hover"},
+		{"--color-on-accent", "--color-accent-active"},
+		{"--color-on-accent", "--color-success"},
+		{"--color-on-accent", "--color-success-hover"},
+		{"--color-accent-text", "--color-surface"},
+		{"--color-accent-text", "--color-accent-soft"},
+		{"--color-success-text", "--color-success-bg"},
+		{"--color-warning-text", "--color-warning-bg"},
+		{"--color-danger-text", "--color-danger-bg"},
+		{"--color-danger-text", "--color-surface"},
+		{"--color-info-text", "--color-info-bg"},
+		{"--color-required", "--color-surface"},
+	}
+	for _, theme := range []string{":root {", ".app-shell.theme-dark {"} {
+		for _, pair := range pairs {
+			fg := tokenValue(t, theme, pair[0])
+			bg := tokenValue(t, theme, pair[1])
+			if r := contrastRatio(t, fg, bg); r < 4.5 {
+				t.Errorf("%s %s (%s) on %s (%s) = %.2f:1, want >= 4.5:1",
+					theme, pair[0], fg, pair[1], bg, r)
+			}
+		}
+		// Control boundary clears WCAG 1.4.11 non-text 3:1.
+		for _, bg := range []string{"--color-surface", "--color-bg"} {
+			if r := contrastRatio(t, tokenValue(t, theme, "--color-control-border"), tokenValue(t, theme, bg)); r < 3 {
+				t.Errorf("%s control border on %s = %.2f:1, want >= 3:1", theme, bg, r)
+			}
+		}
+		// Danger button text is plain white in both themes.
+		if r := contrastRatio(t, "#ffffff", tokenValue(t, theme, "--color-danger")); r < 4.5 {
+			t.Errorf("%s white on --color-danger = %.2f:1, want >= 4.5:1", theme, r)
+		}
+		if r := contrastRatio(t, "#ffffff", tokenValue(t, theme, "--color-danger-hover")); r < 4.5 {
+			t.Errorf("%s white on --color-danger-hover = %.2f:1, want >= 4.5:1", theme, r)
+		}
+	}
+}
