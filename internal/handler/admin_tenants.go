@@ -282,7 +282,7 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 	adminLogin := strings.TrimSpace(r.FormValue("admin_login"))
 	adminPassword := r.FormValue("admin_password")
 	if name == "" || slug == "" || plan == "" || adminLogin == "" || adminPassword == "" {
-		s.renderAdminTenants(w, r, "كل الحقول مطلوبة — املأ الاسم والـ slug والخطة وبيانات الأدمن", http.StatusBadRequest)
+		s.renderAdminTenants(w, r, "كل الحقول مطلوبة — املأ الاسم ومعرّف المطبعة والخطة وبيانات الأدمن", http.StatusBadRequest)
 		return
 	}
 	// bcrypt silently truncates past 72 bytes, so an over-long password
@@ -318,9 +318,9 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 func provisionErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, tenant.ErrTenantSlugExists):
-		return "الـ slug ده مستخدَم قبل كده — اختار slug تاني"
+		return "المعرّف ده مستخدَم قبل كده — اختار معرّف تاني"
 	case errors.Is(err, tenant.ErrInvalidTenantSlug):
-		return "الـ slug لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system"
+		return "معرّف المطبعة لازم يكون حروف إنجليزية صغيرة وأرقام و`-` بس، من حرفين لـ 32 حرف، ومش system"
 	default:
 		return "حاول تاني"
 	}

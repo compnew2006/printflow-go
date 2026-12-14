@@ -291,7 +291,7 @@ func TestSuperAdminSuspendsTenant(t *testing.T) {
 
 	// The list page shows the suspended status.
 	_, listBody := getAdminTenants(t, env.ts, cookie)
-	if !strings.Contains(listBody, "suspended") {
+	if !strings.Contains(listBody, "موقوفة") || strings.Contains(listBody, ">suspended<") {
 		t.Fatalf("GET /admin/tenants after suspend lacks the suspended status; body: %s", listBody)
 	}
 }
