@@ -378,7 +378,7 @@ func TestScenario_Auth_SuperAdminCreatesTenantOwnerForcedChange(t *testing.T) {
 	super.get("/admin/tenants").requireStatus(t, http.StatusOK, "tenant list after create").
 		requireContains(t, "مطبعة النور", "tenant list after create").
 		requireContains(t, "noor-print", "tenant list after create").
-		requireContains(t, "الحالة: active", "tenant list after create")
+		requireContains(t, "الحالة: <span class=\"badge\">active</span>", "tenant list after create")
 
 	owner := newScenarioClient(t, base)
 	owner.mustLogin("noor-print", "boss", scenarioTenantInitPassword)
