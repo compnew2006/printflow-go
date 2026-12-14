@@ -82,3 +82,84 @@ func TestTrackingShowsHumanOrderNumberNotInternalID(t *testing.T) {
 		}
 	}
 }
+
+// The invoice section of global search is scoped exactly like
+// InvoicesList: invoices.view gate, session branch scope, and
+// creator-only unless canViewAnyInvoice. A workshop user, a
+// non-creator employee, and a branch-scoped manager must never
+// enumerate other people's / other branches' drafts (or the
+// customer names on them); admin (branches.cross) finds them all,
+// still labelled «مسودة».
+func TestGlobalSearchInvoiceIsolation(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234511", "emp-search", "employee")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234512", "mgr-search", "management")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234513", "ws-search", "workshop")
+	var empID int64
+	if err := sqldb.QueryRow("SELECT id FROM users WHERE login = 'emp-search'").Scan(&empID); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO branches (public_id, name) VALUES ('000000000000000000000002', 'الفرع الثاني')`,
+		`INSERT INTO customers (public_id, name) VALUES ('custiso00000000000000001', 'عميل العزل')`,
+		// admin's draft, branch 1
+		`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
+		 VALUES ('invadmin0000000000000001', NULL, 1, 'draft', 1, 1)`,
+		// admin's draft, branch 2
+		`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
+		 VALUES ('invbranch200000000000001', NULL, 1, 'draft', 1, 2)`,
+	} {
+		if _, err := sqldb.Exec(stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+	// employee's own draft, branch 1
+	if _, err := sqldb.Exec(
+		`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
+		 VALUES ('invemp000000000000000001', NULL, 1, 'draft', ?, 1)`, empID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	ts := newShellServer(t, sqldb)
+	search := func(login string) string {
+		cookie := loginAs(t, ts, login)
+		_, body, _ := getCustomers(t, ts, "/search?q="+url.QueryEscape("مسودة"), cookie)
+		return body
+	}
+	const (
+		adminDraft  = `href="/invoices/invadmin0000000000000001"`
+		branch2     = `href="/invoices/invbranch200000000000001"`
+		empDraft    = `href="/invoices/invemp000000000000000001"`
+		customerLbl = "مسودة — عميل العزل"
+	)
+
+	// Workshop: no invoices.view — no invoice section at all, and
+	// the customer name on the drafts never leaks.
+	if body := search("ws-search"); strings.Contains(body, "/invoices/") ||
+		strings.Contains(body, "عميل العزل") {
+		t.Errorf("workshop search leaked invoices/customer; body: %s", body)
+	}
+	// Employee (invoices.view, not a management viewer): only own.
+	body := search("emp-search")
+	if !strings.Contains(body, empDraft) {
+		t.Errorf("employee search missing own draft; body: %s", body)
+	}
+	if strings.Contains(body, adminDraft) || strings.Contains(body, branch2) {
+		t.Errorf("employee search leaked non-creator drafts; body: %s", body)
+	}
+	// Management (canViewAnyInvoice, branch-scoped): branch 1 only.
+	body = search("mgr-search")
+	if !strings.Contains(body, adminDraft) || !strings.Contains(body, empDraft) {
+		t.Errorf("management search missing branch-1 drafts; body: %s", body)
+	}
+	if strings.Contains(body, branch2) {
+		t.Errorf("management search leaked other-branch draft; body: %s", body)
+	}
+	// Admin (branches.cross): every draft, labelled.
+	body = search("admin")
+	for _, want := range []string{adminDraft, branch2, empDraft, customerLbl} {
+		if !strings.Contains(body, want) {
+			t.Errorf("admin search missing %q; body: %s", want, body)
+		}
+	}
+}

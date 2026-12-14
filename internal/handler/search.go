@@ -3,15 +3,23 @@ package handler
 import (
 	"fmt"
 	"html"
+	"log"
 	"net/http"
 	"strings"
+
+	"printflow-go/internal/auth"
+	"printflow-go/internal/store"
 )
 
 // GlobalSearch: customers, invoices, products and screens. Draft
 // invoices are included and labelled «مسودة» (owner defect
 // 2026-12-14): a draft has no number yet, so it is matched by its
 // customer name, by the word «مسودة» itself, or by its public ID —
-// never only by a number it does not have.
+// never only by a number it does not have. The invoice section is
+// scoped exactly like InvoicesList — invoices.view gate, session
+// branch scope, creator-only unless canViewAnyInvoice — so search
+// can never widen what the invoice list/detail would show (a
+// workshop or other-branch user enumerates nothing).
 func (s *Server) GlobalSearch(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		st, sqldb, ok := s.pageStore(w, r, "البحث للمطبعات بس")
@@ -19,7 +27,28 @@ func (s *Server) GlobalSearch(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		user := UserFromContext(r)
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		// Invoice visibility, resolved before any output so a scope
+		// error is a clean 500, not a half-written page.
+		canInvoices, err := auth.HasPermission(sqldb, user, "invoices", "view")
+		if err != nil {
+			log.Printf("invoices.view check: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		var invScope store.BranchScope
+		var creatorID int64
+		if canInvoices {
+			sc, ok := sessionBranchScope(w, r, sqldb)
+			if !ok {
+				return
+			}
+			invScope = sc
+			if !canViewAnyInvoice(sqldb, user) {
+				creatorID = user.ID
+			}
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>بحث — PrintFlow</title><link rel=\"stylesheet\" href=\"/static/style.css\"></head><body><main class=\"page\"><h1>نتائج البحث عن «%s»</h1>", html.EscapeString(q))
 		if q == "" {
@@ -66,13 +95,30 @@ func (s *Server) GlobalSearch(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(q, "مسودة") {
 			draftWord = 1
 		}
-		rows, err := sqldb.QueryContext(r.Context(), `
+		invQuery := `
 			SELECT i.public_id, COALESCE(i.number, ''), i.status, COALESCE(c.name, '')
 			FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
-			WHERE i.number LIKE ? OR i.public_id LIKE ? OR c.name LIKE ?
-			   OR (? = 1 AND i.status = 'draft')
-			ORDER BY i.id DESC LIMIT 20`, like, like, like, draftWord)
-		if err == nil {
+			WHERE (i.number LIKE ? OR i.public_id LIKE ? OR c.name LIKE ?
+			   OR (? = 1 AND i.status = 'draft'))
+			   AND (? = 0 OR i.created_by = ?)`
+		invArgs := []any{like, like, like, draftWord, creatorID, creatorID}
+		if clause, cargs := store.BranchScopeClause(invScope); clause != "" {
+			invQuery += " AND i." + clause
+			invArgs = append(invArgs, cargs...)
+		}
+		invQuery += " ORDER BY i.id DESC LIMIT 20"
+		var rows interface {
+			Next() bool
+			Scan(...any) error
+			Close() error
+		}
+		if canInvoices {
+			dbRows, err := sqldb.QueryContext(r.Context(), invQuery, invArgs...)
+			if err == nil {
+				rows = dbRows
+			}
+		}
+		if rows != nil {
 			var items []string
 			for rows.Next() {
 				var publicID, number, status, customer string
