@@ -128,7 +128,7 @@ func (s *Server) ReportsExportCSV(w http.ResponseWriter, r *http.Request) {
 		// UTF-8 BOM for Excel + Arabic (see file comment).
 		_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
 		cw := csv.NewWriter(w)
-		for _, row := range exportCSVRows(current, previous, prevFrom, prevTo) {
+		for _, row := range exportCSVRows(current, previous, prevFrom, prevTo, currencySymbolFor(r, st)) {
 			if err := cw.Write(row); err != nil {
 				log.Printf("export csv write: %v", err)
 				return
@@ -200,7 +200,7 @@ func csvChange(cur, prev int64) string {
 // Labels match the reports page rows so the file and the page read
 // the same; every figure comes from the summaries, nothing is
 // recomputed here.
-func exportCSVRows(cur, prev store.MonthlySummary, prevFrom, prevTo string) [][]string {
+func exportCSVRows(cur, prev store.MonthlySummary, prevFrom, prevTo, currencySymbol string) [][]string {
 	rows := [][]string{
 		{"القسم", "البند", "العدد", "المبلغ/القيمة", "فترة المقارنة", "التغير %"},
 	}
@@ -215,7 +215,7 @@ func exportCSVRows(cur, prev store.MonthlySummary, prevFrom, prevTo string) [][]
 	text("الفترة", "إلى", "", cur.To, "", "")
 	text("الفترة", "فترة المقارنة من", "", prevFrom, "", "")
 	text("الفترة", "فترة المقارنة إلى", "", prevTo, "", "")
-	text("الفترة", "العملة", "", "جنيه مصري", "", "")
+	text("الفترة", "العملة", "", currencySymbol, "", "")
 
 	text("الملخص", "عدد الفواتير المقفولة",
 		fmt.Sprint(cur.InvoiceCount), "", fmt.Sprint(prev.InvoiceCount),

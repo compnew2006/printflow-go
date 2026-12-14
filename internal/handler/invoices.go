@@ -77,6 +77,7 @@ type invoicePage struct {
 	DiscountPct int
 	Subtotal    string
 	VAT         string
+	VATPercent  string
 	// Fee is the stored POS surcharge, "" when none (the template
 	// shows the row only then).
 	Fee   string
@@ -338,6 +339,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		DiscountPct:  totals.DiscountPct,
 		Subtotal:     totals.Net.String(),
 		VAT:          totals.VAT.String(),
+		VATPercent:   vatPercentLabel(totals.VATBps),
 		Grand:        totals.Grand.String(),
 		CustomerID:   customerID.Int64,
 		CustomerName: customerName.String,

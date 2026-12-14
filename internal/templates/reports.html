@@ -23,7 +23,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 {{if .HasSummary}}
-<p class="report-period">الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بالجنيه.</p>
+<p class="report-period">الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بـ{{.CurrencySymbol}}.</p>
 
 <p class="report-actions">{{if .CanExport}}<a class="btn btn-secondary" href="{{.ExportURL}}">تصدير التقرير CSV</a>{{end}}<a class="back-link" href="/reports/vat?from={{.From}}&amp;to={{.To}}">تقرير ضريبة القيمة المضافة لنفس الفترة</a></p>
 
@@ -43,8 +43,8 @@
 {{end}}</tbody>
 </table>
 <p class="note">المبيعات والإجمالي محسوبين من بنود الفواتير المقفولة بعد الخصم ومضاف عليها رسوم الدفع المسجلة على الفاتورة — الرسوم إيراد قبل الضريبة ومش داخلة في وعاء الضريبة، والضريبة محسوبة على الصافي بعد الخصم من غير الرسوم. الربح محسوب على البنود اللي تكلفتها معروفة من التسعير، ورسوم الدفع داخلة فيه كإيراد من غير تكلفة.</p>
-{{if .CostUnknownLines}}<p class="note">فيه {{.CostUnknownLabel}} — التكلفة مش معروفة (المبيعات قبل الخصم والضريبة {{.CostUnknownSubtotal}} جنيه) — وبره حساب الربح من غير تخمين.</p>{{end}}
-{{if .ShowNoWalletNote}}<p class="note">فيه {{.ExpensesNoWalletLabel}} من غير محفظة بإجمالي {{.ExpensesNoWalletTotal}} جنيه — بره مصروفات الفرع ده لعدم الربط بفرع.</p>{{end}}
+{{if .CostUnknownLines}}<p class="note">فيه {{.CostUnknownLabel}} — التكلفة مش معروفة (المبيعات قبل الخصم والضريبة {{.CostUnknownSubtotal}} {{.CurrencySymbol}}) — وبره حساب الربح من غير تخمين.</p>{{end}}
+{{if .ShowNoWalletNote}}<p class="note">فيه {{.ExpensesNoWalletLabel}} من غير محفظة بإجمالي {{.ExpensesNoWalletTotal}} {{.CurrencySymbol}} — بره مصروفات الفرع ده لعدم الربط بفرع.</p>{{end}}
 
 <h2>التحصيلات بمكوناتها</h2>
 <table class="report-table">

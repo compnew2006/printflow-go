@@ -87,7 +87,7 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	// Per-invoice subtotals of finalised invoices in the period,
 	// recomputed from lines; VAT rounded per invoice, then summed.
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0), i.discount_pct
+		`SELECT i.id, COALESCE(SUM(l.qty * l.unit_price), 0), i.discount_pct, i.vat_bps
 		 FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_id = i.id
 		 WHERE i.status = ? AND date(`+invoiceIssuedAtExpr+`, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 GROUP BY i.id`,
@@ -97,15 +97,15 @@ func (s *Store) VATReport(ctx context.Context, sc BranchScope, from, to string) 
 	}
 	for rows.Next() {
 		var id, subtotal int64
-		var discountPct int
-		if err := rows.Scan(&id, &subtotal, &discountPct); err != nil {
+		var discountPct, vatBps int
+		if err := rows.Scan(&id, &subtotal, &discountPct, &vatBps); err != nil {
 			rows.Close()
 			return VATSummary{}, fmt.Errorf("scan vat report invoice: %w", err)
 		}
 		// TotalsFor (no fee): the stored POS fee is a surcharge on
 		// the already-taxed total, never part of the VAT base or
 		// the taxable sales subtotal.
-		totals := TotalsFor(money.Piaster(subtotal), discountPct)
+		totals := TotalsForVAT(money.Piaster(subtotal), discountPct, vatBps)
 		sum.InvoiceCount++
 		sum.SalesSubtotal += totals.Net
 		sum.OutputVAT += totals.VAT

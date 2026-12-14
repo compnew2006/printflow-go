@@ -19,7 +19,7 @@
 <tr><th>محتاجه يوم</th><td>{{.NeededBy}}</td></tr>
 <tr><th>فرع الاستلام</th><td>{{.BranchName}}</td></tr>
 <tr><th>الحالة</th><td><span class="badge badge--info">{{.StatusLabel}}</span></td></tr>
-{{if .QuotationTotal}}<tr><th>السعر</th><td class="price-cell"><span class="price-line">الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})</span>
+{{if .QuotationTotal}}<tr><th>السعر</th><td class="price-cell"><span class="price-line">الإجمالي شامل الضريبة: {{.QuotationTotal}} {{.CurrencySymbol}} (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})</span>
 {{if .CanApprovePrice}}
 <form method="post" action="{{.ApproveURL}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -27,7 +27,7 @@
 </form>
 {{else if .PriceApproved}}<br><span class="badge badge--success">اعتمدت السعر</span>{{end}}
 </td></tr>{{end}}
-{{if .InvoiceNumber}}<tr><th>الفاتورة</th><td>فاتورة {{.InvoiceNumber}}{{if .QuotationTotal}} — {{.QuotationTotal}} جنيه شامل الضريبة{{end}}</td></tr>{{end}}
+{{if .InvoiceNumber}}<tr><th>الفاتورة</th><td>فاتورة {{.InvoiceNumber}}{{if .QuotationTotal}} — {{.QuotationTotal}} {{.CurrencySymbol}} شامل الضريبة{{end}}</td></tr>{{end}}
 </tbody>
 </table>
 {{if .PayNote}}<p class="notice">{{.PayNote}}</p>{{end}}

@@ -31,7 +31,7 @@
 <td>{{.Qty}}</td>
 <td>{{.NeededBy}}</td>
 <td><span class="badge badge--info">{{.StatusLabel}}</span></td>
-<td class="price-cell">{{if .QuotationTotal}}<span class="price-line">الإجمالي شامل الضريبة: {{.QuotationTotal}} جنيه (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})</span>{{end}}
+<td class="price-cell">{{if .QuotationTotal}}<span class="price-line">الإجمالي شامل الضريبة: {{.QuotationTotal}} {{$.CurrencySymbol}} (عرض {{.QuotationNumber}}، صالح لحد {{.QuotationValidUntil}})</span>{{end}}
 {{if .CanApprovePrice}}
 <form method="post" action="{{.ApproveURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -52,7 +52,7 @@
 <tr><th>رقم العرض</th><th>الحالة</th><th>الإجمالي</th><th>صالح لحد</th></tr>
 </thead>
 <tbody>
-{{range .Quotes}}<tr><td>{{.Number}}</td><td>{{.Status}}</td><td>{{.Total}} جنيه</td><td>{{.ValidUntil}}</td></tr>
+{{range .Quotes}}<tr><td>{{.Number}}</td><td>{{.Status}}</td><td>{{.Total}} {{$.CurrencySymbol}}</td><td>{{.ValidUntil}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="4">مفيش عروض أسعار لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
@@ -97,7 +97,7 @@
 <tr><th>رقم الفاتورة</th><th>الحالة</th><th>الإجمالي</th><th>حالة الدفع</th><th>المدفوع</th><th>المتبقي</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} جنيه</td><td>{{.PayStatus}}</td><td>{{.Paid}} جنيه</td><td>{{.Balance}} جنيه</td><td>{{.CreatedAt}}</td></tr>
+{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} {{$.CurrencySymbol}}</td><td>{{.PayStatus}}</td><td>{{.Paid}} {{$.CurrencySymbol}}</td><td>{{.Balance}} {{$.CurrencySymbol}}</td><td>{{.CreatedAt}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="7">مفيش فواتير لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>

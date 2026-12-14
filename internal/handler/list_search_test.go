@@ -137,7 +137,7 @@ func TestUsersPageArabicRoleAndLiveSwitchCounts(t *testing.T) {
 			t.Errorf("users page must not show raw role id %s", raw)
 		}
 	}
-	for _, want := range []string{"أدمن", "موظف", "مفاتيح الشاشات (18)", "مفاتيح العمليات (44)"} {
+	for _, want := range []string{"أدمن", "موظف", "مفاتيح الشاشات (19)", "مفاتيح العمليات (45)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("users page missing %q", want)
 		}

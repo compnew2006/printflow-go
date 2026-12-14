@@ -103,12 +103,13 @@ type reportJobRow struct {
 }
 
 type reportsPage struct {
-	Error      string
-	From       string
-	To         string
-	PrevFrom   string
-	PrevTo     string
-	HasSummary bool
+	CurrencySymbol string
+	Error          string
+	From           string
+	To             string
+	PrevFrom       string
+	PrevTo         string
+	HasSummary     bool
 	// CanExport/ExportURL render the CSV export link (Task 36) only
 	// for holders of reports.export; the endpoint re-checks anyway.
 	CanExport   bool
@@ -204,6 +205,7 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page := buildReportsPage(current, previous, prevFrom, prevTo, sc)
+		page.CurrencySymbol = currencySymbolFor(r, st)
 		jobs, jobTotals, err := st.JobProfitability(r.Context(), sc, from, to)
 		if err != nil {
 			log.Printf("job profitability: %v", err)
@@ -382,6 +384,9 @@ func barWidth(cur, prev int64, current bool) int {
 }
 
 func (s *Server) renderReports(w http.ResponseWriter, status int, page reportsPage) {
+	if page.CurrencySymbol == "" {
+		page.CurrencySymbol = store.DefaultCurrencySymbol
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = reportsTemplate.Execute(w, page)

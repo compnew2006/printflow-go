@@ -30,6 +30,15 @@
 <label class="span-2">العنوان
 <input type="text" name="address" value="{{.Address}}" maxlength="500">
 </label>
+<label>نسبة ضريبة القيمة المضافة %
+<input type="text" name="vat_percent" value="{{.VATPercent}}" inputmode="decimal">
+</label>
+<label>العملة الأساسية (كود)
+<input type="text" name="base_currency" value="{{.BaseCurrency}}" maxlength="5">
+</label>
+<label>رمز العملة
+<input type="text" name="currency_symbol" value="{{.CurrencySymbol}}" maxlength="10">
+</label>
 <label class="span-2">الشعار (PNG أو JPG، أقل من 512 كيلوبايت — سيبه فاضي لو مش عايز تغيّره)
 <input type="file" name="logo" accept=".png,.jpg,.jpeg">
 </label>

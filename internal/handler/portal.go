@@ -177,6 +177,7 @@ type portalInvoicePage struct {
 	DiscountPct int
 	Subtotal    string
 	VAT         string
+	VATPercent  string
 	// Fee is the stored POS surcharge, "" when none.
 	Fee   string
 	Grand string
@@ -425,7 +426,7 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: formatInvoiceDate(inv.CreatedAt),
 		Gross:     inv.Gross.String(), Discount: inv.Discount.String(),
 		DiscountPct: inv.DiscountPct,
-		Subtotal:    inv.Subtotal.String(), VAT: inv.VAT.String(),
+		Subtotal:    inv.Subtotal.String(), VAT: inv.VAT.String(), VATPercent: vatPercentLabel(inv.VATBps),
 		Grand:     inv.Grand.String(),
 		PayStatus: store.PayStatusLabel(inv.PayStatus),
 		Paid:      inv.Paid.String(), Balance: inv.Balance.String(),

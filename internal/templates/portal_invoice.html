@@ -25,19 +25,19 @@
 <tr><th>البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr>
 </thead>
 <tbody>
-{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.UnitPrice}} جنيه</td><td>{{.Total}} جنيه</td></tr>
+{{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.UnitPrice}} {{$.CurrencySymbol}}</td><td>{{.Total}} {{$.CurrencySymbol}}</td></tr>
 {{end}}</tbody>
 </table>
 
 <div class="totals">
-{{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} جنيه</p>
-<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</p>
-{{end}}<p class="total-row">المجموع: {{.Subtotal}} جنيه</p>
-<p class="total-row">ضريبة القيمة المضافة: {{.VAT}} جنيه</p>
-{{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} جنيه</p>
-{{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></p>
+{{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} {{.CurrencySymbol}}</p>
+<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} {{.CurrencySymbol}}</p>
+{{end}}<p class="total-row">المجموع: {{.Subtotal}} {{.CurrencySymbol}}</p>
+<p class="total-row">ضريبة القيمة المضافة {{.VATPercent}}%: {{.VAT}} {{.CurrencySymbol}}</p>
+{{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</p>
+{{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></p>
 </div>
-<p class="pay-status">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
+<p class="pay-status">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.CurrencySymbol}} — المتبقي: <strong>{{.Balance}} {{.CurrencySymbol}}</strong></p>
 
 <p class="back-row"><a class="back-link" href="{{.BackURL}}">رجوع لصفحتك</a></p>
 </main>

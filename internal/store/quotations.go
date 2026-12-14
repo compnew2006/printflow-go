@@ -341,10 +341,12 @@ func (s *Store) ConvertQuotation(ctx context.Context, publicID string, userID in
 	if err != nil {
 		return QuotationConversion{}, fmt.Errorf("generate invoice public id: %w", err)
 	}
-	// Guarded insert mirrors CreateDraft's invoices/month race guard.
+	// Guarded insert mirrors CreateDraft's invoices/month race guard
+	// and its VAT snapshot: vat_bps comes from org_settings at
+	// conversion time (migration 051), never the column default.
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO invoices (public_id, customer_id, status, created_by, branch_id)
-		 SELECT ?, ?, ?, 0, ?
+		`INSERT INTO invoices (public_id, customer_id, status, created_by, branch_id, vat_bps)
+		 SELECT ?, ?, ?, 0, ?, COALESCE((SELECT vat_bps FROM org_settings WHERE id = 1), 1400)
 		 WHERE (SELECT COUNT(*) FROM invoices
 		        WHERE strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')) < ?`,
 		invoicePublicID, customerID, InvoiceStatusDraft, q.BranchID, s.lim.MaxInvoicesMonth,

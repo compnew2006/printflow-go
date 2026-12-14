@@ -35,7 +35,7 @@
 
 <table>
 <thead>
-<tr><th>البند</th><th>الكمية</th><th>الإجمالي (جنيه)</th></tr>
+<tr><th>البند</th><th>الكمية</th><th>الإجمالي ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .Lines}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Total}}</td></tr>
@@ -44,20 +44,20 @@
 </table>
 
 <div class="totals">
-{{if .DiscountPct}}<div class="total-row">المجموع قبل الخصم: {{.Gross}} جنيه</div>
-<div class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>
-{{end}}<div class="total-row">المجموع قبل الضريبة: {{.Subtotal}} جنيه</div>
-<div class="total-row">ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
-{{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} جنيه</div>
-{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
+{{if .DiscountPct}}<div class="total-row">المجموع قبل الخصم: {{.Gross}} {{.CurrencySymbol}}</div>
+<div class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} {{.CurrencySymbol}}</div>
+{{end}}<div class="total-row">المجموع قبل الضريبة: {{.Subtotal}} {{.CurrencySymbol}}</div>
+<div class="total-row">ضريبة القيمة المضافة {{.VATPercent}}%: {{.VAT}} {{.CurrencySymbol}}</div>
+{{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</div>
+{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></div>
 </div>
 {{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 
 {{if .Finalised}}<h2>الدفعات</h2>
-<p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} جنيه — المتبقي: <strong>{{.Balance}} جنيه</strong></p>
+<p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.CurrencySymbol}} — المتبقي: <strong>{{.Balance}} {{.CurrencySymbol}}</strong></p>
 <table>
 <thead>
-<tr><th>التاريخ</th><th>المبلغ (جنيه)</th><th>الطريقة</th></tr>
+<tr><th>التاريخ</th><th>المبلغ ({{.CurrencySymbol}})</th><th>الطريقة</th></tr>
 </thead>
 <tbody>
 {{range .Payments}}<tr><td>{{.PaidAt}}</td><td>{{.Amount}}</td><td>{{.Method}}</td></tr>
@@ -66,7 +66,7 @@
 </table>
 {{if .PaymentAction}}<form class="inline-form" method="post" action="{{.PaymentAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<label>مبلغ الدفعة (جنيه) <input type="text" name="amount" inputmode="decimal" required></label>
+<label>مبلغ الدفعة ({{.CurrencySymbol}}) <input type="text" name="amount" inputmode="decimal" required></label>
 <label>الطريقة <select name="method">
 <option value="cash">كاش</option>
 <option value="bank">تحويل بنكي</option>

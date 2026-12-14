@@ -12,7 +12,6 @@ import (
 
 	"printflow-go/internal/limits"
 	"printflow-go/internal/money"
-	"printflow-go/internal/pricing"
 )
 
 // InvoiceStatusDraft is the status every invoice starts in. It is a
@@ -39,10 +38,11 @@ var ErrInvoiceAlreadyFinalised = errors.New("الفاتورة اتقفلت قب�
 // activity_log entry is written; the invoice stays a draft.
 var ErrInvoiceEmpty = errors.New("الفاتورة فاضية — ضيف بند واحد على الأقل قبل ما تقفلها")
 
-// InvoiceVATPercent is the VAT rate applied to an invoice's net
-// (after-discount) subtotal: 14%, audit-verified against the demo.
-// It is a constant for now; a later settings task may make it
-// tenant-configurable — do not invent a settings table here.
+// InvoiceVATPercent is the historical default VAT percent (14%,
+// audit-verified against the demo). The tenant rate is configurable
+// in org_settings.vat_bps (migration 051) and snapshotted onto each
+// invoice at creation (invoices.vat_bps); this constant only backs
+// the no-invoice-context TotalsFor wrapper.
 const InvoiceVATPercent = 14
 
 // ErrDiscountOutOfRange is returned when a discount percent outside
@@ -89,6 +89,9 @@ type Invoice struct {
 	// part of the grand total but never of the VAT base. 0 for
 	// every non-POS invoice.
 	FeeAmount money.Piaster
+	// VATBps is the VAT rate snapshot (basis points) taken from the
+	// tenant setting at draft creation (migration 051).
+	VATBps int
 }
 
 // Totals is one invoice's full money breakdown, all int64 piasters:
@@ -103,6 +106,7 @@ type Totals struct {
 	DiscountPct int
 	Discount    money.Piaster
 	Net         money.Piaster
+	VATBps      int
 	VAT         money.Piaster
 	Fee         money.Piaster
 	Grand       money.Piaster
@@ -118,6 +122,15 @@ type Totals struct {
 // defence in depth; stored values are already validated (store +
 // CHECK) and line CHECKs keep gross non-negative.
 func TotalsFor(gross money.Piaster, discountPct int) Totals {
+	return TotalsForVAT(gross, discountPct, DefaultVATBps)
+}
+
+// TotalsForVAT is TotalsFor at an explicit VAT rate in basis points
+// (1400 = 14%, 1500 = 15%): VAT = RoundHalfUp(net * vatBps, 10000),
+// the same half-up piaster rounding as discount and profit. At
+// 1400 bps this is identical to the old RoundHalfUp(net*14, 100).
+// vatBps is clamped to [0, 10000] as defence in depth.
+func TotalsForVAT(gross money.Piaster, discountPct int, vatBps int) Totals {
 	if gross < 0 {
 		gross = 0
 	}
@@ -127,11 +140,18 @@ func TotalsFor(gross money.Piaster, discountPct int) Totals {
 	if discountPct > 100 {
 		discountPct = 100
 	}
+	if vatBps < 0 {
+		vatBps = 0
+	}
+	if vatBps > 10000 {
+		vatBps = 10000
+	}
 	discount := money.Piaster(money.RoundHalfUp(int64(gross)*int64(discountPct), 100))
-	_, net, vat, grand, _ := pricing.Total(gross, 0, discount, InvoiceVATPercent)
+	net := gross - discount
+	vat := money.Piaster(money.RoundHalfUp(int64(net)*int64(vatBps), 10000))
 	return Totals{
 		Gross: gross, DiscountPct: discountPct, Discount: discount,
-		Net: net, VAT: vat, Grand: grand,
+		Net: net, VATBps: vatBps, VAT: vat, Grand: net + vat,
 	}
 }
 
@@ -141,7 +161,13 @@ func TotalsFor(gross money.Piaster, discountPct int) Totals {
 // invoice row's fee_amount derives its totals through here so the
 // grand can never disagree between pages, exports and balances.
 func TotalsWithFee(gross money.Piaster, discountPct int, fee money.Piaster) Totals {
-	totals := TotalsFor(gross, discountPct)
+	return TotalsWithFeeVAT(gross, discountPct, fee, DefaultVATBps)
+}
+
+// TotalsWithFeeVAT is TotalsWithFee at the invoice's snapshotted
+// VAT rate — the form every invoice-context reader must use.
+func TotalsWithFeeVAT(gross money.Piaster, discountPct int, fee money.Piaster, vatBps int) Totals {
+	totals := TotalsForVAT(gross, discountPct, vatBps)
 	if fee < 0 {
 		fee = 0
 	}
@@ -191,8 +217,8 @@ func (s *Store) CreateDraft(ctx context.Context, userID int64, branchID int64) (
 	// The month predicate mirrors limits.countRowsThisMonth exactly:
 	// created_at is a UTC ISO timestamp, compared by server local month.
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO invoices (public_id, status, created_by, branch_id)
-		 SELECT ?, ?, ?, ?
+		`INSERT INTO invoices (public_id, status, created_by, branch_id, vat_bps)
+		 SELECT ?, ?, ?, ?, COALESCE((SELECT vat_bps FROM org_settings WHERE id = 1), 1400)
 		 WHERE (SELECT COUNT(*) FROM invoices
 		        WHERE strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')) < ?`,
 		publicID, InvoiceStatusDraft, userID, branchID, s.lim.MaxInvoicesMonth,
@@ -226,8 +252,8 @@ func (s *Store) CreateDraft(ctx context.Context, userID int64, branchID int64) (
 		BranchID:  branchID,
 	}
 	if err := tx.QueryRowContext(ctx,
-		"SELECT created_at FROM invoices WHERE id = ?", id,
-	).Scan(&inv.CreatedAt); err != nil {
+		"SELECT created_at, vat_bps FROM invoices WHERE id = ?", id,
+	).Scan(&inv.CreatedAt, &inv.VATBps); err != nil {
 		return Invoice{}, fmt.Errorf("read draft created_at: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -317,10 +343,10 @@ func (s *Store) InvoiceByPublicID(ctx context.Context, publicID string) (Invoice
 	var number sql.NullString
 	var customerID sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount, vat_bps
 		 FROM invoices WHERE public_id = ?`, publicID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount)
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps)
 	if err == sql.ErrNoRows {
 		return Invoice{}, ErrInvoiceNotFound
 	}
@@ -427,10 +453,10 @@ func (s *Store) finaliseTx(ctx context.Context, tx *sql.Tx, invoiceID, userID in
 	var number sql.NullString
 	var customerID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount
+		`SELECT id, public_id, number, customer_id, status, created_by, created_at, branch_id, discount_pct, fee_amount, vat_bps
 		 FROM invoices WHERE id = ?`, invoiceID,
 	).Scan(&inv.ID, &inv.PublicID, &number, &customerID, &inv.Status,
-		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount); err != nil {
+		&inv.CreatedBy, &inv.CreatedAt, &inv.BranchID, &inv.DiscountPct, &inv.FeeAmount, &inv.VATBps); err != nil {
 		return Invoice{}, fmt.Errorf("read finalised invoice %d: %w", invoiceID, err)
 	}
 	inv.Number = number.String
@@ -658,9 +684,10 @@ func (s *Store) SetInvoiceCustomer(ctx context.Context, invoiceID, customerID, a
 func (s *Store) InvoiceTotalsDetailed(ctx context.Context, invoiceID int64) (Totals, error) {
 	var discountPct int
 	var feeAmount int64
+	var vatBps int
 	err := s.db.QueryRowContext(ctx,
-		"SELECT discount_pct, fee_amount FROM invoices WHERE id = ?", invoiceID,
-	).Scan(&discountPct, &feeAmount)
+		"SELECT discount_pct, fee_amount, vat_bps FROM invoices WHERE id = ?", invoiceID,
+	).Scan(&discountPct, &feeAmount, &vatBps)
 	if err == sql.ErrNoRows {
 		return Totals{}, ErrInvoiceNotFound
 	}
@@ -674,7 +701,7 @@ func (s *Store) InvoiceTotalsDetailed(ctx context.Context, invoiceID int64) (Tot
 	).Scan(&sum); err != nil {
 		return Totals{}, fmt.Errorf("sum invoice lines: %w", err)
 	}
-	return TotalsWithFee(money.Piaster(sum), discountPct, money.Piaster(feeAmount)), nil
+	return TotalsWithFeeVAT(money.Piaster(sum), discountPct, money.Piaster(feeAmount), vatBps), nil
 }
 
 // InvoiceTotals is the legacy triple over InvoiceTotalsDetailed:
