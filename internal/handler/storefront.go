@@ -532,16 +532,22 @@ func (s *Server) storefrontStaffStore(w http.ResponseWriter, r *http.Request, op
 // /shop/{slug} in registry mode (slug from the session row, never
 // the request), /shop/legacy in legacy single-DB mode (no slug;
 // ShopPage serves any slug there and "legacy" is the established
-// convention). "" when the slug cannot be resolved, so the inbox
-// hides the link instead of advertising a wrong one.
+// convention). "legacy" is substituted only when s.Reg == nil: in
+// registry mode an empty slug (no live session) or the reserved
+// "system" slug (super-admin session) names no tenant storefront,
+// so shopPath returns "" and the inbox hides the link section
+// instead of advertising a wrong one.
 func (s *Server) shopPath(r *http.Request) string {
+	if s.Reg == nil {
+		return "/shop/legacy"
+	}
 	slug, err := s.sessionTenantSlug(r)
 	if err != nil {
 		log.Printf("shop path slug: %v", err)
 		return ""
 	}
-	if slug == "" {
-		slug = "legacy"
+	if slug == "" || slug == "system" {
+		return ""
 	}
 	return "/shop/" + slug
 }
