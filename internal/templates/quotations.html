@@ -21,7 +21,7 @@
 </p>
 
 <h2>عرض سعر جديد</h2>
-<form method="post" action="/quotations">
+<form class="form-grid quote-form" method="post" action="/quotations">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>العميل
 <select name="customer_id">
@@ -32,13 +32,13 @@
 <label>اسم العميل (لو مش مسجل)
 <input type="text" name="customer_name" value="{{.FormCustomerName}}">
 </label>
-<label>الإجمالي (جنيه) — سيبه فاضي لو هتكتب بنود تحت، الإجمالي هيتحسب من البنود
+<label class="span-2">الإجمالي (جنيه) — سيبه فاضي لو هتكتب بنود تحت، الإجمالي هيتحسب من البنود
 <input type="text" name="total" inputmode="decimal" value="{{.FormTotal}}">
 </label>
-<fieldset>
+<fieldset class="span-2 quote-lines">
 <legend>بنود بالمقاس (اختياري — لحد 3 بنود، الإجمالي من البنود)</legend>
 {{range $i := .LineRows}}
-<div class="row">
+<div class="row quote-line">
 <label>اسم البند {{$i}} <input type="text" name="label_{{$i}}"></label>
 <label>التسعير
 <select name="mode_{{$i}}">
@@ -66,13 +66,13 @@
 </form>
 
 <h2>عروض الأسعار</h2>
-<table>
+<table class="report-table quote-table">
 <thead>
-<tr><th>رقم العرض</th><th>العميل</th><th>الإجمالي (جنيه)</th><th>صالح لحد</th><th>الحالة</th><th>إجراءات</th></tr>
+<tr><th>رقم العرض</th><th>العميل</th><th class="num">الإجمالي (جنيه)</th><th class="num">صالح لحد</th><th>الحالة</th><th>إجراءات</th></tr>
 </thead>
 <tbody>
-{{range .Quotations}}<tr><td>{{.Number}}</td><td>{{.CustomerName}}</td><td>{{.Total}}</td><td>{{.ValidUntil}}</td><td><span class="badge">{{.DisplayStatus}}</span></td>
-<td>{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label class="check"><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button class="btn-danger" type="submit">احذف</button></form>{{end}}</td></tr>
+{{range .Quotations}}<tr><td class="num">{{.Number}}</td><td>{{.CustomerName}}</td><td class="num">{{.Total}}</td><td class="num">{{.ValidUntil}}</td><td><span class="badge">{{.DisplayStatus}}</span></td>
+<td class="quote-actions">{{if .CanConvert}}<form method="post" action="/quotations/{{.PublicID}}/convert"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">حوّله</button></form>{{end}}{{if $.CanDelete}}<form method="post" action="/quotations/{{.PublicID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label class="check"><input type="checkbox" class="confirm-check" name="confirm" value="1"> تأكيد الحذف</label> <button class="btn-danger" type="submit">احذف</button></form>{{end}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="6">مفيش عروض أسعار في الحالة دي</td></tr>
 {{end}}</tbody>
 </table>
