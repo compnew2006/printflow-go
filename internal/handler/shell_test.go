@@ -54,6 +54,7 @@ func newShellServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	mux.HandleFunc("GET /installation-calendar", srv.InstallationCalendarPage)
 	mux.HandleFunc("GET /scan", srv.ScanPage)
 	mux.HandleFunc("POST /preferences", srv.PreferencesUpdate)
+	mux.HandleFunc("GET /search", srv.GlobalSearch)
 	ts := httptest.NewServer(srv.RequireCSRF(mux))
 	t.Cleanup(ts.Close)
 	return ts
@@ -80,7 +81,7 @@ func TestShellOnEveryAuthenticatedPage(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{
-			`class="app-shell"`, `class="shell-side"`,
+			`class="app-shell theme-`, `class="shell-side"`,
 			`class="shell-topbar"`, `aria-label="أقسام النظام"`,
 			`href="/customers"`, `href="/pos"`, `href="/treasury"`,
 			"تسجيل الخروج", "أهلاً Admin",
@@ -88,7 +89,7 @@ func TestShellOnEveryAuthenticatedPage(t *testing.T) {
 			"مبيعات", "إنتاج", "مخزون", "مالية", "إدارة",
 			// Top-bar prefs toggles + customer search.
 			`name="simple_mode"`, `name="hide_amounts"`,
-			`action="/customers"`, `name="q"`,
+			`action="/search"`, `name="q"`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET %s shell missing %q", path, want)
@@ -102,7 +103,7 @@ func TestShellOnEveryAuthenticatedPage(t *testing.T) {
 			t.Errorf("GET %s missing back/breadcrumb bar", path)
 		}
 		// Exactly one shell, never doubled.
-		if n := strings.Count(body, `class="app-shell"`); n != 1 {
+		if n := strings.Count(body, `class="app-shell theme-`); n != 1 {
 			t.Errorf("GET %s has %d shells, want 1", path, n)
 		}
 	}
@@ -179,7 +180,7 @@ func TestShellSuperAdminPlatformMenuOnly(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("GET %s as super-admin = %d", path, status)
 		}
-		if !strings.Contains(body, `class="app-shell"`) ||
+		if !strings.Contains(body, `class="app-shell theme-`) ||
 			!strings.Contains(body, `href="/admin/tenants"`) {
 			t.Errorf("GET %s super-admin shell missing platform menu", path)
 		}
@@ -233,14 +234,14 @@ func TestShellAbsentOnPublicAndPrintSurfaces(t *testing.T) {
 	ts := newShellServer(t, sqldb)
 	// Login page (anonymous): no shell.
 	_, body, _ := getCustomers(t, ts, "/login", nil)
-	if strings.Contains(body, `class="app-shell"`) {
+	if strings.Contains(body, `class="app-shell theme-`) {
 		t.Errorf("login page carries the app shell")
 	}
 	// Change-password (authenticated): no shell — nav links would
 	// all bounce back here for a must-change user.
 	cookie := loginSession(t, ts)
 	_, body, _ = getCustomers(t, ts, "/change-password", cookie)
-	if strings.Contains(body, `class="app-shell"`) {
+	if strings.Contains(body, `class="app-shell theme-`) {
 		t.Errorf("change-password page carries the app shell")
 	}
 }
@@ -283,4 +284,16 @@ func TestShellPreferencesReturnToCurrentPage(t *testing.T) {
 			t.Fatalf("POST /preferences evil next %q = %d -> %q, want 303 /", evil, status, loc)
 		}
 	}
+}
+
+func TestShellV2LauncherSearchTheme(t *testing.T){
+ sqldb:=openTestDB(t); ts:=newShellServer(t,sqldb); cookie:=loginSession(t,ts)
+ _,body,_:=getCustomers(t,ts,"/customers",cookie)
+ for _,want:=range []string{"مشغل التطبيقات","shell-apps-grid","shell-subbar","الإشعارات","shell-user-menu",`name="theme"`}{if !strings.Contains(body,want){t.Errorf("shell v2 missing %q",want)}}
+ csrf:=extractCSRFToken(t,body)
+ postCustomerForm(t,ts,"/preferences",url.Values{"csrf_token":{csrf},"theme":{"dark"},"next":{"/customers"}},cookie)
+ _,body,_=getCustomers(t,ts,"/customers",cookie)
+ if !strings.Contains(body,"theme-dark"){t.Errorf("dark theme not persisted")}
+ _,body,_=getCustomers(t,ts,"/search?q="+url.QueryEscape("العملاء"),cookie)
+ if !strings.Contains(body,"الشاشات"){t.Errorf("global search missing screens: %s",body)}
 }
