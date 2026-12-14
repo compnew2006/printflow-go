@@ -12,11 +12,11 @@ import (
 // switches, every switch either enforced somewhere or labelled with
 // why it is not (yet) wired. No switch may silently do nothing.
 func TestPermissionCatalogueShape(t *testing.T) {
-	if got := len(auth.ScreenSwitches); got != 18 {
-		t.Fatalf("screen switches = %d, want 18", got)
+	if got := len(auth.ScreenSwitches); got != 19 {
+		t.Fatalf("screen switches = %d, want 19", got)
 	}
-	if got := len(auth.OperationSwitches); got != 44 {
-		t.Fatalf("operation switches = %d, want 44", got)
+	if got := len(auth.OperationSwitches); got != 45 {
+		t.Fatalf("operation switches = %d, want 45", got)
 	}
 	seen := map[string]bool{}
 	for _, sw := range auth.AllSwitches() {

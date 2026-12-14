@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إعدادات المنظمة — PrintFlow</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="assets-page settings-page">
+<main>
+<h1>إعدادات المنظمة</h1>
+<p class="lede">بيانات المطبعة اللي بتظهر على الفواتير ونسخة الطباعة وصفحة المتجر وبوابة العميل. سيب أي خانة فاضية لو مش عايزها تظهر.</p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Saved}}<p class="summary">اتحفظت الإعدادات.</p>{{end}}
+{{if .HasLogo}}<p><img class="org-logo" src="/settings/logo" alt="شعار المنظمة"></p>{{end}}
+<form class="form-grid" method="post" action="/settings" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<label>اسم المنظمة
+<input type="text" name="name" value="{{.Name}}" maxlength="200">
+</label>
+<label>الرقم الضريبي
+<input type="text" name="tax_number" value="{{.TaxNumber}}" maxlength="50">
+</label>
+<label>التليفون
+<input type="tel" name="phone" value="{{.Phone}}" maxlength="30">
+</label>
+<label>الموبايل
+<input type="tel" name="mobile" value="{{.Mobile}}" maxlength="30">
+</label>
+<label class="span-2">العنوان
+<input type="text" name="address" value="{{.Address}}" maxlength="500">
+</label>
+<label class="span-2">الشعار (PNG أو JPG، أقل من 512 كيلوبايت — سيبه فاضي لو مش عايز تغيّره)
+<input type="file" name="logo" accept=".png,.jpg,.jpeg">
+</label>
+<button type="submit">حفظ الإعدادات</button>
+</form>
+<p class="back-row"><a class="btn btn-secondary" href="/">رجوع للوحة التحكم</a></p>
+</main>
+</body>
+</html>

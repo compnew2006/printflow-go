@@ -68,6 +68,7 @@ var dashboardTiles = []dashboardTile{
 	{"حاسبة تقطيع الفرخ", "/sheet-cut-calculator"},
 	{"تقويم التركيب", "/installation-calendar"},
 	{"الالتزامات المتكررة", "/obligations"},
+	{"إعدادات المنظمة", "/settings"},
 }
 
 // advancedTiles are hidden in simple mode (EgyPrint item 6): the
@@ -77,7 +78,7 @@ var advancedTiles = map[string]bool{
 	"/treasury": true, "/suppliers": true, "/expenses": true,
 	"/costs": true, "/assets": true, "/employees": true,
 	"/activity": true, "/reports": true, "/users": true,
-	"/purchase-orders": true,
+	"/purchase-orders": true, "/settings": true,
 }
 
 // superAdminTiles: the system account manages print shops, it has

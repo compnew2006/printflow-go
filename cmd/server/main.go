@@ -308,6 +308,11 @@ func main() {
 	// Fixed assets + external-work costs (Task 33): dashboard tile
 	// targets /assets and /costs; assets.view / external_costs.view
 	// gates inside the handlers.
+	mux.HandleFunc("GET /settings", srv.OrgSettingsPage)
+	mux.HandleFunc("POST /settings", srv.OrgSettingsUpdate)
+	mux.HandleFunc("GET /settings/logo", srv.OrgLogoImage)
+	mux.HandleFunc("GET /shop/{slug}/logo", srv.ShopLogoImage)
+	mux.HandleFunc("GET /p/{token}/logo", srv.PortalLogoImage)
 	mux.HandleFunc("GET /assets", srv.AssetsList)
 	mux.HandleFunc("POST /assets", srv.AssetCreate)
 	mux.HandleFunc("GET /costs", srv.CostsList)

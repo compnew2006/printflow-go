@@ -8,7 +8,7 @@
 // plus the POS cashier (EgyPrint item 1): the pos screen switch and
 // pos.sell / pos.shift / pos.refund / pos.manage, plus the storefront
 // inbox (EgyPrint item 2): storefront.view + storefront.manage —
-// 18 + 44 = 62.
+// 19 + 45 = 64.
 // The audit reports never enumerated the exact
 // switches, so the catalogue is defined here from the design doc's
 // 15 pages + the counters page (= 16 screens) and from the permission
@@ -68,7 +68,7 @@ type Switch struct {
 // Key is the dotted permission key, e.g. "customers.delete".
 func (s Switch) Key() string { return PermissionKey(s.Screen, s.Operation) }
 
-// ScreenSwitches are the 18 screen switches (operation "view"): the
+// ScreenSwitches are the 19 screen switches (operation "view"): the
 // design doc's 15 pages plus machine counters. External costs and
 // fixed assets were wired in Task 33; inventory was wired in Task 35
 // (catalog page + paper photos), so every screen switch is enforced.
@@ -89,11 +89,12 @@ var ScreenSwitches = []Switch{
 	{"activity", "view", "سجل النشاط", true, ""},
 	{"reports", "view", "التقارير", true, ""},
 	{"users", "view", "المستخدمون والصلاحيات", true, ""},
-	{"pos", "view", "نقطة البيع (الكاشير)", true, ""},      // EgyPrint item 1: GET /pos
-	{"storefront", "view", "طلبات المتجر (عرض)", true, ""}, // EgyPrint item 2: GET /storefront-requests
+	{"pos", "view", "نقطة البيع (الكاشير)", true, ""},       // EgyPrint item 1: GET /pos
+	{"storefront", "view", "طلبات المتجر (عرض)", true, ""},  // EgyPrint item 2: GET /storefront-requests
+	{"settings", "view", "إعدادات المنظمة (عرض)", true, ""}, // owner order 2026-12-14: GET /settings
 }
 
-// OperationSwitches are the 44 operation switches. Each enforced one
+// OperationSwitches are the 45 operation switches. Each enforced one
 // names a real, complete endpoint/check in this codebase; the rest
 // are labelled with what is missing (endpoint, or — attendance —
 // the import itself behind its stub).
@@ -142,9 +143,10 @@ var OperationSwitches = []Switch{
 	{"pos", "refund", "استرداد من عمليات الوردية", true, ""},                    // EgyPrint item 1: POST /pos/shifts/{id}/refund
 	{"pos", "manage", "إعدادات نقطة البيع (نقاط ووسائل دفع ومنتجات)", true, ""}, // EgyPrint item 1: POST /pos/terminals|methods|products
 	{"storefront", "manage", "طلبات المتجر (تسعير / رفض / تحويل)", true, ""},    // EgyPrint item 2: POST /storefront-requests/{id}/price|reject|convert
+	{"settings", "manage", "إعدادات المنظمة (تعديل)", true, ""},                 // owner order 2026-12-14: POST /settings
 }
 
-// AllSwitches returns the full catalogue: 18 screens + 44 operations.
+// AllSwitches returns the full catalogue: 19 screens + 45 operations.
 func AllSwitches() []Switch {
 	all := make([]Switch, 0, len(ScreenSwitches)+len(OperationSwitches))
 	all = append(all, ScreenSwitches...)
@@ -153,7 +155,7 @@ func AllSwitches() []Switch {
 }
 
 var catalogueKeys = func() map[string]bool {
-	m := make(map[string]bool, 62)
+	m := make(map[string]bool, 64)
 	for _, sw := range AllSwitches() {
 		m[sw.Key()] = true
 	}
@@ -187,12 +189,12 @@ func ValidRole(role string) bool {
 // are handled in RoleDefault (every key), not listed here.
 var roleDefaults = map[string][]string{
 	"management": {
-		// All 18 screens.
+		// All 19 screens.
 		"dashboard.view", "work_orders.view", "tracking.view", "quotations.view",
 		"treasury.view", "customers.view", "suppliers.view", "expenses.view",
 		"external_costs.view", "inventory.view", "assets.view", "employees.view",
 		"counters.view", "activity.view", "reports.view", "users.view", "pos.view",
-		"storefront.view",
+		"storefront.view", "settings.view",
 		// Operations: everything except the transitions (MT8: moving
 		// work forward is the workshop's/designer's job), branches.cross
 		// (existing semantics: management is branch-scoped until granted)
@@ -211,6 +213,7 @@ var roleDefaults = map[string][]string{
 		"purchase_orders.view", "purchase_orders.create", "purchase_orders.receive",
 		"shipments.view", "shipments.manage",
 		"pos.sell", "pos.shift", "pos.refund", "pos.manage", "storefront.manage",
+		"settings.manage",
 	},
 	"employee": {
 		"dashboard.view", "work_orders.view", "tracking.view", "quotations.view",

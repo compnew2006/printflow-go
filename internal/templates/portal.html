@@ -9,7 +9,14 @@
 </head>
 <body class="portal-page">
 <main>
-<h1 class="public-title">أهلًا {{.CustomerName}}</h1>
+{{if or .OrgName .OrgLogoURL}}<header class="org-header">
+{{if .OrgLogoURL}}<img class="org-logo" src="{{.OrgLogoURL}}" alt="شعار المنظمة">{{end}}
+{{if .OrgName}}<p class="org-name">{{.OrgName}}</p>{{end}}
+{{if .OrgAddress}}<p class="meta-line">{{.OrgAddress}}</p>{{end}}
+{{if or .OrgPhone .OrgMobile}}<p class="meta-line">{{if .OrgPhone}}تليفون: {{.OrgPhone}}{{end}}{{if and .OrgPhone .OrgMobile}} — {{end}}{{if .OrgMobile}}موبايل: {{.OrgMobile}}{{end}}</p>{{end}}
+{{if .OrgTaxNumber}}<p class="meta-line">الرقم الضريبي: {{.OrgTaxNumber}}</p>{{end}}
+</header>
+{{end}}<h1 class="public-title">أهلًا {{.CustomerName}}</h1>
 <p class="lede">دي صفحتك عند المطبعة: عروض الأسعار والفواتير وحالة شغلك. الرابط ده خاص بيك، ما تشاركهوش مع حد.</p>
 
 <section class="portal-section">

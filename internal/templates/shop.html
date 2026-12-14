@@ -9,7 +9,14 @@
 <body class="portal-page shop-page">
 <main>
 <h1 class="public-title">{{.ShopName}}</h1>
-{{if .Done}}
+{{if or .OrgName .OrgLogoURL}}<header class="org-header">
+{{if .OrgLogoURL}}<img class="org-logo" src="{{.OrgLogoURL}}" alt="شعار المنظمة">{{end}}
+{{if .OrgName}}<p class="org-name">{{.OrgName}}</p>{{end}}
+{{if .OrgAddress}}<p class="meta-line">{{.OrgAddress}}</p>{{end}}
+{{if or .OrgPhone .OrgMobile}}<p class="meta-line">{{if .OrgPhone}}تليفون: {{.OrgPhone}}{{end}}{{if and .OrgPhone .OrgMobile}} — {{end}}{{if .OrgMobile}}موبايل: {{.OrgMobile}}{{end}}</p>{{end}}
+{{if .OrgTaxNumber}}<p class="meta-line">الرقم الضريبي: {{.OrgTaxNumber}}</p>{{end}}
+</header>
+{{end}}{{if .Done}}
 <section class="done-card">
 <h2>وصلنا طلبك، شكرًا ليك</h2>
 <p>هنراجع الطلب ونسعّره، وهتلاقي السعر والبروفة في صفحة الطلب ده عشان تعتمدهم قبل ما نبدأ الشغل.</p>

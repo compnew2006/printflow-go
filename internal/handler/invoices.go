@@ -62,6 +62,7 @@ type invoiceWalletOption struct {
 }
 
 type invoicePage struct {
+	orgHeader
 	PublicID  string
 	Error     string
 	Number    string
@@ -326,6 +327,7 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		return
 	}
 	page := invoicePage{
+		orgHeader:    loadOrgHeader(r, st, "/settings/logo"),
 		PublicID:     inv.PublicID,
 		Error:        errMsg,
 		Number:       inv.Number,
