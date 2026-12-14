@@ -248,3 +248,10 @@ var InstallationCalendarHTML string
 //
 //go:embed org_settings.html
 var OrgSettingsHTML string
+
+// SettingsCenterHTML is the settings center (hub + setup wizard +
+// numbering + WhatsApp templates + appearance + branches), one
+// template rendering every section.
+//
+//go:embed settings_center.html
+var SettingsCenterHTML string

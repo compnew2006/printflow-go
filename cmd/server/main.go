@@ -319,6 +319,24 @@ func main() {
 	// gates inside the handlers.
 	mux.HandleFunc("GET /settings", srv.OrgSettingsPage)
 	mux.HandleFunc("POST /settings", srv.OrgSettingsUpdate)
+	// Settings center (EgyPrint gap audit): hub linking org/users/
+	// activity/backup + setup wizard, numbering, WhatsApp templates,
+	// appearance and branches CRUD. settings.view/manage + CSRF
+	// inside the handlers.
+	mux.HandleFunc("GET /settings/center", srv.SettingsCenterPage)
+	mux.HandleFunc("GET /settings/setup", srv.SettingsSetupPage)
+	mux.HandleFunc("GET /settings/numbering", srv.SettingsNumberingPage)
+	mux.HandleFunc("POST /settings/numbering", srv.SettingsNumberingUpdate)
+	mux.HandleFunc("GET /settings/whatsapp-templates", srv.SettingsWhatsAppTemplatesPage)
+	mux.HandleFunc("POST /settings/whatsapp-templates", srv.SettingsWhatsAppTemplateCreate)
+	mux.HandleFunc("POST /settings/whatsapp-templates/{publicID}", srv.SettingsWhatsAppTemplateUpdate)
+	mux.HandleFunc("POST /settings/whatsapp-templates/{publicID}/delete", srv.SettingsWhatsAppTemplateDelete)
+	mux.HandleFunc("GET /settings/appearance", srv.SettingsAppearancePage)
+	mux.HandleFunc("POST /settings/appearance", srv.SettingsAppearanceUpdate)
+	mux.HandleFunc("GET /settings/branches", srv.SettingsBranchesPage)
+	mux.HandleFunc("POST /settings/branches", srv.SettingsBranchCreate)
+	mux.HandleFunc("POST /settings/branches/{publicID}", srv.SettingsBranchUpdate)
+	mux.HandleFunc("POST /settings/branches/{publicID}/delete", srv.SettingsBranchDelete)
 	mux.HandleFunc("GET /settings/logo", srv.OrgLogoImage)
 	mux.HandleFunc("POST /settings/currencies", srv.CurrencyUpsert)
 	mux.HandleFunc("POST /invoices/{publicID}/currency", srv.InvoiceSetCurrency)
