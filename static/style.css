@@ -376,6 +376,15 @@ summary {
 
 /* ---- 5. Tables --------------------------------------------------- */
 
+/* List tables (customers/suppliers/treasury/users) sit in a wrapper.
+   Desktop: the wrapper is transparent and the sticky thead pins to
+   the viewport. Small screens (section 20): the wrapper becomes the
+   two-axis scrollport, so the sticky header stays pinned inside it
+   instead of scrolling away with the page — a table that is its own
+   overflow-x container has no vertical scrollport for sticky. */
+.table-wrap { margin: var(--space-2) 0 var(--space-4); }
+.table-wrap table { margin: 0; }
+
 table {
   width: 100%;
   max-width: 100%;
@@ -1174,12 +1183,36 @@ body.sheetcut-page .sheet-cut-piece { fill: #bcd7c5; stroke: var(--color-accent)
   .topbar .greeting { order: 3; flex-basis: 100%; margin-inline-start: 0; }
 
   /* Wide tables scroll inside their card instead of pushing the
-     whole page sideways (no wrapper element exists in templates). */
+     whole page sideways. Unwrapped tables keep the block trick;
+     wrapped list tables scroll inside .table-wrap on both axes so
+     the sticky thead stays pinned while rows scroll under it. */
   table {
     display: block;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
+
+  .table-wrap {
+    overflow: auto;
+    max-height: 65vh;
+    -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
+  .table-wrap table {
+    display: table;
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+    overflow: visible;
+  }
+  /* Tighter cells + a floor under the name column: at 390px the
+     customers table was 442px wide with names wrapping 2-3 lines. */
+  .table-wrap th, .table-wrap td { padding-inline: var(--space-2); }
+  body.customers-page .table-wrap td:first-child,
+  body.suppliers-page .table-wrap td:first-child,
+  body.users-page .table-wrap td:first-child { min-width: 9rem; }
+  body.treasury-page .table-wrap td:first-child { min-width: 8rem; }
 
   .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
   .kpi-value { font-size: var(--text-lg); }

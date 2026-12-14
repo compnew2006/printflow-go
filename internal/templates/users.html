@@ -13,6 +13,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
+<div class="table-wrap">
 <table>
 <thead>
 <tr><th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الفرع</th><th>الموظف المرتبط</th><th>الحالة</th></tr>
@@ -22,6 +23,7 @@
 {{else}}<tr class="empty-row"><td colspan="6">مفيش مستخدمين لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 {{if .CanAdminister}}
 <h2>مستخدم جديد</h2>
