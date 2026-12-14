@@ -25,6 +25,7 @@
 <button type="submit">صفّي</button>
 </form>
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الوصف</th><th>التصنيف</th><th>المبلغ (جنيه)</th><th>ضريبة مدخلات مسجلة (جنيه)</th><th>التاريخ</th></tr>
@@ -34,15 +35,16 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش مصروفات لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
 <nav class="pagination" aria-label="صفحات القائمة">
-{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
-{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+{{if .PrevURL}}<a class="pagination-prev" href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
+{{if .NextURL}}<a class="pagination-next" href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
 </nav>
 
 <h2>مصروف جديد</h2>
-<form method="post" action="/expenses">
+<form class="form-grid form-grid--3 form-section" method="post" action="/expenses">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الوصف
 <input type="text" name="label" value="{{.FormLabel}}" required>
@@ -69,7 +71,7 @@
 </form>
 
 <h2>تصنيف مصروف جديد</h2>
-<form method="post" action="/expenses/categories">
+<form class="form-grid form-grid--2 form-section" method="post" action="/expenses/categories">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم التصنيف
 <input type="text" name="name" required>

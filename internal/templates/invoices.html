@@ -24,7 +24,7 @@
 <a href="/invoices?tab=overdue"{{if eq .Tab "overdue"}} class="active"{{end}}>متأخرة</a>
 </nav>
 
-<form method="get" action="/invoices">
+<form class="filter-bar" method="get" action="/invoices">
 <input type="hidden" name="tab" value="{{.Tab}}">
 <label>ابحث برقم الفاتورة أو اسم العميل
 <input type="search" name="q" value="{{.Query}}">
@@ -32,6 +32,7 @@
 <button type="submit">ابحث</button>
 </form>
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>رقم الفاتورة</th><th>العميل</th><th>الحالة</th><th>الدفع</th><th>التاريخ</th><th>الإجمالي (جنيه)</th><th>المدفوع (جنيه)</th><th>المتبقي (جنيه)</th></tr>
@@ -41,10 +42,13 @@
 {{else}}<tr class="empty-row"><td colspan="8">مفيش فواتير في التبويب ده</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <p class="meta-line">الإجمالي: {{.Total}} فاتورة — صفحة {{.Page}}</p>
-{{if .PrevURL}}<a href="{{.PrevURL}}">السابق</a>{{end}}
-{{if .NextURL}}<a href="{{.NextURL}}">التالي</a>{{end}}
+<nav class="pagination" aria-label="صفحات القائمة">
+{{if .PrevURL}}<a class="pagination-prev" href="{{.PrevURL}}">السابق</a>{{end}}
+{{if .NextURL}}<a class="pagination-next" href="{{.NextURL}}">التالي</a>{{end}}
+</nav>
 </main>
 </body>
 </html>

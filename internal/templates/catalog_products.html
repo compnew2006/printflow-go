@@ -16,7 +16,7 @@
 
 {{if .CanManage}}
 <h2>ضيف منتج</h2>
-<form method="post" action="/catalog/products">
+<form class="form-grid form-grid--3 form-section" method="post" action="/catalog/products">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="row">
 <label>اسم المنتج
@@ -37,6 +37,7 @@
 </form>
 {{end}}
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>المنتج</th><th>التسعير</th><th>السعر (جنيه)</th><th>التوفر</th><th></th></tr>
@@ -52,6 +53,7 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش منتجات في الكتالوج لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 </main>
 </body>
 </html>

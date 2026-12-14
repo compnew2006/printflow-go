@@ -45,6 +45,7 @@
 
 <p class="summary">إجمالي النتائج: {{.Total}} — صفحة {{.Page}} من {{.Pages}} ({{.PageSize}} في الصفحة)</p>
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الوقت</th><th>المستخدم</th><th>الحركة</th><th>الجدول</th><th>السجل</th><th>الفرع</th></tr>
@@ -61,10 +62,11 @@
 {{else}}<tr class="empty-row"><td colspan="6">مفيش نشاط مطابق للفلاتر دي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <nav class="pagination" aria-label="صفحات القائمة">
-{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي فاتت</a>{{end}}
-{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي جاية</a>{{end}}
+{{if .PrevURL}}<a class="pagination-prev" href="{{.PrevURL}}">الصفحة اللي فاتت</a>{{end}}
+{{if .NextURL}}<a class="pagination-next" href="{{.NextURL}}">الصفحة اللي جاية</a>{{end}}
 </nav>
 </main>
 </body>

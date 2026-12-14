@@ -13,7 +13,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <p class="note">إيجار، اشتراكات، أي مبلغ بيتكرر. لما تدفع، بيتم تسجيله مصروف عادي وبيتقدّم تاريخ الاستحقاق فترة واحدة.</p>
 
-{{if .CanCreate}}<form class="inline-form" method="post" action="/obligations">
+{{if .CanCreate}}<form class="form-grid form-grid--3 form-section" method="post" action="/obligations">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الاسم <input type="text" name="label" value="{{.FormLabel}}" required></label>
 <label>المبلغ (جنيه) <input type="number" name="amount" min="0" step="any" value="{{.FormAmount}}" required></label>
@@ -30,6 +30,7 @@
 </form>{{end}}
 
 {{if .Rows}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>الاسم</th><th>المبلغ</th><th>التكرار</th><th>الاستحقاق الجاي</th><th>الحالة</th>{{if $.CanCreate}}<th></th><th></th>{{end}}</tr></thead>
 <tbody>
@@ -41,6 +42,7 @@
 </tr>{{end}}
 </tbody>
 </table>
+</div>
 {{else}}<p class="empty">مفيش التزامات متكررة لسه.</p>{{end}}
 </main>
 </body>

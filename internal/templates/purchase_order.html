@@ -17,6 +17,7 @@
 <p class="po-total">الإجمالي: <strong>{{.Total}} جنيه</strong></p>
 <p class="meta-line">التاريخ: {{.CreatedAt}}</p>
 
+<div class="table-wrap" tabindex="0">
 <table class="report-table po-table">
 <thead>
 <tr><th>الورق</th><th class="num">المطلوب</th><th class="num">المستلم</th><th class="num">الباقي</th><th class="num">سعر الورقة (جنيه)</th><th class="num">إجمالي البند (جنيه)</th><th>استلام</th></tr>
@@ -35,6 +36,7 @@
 </tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <p class="back-row"><a class="back-link" href="/purchase-orders">رجوع لأوامر الشراء</a></p>
 </main>

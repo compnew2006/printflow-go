@@ -30,6 +30,7 @@
 {{if .CanExport}}<p class="report-actions"><a class="btn btn-secondary" href="{{.ExportURL}}">تصدير التقرير CSV</a></p>{{end}}
 
 {{range .Tables}}<h2>{{.Title}}</h2>
+<div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
 <tr>{{range .Headers}}<th{{if .Numeric}} class="num"{{end}}>{{.Text}}</th>{{end}}</tr>
@@ -40,6 +41,7 @@
 {{end}}{{if .Total}}<tr class="total-tr">{{range .Total}}<td{{if .Numeric}} class="num"{{end}}><strong>{{.Text}}</strong></td>{{end}}</tr>
 {{end}}</tbody>
 </table>
+</div>
 {{end}}
 
 {{range .Notes}}<p class="note">{{.}}</p>

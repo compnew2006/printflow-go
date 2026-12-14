@@ -67,9 +67,9 @@
 {{end}}</tbody>
 </table>
 {{if gt .TotalPages 1}}<nav class="pagination">
-{{if .PrevPage}}<a href="/storefront-requests?page={{.PrevPage}}">الصفحة اللي قبلها</a>{{end}}
+{{if .PrevPage}}<a class="pagination-prev" href="/storefront-requests?page={{.PrevPage}}">الصفحة اللي قبلها</a>{{end}}
 <span>صفحة {{.Page}} من {{.TotalPages}}</span>
-{{if .NextPage}}<a href="/storefront-requests?page={{.NextPage}}">الصفحة اللي بعدها</a>{{end}}
+{{if .NextPage}}<a class="pagination-next" href="/storefront-requests?page={{.NextPage}}">الصفحة اللي بعدها</a>{{end}}
 </nav>{{end}}
 </main>
 </body>

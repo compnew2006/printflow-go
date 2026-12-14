@@ -26,6 +26,7 @@
 {{end}}
 
 <h2>الملفات المرفوعة</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>اسم الملف</th><th>الحجم</th><th>اترفع</th><th>تنزيل</th>{{if .CanUpload}}<th>حذف</th>{{end}}</tr>
@@ -48,6 +49,7 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش ملفات قص مرفوعة لأمر الشغل ده لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 </main>
 </body>
 </html>

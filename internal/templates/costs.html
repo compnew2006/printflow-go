@@ -26,6 +26,7 @@
 <p class="summary">الفترة: {{.From}} لحد {{.To}} — إجمالي تكاليف الشغل الخارجي: <strong>{{.Total}} جنيه</strong></p>
 
 {{if .Costs}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>البند</th><th>الكمية</th><th>التكلفة (جنيه)</th><th>التاريخ</th></tr>
@@ -34,6 +35,7 @@
 {{range .Costs}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Amount}}</td><td>{{.Date}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{else}}
 <p class="empty">لا توجد تكاليف شغل خارجي</p>
 <p class="note">لا توجد فواتير بها بنود يدوية في الفترة المحددة</p>

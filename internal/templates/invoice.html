@@ -33,6 +33,7 @@
 </form>
 {{end}}
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>البند</th><th>الكمية</th><th>الإجمالي ({{.CurrencySymbol}})</th></tr>
@@ -42,6 +43,7 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش بنود في الفاتورة دي لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <div class="totals">
 {{if .DiscountPct}}<div class="total-row">المجموع قبل الخصم: {{.Gross}} {{.CurrencySymbol}}</div>
@@ -55,6 +57,7 @@
 
 {{if .Finalised}}<h2>الدفعات</h2>
 <p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.PaidSymbol}} — المتبقي: <strong>{{.Balance}} {{.PaidSymbol}}</strong></p>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>التاريخ</th><th>المبلغ ({{.CurrencySymbol}})</th><th>الطريقة</th></tr>
@@ -64,6 +67,7 @@
 {{else}}<tr class="empty-row"><td colspan="3">مفيش دفعات متسجلة على الفاتورة دي لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{if .PaymentAction}}<form class="inline-form" method="post" action="{{.PaymentAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>مبلغ الدفعة <input type="text" name="amount" inputmode="decimal" required></label>

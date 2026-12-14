@@ -21,7 +21,7 @@
 <button type="submit">ابحث</button>
 </form>
 
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الاسم</th><th>الموبايل</th><th>مستوى السعر</th><th>الرصيد (جنيه)</th></tr>
@@ -35,12 +35,12 @@
 
 <p class="summary">العدد: {{.Total}} — صفحة {{.Page}}</p>
 <nav class="pagination" aria-label="صفحات القائمة">
-{{if .PrevURL}}<a href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
-{{if .NextURL}}<a href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
+{{if .PrevURL}}<a class="pagination-prev" href="{{.PrevURL}}">الصفحة اللي قبلها</a>{{end}}
+{{if .NextURL}}<a class="pagination-next" href="{{.NextURL}}">الصفحة اللي بعدها</a>{{end}}
 </nav>
 
 <h2>عميل جديد</h2>
-<form method="post" action="/customers">
+<form class="form-grid form-grid--3 form-section" method="post" action="/customers">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="q" value="{{.Query}}">
 <label>الاسم

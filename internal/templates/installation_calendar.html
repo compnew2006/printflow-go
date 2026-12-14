@@ -21,6 +21,7 @@
 
 <h2>تركيبات {{.Month}}</h2>
 {{if .Scheduled}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>التاريخ</th><th>العميل</th><th>الفاتورة</th><th>المرحلة</th><th>غيّر التاريخ</th></tr></thead>
 <tbody>
@@ -34,10 +35,12 @@
 </tr>{{end}}
 </tbody>
 </table>
+</div>
 {{else}}<p class="empty">مفيش تركيبات متجدولة في الشهر ده.</p>{{end}}
 
 <h2>شغل لسه من غير تاريخ تركيب</h2>
 {{if .Unscheduled}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead><tr><th>العميل</th><th>الفاتورة</th><th>المرحلة</th><th>حدّد تاريخ التركيب</th></tr></thead>
 <tbody>
@@ -51,6 +54,7 @@
 </tr>{{end}}
 </tbody>
 </table>
+</div>
 {{else}}<p class="empty">كل الشغل المفتوح ليه تاريخ تركيب.</p>{{end}}
 </main>
 </body>

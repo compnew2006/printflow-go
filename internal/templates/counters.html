@@ -13,7 +13,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 <h2>تسجيل قراءة جديدة</h2>
-<form method="post" action="/counters">
+<form class="form-grid form-grid--3 form-section" method="post" action="/counters">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الماكينة
 <select name="machine_id" required>
@@ -30,6 +30,7 @@
 </form>
 
 <h2>القراءات المسجلة</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الماكينة</th><th>وقت التسجيل</th><th>العداد</th><th>الفرق عن القراءة اللي قبلها</th><th>الهالك (ورقة)</th></tr>
@@ -39,6 +40,7 @@
 {{else}}<tr class="empty-row"><td colspan="5">مفيش قراءات متسجلة لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 </main>
 </body>
 </html>

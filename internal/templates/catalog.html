@@ -95,6 +95,7 @@
 <button type="submit">ارفع الصورة</button>
 </form>
 {{if .Photos}}
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>اسم الملف</th><th>الحجم</th><th>اترفع</th><th>تنزيل</th><th>حذف</th></tr>
@@ -116,6 +117,7 @@
 </tr>
 {{end}}</tbody>
 </table>
+</div>
 {{else}}<p class="empty">مفيش صور للصنف ده لسه</p>
 {{end}}
 </section>
@@ -123,7 +125,7 @@
 {{end}}
 
 <h2>حركات المخزون</h2>
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>الرصيد بعدها</th><th>السبب</th><th>التاريخ</th></tr>

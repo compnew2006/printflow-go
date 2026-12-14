@@ -16,6 +16,7 @@
 <p>مرحلة الشغل دلوقتي: <strong>{{.Stage}}</strong> (تغيير الشحنة ما بيحرّكش المرحلة ولا بيبعت رسالة لوحده)</p>
 
 <h2>الطرود</h2>
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>طريقة التسليم</th><th>رقم التتبع</th><th>الحالة</th><th>استلمها</th><th>التاريخ</th><th>تصحيح</th></tr>
@@ -48,9 +49,10 @@
 {{else}}<tr class="empty-row"><td colspan="6">مفيش طرود لسه لأمر الشغل ده</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 
 <h2>طرد جديد</h2>
-<form method="post" action="{{.CreateURL}}">
+<form class="form-grid form-grid--3 form-section" method="post" action="{{.CreateURL}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>طريقة التسليم
 <select name="method">

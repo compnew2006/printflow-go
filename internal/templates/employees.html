@@ -13,6 +13,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 
+<div class="table-wrap" tabindex="0">
 <table>
 <thead>
 <tr><th>الاسم</th><th>المرتب الشهري (جنيه)</th><th>أجر الساعة (جنيه)</th><th>مواعيد الشغل</th><th>الجمعة إجازة</th><th>إضافي ×1.5</th><th>السماح (دقيقة)</th><th>أوامر الشغل المسندة</th></tr>
@@ -22,10 +23,11 @@
 {{else}}<tr class="empty-row"><td colspan="8">مفيش موظفين لسه</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 <p class="note">عدد أوامر الشغل المسندة بيتحسب من حساب المستخدم المربوط بالموظف — الموظف اللي مش مربوط بحساب بيظهر — لحد ما يتربط من صفحة المستخدمين.</p>
 
 <h2>موظف جديد</h2>
-<form method="post" action="/employees">
+<form class="form-grid form-grid--3 form-section" method="post" action="/employees">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الاسم
 <input type="text" name="name" value="{{.FormName}}" required>
