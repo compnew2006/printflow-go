@@ -17,7 +17,8 @@
 <label>رابط المتجر
 <input type="text" dir="ltr" readonly value="{{.ShopPath}}">
 </label>
-<p><a class="btn" href="{{.ShopPath}}" target="_blank" rel="noopener">افتح صفحة المتجر</a></p>
+<p><a class="btn" href="{{.ShopPath}}" target="_blank" rel="noopener">افتح صفحة المتجر</a>
+<a class="btn btn-secondary" href="/store-admin">إدارة المتجر (بانرات وكوبونات وتوصيل)</a></p>
 </section>
 {{end}}
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -30,7 +31,7 @@
 <tbody>
 {{range .Requests}}<tr>
 <td><strong>{{.CustomerName}}</strong><br><span class="phone">{{.CustomerPhone}}</span></td>
-<td><strong>{{.WorkType}}</strong>{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}{{if .FileURL}}<br><a href="{{.FileURL}}">ملف العميل ({{.FileOriginalName}})</a>{{end}}</td>
+<td><strong>{{.WorkType}}</strong>{{if .Dimensions}} — {{.Dimensions}}{{end}}<br>{{.Description}}{{if .Material}}<br>الخامة: {{.Material}}{{end}}{{if .Finish}}<br>التشطيب: {{.Finish}}{{end}}{{if .FileURL}}<br><a href="{{.FileURL}}">ملف العميل ({{.FileOriginalName}})</a>{{end}}{{if .CartSummary}}<br><span class="badge badge--info">{{.CartSummary}}</span>{{end}}</td>
 <td>{{.Qty}}</td>
 <td>{{.NeededBy}}</td>
 <td>{{.BranchName}}</td>

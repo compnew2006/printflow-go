@@ -152,6 +152,14 @@ type StorefrontRequest struct {
 	LatestProofStatus   string
 	PriceApprovedAt     string
 	CreatedAt           string
+	// Cart/coupon/delivery snapshot (migration 074), computed
+	// server-side at submit; zero/empty for a plain custom request.
+	CartItems        []CartLine
+	CartSubtotal     money.Piaster
+	CouponCode       string
+	CouponDiscount   money.Piaster
+	DeliveryZoneName string
+	DeliveryFee      money.Piaster
 }
 
 // StorefrontInput is one public submission. The file fields are
@@ -173,6 +181,13 @@ type StorefrontInput struct {
 	FileOriginalName string
 	FileExt          string
 	FileSizeBytes    int64
+
+	// Optional cart (pos_products claims — priced server-side),
+	// coupon code and delivery zone (migration 074). Empty = the
+	// plain custom request, unchanged.
+	CartItems            []CartItemInput
+	CouponCode           string
+	DeliveryZonePublicID string
 }
 
 // NormalizeEgyptianMobile normalises a WhatsApp mobile to the local
@@ -274,6 +289,11 @@ func ValidateStorefrontInput(in StorefrontInput) (StorefrontInput, error) {
 	if in.BranchID <= 0 {
 		in.BranchID = 1
 	}
+	in.CouponCode = NormalizeCouponCode(in.CouponCode)
+	in.DeliveryZonePublicID = strings.TrimSpace(in.DeliveryZonePublicID)
+	if len(in.CartItems) > MaxCartLines {
+		return StorefrontInput{}, validationErrorf("السلة فيها منتجات كتير — اختصرها شوية")
+	}
 	return in, nil
 }
 
@@ -311,6 +331,59 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 	}
 	if err != nil {
 		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("look up storefront branch: %w", err)
+	}
+
+	// Store settings + cart/coupon/delivery snapshot (migration
+	// 074), resolved inside the transaction from pos_products, the
+	// coupon row and the zone row — client claims carry only ids,
+	// quantities and the code; every amount is server-computed.
+	settings, err := s.StoreSettings(ctx)
+	if err != nil {
+		return StorefrontRequest{}, Customer{}, "", err
+	}
+	if !settings.Open {
+		return StorefrontRequest{}, Customer{}, "", validationErrorf(
+			"المتجر مقفول مؤقتًا — كلمنا واتساب وهنساعدك")
+	}
+	cartLines, cartSubtotal, err := resolveCartLines(ctx, tx, in.CartItems)
+	if err != nil {
+		return StorefrontRequest{}, Customer{}, "", err
+	}
+	if cartSubtotal > 0 && cartSubtotal < settings.MinOrder {
+		return StorefrontRequest{}, Customer{}, "", validationErrorf(
+			"الحد الأدنى للطلب %s جنيه", settings.MinOrder.String())
+	}
+	var couponDiscount money.Piaster
+	var couponID int64
+	if in.CouponCode != "" {
+		coupon, err := couponByCodeTx(ctx, tx, in.CouponCode)
+		if errors.Is(err, ErrStoreAdminNotFound) {
+			return StorefrontRequest{}, Customer{}, "", validationErrorf("كود الخصم ده مش صحيح")
+		}
+		if err != nil {
+			return StorefrontRequest{}, Customer{}, "", err
+		}
+		couponID = coupon.ID
+		couponDiscount, err = CouponDiscount(coupon, cartSubtotal, time.Now())
+		if err != nil {
+			return StorefrontRequest{}, Customer{}, "", err
+		}
+	}
+	var deliveryZoneName string
+	var deliveryFee money.Piaster
+	if in.DeliveryZonePublicID != "" {
+		var fee int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT name, fee FROM store_delivery_zones
+			  WHERE public_id = ? AND active = 1`, in.DeliveryZonePublicID,
+		).Scan(&deliveryZoneName, &fee)
+		if errors.Is(err, sql.ErrNoRows) {
+			return StorefrontRequest{}, Customer{}, "", validationErrorf("اختار منطقة التوصيل من القايمة")
+		}
+		if err != nil {
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("look up delivery zone: %w", err)
+		}
+		deliveryFee = money.Piaster(fee)
 	}
 
 	// Tenant pending-request cap, before any row is created.
@@ -394,11 +467,14 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 		`INSERT INTO storefront_requests
 		   (public_id, customer_id, branch_id, work_type, description, dimensions,
 		    qty, material, finish, needed_by, file_stored_name, file_original_name,
-		    file_ext, file_size_bytes, status)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		    file_ext, file_size_bytes, status, cart_json, cart_subtotal, coupon_code,
+		    coupon_discount, delivery_zone_name, delivery_fee)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		publicID, cust.ID, in.BranchID, in.WorkType, in.Description, in.Dimensions,
 		in.Qty, in.Material, in.Finish, in.NeededBy, in.FileStoredName,
 		in.FileOriginalName, in.FileExt, in.FileSizeBytes, StorefrontStatusNew,
+		cartSnapshotJSON(cartLines), int64(cartSubtotal), in.CouponCode,
+		int64(couponDiscount), deliveryZoneName, int64(deliveryFee),
 	)
 	if err != nil {
 		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("insert storefront request: %w", err)
@@ -428,6 +504,23 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 	); err != nil {
 		return StorefrontRequest{}, Customer{}, "", fmt.Errorf("insert storefront token: %w", err)
 	}
+	// Consume one coupon use in the same transaction (guarded, so
+	// concurrent submits cannot overshoot max_uses); rejecting the
+	// request releases it (RejectStorefrontRequest).
+	if couponID > 0 {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE store_coupons SET used_count = used_count + 1
+			  WHERE id = ? AND (max_uses = 0 OR used_count < max_uses)`, couponID)
+		if err != nil {
+			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("consume coupon use: %w", err)
+		}
+		if affected, err := res.RowsAffected(); err != nil || affected == 0 {
+			if err != nil {
+				return StorefrontRequest{}, Customer{}, "", fmt.Errorf("consume coupon rows: %w", err)
+			}
+			return StorefrontRequest{}, Customer{}, "", validationErrorf("كود الخصم ده خلصت مرات استخدامه")
+		}
+	}
 	if err := s.LogTx(ctx, tx, 0, "storefront.create", "storefront_request", publicID, in.BranchID); err != nil {
 		return StorefrontRequest{}, Customer{}, "", err
 	}
@@ -445,7 +538,13 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 		Material: in.Material, Finish: in.Finish, NeededBy: in.NeededBy,
 		FileStoredName: in.FileStoredName, FileOriginalName: in.FileOriginalName,
 		FileExt: in.FileExt, FileSizeBytes: in.FileSizeBytes,
-		Status: StorefrontStatusNew,
+		Status:           StorefrontStatusNew,
+		CartItems:        cartLines,
+		CartSubtotal:     cartSubtotal,
+		CouponCode:       in.CouponCode,
+		CouponDiscount:   couponDiscount,
+		DeliveryZoneName: deliveryZoneName,
+		DeliveryFee:      deliveryFee,
 	}, cust, raw, nil
 }
 
@@ -545,7 +644,9 @@ const storefrontSelect = `SELECT r.id, r.public_id, r.customer_id, c.name, c.pho
 	COALESCE(r.order_id, 0), COALESCE(o.public_id, ''),
 	COALESCE((SELECT p.status FROM proofs p WHERE p.order_id = r.order_id
 	           ORDER BY p.version DESC LIMIT 1), ''),
-	COALESCE(r.price_approved_at, ''), r.created_at
+	COALESCE(r.price_approved_at, ''), r.created_at,
+	r.cart_json, r.cart_subtotal, r.coupon_code, r.coupon_discount,
+	r.delivery_zone_name, r.delivery_fee
 	FROM storefront_requests r
 	JOIN customers c ON c.id = r.customer_id
 	JOIN branches b ON b.id = r.branch_id
@@ -555,15 +656,22 @@ const storefrontSelect = `SELECT r.id, r.public_id, r.customer_id, c.name, c.pho
 
 func scanStorefrontRequest(sc uploadScanner) (StorefrontRequest, error) {
 	var r StorefrontRequest
-	var quoteTotal int64
+	var quoteTotal, cartSubtotal, couponDiscount, deliveryFee int64
+	var cartJSON string
 	err := sc.Scan(&r.ID, &r.PublicID, &r.CustomerID, &r.CustomerName, &r.CustomerPhone,
 		&r.BranchID, &r.BranchName, &r.WorkType, &r.Description, &r.Dimensions, &r.Qty,
 		&r.Material, &r.Finish, &r.NeededBy, &r.FileStoredName, &r.FileOriginalName,
 		&r.FileExt, &r.FileSizeBytes, &r.Status, &r.QuotationID, &r.QuotationNumber,
 		&quoteTotal, &r.QuotationValidUntil, &r.InvoiceID, &r.InvoiceNumber,
 		&r.InvoiceStatus, &r.OrderID, &r.OrderPublicID, &r.LatestProofStatus,
-		&r.PriceApprovedAt, &r.CreatedAt)
+		&r.PriceApprovedAt, &r.CreatedAt,
+		&cartJSON, &cartSubtotal, &r.CouponCode, &couponDiscount,
+		&r.DeliveryZoneName, &deliveryFee)
 	r.QuotationTotal = money.Piaster(quoteTotal)
+	r.CartItems = parseCartSnapshot(cartJSON)
+	r.CartSubtotal = money.Piaster(cartSubtotal)
+	r.CouponDiscount = money.Piaster(couponDiscount)
+	r.DeliveryFee = money.Piaster(deliveryFee)
 	return r, err
 }
 
@@ -735,7 +843,16 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 	if err != nil {
 		return StorefrontRequest{}, err
 	}
-	grand := TotalsForVAT(netTotal, 0, org.VATBps).Grand
+	// Coupon/delivery snapshot (migration 074) applies server-side
+	// here: staff enter the gross net, the stored discount comes
+	// off and the delivery fee goes on before VAT. The customer
+	// approves the resulting grand, so nothing is silently repriced.
+	effectiveNet := netTotal - req.CouponDiscount + req.DeliveryFee
+	if effectiveNet <= 0 {
+		return StorefrontRequest{}, validationErrorf(
+			"السعر بعد خصم الكوبون لازم يكون أكبر من صفر — راجع السعر المدخل")
+	}
+	grand := TotalsForVAT(effectiveNet, 0, org.VATBps).Grand
 	quotePublicID, err := newPublicID()
 	if err != nil {
 		return StorefrontRequest{}, fmt.Errorf("generate quotation public id: %w", err)
@@ -789,10 +906,16 @@ func (s *Store) PriceStorefrontRequest(ctx context.Context, publicID string, sc 
 		return StorefrontRequest{}, fmt.Errorf("storefront invoice row id: %w", err)
 	}
 	label := fmt.Sprintf("طلب متجر: %s × %d", req.WorkType, req.Qty)
+	if req.CouponDiscount > 0 {
+		label += fmt.Sprintf(" (خصم كوبون %s: -%s)", req.CouponCode, req.CouponDiscount.String())
+	}
+	if req.DeliveryFee > 0 {
+		label += fmt.Sprintf(" (توصيل %s: +%s)", req.DeliveryZoneName, req.DeliveryFee.String())
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
 		 VALUES (?, ?, 1, ?, ?, '{}', ?)`,
-		invoiceID, label, int64(netTotal), int64(netTotal), branchID,
+		invoiceID, label, int64(effectiveNet), int64(effectiveNet), branchID,
 	); err != nil {
 		return StorefrontRequest{}, fmt.Errorf("insert storefront invoice line: %w", err)
 	}
@@ -883,6 +1006,15 @@ func (s *Store) RejectStorefrontRequest(ctx context.Context, publicID string, sc
 		StorefrontStatusRejected, req.ID, StorefrontStatusNew,
 	); err != nil {
 		return fmt.Errorf("reject storefront request: %w", err)
+	}
+	// Release the coupon use consumed at submit (floor 0; the code
+	// may have been deleted since — then this matches nothing).
+	if req.CouponCode != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE store_coupons SET used_count = MAX(used_count - 1, 0)
+			  WHERE code = ?`, req.CouponCode); err != nil {
+			return fmt.Errorf("release coupon use: %w", err)
+		}
 	}
 	if err := s.logCreateTx(ctx, tx, actorID, "storefront.reject", "storefront_request", publicID, req.BranchID); err != nil {
 		return err

@@ -147,6 +147,9 @@ type POSProduct struct {
 	BranchID       int64
 	Active         bool
 	Source         string
+	// Category groups the storefront grid (migration 074); assigned
+	// from store admin, empty = uncategorised. POS ignores it.
+	Category string
 }
 
 // POSShift is one cashier shift. Expected*/Actual* are the close
