@@ -262,3 +262,9 @@ var OrgSettingsHTML string
 //
 //go:embed settings_center.html
 var SettingsCenterHTML string
+// StoreAdminHTML is the store admin page (EgyPrint gap audit
+// 2026-12-14): settings, banners, works, product categories, FAQs,
+// delivery zones and coupons behind storefront.manage.
+//
+//go:embed store_admin.html
+var StoreAdminHTML string
