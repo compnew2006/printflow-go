@@ -115,6 +115,7 @@ func main() {
 	// redirect to /login — rotating the login CSRF token and breaking
 	// a form already open in the browser (Instinct finding 2 [P0]).
 	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("GET /search", srv.GlobalSearch)
 	// The one hand-written stylesheet, embedded (Task 9). Public:
 	// the login page needs it before any session exists. No external
 	// fonts or assets, so CSP default-src 'self' is satisfied.
@@ -128,6 +129,12 @@ func main() {
 	mux.HandleFunc("GET /static/live.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(static.LiveJS))
+	})
+	// The POS cashier client, embedded and served like live.js:
+	// same-origin, so CSP default-src 'self' allows it.
+	mux.HandleFunc("GET /static/pos.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.PosJS))
 	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	// robots.txt (Task 38): default deny-all; PRINTFLOW_ROBOTS_ALLOW
@@ -221,6 +228,8 @@ func main() {
 	// refunds — all on the existing invoice/payment/treasury flow
 	// (pos.* permission gates + CSRF inside the handlers).
 	mux.HandleFunc("GET /pos", srv.POSPage)
+	mux.HandleFunc("GET /pos/reports", srv.POSReportsPage)
+	mux.HandleFunc("GET /pos/shifts/{shiftID}", srv.POSShiftDetail)
 	mux.HandleFunc("POST /pos/terminals", srv.POSTerminalCreate)
 	mux.HandleFunc("POST /pos/methods", srv.POSMethodCreate)
 	mux.HandleFunc("POST /pos/products", srv.POSProductCreate)
