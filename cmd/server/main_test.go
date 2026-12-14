@@ -470,6 +470,16 @@ func extractFormCSRFToken(t *testing.T, body string) string {
 // edge (Instinct finding هـ, 2026-12-14). The binary is built with
 // -tags printflow_testcost (bcrypt MinCost in the subprocess only;
 // production builds never set the tag). Data dirs stay per-test.
+// scenarioBuildTimeout bounds the once-only scenario binary build.
+// 300s, not 120s: on a fully cold Go build cache (fresh CI runner,
+// no actions/cache for GOCACHE/GOMODCACHE) the first compile of
+// modernc.org/sqlite alone can take minutes (Instinct note on
+// #174, 2026-12-14). Warm-cache builds finish in seconds, so the
+// larger bound only ever bites a genuinely hung build. If CI is
+// added later, cache GOCACHE/GOMODCACHE (e.g. actions/setup-go
+// with cache: true) and this bound becomes generous headroom.
+const scenarioBuildTimeout = 300 * time.Second
+
 var (
 	scenarioBinOnce sync.Once
 	scenarioBin     string
@@ -487,7 +497,7 @@ func buildScenarioBinary(t *testing.T) string {
 		}
 		scenarioBinDir = dir
 		bin := filepath.Join(dir, "printflow-server")
-		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), scenarioBuildTimeout)
 		defer cancel()
 		root, err := repoRootErr()
 		if err != nil {
@@ -518,7 +528,7 @@ func buildScenarioBinary(t *testing.T) string {
 func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, <-chan error) {
 	t.Helper()
 	// Build first: the 60s server-lifetime clock must not tick
-	// during the once-only build (allowed 120s on a cold cache),
+	// during the once-only build (allowed scenarioBuildTimeout on a cold cache),
 	// or the first scenario's server starts with an expired context.
 	bin := buildScenarioBinary(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
