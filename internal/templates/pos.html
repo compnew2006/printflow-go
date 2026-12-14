@@ -13,7 +13,8 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 
-<p class="filters pos-nav"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a></p>
+<p class="filters pos-nav"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a> · <a href="/pos/reports">تقارير نقطة البيع</a></p>
+<p class="pos-shortcuts">اختصارات: <strong>F2</strong> بحث المنتج · <strong>F9</strong> إتمام البيع</p>
 
 {{if .OpenShifts}}
 <section class="pos-panel pos-open-shifts">
@@ -45,6 +46,7 @@
 {{if .ShiftID}}
 <section class="pos-panel pos-shift-head">
 <h2>وردية {{.TerminalName}} — عهدة افتتاحية {{.OpeningFloat}} جنيه</h2>
+<p class="filters"><a href="/pos/shifts/{{.ShiftID}}">تفاصيل الوردية (عمليات / وسائل دفع / مطابقة)</a></p>
 <p class="pos-expected">المتوقع دلوقتي: كاش <strong>{{.ExpectedCash}}</strong> · كارت <strong>{{.ExpectedCard}}</strong> · تحويل <strong>{{.ExpectedTr}}</strong> جنيه</p>
 </section>
 
@@ -59,6 +61,7 @@
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
 <input type="hidden" name="q" value="{{.Query}}">
+<input type="hidden" name="cat" value="{{.Category}}">
 <input type="hidden" name="rq" value="{{.RefundQuery}}">
 <input type="hidden" name="level" value="{{.Level}}">
 <label>ابحث عن عميل بالاسم أو التليفون
@@ -84,6 +87,7 @@
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
 <input type="hidden" name="q" value="{{.Query}}">
+<input type="hidden" name="cat" value="{{.Category}}">
 <input type="hidden" name="rq" value="{{.RefundQuery}}">
 <input type="hidden" name="cq" value="{{.CustomerQuery}}">
 <label>معاينة الأسعار بمستوى
@@ -105,11 +109,15 @@
 <input type="hidden" name="rq" value="{{.RefundQuery}}">
 <input type="hidden" name="level" value="{{.Level}}">
 <input type="hidden" name="cq" value="{{.CustomerQuery}}">
-<label>ابحث عن منتج
-<input type="search" name="q" value="{{.Query}}">
+<input type="hidden" name="cat" value="{{.Category}}">
+<label>ابحث عن منتج (F2)
+<input type="search" id="pos-product-search" name="q" value="{{.Query}}">
 </label>
 <button type="submit">ابحث</button>
 </form>
+<p class="filters pos-category-chips">
+{{range .Categories}}<a href="/pos?shift={{$.ShiftID}}&amp;cat={{.Key}}{{if $.Query}}&amp;q={{$.Query}}{{end}}&amp;level={{$.Level}}"{{if .Active}} class="badge badge--success"{{end}}>{{.Label}}</a> · {{end}}
+</p>
 
 <div class="pos-grid">
 {{range .Products}}
@@ -117,21 +125,36 @@
 <h3>{{.Name}}</h3>
 <p class="price">سعر البيع: {{.EffectivePrice}} جنيه ({{$.LevelLabel}}){{if .Area}} / متر مربع{{end}}{{if .Linear}} / متر طولي{{end}}{{if ne .EffectivePrice .Price}} — القطاعي {{.Price}}{{end}}{{if .Levels}} ({{.Levels}}){{end}}</p>
 {{if $.CanSell}}
+{{if .Area}}
+<button type="button" class="pos-add-btn" data-pos-open="dim-{{.Source}}-{{.PublicID}}">المقاس والإضافة</button>
+<dialog open data-pos-dialog id="dim-{{.Source}}-{{.PublicID}}" class="dim-dialog" aria-label="مقاس {{.Name}}">
 <form method="post" action="/pos/shifts/{{$.ShiftID}}/lines" class="pos-add-form">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="source" value="{{.Source}}">
 <input type="hidden" name="product" value="{{.PublicID}}">
-{{if .Area}}
-<details class="dim-dialog">
-<summary>المقاس</summary>
+<h3>المقاس — {{.Name}}</h3>
 <label>العرض بالمتر
 <input type="text" name="width_m" inputmode="decimal" required>
 </label>
 <label>الطول بالمتر
 <input type="text" name="height_m" inputmode="decimal" required>
 </label>
-</details>
-{{end}}{{if .Linear}}
+{{if $.CartCustomerID}}<p class="pos-level-note badge badge--info">مستوى السعر: {{$.LevelLabel}} (مستوى العميل)</p>
+{{else}}<input type="hidden" name="price_level" value="{{$.Level}}">
+<p class="pos-level-note badge badge--warning">مستوى السعر: {{$.LevelLabel}} — غيّره من «معاينة الأسعار» فوق</p>{{end}}
+<label class="pos-qty">الكمية
+<input type="number" name="qty" value="1" min="1" required>
+</label>
+<button type="submit" class="pos-add-btn">ضيف للسلة</button>
+<button type="button" class="btn-secondary" data-pos-close>إلغاء</button>
+</form>
+</dialog>
+{{else}}
+<form method="post" action="/pos/shifts/{{$.ShiftID}}/lines" class="pos-add-form">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<input type="hidden" name="source" value="{{.Source}}">
+<input type="hidden" name="product" value="{{.PublicID}}">
+{{if .Linear}}
 <label class="pos-dim-single">الطول بالمتر
 <input type="text" name="width_m" inputmode="decimal" required>
 </label>
@@ -144,6 +167,7 @@
 </label>
 <button type="submit" class="pos-add-btn">ضيف للسلة</button>
 </form>
+{{end}}
 {{end}}
 </section>
 {{else}}<p class="pos-empty">مفيش منتجات مطابقة — ضيف منتج من إعدادات نقطة البيع تحت، أو استخدم بند مخصص</p>
@@ -190,7 +214,7 @@
 {{if .CanSell}}
 <section class="pos-panel pos-checkout">
 <h2>إتمام البيع</h2>
-<form method="post" action="/pos/shifts/{{.ShiftID}}/checkout" class="pos-checkout-form">
+<form method="post" action="/pos/shifts/{{.ShiftID}}/checkout" class="pos-checkout-form" id="pos-checkout-form">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>وسيلة الدفع
 <select name="method">
@@ -198,9 +222,22 @@
 </select>
 </label>
 <label>المبلغ المستلم بالجنيه (سيبه فاضي لو بالظبط)
-<input type="text" name="tendered" inputmode="decimal">
+<input type="text" id="pos-tendered" name="tendered" inputmode="decimal">
 </label>
-<button type="submit" class="pos-checkout-btn">تم البيع</button>
+<div class="pos-numpad" aria-label="لوحة أرقام المبلغ المستلم">
+<button type="button" data-pos-key="1">1</button><button type="button" data-pos-key="2">2</button><button type="button" data-pos-key="3">3</button>
+<button type="button" data-pos-key="4">4</button><button type="button" data-pos-key="5">5</button><button type="button" data-pos-key="6">6</button>
+<button type="button" data-pos-key="7">7</button><button type="button" data-pos-key="8">8</button><button type="button" data-pos-key="9">9</button>
+<button type="button" data-pos-key="C">مسح</button><button type="button" data-pos-key="0">0</button><button type="button" data-pos-key=".">.</button>
+<button type="button" data-pos-key="⌫">⌫</button>
+</div>
+<label>بيان البيع (اختياري — سطر قصير يظهر مع الفاتورة)
+<input type="text" name="sale_caption" maxlength="80" placeholder="مثال: بانر مدخل المحل">
+</label>
+<label>تاريخ التركيب (اختياري — بيظهر في تقويم التركيبات)
+<input type="date" name="installation_date">
+</label>
+<button type="submit" class="pos-checkout-btn">تم البيع (F9)</button>
 </form>
 <form method="post" action="/pos/shifts/{{.ShiftID}}/clear" class="pos-clear-form">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -231,10 +268,14 @@
 {{if .CanRefund}}
 <section class="pos-panel pos-refund">
 <h2>استرداد عملية</h2>
+<button type="button" data-pos-open="pos-returns-dialog">ابحث عن عملية للاسترداد</button>
+<dialog open data-pos-dialog{{if .RefundQuery}} data-pos-autopen{{end}} id="pos-returns-dialog" class="pos-returns-dialog" aria-label="استرداد عملية">
+<h3>استرداد عملية</h3>
 <p>عمليات قابلة للاسترداد من الوردية دي وورديات قبلها في نفس الفرع — الاسترداد بيتسجل على الوردية المفتوحة دي.</p>
 <form method="get" action="/pos" class="search-form">
 <input type="hidden" name="shift" value="{{.ShiftID}}">
 <input type="hidden" name="q" value="{{.Query}}">
+<input type="hidden" name="cat" value="{{.Category}}">
 <label>ابحث برقم الفاتورة
 <input type="search" name="rq" value="{{.RefundQuery}}">
 </label>
@@ -262,6 +303,8 @@
 {{else}}<tr class="empty-row"><td colspan="8">مفيش عمليات قابلة للاسترداد{{if .RefundQuery}} مطابقة للبحث{{end}}</td></tr>
 {{end}}</tbody>
 </table>
+<button type="button" class="btn-secondary" data-pos-close>إغلاق</button>
+</dialog>
 </section>
 {{end}}
 
@@ -297,7 +340,7 @@
 </thead>
 <tbody>
 {{range .Closed}}<tr>
-<td>{{.TerminalName}}</td><td>{{.ClosedAt}}</td>
+<td><a href="/pos/shifts/{{.PublicID}}">{{.TerminalName}}</a></td><td>{{.ClosedAt}}</td>
 <td>{{.ExpectedCash}} / {{.ActualCash}} / {{.VarianceCash}}</td>
 <td>{{.ExpectedCard}} / {{.ActualCard}} / {{.VarianceCard}}</td>
 <td>{{.ExpectedTr}} / {{.ActualTr}} / {{.VarianceTr}}</td>
@@ -442,5 +485,6 @@
 </section>
 {{end}}
 </main>
+<script src="/static/pos.js" defer></script>
 </body>
 </html>

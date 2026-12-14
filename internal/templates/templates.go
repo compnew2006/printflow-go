@@ -178,12 +178,25 @@ var ShipmentsHTML string
 var ScanHTML string
 
 // POSHTML is the POS cashier page (EgyPrint item 1): product grid +
-// search, dimension dialog (<details>) for area products, cart,
-// checkout, shift open/close reconciliation, refunds and settings —
-// server-rendered Arabic RTL, no JavaScript.
+// search, dimension dialog for area products, cart, checkout, shift
+// open/close reconciliation, refunds and settings — server-rendered
+// Arabic RTL; /static/pos.js adds F2/F9, the numpad and modal
+// dialogs as progressive enhancement (forms work without it).
 //
 //go:embed pos.html
 var POSHTML string
+
+// POSShiftHTML is the POS shift detail page (operations / by-method
+// / reconciliation tabs over one shift, open or closed).
+//
+//go:embed pos_shift.html
+var POSShiftHTML string
+
+// POSReportsHTML is the POS reports page (sales by payment method,
+// terminal and day over an inclusive period).
+//
+//go:embed pos_reports.html
+var POSReportsHTML string
 
 // ShopHTML is the public storefront page (EgyPrint item 2): tenant
 // name + custom-print request form, Arabic RTL, no account, no
