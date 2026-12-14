@@ -145,6 +145,7 @@ type portalStorefrontRow struct {
 }
 
 type portalPage struct {
+	orgHeader
 	CustomerName       string
 	StorefrontRequests []portalStorefrontRow
 	Quotes             []portalQuoteRow
@@ -163,6 +164,7 @@ type portalInvoiceLineRow struct {
 }
 
 type portalInvoicePage struct {
+	orgHeader
 	Number       string
 	CustomerName string
 	Status       string
@@ -326,7 +328,7 @@ func (s *Server) PortalPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	today := time.Now().Format("2006-01-02")
-	page := portalPage{CustomerName: cust.Name, CSRFToken: s.portalCSRFToken(w, r)}
+	page := portalPage{orgHeader: loadOrgHeader(r, st, "/p/"+r.PathValue("token")+"/logo"), CustomerName: cust.Name, CSRFToken: s.portalCSRFToken(w, r)}
 	for _, req := range storefrontRequests {
 		row := portalStorefrontRow{
 			WorkType: req.WorkType, Description: req.Description,
@@ -418,7 +420,8 @@ func (s *Server) PortalInvoicePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := portalInvoicePage{
-		Number: inv.Number, CustomerName: cust.Name, Status: "مقفولة",
+		orgHeader: loadOrgHeader(r, st, "/p/"+r.PathValue("token")+"/logo"),
+		Number:    inv.Number, CustomerName: cust.Name, Status: "مقفولة",
 		CreatedAt: formatInvoiceDate(inv.CreatedAt),
 		Gross:     inv.Gross.String(), Discount: inv.Discount.String(),
 		DiscountPct: inv.DiscountPct,

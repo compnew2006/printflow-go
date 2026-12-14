@@ -9,7 +9,14 @@
 </head>
 <body class="portal-page portal-invoice-page">
 <main>
-<h1 class="public-title">فاتورة رقم {{.Number}}</h1>
+{{if or .OrgName .OrgLogoURL}}<header class="org-header">
+{{if .OrgLogoURL}}<img class="org-logo" src="{{.OrgLogoURL}}" alt="شعار المنظمة">{{end}}
+{{if .OrgName}}<p class="org-name">{{.OrgName}}</p>{{end}}
+{{if .OrgAddress}}<p class="meta-line">{{.OrgAddress}}</p>{{end}}
+{{if or .OrgPhone .OrgMobile}}<p class="meta-line">{{if .OrgPhone}}تليفون: {{.OrgPhone}}{{end}}{{if and .OrgPhone .OrgMobile}} — {{end}}{{if .OrgMobile}}موبايل: {{.OrgMobile}}{{end}}</p>{{end}}
+{{if .OrgTaxNumber}}<p class="meta-line">الرقم الضريبي: {{.OrgTaxNumber}}</p>{{end}}
+</header>
+{{end}}<h1 class="public-title">فاتورة رقم {{.Number}}</h1>
 <p class="meta-line">العميل: <strong>{{.CustomerName}}</strong></p>
 <p class="meta-line">الحالة: <span class="badge badge--info">{{.Status}}</span> · التاريخ: {{.CreatedAt}}</p>
 

@@ -228,3 +228,10 @@ var ObligationsHTML string
 //
 //go:embed installation_calendar.html
 var InstallationCalendarHTML string
+
+// OrgSettingsHTML is the organization settings page (owner order
+// 2026-12-14): shop identity + logo shown on invoices, storefront
+// and portal.
+//
+//go:embed org_settings.html
+var OrgSettingsHTML string

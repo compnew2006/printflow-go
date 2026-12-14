@@ -93,6 +93,7 @@ const (
 const storefrontRateWindow = time.Hour
 
 type shopPage struct {
+	orgHeader
 	ShopName        string
 	Slug            string
 	Branches        []store.Branch
@@ -169,7 +170,11 @@ func (s *Server) renderShop(w http.ResponseWriter, r *http.Request, uc uploadCon
 		middleware.WriteErrorPage(w, http.StatusNotFound)
 		return
 	}
+	page.orgHeader = loadOrgHeader(r, uc.st, "/shop/"+r.PathValue("slug")+"/logo")
 	page.ShopName = shopName
+	if page.OrgName != "" {
+		page.ShopName = page.OrgName
+	}
 	page.Slug = r.PathValue("slug")
 	page.Branches = branches
 	page.WorkTypes = store.StorefrontWorkTypes

@@ -2806,3 +2806,8 @@ body:has(> .app-shell) { padding: 0; }
   .app-shell { display: block; min-height: 0; }
   .app-main { padding: 0; }
 }
+
+/* Org identity header (settings, owner order 2026-12-14) */
+.org-header { text-align: center; margin-bottom: var(--space-4); }
+.org-logo { max-height: 5rem; max-width: 12rem; object-fit: contain; }
+.org-name { font-size: var(--text-lg); font-weight: 700; margin: var(--space-2) 0; }
