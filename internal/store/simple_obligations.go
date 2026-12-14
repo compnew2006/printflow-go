@@ -25,20 +25,32 @@ import (
 type UserPrefs struct {
 	SimpleMode  bool
 	HideAmounts bool
+	Theme       string
+	Favorites   string
 }
 
+func themeOrLight(t string) string {
+	if t == "dark" {
+		return "dark"
+	}
+	return "light"
+}
 func (s *Store) GetUserPrefs(ctx context.Context, userID int64) (UserPrefs, error) {
 	var simple, hide int
+	var theme, favorites string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT simple_mode, hide_amounts FROM user_prefs WHERE user_id = ?`, userID,
-	).Scan(&simple, &hide)
+		`SELECT simple_mode, hide_amounts, theme, favorites FROM user_prefs WHERE user_id = ?`, userID,
+	).Scan(&simple, &hide, &theme, &favorites)
 	if errors.Is(err, sql.ErrNoRows) {
-		return UserPrefs{}, nil
+		return UserPrefs{Theme: "light"}, nil
 	}
 	if err != nil {
 		return UserPrefs{}, fmt.Errorf("get user prefs: %w", err)
 	}
-	return UserPrefs{SimpleMode: simple != 0, HideAmounts: hide != 0}, nil
+	if theme != "dark" {
+		theme = "light"
+	}
+	return UserPrefs{SimpleMode: simple != 0, HideAmounts: hide != 0, Theme: theme, Favorites: favorites}, nil
 }
 
 func (s *Store) SetUserPrefs(ctx context.Context, userID int64, p UserPrefs) error {
@@ -49,10 +61,10 @@ func (s *Store) SetUserPrefs(ctx context.Context, userID int64, p UserPrefs) err
 		return 0
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO user_prefs (user_id, simple_mode, hide_amounts) VALUES (?, ?, ?)
+		INSERT INTO user_prefs (user_id, simple_mode, hide_amounts, theme, favorites) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET simple_mode = excluded.simple_mode,
-		                                   hide_amounts = excluded.hide_amounts`,
-		userID, b(p.SimpleMode), b(p.HideAmounts))
+		                                   hide_amounts = excluded.hide_amounts, theme = excluded.theme, favorites = excluded.favorites`,
+		userID, b(p.SimpleMode), b(p.HideAmounts), themeOrLight(p.Theme), p.Favorites)
 	if err != nil {
 		return fmt.Errorf("set user prefs: %w", err)
 	}

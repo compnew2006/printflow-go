@@ -2811,3 +2811,19 @@ body:has(> .app-shell) { padding: 0; }
 .org-header { text-align: center; margin-bottom: var(--space-4); }
 .org-logo { max-height: 5rem; max-width: 12rem; object-fit: contain; }
 .org-name { font-size: var(--text-lg); font-weight: 700; margin: var(--space-2) 0; }
+
+/* Shell v2 (EgyPrint presentation, own commercial green identity) */
+.app-shell{--color-accent:#0f7a3d;--color-accent-hover:#0b5f30}
+.app-shell.theme-dark{--color-bg:#101613;--color-surface:#1a211d;--color-surface-muted:#232c27;--color-text:#eef4f0;--color-text-muted:#b7c4bb;--color-border:#34413a;--color-border-strong:#4a5a50;--color-accent-soft:#173d27;--color-accent-text:#7fd6a4;background:var(--color-bg);color:var(--color-text)}
+.theme-dark .card,.theme-dark table,.theme-dark input,.theme-dark select,.theme-dark textarea{background:var(--color-surface);color:var(--color-text)}
+.shell-apps,.shell-notifications,.shell-user-menu{position:relative}
+.shell-apps summary,.shell-notifications summary,.shell-user-menu summary{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;padding:0 .75rem;border:1px solid var(--color-border);border-radius:10px;background:var(--color-surface)}
+.shell-apps-grid{position:absolute;inset-inline-start:0;top:calc(100% + 8px);z-index:60;display:grid;grid-template-columns:repeat(4,7rem);gap:.5rem;padding:.75rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:16px;box-shadow:var(--shadow-md)}
+.shell-app{display:flex;flex-direction:column;align-items:center;gap:.35rem;padding:.8rem .4rem;border-radius:12px;text-decoration:none;color:var(--color-text)}
+.shell-app:hover,.shell-app.is-active{background:var(--color-accent-soft)}
+.shell-drawer{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:60;width:min(22rem,90vw);padding:1rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:16px;box-shadow:var(--shadow-md);display:grid;gap:.5rem}
+.shell-subbar{display:flex;gap:.5rem;flex-wrap:wrap;padding:.6rem 1rem;background:var(--color-surface-muted);border-bottom:1px solid var(--color-border)}
+.shell-chip{padding:.4rem .9rem;border-radius:999px;border:1px solid var(--color-border);background:var(--color-surface);text-decoration:none}
+.shell-chip.is-active{background:var(--color-accent);color:#fff}
+.shell-current-app{font-weight:700;color:var(--color-accent-text)}
+@media(max-width:640px){.shell-apps-grid{grid-template-columns:repeat(2,7rem)}}

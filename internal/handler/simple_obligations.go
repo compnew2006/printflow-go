@@ -46,9 +46,19 @@ func (s *Server) PreferencesUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		user := UserFromContext(r)
+		cur, _ := st.GetUserPrefs(r.Context(), user.ID)
+		theme := r.FormValue("theme")
+		if theme != "dark" && theme != "light" {
+			theme = cur.Theme
+		}
+		favs := cur.Favorites
+		if v := r.FormValue("favorites"); v != "" {
+			favs = v
+		}
 		err := st.SetUserPrefs(r.Context(), user.ID, store.UserPrefs{
 			SimpleMode:  r.FormValue("simple_mode") == "1",
 			HideAmounts: r.FormValue("hide_amounts") == "1",
+			Theme:       theme, Favorites: favs,
 		})
 		if err != nil {
 			log.Printf("set prefs: %v", err)
