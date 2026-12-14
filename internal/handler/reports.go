@@ -104,12 +104,15 @@ type reportJobRow struct {
 
 type reportsPage struct {
 	CurrencySymbol string
-	Error          string
-	From           string
-	To             string
-	PrevFrom       string
-	PrevTo         string
-	HasSummary     bool
+	// Index is the grouped reports index above the summary
+	// (reports_index.go), period carried into period reports.
+	Index      []reportIndexGroup
+	Error      string
+	From       string
+	To         string
+	PrevFrom   string
+	PrevTo     string
+	HasSummary bool
 	// CanExport/ExportURL render the CSV export link (Task 36) only
 	// for holders of reports.export; the endpoint re-checks anyway.
 	CanExport   bool
@@ -185,10 +188,11 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		from, to := reportPeriodParams(r, time.Now())
+		index := buildReportsIndex(sqldb, user, from, to)
 		prevFrom, prevTo, err := store.ComparisonPeriod(from, to)
 		if err != nil {
 			s.renderReports(w, http.StatusUnprocessableEntity, reportsPage{
-				Error: err.Error(), From: from, To: to,
+				Index: index, Error: err.Error(), From: from, To: to,
 			})
 			return
 		}
@@ -205,6 +209,7 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page := buildReportsPage(current, previous, prevFrom, prevTo, sc)
+		page.Index = index
 		page.CurrencySymbol = currencySymbolFor(r, st)
 		jobs, jobTotals, err := st.JobProfitability(r.Context(), sc, from, to)
 		if err != nil {

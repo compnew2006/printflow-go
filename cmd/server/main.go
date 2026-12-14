@@ -303,6 +303,13 @@ func main() {
 	// reports.export (inside the handlers).
 	mux.HandleFunc("GET /reports/vat", srv.VATReportPage)
 	mux.HandleFunc("GET /reports/vat.csv", srv.VATReportCSV)
+	// Operational reports (reports index on GET /reports, grouped
+	// sales/customers/inventory/finance/production): one uniform
+	// page + CSV per slug, same gates as /reports, CSV adds
+	// reports.export. Literal /reports/vat and /reports/export.csv
+	// above stay more specific than {slug}.
+	mux.HandleFunc("GET /reports/{slug}", srv.ReportDetailPage)
+	mux.HandleFunc("GET /reports/{slug}/export.csv", srv.ReportDetailCSV)
 	// Activity log (Task 31): filters + 50/page, CanSeePricing gate
 	// inside the handler (workshop/designer 403), branch-scoped.
 	mux.HandleFunc("GET /activity", srv.ActivityPage)
