@@ -9,6 +9,12 @@
 <body class="work-ticket-page">
 <main>
 <h1>تذكرة شغل</h1>
+<p class="back-row ticket-nav"><a class="back-link" href="/work-orders">رجوع لتتبع أوامر الشغل</a> <a class="back-link" href="/work-orders/{{.OrderPublicID}}/proofs">بروفات أمر الشغل</a></p>
+{{if .Blocked}}
+<p class="error">{{.Message}}</p>
+<p class="lede">ارفع بروفة من صفحة البروفات وخلي العميل يعتمد آخر إصدار من رابط البوابة بتاعه، وبعدها التذكرة هتفتح هنا على طول.</p>
+<p class="error-actions"><a class="btn" href="/work-orders/{{.OrderPublicID}}/proofs">روح لصفحة البروفات</a> <a class="btn btn-secondary" href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
+{{else}}
 <table class="detail-table ticket-table">
 <tbody>
 <tr><th>أمر الشغل</th><td>{{.OrderPublicID}}</td></tr>
@@ -20,6 +26,8 @@
 <tr><th>البروفة المعتمدة</th><td>إصدار {{.ProofVersion}} — معتمدة من العميل</td></tr>
 </tbody>
 </table>
+<p class="lede ticket-nav">للطباعة: اطبع الصفحة دي من المتصفح (Ctrl+P) — روابط التنقل مش هتظهر على الورق.</p>
+{{end}}
 </main>
 </body>
 </html>

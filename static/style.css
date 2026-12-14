@@ -2455,6 +2455,7 @@ body.invoice-print-page .pay-code strong {
     border-radius: 0;
     padding: 0;
   }
+  body.work-ticket-page .ticket-nav { display: none; }
   body.work-ticket-page { background: #fff; padding: 0; }
   body.work-ticket-page main {
     box-shadow: none;

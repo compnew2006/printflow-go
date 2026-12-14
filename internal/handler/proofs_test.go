@@ -307,6 +307,21 @@ func TestPortalProofDecideAndTicketBlock(t *testing.T) {
 	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "محظورة") {
 		t.Fatalf("ticket before approval = %d; body: %s", status, body)
 	}
+	// Blocked ticket is a styled page inside the app shell, not a bare
+	// text line on a black/blank screen: stylesheet, Arabic RTL, and
+	// a way forward (proofs page) and back (tracking).
+	for _, want := range []string{
+		`lang="ar" dir="rtl"`, `href="/static/style.css"`,
+		`href="/work-orders/` + proofOrderID + `/proofs"`,
+		`href="/work-orders"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("blocked ticket body missing %q; body: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "JOB-") {
+		t.Errorf("blocked ticket leaked ticket content; body: %s", body)
+	}
 
 	// Portal page lists the proof with a decide form.
 	status, body, _ = getCustomers(t, env.ts, "/p/"+env.token, nil)
@@ -380,6 +395,16 @@ func TestPortalProofDecideAndTicketBlock(t *testing.T) {
 	status, body, _ = getCustomers(t, env.ts, "/work-orders/"+proofOrderID+"/ticket", env.sessions["ws1"])
 	if status != http.StatusOK || !strings.Contains(body, "إصدار 2") {
 		t.Fatalf("ticket after approval = %d; body: %s", status, body)
+	}
+	// Approved ticket renders inside the app shell too: stylesheet
+	// plus back/proofs navigation (it is not a dead-end page).
+	for _, want := range []string{
+		`href="/static/style.css"`, `href="/work-orders"`,
+		`href="/work-orders/` + proofOrderID + `/proofs"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("approved ticket body missing %q; body: %s", want, body)
+		}
 	}
 	// Re-deciding the approved proof: 409.
 	if status, _ := env.portalDecide(t, env.token, v2, "approve", ""); status != http.StatusConflict {

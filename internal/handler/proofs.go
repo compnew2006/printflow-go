@@ -241,7 +241,12 @@ type workTicketPage struct {
 	// JobCode is the floor-scan code printed on the ticket (Task
 	// F9): JOB-<public_id>, the Code 128 payload as text until a
 	// barcode encoder is vendored (see internal/barcode).
-	JobCode       string
+	JobCode string
+	// Blocked renders the styled hard-block page (no approved
+	// latest proof): the Arabic reason + a way forward, and no
+	// ticket content at all.
+	Blocked       bool
+	Message       string
 	InvoiceNumber string
 	CustomerName  string
 	Stage         string
@@ -252,7 +257,8 @@ type workTicketPage struct {
 // WorkTicketPage serves GET /work-orders/{publicID}/ticket
 // (tracking.view + branch scope; other-branch = 404 like unknown,
 // decided before the proof state is revealed). Without an approved
-// latest proof it is a hard 422 block — no ticket content at all.
+// latest proof it is a hard 422 block — a styled page with the
+// reason and onward links, and no ticket content at all.
 func (s *Server) WorkTicketPage(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		uc, ok := s.uploadStore(w, r)
@@ -269,7 +275,18 @@ func (s *Server) WorkTicketPage(w http.ResponseWriter, r *http.Request) {
 		}
 		ticket, err := uc.st.WorkTicket(r.Context(), r.PathValue("publicID"))
 		if errors.Is(err, store.ErrNoApprovedProof) {
-			http.Error(w, store.ErrNoApprovedProof.Error(), http.StatusUnprocessableEntity)
+			// Genuinely blocked (no approved latest proof) — but a
+			// styled page inside the app shell with the reason and
+			// links onward, never a bare text line (owner report:
+			// black/blocked screen). Status stays 422 and no ticket
+			// content renders.
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = workTicketTemplate.Execute(w, workTicketPage{
+				OrderPublicID: r.PathValue("publicID"),
+				Blocked:       true,
+				Message:       store.ErrNoApprovedProof.Error(),
+			})
 			return
 		}
 		if err != nil {
