@@ -139,6 +139,15 @@ type woPage struct {
 	// gate — a work_orders.view viewer without it never sees a form
 	// that would 403, nor the customer names behind the picker).
 	CanEditDraft bool
+	// FinaliseAction/InvoicePath render the clear final save step
+	// («احفظ واقفل الفاتورة» + link to the invoice) once the draft
+	// has lines and the viewer holds invoices.finalise (the POST's
+	// own gate — fail closed like CanEditDraft, so nobody is shown
+	// a button that would 403). The form posts to the existing
+	// POST /invoices/{publicID}/finalise endpoint; nothing new is
+	// stored by showing it.
+	FinaliseAction string
+	InvoicePath    string
 	// SizedProducts is the catalog picker for the by-size section
 	// (POS products + papers + finishing, branch-scoped POS rows);
 	// CustomerLevel is the draft customer's price level label.
@@ -415,6 +424,19 @@ func (s *Server) renderWorkOrder(w http.ResponseWriter, r *http.Request, st *sto
 		page.Subtotal, page.VAT, page.Grand = totals.Net.String(), totals.VAT.String(), totals.Grand.String()
 		if totals.Fee > 0 {
 			page.Fee = totals.Fee.String()
+		}
+		if len(lines) > 0 {
+			if canFinalise, err := auth.HasPermission(sqldb, UserFromContext(r), "invoices", "finalise"); err == nil && canFinalise {
+				var publicID string
+				if err := sqldb.QueryRowContext(r.Context(),
+					`SELECT public_id FROM invoices WHERE id = ?`, draftID,
+				).Scan(&publicID); err != nil {
+					http.Error(w, "internal error", http.StatusInternalServerError)
+					return
+				}
+				page.InvoicePath = "/invoices/" + publicID
+				page.FinaliseAction = page.InvoicePath + "/finalise"
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -447,6 +447,13 @@
 <button class="btn-secondary" type="submit">سجل الخصم</button>
 </form>
 {{end}}
+{{if .FinaliseAction}}<form class="finalise-form" method="post" action="{{.FinaliseAction}}">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button type="submit">احفظ واقفل الفاتورة</button>
+<a class="btn btn-secondary" href="{{.InvoicePath}}">افتح الفاتورة قبل القفل</a>
+</form>
+<p class="meta-line">القفل بيصدر رقم الفاتورة وبيقفل المسودة — بعدها تبدأ مسودة جديدة لشغلانة تانية.</p>
+{{end}}
 </main>
 </body>
 </html>

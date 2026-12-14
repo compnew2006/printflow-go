@@ -14,9 +14,46 @@
 
 <p class="filters"><a href="/work-orders">تتبع أوامر الشغل</a></p>
 
+<h2>ضيف صنف ورق</h2>
+<form method="post" action="/catalog/papers">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<div class="row">
+<label>نوع الورق
+<input type="text" name="kind" placeholder="كوشيه" required>
+</label>
+<label>الجرام
+<input type="number" name="gsm" min="1" placeholder="150" required>
+</label>
+<label>عرض الفرخ (سم)
+<input type="text" name="width_cm" inputmode="decimal" placeholder="70" required>
+</label>
+<label>طول الفرخ (سم)
+<input type="text" name="height_cm" inputmode="decimal" placeholder="100" required>
+</label>
+<label>سعر الفرخ (جنيه)
+<input type="text" name="price_per_sheet" inputmode="decimal" placeholder="6.00" required>
+</label>
+<label>المخزون في فرعك (فرخ)
+<input type="number" name="stock_sheets" min="0" value="0">
+</label>
+</div>
+<button type="submit">ضيف للكتالوج</button>
+</form>
+
 {{range .Papers}}
 <section class="paper">
 <h2>{{.Kind}} — {{.GSM}} جرام ({{.WidthMM}}×{{.HeightMM}} مم)</h2>
+<p class="meta-line">سعر الفرخ: {{.PricePerSheet}} جنيه — المخزون الكلي: {{.StockSheets}} فرخ (في فرعك: {{.BranchStock}})</p>
+<form class="inline-form" method="post" action="/catalog/papers/{{.PublicID}}/edit">
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<label>سعر الفرخ (جنيه)
+<input type="text" name="price_per_sheet" inputmode="decimal" value="{{.PricePerSheet}}" required>
+</label>
+<label>المخزون في فرعك (فرخ)
+<input type="number" name="stock_sheets" min="0" value="{{.BranchStock}}">
+</label>
+<button class="btn-secondary" type="submit">سجل السعر والمخزون</button>
+</form>
 <form class="upload-form" method="post" action="/catalog/papers/{{.PublicID}}/photo" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>صورة الصنف (JPG أو PNG بس — لحد 10 ميجا)
@@ -49,7 +86,7 @@
 {{else}}<p class="empty">مفيش صور للصنف ده لسه</p>
 {{end}}
 </section>
-{{else}}<p class="empty">الكتالوج فاضي لسه — مفيش أصناف ورق</p>
+{{else}}<p class="empty">الكتالوج فاضي لسه — ضيف أول صنف ورق من الفورم اللي فوق عشان تقدر تسعّر أوفست</p>
 {{end}}
 </main>
 </body>

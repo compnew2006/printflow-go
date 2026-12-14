@@ -319,6 +319,11 @@ func main() {
 	mux.HandleFunc("GET /work-orders/{publicID}/die-cut", srv.DieCutFilesPage)
 	mux.HandleFunc("POST /work-orders/{publicID}/die-cut", srv.DieCutUpload)
 	mux.HandleFunc("GET /catalog/papers", srv.CatalogPapersPage)
+	// Catalog paper create/edit (fix 1): without these a fresh
+	// tenant could never add a paper from the UI; same
+	// inventory.view gate as the page, inside the handlers.
+	mux.HandleFunc("POST /catalog/papers", srv.CatalogPaperCreate)
+	mux.HandleFunc("POST /catalog/papers/{publicID}/edit", srv.CatalogPaperUpdate)
 	// Sheet-cut calculator (EgyPrint item 5): stateless layout/cost
 	// calculation + server-rendered SVG; gated inside the handlers
 	// by the existing catalog screen permission (inventory.view).

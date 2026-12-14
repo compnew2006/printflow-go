@@ -3,7 +3,9 @@
 // Endpoints:
 //   - GET  /work-orders/{publicID}/die-cut   files page (list + form)
 //   - POST /work-orders/{publicID}/die-cut   upload a die-cut file
-//   - GET  /catalog/papers                   catalog page (papers + photo forms)
+//   - GET  /catalog/papers                   catalog page (add/edit + photo forms)
+//   - POST /catalog/papers                   add a catalog paper
+//   - POST /catalog/papers/{publicID}/edit   edit price/stock
 //   - POST /catalog/papers/{publicID}/photo  upload a paper photo
 //   - GET  /uploads/{publicID}               authenticated download
 //   - POST /uploads/{publicID}/delete        delete (confirm=1)
@@ -57,6 +59,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
+	"printflow-go/internal/money"
 	"printflow-go/internal/pdfready"
 	"printflow-go/internal/storage"
 	"printflow-go/internal/store"
@@ -522,7 +525,15 @@ type catalogPaperRow struct {
 	GSM      int
 	WidthMM  int
 	HeightMM int
-	Photos   []uploadRow
+	// PricePerSheet is the EGP display string ("6.50") — it prefills
+	// the edit form, whose POST parses it back via parseMoneyEGP.
+	PricePerSheet string
+	StockSheets   int
+	// BranchStock is the session branch's real balance; it prefills
+	// the edit form (whose stock field sets that branch), while
+	// StockSheets is the all-branches display total.
+	BranchStock int
+	Photos      []uploadRow
 }
 
 type catalogPage struct {
@@ -563,12 +574,39 @@ func (s *Server) renderCatalog(w http.ResponseWriter, r *http.Request, uc upload
 		}
 		photosByPaper[ph.PaperID] = append(photosByPaper[ph.PaperID], ph)
 	}
+	branchStock := make(map[int64]int, len(papers))
+	stockRows, err := uc.sqldb.QueryContext(r.Context(),
+		`SELECT paper_id, qty FROM branch_stock WHERE branch_id = ?`, sc.BranchID)
+	if err != nil {
+		log.Printf("list branch stock for catalog: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	for stockRows.Next() {
+		var paperID int64
+		var qty int
+		if err := stockRows.Scan(&paperID, &qty); err != nil {
+			stockRows.Close()
+			log.Printf("scan branch stock for catalog: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		branchStock[paperID] = qty
+	}
+	stockRows.Close()
+	if err := stockRows.Err(); err != nil {
+		log.Printf("list branch stock for catalog: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	page := catalogPage{Error: errMsg, CSRFToken: token}
 	for _, p := range papers {
 		page.Papers = append(page.Papers, catalogPaperRow{
 			PublicID: p.PublicID, Kind: p.Kind, GSM: p.GSM,
 			WidthMM: p.WidthMM, HeightMM: p.HeightMM,
-			Photos: toUploadRows(photosByPaper[p.ID], "/catalog/papers", true),
+			PricePerSheet: p.PricePerSheet.String(), StockSheets: p.StockSheets,
+			BranchStock: branchStock[p.ID],
+			Photos:      toUploadRows(photosByPaper[p.ID], "/catalog/papers", true),
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -577,7 +615,11 @@ func (s *Server) renderCatalog(w http.ResponseWriter, r *http.Request, uc upload
 }
 
 // CatalogPapersPage serves GET /catalog/papers: the paper catalog
-// with each paper's photos and photo upload form (inventory.view).
+// with the add-paper form, each paper's price/stock edit form, and
+// its photos + photo upload form (inventory.view). The setup
+// checklist's «ضيف خامة (ورق) في الكتالوج» step links here — before
+// the add form existed a fresh tenant could never create a paper
+// from the UI, so offset pricing had nothing to select.
 func (s *Server) CatalogPapersPage(w http.ResponseWriter, r *http.Request) {
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		uc, ok := s.uploadStore(w, r)
@@ -588,6 +630,158 @@ func (s *Server) CatalogPapersPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.renderCatalog(w, r, uc, http.StatusOK, "")
+	})(w, r)
+}
+
+// parseCMtoMM parses a sheet dimension typed in centimetres ("70",
+// "70.5") into whole millimetres, exactly — string arithmetic, never
+// a float. One decimal place is the finest exact step (0.1cm = 1mm);
+// anything finer, signed, or over 1000cm is refused rather than
+// silently rounded into a different sheet size.
+func parseCMtoMM(raw string) (int, bool) {
+	raw = strings.TrimSpace(raw)
+	whole, frac, hasFrac := strings.Cut(raw, ".")
+	if whole == "" || len(whole) > 4 || !allDigits(whole) {
+		return 0, false
+	}
+	cm, err := strconv.Atoi(whole)
+	if err != nil || cm > 1000 {
+		return 0, false
+	}
+	mm := cm * 10
+	if hasFrac {
+		if len(frac) != 1 || !allDigits(frac) {
+			return 0, false
+		}
+		mm += int(frac[0] - '0')
+	}
+	if mm <= 0 {
+		return 0, false
+	}
+	return mm, true
+}
+
+// paperPriceStockFields parses the price/stock pair shared by the
+// create and edit forms. Empty stock means 0 (a fresh paper often
+// starts with none counted yet); price is required money.
+func paperPriceStockFields(r *http.Request) (price money.Piaster, stock int, msg string) {
+	amount, m := moneyField(r, "price_per_sheet", "سعر الفرخ")
+	if m != "" {
+		return 0, 0, m
+	}
+	if strings.TrimSpace(r.FormValue("stock_sheets")) != "" {
+		n, m := intField(r, "stock_sheets", "المخزون (فرخ)", 0, 10_000_000)
+		if m != "" {
+			return 0, 0, m
+		}
+		stock = n
+	}
+	return amount, stock, ""
+}
+
+// CatalogPaperCreate serves POST /catalog/papers: add one catalog
+// paper (kind, gsm, sheet size in cm stored as mm, price/sheet,
+// stock sheets). Same gate as the page itself (inventory.view — the
+// catalogue has no separate inventory edit switch) plus CSRF. A
+// duplicate identity is a 422 Arabic message pointing at the edit
+// form, never a second row at another price (audit B5).
+func (s *Server) CatalogPaperCreate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		uc, ok := s.uploadStore(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, uc.sqldb, "inventory", "view", "مش مسموح لك تضيف خامات للكتالوج") {
+			return
+		}
+		kind := strings.TrimSpace(r.FormValue("kind"))
+		if kind == "" || utf8.RuneCountInString(kind) > 100 {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity,
+				"اكتب نوع الورق (زي كوشيه أو دوبلكس) في حدود 100 حرف")
+			return
+		}
+		gsm, msg := intField(r, "gsm", "جرام الورق", 1, 10_000)
+		if msg != "" {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, msg)
+			return
+		}
+		widthMM, okW := parseCMtoMM(r.FormValue("width_cm"))
+		heightMM, okH := parseCMtoMM(r.FormValue("height_cm"))
+		if !okW || !okH {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity,
+				"مقاس الفرخ لازم يكون بالسم أكبر من صفر — زي 70×100 أو 70.5×100")
+			return
+		}
+		price, stock, msg := paperPriceStockFields(r)
+		if msg != "" {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, msg)
+			return
+		}
+		err := uc.st.AddPaperWithBranchStock(r.Context(), store.Paper{
+			Kind: kind, GSM: gsm, WidthMM: widthMM, HeightMM: heightMM,
+			PricePerSheet: price, StockSheets: stock,
+		}, sessionBranchID(user))
+		if errors.Is(err, store.ErrPaperDuplicate) {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity,
+				"الصنف ده موجود أصلًا في الكتالوج (نفس النوع والجرام والمقاس) — عدّل سعره أو مخزونه من تحت بدل ما تضيفه تاني")
+			return
+		}
+		if errors.Is(err, store.ErrValidation) {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if err != nil {
+			log.Printf("create catalog paper: %v", err)
+			s.renderCatalog(w, r, uc, http.StatusInternalServerError,
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية")
+			return
+		}
+		http.Redirect(w, r, "/catalog/papers", http.StatusSeeOther)
+	})(w, r)
+}
+
+// CatalogPaperUpdate serves POST /catalog/papers/{publicID}/edit:
+// edit one paper's price per sheet and stock total (identity fields
+// stay fixed — see store.UpdatePaper). Same gate as the page
+// (inventory.view) plus CSRF; unknown paper is 404.
+func (s *Server) CatalogPaperUpdate(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if !s.checkCustomerCSRF(w, r) {
+			return
+		}
+		uc, ok := s.uploadStore(w, r)
+		if !ok {
+			return
+		}
+		if !requirePermission(w, r, uc.sqldb, "inventory", "view", "مش مسموح لك تعدّل خامات الكتالوج") {
+			return
+		}
+		price, stock, msg := paperPriceStockFields(r)
+		if msg != "" {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, msg)
+			return
+		}
+		err := uc.st.UpdatePaper(r.Context(), r.PathValue("publicID"), price, stock, sessionBranchID(user))
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "الصنف غير موجود في الكتالوج", http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, store.ErrValidation) {
+			s.renderCatalog(w, r, uc, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if err != nil {
+			log.Printf("update catalog paper: %v", err)
+			s.renderCatalog(w, r, uc, http.StatusInternalServerError,
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية")
+			return
+		}
+		http.Redirect(w, r, "/catalog/papers", http.StatusSeeOther)
 	})(w, r)
 }
 
