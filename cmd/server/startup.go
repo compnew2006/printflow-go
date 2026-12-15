@@ -56,21 +56,26 @@ func browserCommand(goos, url string) (string, []string, bool) {
 	return "", nil, false
 }
 
-// maybeOpenBrowser opens url in the default browser for interactive
-// double-click runs only: disabled by PRINTFLOW_NO_BROWSER=1 and
-// when stdout is not a terminal (tests, services, pipes).
+// startBrowserProcess is a seam for tests.
+var startBrowserProcess = func(name string, args []string) error {
+	return exec.Command(name, args...).Start()
+}
+
+// maybeOpenBrowser opens url in the default browser on startup.
+// It is NOT gated on a TTY: double-clicking from a Linux file
+// manager (or macOS Finder) has no terminal, and the browser
+// opening is the whole point there. The only opt-out is
+// PRINTFLOW_NO_BROWSER=1, which tests and headless servers set.
+// (The initial-password print stays TTY-only — separate gate.)
 func maybeOpenBrowser(noBrowser bool, url string) {
 	if noBrowser {
-		return
-	}
-	if !isInteractive() {
 		return
 	}
 	name, args, ok := browserCommand(runtime.GOOS, url)
 	if !ok {
 		return
 	}
-	_ = exec.Command(name, args...).Start()
+	_ = startBrowserProcess(name, args)
 }
 
 const passwordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
