@@ -27,7 +27,7 @@ func TestPOSCartFitsNarrowPanelWithoutTableScroll(t *testing.T) {
 }
 
 var (
-	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll)|table-layout\s*:\s*auto|white-space\s*:\s*(nowrap|pre))([\s;!}]|$)`)
+	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll)|table-layout\s*:\s*auto|(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre))([\s;!}]|$)`)
 	cartImportantRe = regexp.MustCompile(`(?i)!\s*important`)
 )
 
@@ -89,6 +89,7 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"phone-only breakpoint":    strings.Replace(static.StyleCSS, "@media (max-width: 79.99rem) {\n  body.pos-page .pos-cart-table", "@media (max-width: 47.99rem) {\n  body.pos-page .pos-cart-table", 1),
 		"combined selector scroll": static.StyleCSS + "\n.pos-cart-table, .other{overflow-x:auto}",
 		"descendant amount nowrap": static.StyleCSS + "\n.pos-cart .pos-cart-table .amount{white-space:nowrap}",
+		"text-wrap nowrap":         static.StyleCSS + "\n.pos-cart-table td.amount{text-wrap:nowrap}",
 	}
 	for name, css := range bad {
 		if got := cartFitViolations(css); len(got) == 0 {
