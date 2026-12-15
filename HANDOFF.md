@@ -448,3 +448,6 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 - SESSION_SECRET env overrides; unset -> random secret persisted DATA_DIR/session-secret (0600), reused.
 - PRINTFLOW_ADMIN_PASSWORD env overrides first run; unset on empty system DB -> generated password shown in console + DATA_DIR/first-login.txt (0600), forced change, file deleted immediately on password change (startup cleanup backstop); password printed only on interactive console, not in ordinary redirected output (explicit TTY check via go-isatty, PR #224); password change revokes other sessions and rotates current. Login slug system / admin.
 - Env behaviour backward compatible. No release published; parent publishes (start-printflow.bat no longer needed).
+
+## Display timezone (2026-12-15)
+- No per-tenant timezone setting exists; displayed times now convert stored UTC to server-local time (`time.Local`) via `formatInvoiceDate` (invoices, payments, portal expiry, POS shifts, expenses, suppliers, treasury, proofs, uploads, customers, costs) plus the pages that printed raw UTC: activity, purchase orders, shipments, machine counters. Storage stays UTC; report period bucketing already used SQLite `localtime`. Run the binary on a machine set to the shop timezone (documented in both READMEs' FAQ).

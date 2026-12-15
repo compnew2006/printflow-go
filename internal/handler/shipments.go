@@ -233,12 +233,12 @@ func (s *Server) renderShipments(w http.ResponseWriter, r *http.Request, order s
 			Status:      sh.Status,
 			StatusLabel: store.ShipmentStatusLabel(sh.Status),
 			HandedTo:    sh.HandedTo,
-			CreatedAt:   sh.CreatedAt,
+			CreatedAt:   formatInvoiceDate(sh.CreatedAt),
 			CorrectURL:  "/work-orders/" + order.PublicID + "/shipments/" + sh.PublicID + "/correct",
 		}
 		for _, ev := range sh.Events {
 			row.Events = append(row.Events, shipmentEventRow{
-				CreatedAt: ev.CreatedAt, Text: shipmentEventText(ev),
+				CreatedAt: formatInvoiceDate(ev.CreatedAt), Text: shipmentEventText(ev),
 			})
 		}
 		page.Shipments = append(page.Shipments, row)

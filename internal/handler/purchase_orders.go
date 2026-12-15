@@ -349,7 +349,7 @@ func (s *Server) renderPurchaseOrders(w http.ResponseWriter, r *http.Request, st
 			ConfirmationRef: po.ConfirmationRef,
 			StatusLabel:     poStatusLabel(po.Status),
 			Total:           po.Total.String(),
-			CreatedAt:       po.CreatedAt,
+			CreatedAt:       formatInvoiceDate(po.CreatedAt),
 			URL:             "/purchase-orders/" + po.PublicID,
 		})
 	}
@@ -380,7 +380,7 @@ func (s *Server) renderPurchaseOrder(w http.ResponseWriter, r *http.Request, po 
 		ConfirmationRef: po.ConfirmationRef,
 		StatusLabel:     poStatusLabel(po.Status),
 		Total:           po.Total.String(),
-		CreatedAt:       po.CreatedAt,
+		CreatedAt:       formatInvoiceDate(po.CreatedAt),
 		ReceiveURL:      "/purchase-orders/" + po.PublicID + "/receive",
 		CSRFToken:       token,
 	}
