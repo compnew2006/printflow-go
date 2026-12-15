@@ -1347,7 +1347,7 @@ body.catalog-page .filters a:hover {
   background: var(--color-accent-soft);
 }
 
-body.quotations-page .filters a.active, body.tracking-page .filters a.active, .filters a.active:visited, .filters a.active:hover {
+body.quotations-page .filters a.active, body.tracking-page .filters a.active {
   background: var(--color-accent);
   color: var(--color-on-accent);
 }
