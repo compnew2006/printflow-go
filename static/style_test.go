@@ -276,3 +276,32 @@ func TestStyleActivePillOnAccentText(t *testing.T) {
 		}
 	}
 }
+
+// Simulation fixes P2/P3 (2026-12-15): the work-order pricing
+// tab bar stuck at top:8px, sliding under the sticky shell top
+// bar (61px desktop, ~110px with the search row) and the sticky
+// sub-bar, so the pills were hidden while scrolling and section
+// titles landed under the top bar on phones (scroll-margin 5rem
+// < top bar + tab bar). The tab bar now sticks below the shell
+// chrome via --sticky-offset, titles clear both bars, the last
+// tabs stay reachable (end spacer + scroll padding), and the
+// machine select spans two grid columns so name + plate price
+// are readable instead of clipped at ~172px.
+func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
+	for _, want := range []string{
+		"--sticky-offset:",
+		"top: var(--sticky-offset);",
+		"scroll-margin-top: calc(var(--sticky-offset) + 5rem);",
+		"scroll-padding-inline: var(--space-4);",
+		"body.workorder-page .tabs::after",
+		`label:has(> select[name="machine_id"])`,
+		"grid-column: span 2;",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+	if strings.Contains(StyleCSS, "body.workorder-page .tabs {\n  position: sticky;\n  top: var(--space-2);") {
+		t.Errorf("pricing tabs still stick at top: var(--space-2), under the shell top bar")
+	}
+}
