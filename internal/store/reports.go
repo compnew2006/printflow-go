@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"sort"
 	"time"
 
@@ -458,7 +459,13 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 			if ref.knownGross >= ref.grossBase {
 				return amount
 			}
-			share := money.Piaster(money.RoundHalfUp(int64(amount)*ref.knownGross, ref.grossBase))
+			// big.Int: amount x knownGross overflows int64 on
+			// large invoices (same care as refundExVAT).
+			num := big.NewInt(int64(amount))
+			num.Mul(num, big.NewInt(ref.knownGross))
+			den := big.NewInt(ref.grossBase)
+			num.Add(num, new(big.Int).Div(den, big.NewInt(2))) // half-up
+			share := money.Piaster(new(big.Int).Div(num, den).Int64())
 			if share > amount {
 				return amount
 			}
@@ -473,11 +480,12 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		// so it joins SalesSubtotal and the invariant
 		// SalesSubtotal + VAT == SalesGrand holds; with no cost of
 		// its own it is also gross profit, like the grossed-up fee
-		// line it replaced.
+		// line it replaced — allocated to cost-known lines by the
+		// same share as discount/refunds.
 		sum.SalesSubtotal += grandBase - vatBase
 		sum.VAT += vatBase
 		sum.SalesGrand += grandBase
-		sum.GrossProfit += money.ConvertMinor(totals.Fee, ref.rateMicro)
+		sum.GrossProfit += knownShare(money.ConvertMinor(totals.Fee, ref.rateMicro))
 		if ref.customerID > 0 {
 			top := customers[ref.customerID]
 			if top == nil {
