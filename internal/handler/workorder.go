@@ -637,7 +637,7 @@ func priceWorkOrderLine(r *http.Request, sqldb *sql.DB, st *store.Store, level s
 			return pricedLine{}, msg
 		}
 		if r.FormValue("tab") == "offset" {
-			return priceOffsetLine(r, sqldb, label, qty, profitPct, finishing)
+			return priceOffsetLine(r, sqldb, label, qty, profitPct, finishing, branchID)
 		}
 		return priceDigitalLine(r, label, qty, profitPct, finishing)
 	case "outdoor":
@@ -944,17 +944,22 @@ func priceBooksLine(r *http.Request, label string, qty, profitPct int) (pricedLi
 	})
 }
 
-func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPct int, finishing []pricing.FinishingService) (pricedLine, string) {
+func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPct int, finishing []pricing.FinishingService, branchID int64) (pricedLine, string) {
 	paperID, ok := parseIntField(r.FormValue("paper_id"))
 	if !ok {
 		return pricedLine{}, "اختار الورق من الكتالوج"
 	}
-	var paperKind string
+	var paperKind, paperUnit string
 	var paperPrice int64
-	var paperWidthMM, paperHeightMM int
+	var paperGSM, paperWidthMM, paperHeightMM, paperStock int
+	// Branch stock rides along for the zero/insufficient-stock
+	// warning below (branch_stock is the real per-branch balance;
+	// papers.stock_sheets is a display total only).
 	err := sqldb.QueryRowContext(r.Context(),
-		"SELECT kind, price_per_sheet, width_mm, height_mm FROM papers WHERE id = ?", paperID,
-	).Scan(&paperKind, &paperPrice, &paperWidthMM, &paperHeightMM)
+		`SELECT kind, gsm, price_per_sheet, width_mm, height_mm, unit,
+		        COALESCE((SELECT qty FROM branch_stock WHERE paper_id = papers.id AND branch_id = ?), 0)
+		 FROM papers WHERE id = ?`, branchID, paperID,
+	).Scan(&paperKind, &paperGSM, &paperPrice, &paperWidthMM, &paperHeightMM, &paperUnit, &paperStock)
 	if err != nil {
 		return pricedLine{}, "الورق المختار مش موجود في الكتالوج"
 	}
@@ -1049,7 +1054,34 @@ func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPc
 	if pieces == 1 && suggested >= 4 {
 		priced.warning = fmt.Sprintf("تحذير: كاتب نسخة واحدة في الفرخ، والمقاس يركب %s في الفرخ — راجع قبل ما تكمل عشان ما تحرقش ورق على الفاضي", arabicCountLabel(suggested, "نسخة", "نسختان", "نسخ"))
 	}
+	// Zero/insufficient paper stock warns but never blocks saving
+	// the draft: the paper may be bought before production, but
+	// the user must see it now, not at finalise. Sheets compare
+	// directly only when the paper is counted in sheets; another
+	// unit (ream/roll/…) still warns at zero, where the unit
+	// cannot change the meaning.
+	if stockWarning := paperStockWarning(paperKind, paperGSM, paperUnit, paperStock, breakdown.Sheets); stockWarning != "" {
+		if priced.warning != "" {
+			priced.warning += " — "
+		}
+		priced.warning += stockWarning
+	}
 	return priced, ""
+}
+
+// paperStockWarning renders the warn-not-block stock message for
+// an offset line needing sheets of the selected paper, or "" when
+// the branch stock covers it (or cannot be compared: a non-sheet
+// unit with stock on hand).
+func paperStockWarning(kind string, gsm int, unit string, stock, sheets int) string {
+	label := fmt.Sprintf("%s %d جرام", kind, gsm)
+	if stock <= 0 {
+		return fmt.Sprintf("تحذير: مخزون الورق المختار (%s) في فرعك صفر — الشغلانة محتاجة %d فرخ. المسودة اتحفظت زي ما هي، بس اتأكد إن الورق هيتوفر قبل التنفيذ", label, sheets)
+	}
+	if (unit == "" || unit == store.UnitSheet) && stock < sheets {
+		return fmt.Sprintf("تحذير: مخزون الورق المختار (%s) في فرعك %d فرخ بس — الشغلانة محتاجة %d فرخ. المسودة اتحفظت زي ما هي، بس اتأكد إن الورق هيتوفر قبل التنفيذ", label, stock, sheets)
+	}
+	return ""
 }
 
 func priceDigitalLine(r *http.Request, label string, qty, profitPct int, finishing []pricing.FinishingService) (pricedLine, string) {
