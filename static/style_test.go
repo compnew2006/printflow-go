@@ -52,7 +52,13 @@ func TestStyleTokensAndControls(t *testing.T) {
 			t.Errorf("style.css missing %q", want)
 		}
 	}
-	for _, banned := range []string{"@import", "url(", "data:", "http://", "https://"} {
+	// --color-accent-active is a fill token (light on a light tenant
+	// primary); as text, hovered links vanish. Text uses
+	// --color-accent-text. (border-color/background fills are fine,
+	// hence the leading space/brace in these patterns.)
+	for _, banned := range []string{"@import", "url(", "data:", "http://", "https://",
+		"  color: var(--color-accent-active)", "{ color: var(--color-accent-active)",
+		"caret-color: var(--color-accent);"} {
 		if strings.Contains(StyleCSS, banned) {
 			t.Errorf("style.css contains %q (CSP default-src 'self' / no external assets)", banned)
 		}

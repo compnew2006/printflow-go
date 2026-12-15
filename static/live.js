@@ -116,6 +116,172 @@
     select.addEventListener('change', syncTitle);
   });
 
+  // Primary-colour live preview (/settings/appearance): choosing
+  // a preset or a custom hex repaints the accent tokens through
+  // CSSOM (CSP blocks inline style attributes in HTML, not
+  // element.style) using the same derivation as the server
+  // (store.DerivePrimaryPalette) — including the automatic
+  // on-colour: white text on a dark base, dark text on a light
+  // one. Nothing is saved until the form posts; the server
+  // re-derives and re-validates on save.
+  var primaryForm = document.querySelector('[data-primary-form]');
+  if (primaryForm) {
+    var picker = primaryForm.querySelector('[data-primary-picker]');
+    var hexInput = primaryForm.querySelector('[data-primary-hex]');
+    var swatch = primaryForm.querySelector('[data-primary-swatch]');
+    var previewHex = primaryForm.querySelector('[data-primary-preview-hex]');
+    var shell = document.querySelector('.app-shell');
+    var dark = !!(shell && shell.classList.contains('theme-dark'));
+    var target = shell || document.documentElement;
+
+    function parseHex(hex) {
+      var m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
+      if (!m) { return null; }
+      var n = parseInt(m[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function toHex(c) {
+      return '#' + c.map(function (v) {
+        return ('0' + Math.round(v).toString(16)).slice(-2);
+      }).join('');
+    }
+    function mix(c, other, t) {
+      // Round per channel exactly like the server's mix(): contrast
+      // is checked on the rounded colour that will be emitted, so
+      // the preview never passes a hex the saved palette fails.
+      return c.map(function (v, i) {
+        return Math.round(v + (other[i] - v) * t);
+      });
+    }
+    function luminance(c) {
+      var rgb = c.map(function (v) {
+        var f = v / 255;
+        return f <= 0.03928 ? f / 12.92 : Math.pow((f + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    }
+    function contrast(a, b) {
+      var la = luminance(a), lb = luminance(b);
+      if (la < lb) { var tmp = la; la = lb; lb = tmp; }
+      return (la + 0.05) / (lb + 0.05);
+    }
+    var WHITE = [255, 255, 255], BLACK = [0, 0, 0], DARK_SURFACE = [27, 35, 30];
+    // Surfaces accent-text/focus render on (style.css tokens),
+    // mirroring store.lightTextSurfaces etc.: checking only
+    // soft/white left yellow text at 3.90:1 on surface-hover.
+    var LIGHT_TEXT_SURFACES = [WHITE, [244, 246, 243], [237, 241, 236], [228, 234, 227]];
+    var LIGHT_FOCUS_SURFACES = [WHITE, [244, 246, 243], [228, 234, 227]];
+    var DARK_TEXT_SURFACES = [DARK_SURFACE, [35, 45, 38], [43, 55, 46]];
+    function ensureSurfaceContrast(base, toward, start, surfaces, min) {
+      for (var t = start; ; t += 0.01) {
+        if (t > 1) { t = 1; }
+        var c = mix(base, toward, t);
+        var ok = surfaces.every(function (bg) {
+          return contrast(c, bg) >= min;
+        });
+        if (ok || t >= 1) { return c; }
+      }
+    }
+    function onAccentFor(base) {
+      if (contrast(WHITE, base) >= 4.5) { return WHITE; }
+      var tinted = mix(base, BLACK, 0.88);
+      return contrast(tinted, base) >= 4.5 ? tinted : BLACK;
+    }
+    function ensureFill(fill, on) {
+      for (var i = 0; i < 20 && contrast(on, fill) < 4.5; i++) {
+        fill = mix(fill, WHITE, 0.25);
+      }
+      return fill;
+    }
+    function paint(base) {
+      var vars = {};
+      if (!dark) {
+        var soft = mix(base, WHITE, 0.90);
+        var text = ensureSurfaceContrast(base, BLACK, 0,
+          [soft].concat(LIGHT_TEXT_SURFACES), 4.5);
+        var on = onAccentFor(base);
+        var focus = ensureSurfaceContrast(base, BLACK, 0,
+          LIGHT_FOCUS_SURFACES, 3);
+        vars = {
+          '--color-accent': base,
+          '--color-accent-hover': ensureFill(mix(base, BLACK, 0.14), on),
+          '--color-accent-active': ensureFill(mix(base, BLACK, 0.26), on),
+          '--color-accent-soft': soft,
+          '--color-accent-text': text,
+          '--color-on-accent': on,
+          '--color-focus': focus
+        };
+        target.style.setProperty('--shadow-focus',
+          '0 0 0 3px rgba(' + focus.map(Math.round).join(',') + ',.30)');
+      } else {
+        var onDark = mix(base, BLACK, 0.78);
+        var accent = base, t2;
+        for (t2 = 0.30; t2 <= 1; t2 += 0.05) {
+          accent = mix(base, WHITE, t2);
+          if (contrast(accent, DARK_SURFACE) >= 4.5 &&
+              contrast(onDark, accent) >= 4.5) { break; }
+        }
+        var darkSoft = mix(base, DARK_SURFACE, 0.78);
+        var darkText = ensureSurfaceContrast(base, WHITE, 0.30,
+          [darkSoft].concat(DARK_TEXT_SURFACES), 4.5);
+        var hover = mix(accent, WHITE, 0.16);
+        var active = mix(accent, BLACK, 0.12);
+        if (contrast(onDark, active) < 4.5) { active = accent; }
+        vars = {
+          '--color-accent': accent,
+          '--color-accent-hover': hover,
+          '--color-accent-active': active,
+          '--color-accent-soft': darkSoft,
+          '--color-accent-text': darkText,
+          '--color-on-accent': onDark,
+          '--color-focus': hover
+        };
+        target.style.setProperty('--shadow-focus',
+          '0 0 0 3px rgba(' + accent.map(Math.round).join(',') + ',.40)');
+      }
+      Object.keys(vars).forEach(function (name) {
+        target.style.setProperty(name, toHex(vars[name]));
+      });
+      if (swatch) { swatch.style.background = toHex(base); }
+      if (previewHex) { previewHex.textContent = toHex(base); }
+    }
+    function chooseCustom(hex) {
+      var base = parseHex(hex);
+      if (!base) { return; }
+      var custom = primaryForm.querySelector(
+        'input[name="primary_preset"][value="custom"]');
+      if (custom) { custom.checked = true; }
+      if (picker) { picker.value = toHex(base); }
+      if (hexInput && document.activeElement !== hexInput) {
+        hexInput.value = toHex(base);
+      }
+      paint(base);
+    }
+    primaryForm.querySelectorAll('input[name="primary_preset"]')
+      .forEach(function (radio) {
+        radio.addEventListener('change', function () {
+          if (radio.value === 'custom') {
+            chooseCustom(hexInput ? hexInput.value : picker.value);
+          } else {
+            var base = parseHex(radio.value);
+            if (base) {
+              if (picker) { picker.value = radio.value; }
+              if (hexInput) { hexInput.value = radio.value; }
+              paint(base);
+            }
+          }
+        });
+      });
+    if (picker) {
+      picker.addEventListener('input', function () { chooseCustom(picker.value); });
+    }
+    if (hexInput) {
+      hexInput.addEventListener('input', function () { chooseCustom(hexInput.value); });
+    }
+    var initial = parseHex(hexInput ? hexInput.value : '');
+    if (initial && swatch) { swatch.style.background = toHex(initial); }
+  }
+
   var rows = document.querySelectorAll('[data-order-id]');
   if (rows.length === 0) {
     return;

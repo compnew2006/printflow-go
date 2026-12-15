@@ -960,6 +960,7 @@ type scopedProofRow struct {
 }
 
 type scopedRequestPage struct {
+	PrimaryCSSURL       string
 	CurrencySymbol      string
 	WorkType            string
 	Description         string
@@ -998,6 +999,7 @@ func (s *Server) StorefrontRequestPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := scopedRequestPage{
+		PrimaryCSSURL:  "/r/" + r.PathValue("token") + "/primary.css",
 		CurrencySymbol: currencySymbolFor(r, st),
 		WorkType:       req.WorkType, Description: req.Description,
 		Dimensions: req.Dimensions, Qty: req.Qty, Material: req.Material,

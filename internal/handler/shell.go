@@ -23,9 +23,20 @@ package handler
 // Only full HTML pages are wrapped: redirects, downloads/exports
 // (non-HTML), SSE (/events), live fragments, print copies
 // (invoice print, work ticket), the auth pages and error statuses
-// (401/403/404/5xx) pass through byte-identical. Validation
+// (401/403/404/5xx) pass through without the shell. Validation
 // re-renders (400/409/422/429) keep the shell so a form error never
 // strands the user without navigation.
+//
+// Primary colour (2026-12-15): the same choke point also links
+// the tenant's generated /theme/primary.css into <head> — after
+// /static/style.css, so its accent-token overrides win — on every
+// authenticated HTML page, including the shell-excluded print
+// copies, ticket and change-password page (a tenant's colour
+// belongs on its invoice print too). Streaming/download/fragment
+// paths and the public shop/portal/request surfaces are skipped:
+// those templates link their own slug/token-scoped primary.css.
+// The super-admin has no tenant, so platform pages keep the
+// default green and never link a stylesheet that would 403.
 
 import (
 	"bytes"
@@ -189,15 +200,41 @@ func shellStatus(status int) bool {
 	return false
 }
 
-// serveWithShell runs next (already authenticated as user) and wraps
-// a full HTML page response in the app shell. Everything else
-// streams through untouched.
+// primaryColorExcludedPath reports whether path must not get the
+// /theme/primary.css link injected: streams, downloads, fragments
+// (not documents), the auth entry pages (no tenant resolved yet),
+// and the public surfaces that link their own scoped stylesheet.
+func primaryColorExcludedPath(p string) bool {
+	switch p {
+	case "/login", "/logout", "/events", "/favicon.ico", "/theme/primary.css":
+		return true
+	}
+	if strings.HasSuffix(p, "/status-fragment") {
+		return true
+	}
+	for _, prefix := range []string{
+		"/p/", "/r/", "/shop/", "/uploads/", "/export/",
+		"/admin/backup", "/admin/restore", "/static/",
+	} {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// serveWithShell runs next (already authenticated as user), wraps
+// a full HTML page response in the app shell when it belongs
+// there, and links the tenant primary-colour stylesheet into
+// <head>. Everything else streams through untouched.
 func (s *Server) serveWithShell(w http.ResponseWriter, r *http.Request, user *auth.User, next http.HandlerFunc) {
-	if shellExcludedPath(r.URL.Path) {
+	wrapShell := !shellExcludedPath(r.URL.Path)
+	linkPrimary := user.Role != "super_admin" && !primaryColorExcludedPath(r.URL.Path)
+	if !wrapShell && !linkPrimary {
 		next(w, r)
 		return
 	}
-	sw := &shellWriter{ResponseWriter: w}
+	sw := &shellWriter{ResponseWriter: w, wrapShell: wrapShell, linkPrimary: linkPrimary}
 	next(sw, r)
 	sw.finish(func() (string, string, bool) {
 		return s.renderShell(r, user)
@@ -434,10 +471,12 @@ func shellBack(path string, _ []shellNavGroup) (href, label, current string) {
 // flushed through at the first write.
 type shellWriter struct {
 	http.ResponseWriter
-	status  int
-	decided bool
-	stream  bool
-	buf     bytes.Buffer
+	status      int
+	decided     bool
+	stream      bool
+	buf         bytes.Buffer
+	wrapShell   bool
+	linkPrimary bool
 }
 
 func (sw *shellWriter) WriteHeader(status int) {
@@ -457,6 +496,10 @@ func (sw *shellWriter) Write(p []byte) (int, error) {
 		if ct == "" {
 			ct = http.DetectContentType(p)
 		}
+		// Buffer HTML pages we may wrap or link (shellStatus:
+		// success + validation re-renders); redirects, errors
+		// and non-HTML stream byte-identical — a generic 404
+		// must stay indistinguishable, colour link or not.
 		sw.stream = !shellStatus(sw.status) ||
 			!strings.HasPrefix(ct, "text/html")
 		if sw.stream {
@@ -505,14 +548,23 @@ func (sw *shellWriter) finish(build func() (open, close string, ok bool)) {
 		sw.ResponseWriter.WriteHeader(sw.status)
 		return
 	}
-	open, closeMarkup, ok := build()
-	if ok {
-		if wrapped, done := shellWrap(body, open, closeMarkup); done {
-			body = wrapped
-			sw.Header().Del("Content-Length")
-			if sw.Header().Get("Content-Type") == "" {
-				sw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	modified := false
+	if sw.linkPrimary && shellStatus(sw.status) {
+		if linked, done := primaryColorLink(body); done {
+			body, modified = linked, true
+		}
+	}
+	if sw.wrapShell && shellStatus(sw.status) {
+		if open, closeMarkup, ok := build(); ok {
+			if wrapped, done := shellWrap(body, open, closeMarkup); done {
+				body, modified = wrapped, true
 			}
+		}
+	}
+	if modified {
+		sw.Header().Del("Content-Length")
+		if sw.Header().Get("Content-Type") == "" {
+			sw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		}
 	}
 	sw.ResponseWriter.WriteHeader(sw.status)
@@ -573,4 +625,34 @@ func shellApps(groups []shellNavGroup, path string) ([]shellApp, string, []shell
 		sub = groups[0].Items
 	}
 	return apps, current, sub
+}
+
+// primaryColorLink inserts the tenant colour stylesheet link
+// right after the /static/style.css link (so its overrides win
+// at equal specificity), or before </head> when a page has no
+// style.css link. A document without </head> (fragment) or one
+// already linking primary.css is left byte-identical.
+func primaryColorLink(body []byte) ([]byte, bool) {
+	const link = `<link rel="stylesheet" href="/theme/primary.css">`
+	if bytes.Contains(body, []byte(`href="/theme/primary.css"`)) {
+		return body, false
+	}
+	if i := bytes.Index(body, []byte(`href="/static/style.css">`)); i >= 0 {
+		at := i + len(`href="/static/style.css">`)
+		out := make([]byte, 0, len(body)+len(link)+1)
+		out = append(out, body[:at]...)
+		out = append(out, '\n')
+		out = append(out, link...)
+		out = append(out, body[at:]...)
+		return out, true
+	}
+	if i := bytes.Index(body, []byte("</head>")); i >= 0 {
+		out := make([]byte, 0, len(body)+len(link)+1)
+		out = append(out, body[:i]...)
+		out = append(out, link...)
+		out = append(out, '\n')
+		out = append(out, body[i:]...)
+		return out, true
+	}
+	return body, false
 }

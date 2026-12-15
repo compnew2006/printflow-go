@@ -444,9 +444,13 @@ func TestInvoicePrintView(t *testing.T) {
 			t.Fatalf("print view contains banned %q; body: %s", banned, body)
 		}
 	}
-	// Exactly one <link>: the stylesheet.
-	if n := strings.Count(body, "<link"); n != 1 {
-		t.Fatalf("print view has %d <link> tags, want 1 (stylesheet)", n)
+	// Exactly two <link>s: the stylesheet + the tenant primary
+	// colour overrides (2026-12-15), nothing else.
+	if !strings.Contains(body, `<link rel="stylesheet" href="/theme/primary.css">`) {
+		t.Fatalf("print view missing primary colour stylesheet; body: %s", body)
+	}
+	if n := strings.Count(body, "<link"); n != 2 {
+		t.Fatalf("print view has %d <link> tags, want 2 (stylesheet + primary colour)", n)
 	}
 
 	// The invoice page links to the print copy.

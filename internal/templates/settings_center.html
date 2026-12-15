@@ -81,8 +81,8 @@
 {{end}}
 
 {{if eq .Section "appearance"}}
-<p class="lede">ده المظهر الافتراضي للمطبعة كلها وبيتحفظ هنا. كل مستخدم يقدر يبدّل مظهره هو من الشريط العلوي، واختياره الشخصي بيغلب الافتراضي ده.</p>
-<form class="form-grid" method="post" action="/settings/appearance">
+<p class="lede">ده المظهر الافتراضي للمطبعة كلها وبيتحفظ هنا. كل مستخدم يقدر يبدّل مظهره هو من الشريط العلوي، واختياره الشخصي بيغلب الافتراضي ده. اللون الأساسي بيتلوّن بيه النظام كله: الزراير والروابط ونقطة البيع والمتجر وبوابة العميل، في الفاتح والغامق.</p>
+<form class="form-grid" method="post" action="/settings/appearance" data-primary-form>
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>المظهر الافتراضي
 <select name="theme_default">
@@ -91,7 +91,31 @@
 <option value="system"{{if eq .Theme "system"}} selected{{end}}>حسب الجهاز</option>
 </select>
 </label>
-<button type="submit">حفظ المظهر</button>
+<fieldset class="primary-presets">
+<legend>اللون الأساسي للمطبعة</legend>
+{{range .Presets}}<label class="primary-preset"><input type="radio" name="primary_preset" value="{{.Hex}}"{{if .Checked}} checked{{end}}> <span class="primary-swatch {{.Swatch}}" aria-hidden="true"></span> {{.Name}} <span class="primary-hex" dir="ltr">{{.Hex}}</span></label>
+{{end}}<label class="primary-preset"><input type="radio" name="primary_preset" value="custom"{{if .IsCustomColor}} checked{{end}}> <span class="primary-swatch primary-swatch-custom" data-primary-swatch aria-hidden="true"></span> لون مخصص</label>
+<label>اختر لونك
+<input type="color" name="primary_picker" value="{{.PrimaryColor}}" data-primary-picker>
+</label>
+<label>أو اكتبه بصيغة hex
+<input type="text" name="primary_custom" value="{{.PrimaryColor}}" dir="ltr" maxlength="7" pattern="#?[0-9a-fA-F]{3}([0-9a-fA-F]{3})?" placeholder="#1d4ed8" data-primary-hex>
+</label>
+<p class="lede">لو اخترت لون فاتح زي الأصفر، الكتابة على الزراير هتبقى غامقة لوحدها عشان تفضل مقروءة — ولو اللون غامق الكتابة هتبقى بيضا. النظام بيحسب التباين وبيختار لون الكتابة المناسب تلقائيًا.</p>
+<div class="primary-preview" data-primary-preview>
+<span>معاينة مباشرة:</span>
+<button type="button" class="btn">زرار أساسي</button>
+<a href="/settings/appearance">رابط</a>
+<span class="primary-preview-chip">شارة</span>
+<span class="primary-hex" dir="ltr" data-primary-preview-hex>{{.PrimaryColor}}</span>
+</div>
+</fieldset>
+<button type="submit">حفظ المظهر واللون</button>
+</form>
+<form method="post" action="/settings/appearance">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<input type="hidden" name="primary_reset" value="1">
+<button type="submit">رجوع للون الافتراضي (أخضر PrintFlow)</button>
 </form>
 {{end}}
 

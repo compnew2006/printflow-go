@@ -369,6 +369,13 @@ func main() {
 	mux.HandleFunc("POST /settings/branches/{publicID}", srv.SettingsBranchUpdate)
 	mux.HandleFunc("POST /settings/branches/{publicID}/delete", srv.SettingsBranchDelete)
 	mux.HandleFunc("GET /settings/logo", srv.OrgLogoImage)
+	// Primary colour stylesheet (2026-12-15): generated accent-token
+	// overrides per tenant, resolved like the logo surfaces —
+	// session, shop slug, portal token, request token.
+	mux.HandleFunc("GET /theme/primary.css", srv.PrimaryColorCSS)
+	mux.HandleFunc("GET /shop/{slug}/primary.css", srv.ShopPrimaryColorCSS)
+	mux.HandleFunc("GET /p/{token}/primary.css", srv.PortalPrimaryColorCSS)
+	mux.HandleFunc("GET /r/{token}/primary.css", srv.StorefrontRequestPrimaryColorCSS)
 	mux.HandleFunc("POST /settings/currencies", srv.CurrencyUpsert)
 	mux.HandleFunc("POST /invoices/{publicID}/currency", srv.InvoiceSetCurrency)
 	mux.HandleFunc("GET /shop/{slug}/logo", srv.ShopLogoImage)
