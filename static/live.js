@@ -107,6 +107,35 @@
     });
   }
 
+  // Sticky offset sync: page sticky bars (pricing tabs) stick at
+  // var(--sticky-offset), but the shell chrome height is not a
+  // fixed rem value — at large font sizes the top bar wraps to an
+  // extra row (390px/20px measured 202px vs the 139px CSS guess)
+  // and the tabs slid under it. Measure the real sticky chrome
+  // (top bar + sub-bar when it is sticky) and publish its height;
+  // the CSS rem value stays as the no-JS fallback.
+  var topbar = document.querySelector('.shell-topbar');
+  if (topbar) {
+    var subbar = document.querySelector('.shell-subbar');
+    var syncStickyOffset = function () {
+      var height = topbar.getBoundingClientRect().height;
+      if (subbar && window.getComputedStyle(subbar).position === 'sticky') {
+        height += subbar.getBoundingClientRect().height;
+      }
+      document.documentElement.style.setProperty(
+        '--sticky-offset', Math.ceil(height) + 'px');
+    };
+    syncStickyOffset();
+    window.addEventListener('resize', syncStickyOffset);
+    if (window.ResizeObserver) {
+      var observer = new ResizeObserver(syncStickyOffset);
+      observer.observe(topbar);
+      if (subbar) {
+        observer.observe(subbar);
+      }
+    }
+  }
+
   document.querySelectorAll('select').forEach(function (select) {
     function syncTitle() {
       var option = select.options[select.selectedIndex];
