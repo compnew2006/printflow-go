@@ -127,6 +127,33 @@ func TestInventoryTreasuryGapsHTTP(t *testing.T) {
 	if bal, _ := st.WalletBalance(ctx, w1.ID); bal != 75000 {
 		t.Fatalf("cash balance = %d, want 75000 unchanged", bal)
 	}
+	// Same-wallet transfer: blocked with the Arabic error, no
+	// movements written, balance unchanged; the form warns upfront.
+	_, body, _ = getCustomers(t, ts, "/treasury", cookie)
+	if !strings.Contains(body, "ما ينفعش التحويل لنفس المحفظة") {
+		t.Fatalf("transfer form missing same-wallet hint; %s", body)
+	}
+	var movementsBefore int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM movements`).Scan(&movementsBefore); err != nil {
+		t.Fatal(err)
+	}
+	status, body, _ = postCustomerForm(t, ts, "/treasury/transfer", url.Values{
+		"csrf_token": {csrf}, "from_wallet": {w1.PublicID}, "to_wallet": {w1.PublicID},
+		"amount": {"10.00"},
+	}, cookie)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "ما ينفعش تحوّل لنفس المحفظة") {
+		t.Fatalf("same-wallet transfer = %d, want 422 Arabic error; %s", status, body)
+	}
+	var movementsAfter int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM movements`).Scan(&movementsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if movementsAfter != movementsBefore {
+		t.Fatalf("same-wallet transfer wrote movements: %d -> %d", movementsBefore, movementsAfter)
+	}
+	if bal, _ := st.WalletBalance(ctx, w1.ID); bal != 75000 {
+		t.Fatalf("cash balance after same-wallet refusal = %d, want 75000", bal)
+	}
 
 	// --- Supplier payment + adjustment note.
 	sup, err := st.AddSupplier(ctx, store.Supplier{Name: "مورد الورق", Balance: money.Piaster(50000)})
