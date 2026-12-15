@@ -40,6 +40,11 @@ func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
 	if block := cssBlock(t, "html"); !strings.Contains(block, "overflow-x: clip;") {
 		t.Errorf("html rule lacks overflow-x: clip:\n%s", block)
 	}
+	for _, block := range cssBlocksFor("html") {
+		if badOverflowRe.MatchString(block) {
+			t.Errorf("html rule sets a non-clip overflow-x (page can scroll/shift sideways, or sticky breaks):\n%s", block)
+		}
+	}
 	// Long filter pills wrap inside their panel instead of
 	// widening the page.
 	filters := cssBlock(t, ".filters a")
@@ -65,7 +70,7 @@ func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
 	// whose selector list contains the target (combined selectors
 	// included): none may set nowrap, and wrap must be explicit
 	// somewhere in the cascade for badge/stage/shell-back/button.
-	for _, selector := range []string{".badge", ".stage", ".shell-back", "button"} {
+	for _, selector := range []string{".badge", ".stage", ".shell-back", "button", ".btn", ".filters a"} {
 		blocks := cssBlocksFor(selector)
 		if len(blocks) == 0 {
 			t.Errorf("no CSS rules found for %s", selector)
@@ -73,11 +78,20 @@ func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
 		}
 		wraps := false
 		for _, block := range blocks {
-			if strings.Contains(block, "white-space: nowrap;") {
-				t.Errorf("%s rule still sets nowrap (wins cascade over wrap):\n%s", selector, block)
+			// Deliberate exception: top-bar buttons carry fixed
+			// short labels and the bar wraps between controls;
+			// button max-width:100% still caps the box.
+			if selector == "button" && strings.Contains(block, ".shell-topbar button") {
+				continue
 			}
-			if strings.Contains(block, "white-space: normal;") {
+			if noWrapRe.MatchString(block) {
+				t.Errorf("%s rule still sets nowrap/pre (wins cascade over wrap):\n%s", selector, block)
+			}
+			if normalRe.MatchString(block) {
 				wraps = true
+			}
+			if maxWidthNoneRe.MatchString(block) {
+				t.Errorf("%s rule removes the width cap (max-width: none):\n%s", selector, block)
 			}
 		}
 		if !wraps {
@@ -86,20 +100,51 @@ func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
 	}
 }
 
-// cssBlocksFor returns every top-level rule block whose selector
-// list contains selector as a whole selector (so ".badge" matches
-// ".badge {" and ".badge, .stage {" but not ".badge--success {"
-// or "a.badge {").
+var (
+	noWrapRe       = regexp.MustCompile(`white-space\s*:\s*(nowrap|pre)\b`)
+	normalRe       = regexp.MustCompile(`white-space\s*:\s*normal\b`)
+	maxWidthNoneRe = regexp.MustCompile(`max-width\s*:\s*none\b`)
+	badOverflowRe  = regexp.MustCompile(`overflow-x\s*:\s*(visible|auto|scroll|hidden)\b`)
+	commentRe      = regexp.MustCompile(`(?s)/\*.*?\*/`)
+)
+
+// cssBlocksFor returns every rule block that can style selector:
+// combined selector lists (including multiline), descendant and
+// compound selectors ending in the target (td .badge, a.badge),
+// and rules nested in @media. A part matches when it equals the
+// selector or ends with it at a combinator/compound boundary, so
+// ".btn" does not match ".btn-secondary" and ".badge" does not
+// match ".badge--success".
 func cssBlocksFor(selector string) []string {
-	re := regexp.MustCompile(`(?m)^([^\n{}]*` + regexp.QuoteMeta(selector) + `[^\n{}]*)\{([^}]*)\}`)
+	css := commentRe.ReplaceAllString(static.StyleCSS, "")
 	var blocks []string
-	for _, m := range re.FindAllStringSubmatch(static.StyleCSS, -1) {
-		for _, part := range strings.Split(m[1], ",") {
-			if strings.TrimSpace(part) == selector {
-				blocks = append(blocks, m[0])
+	for {
+		open := strings.Index(css, "{")
+		if open < 0 {
+			break
+		}
+		close := strings.Index(css[open:], "}")
+		if close < 0 {
+			break
+		}
+		close += open
+		selectorText := css[:open]
+		if i := strings.LastIndex(selectorText, "}"); i >= 0 {
+			selectorText = selectorText[i+1:]
+		}
+		if i := strings.LastIndex(selectorText, ";"); i >= 0 {
+			selectorText = selectorText[i+1:]
+		}
+		body := css[open : close+1]
+		for _, part := range strings.Split(selectorText, ",") {
+			part = strings.Join(strings.Fields(part), " ")
+			if part == selector || strings.HasSuffix(part, " "+selector) ||
+				strings.HasSuffix(part, ">"+selector) || strings.HasSuffix(part, "a"+selector) {
+				blocks = append(blocks, strings.TrimSpace(selectorText)+" "+body)
 				break
 			}
 		}
+		css = css[close+1:]
 	}
 	return blocks
 }
