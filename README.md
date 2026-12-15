@@ -19,7 +19,7 @@ Arabic RTL first. Go + SQLite. Every shop sees only its own data, branch-scoped 
 
 *Dashboard with demo seed data, as of 14 December 2026 — the UI may have changed since; refresh this screenshot when it does.*
 
-> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. There is **no production deployment yet**; the first official release, [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0), is published for local evaluation by authorised users. Note the server binds `":PORT"` (all interfaces), **not loopback (`127.0.0.1`) only**, so do not expose it to a network you do not trust. The licence is **proprietary, evaluation only** (see [Licence](#licence)).
+> The UI is Arabic (RTL, Egyptian dialect), currency is Egyptian pounds, VAT is 14%. There is **no production deployment yet**; the first official release, [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0), is published for local evaluation by authorised users. Note the server binds loopback (`127.0.0.1`) by default for safe local use; set `HOST=0.0.0.0` only when you deliberately serve a network. The licence is **proprietary, evaluation only** (see [Licence](#licence)).
 
 ---
 
@@ -120,7 +120,7 @@ Auditing the original demo found problems that cannot ship in a production syste
 
 **Who this is for:** the owner and users the owner has authorised in writing (e.g. under a commercial licence). The [licence](#licence) itself allows viewing the source and running official release binaries for evaluation only — it does not grant a general right to copy, modify, build or run the source, and the official [v0.1.0 release binaries](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) may be downloaded and run for evaluation only. Do not follow these steps unless you are authorised.
 
-**Requirements:** Go 1.27.5 to build from source. There is no production/server deployment in this version, and the binary binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks or firewall the port.
+**Requirements:** Go 1.27.5 to build from source. There is no production/server deployment in this version, and the binary binds loopback (`127.0.0.1`) by default; set `HOST=0.0.0.0` only to serve a network deliberately.
 
 ### Step 1: build and run
 
@@ -128,26 +128,29 @@ Auditing the original demo found problems that cannot ship in a production syste
 git clone https://github.com/compnew2006/printflow-go.git
 cd printflow-go
 
-# SESSION_SECRET is required — from the environment only, never written to any file
-export SESSION_SECRET='a-long-random-secret'
-# First run only: creates the super-admin "admin" with a forced password change
-export PRINTFLOW_ADMIN_PASSWORD='an-initial-password'
-# Optional: PORT (default 8080), DATA_DIR (default ./data)
-
+# No env vars needed: double-click the release binary (Windows/macOS/Linux)
+# or run from source. First run generates the session secret into
+# data/session-secret and a first-login password shown in the console
+# and saved in data/first-login.txt, then opens your browser.
+# Optional overrides: SESSION_SECRET, PRINTFLOW_ADMIN_PASSWORD (first
+# run), HOST (default 127.0.0.1), PORT (default 8080; busy ports fall
+# through to the next ones), DATA_DIR (default ./data),
+# PRINTFLOW_NO_BROWSER=1 to not open the browser.
 go run ./cmd/server
-# PrintFlow Go listening on [::]:8080
+# PrintFlow Go listening on 127.0.0.1:8080
+# Open: http://localhost:8080
 ```
 
 Or one static binary (Windows, macOS and Linux — pure Go, no CGO):
 
 ```bash
 CGO_ENABLED=0 go build -o printflow ./cmd/server
-SESSION_SECRET='a-long-random-secret' PRINTFLOW_ADMIN_PASSWORD='an-initial-password' ./printflow
+./printflow
 ```
 
 ### Step 2: first admin, first tenant (and demo seed if you want it)
 
-1. Sign in as `admin` with the initial password and change it when asked (forced on first login). `PRINTFLOW_ADMIN_PASSWORD` is ignored on every later run and never appears in logs.
+1. Sign in with tenant slug `system`, username `admin`, and the first-login password from the console window / `data/first-login.txt` (or your `PRINTFLOW_ADMIN_PASSWORD` if you set one), and change it when asked (forced on first login). Delete `first-login.txt` after changing it; it is also removed automatically on a later start. `PRINTFLOW_ADMIN_PASSWORD` is ignored on every later run.
 2. From the tenant-admin page create the first shop (tenant) with a short slug — sign-in then uses that slug field on the login form. Sign in as the tenant admin and change its password.
 3. **Optional demo seed** with the original audit totals (15 customers, 60,270 EGP debts, 5 wallets, 16 orders…): it seeds into a tenant that already exists under that slug (an unknown slug fails and creates nothing), **before that tenant's first login**; it refuses a database with operational data, and re-running it after success is a no-op:
 
@@ -159,9 +162,11 @@ PF_TENANT_SLUG=demo ./printflow -seed-demo
 
 | Environment variable | Required? | What it does |
 |---|---|---|
-| `SESSION_SECRET` | Yes | Required at startup (the server refuses to start without it), environment only, never in a file. Note: it does **not** currently sign sessions — sessions are random server-side tokens stored hashed in the database |
-| `PRINTFLOW_ADMIN_PASSWORD` | First run only | Initial password for super-admin `admin`, forced change |
-| `PORT` | No (8080) | Listen port |
+| `SESSION_SECRET` | No | Optional override. When unset, a random secret is generated once into `DATA_DIR/session-secret` (0600) and reused. Note: it does **not** currently sign sessions — sessions are random server-side tokens stored hashed in the database |
+| `PRINTFLOW_ADMIN_PASSWORD` | No | Optional first-run password for super-admin `admin`; when unset one is generated into `DATA_DIR/first-login.txt`. Forced change either way |
+| `HOST` | No (`127.0.0.1`) | Bind address; `0.0.0.0` serves a network |
+| `PRINTFLOW_NO_BROWSER` | No | `1` stops auto-opening the browser on startup |
+| `PORT` | No (8080) | Listen port; if busy, the next ports up to +10 are tried and the real URL is printed |
 | `DATA_DIR` | No (`./data`) | Databases and uploaded-files directory |
 | `PF_TENANT_SLUG` | With `-seed-demo` only | Slug of the tenant to seed with demo data |
 
@@ -266,7 +271,7 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 - The nine pricing tabs other than offset and digital are labelled **"preliminary pricing"** in the UI itself — their basis is built and tested, but their exact formulas have not yet been extracted from, or verified line by line against, the original demo. They implement the recorded basis maths only, with no extra terms added beyond that basis — which does not prove the basis matches the original; terms may still be missing or different until extraction is done. Access to the original public demo was observed on 13 December 2026; **extraction/comparison for these nine tabs is still pending**. Current formulas and ready-made comparison cases are in [`docs/stage4-parity.md`](docs/stage4-parity.md).
 - Excel attendance import is still a **stub**, honestly labelled in the permission catalogue: it checks only that an `.xlsx`/`.xls` file was uploaded within the size cap — it does not read, parse or store the file's contents.
 - Barcode/QR codes print as **text**; rendering the code image is documented follow-up work.
-- **No production deployment yet**; official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation; intended use is local evaluation by authorised users, and the server binds `":PORT"` (all interfaces), not loopback only.
+- **No production deployment yet**; official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation; intended use is local evaluation by authorised users, and the server binds loopback (`127.0.0.1`) by default; `HOST=0.0.0.0` serves a network.
 - 3 permission switches are labelled in the catalogue as **not yet enforced**: delete supplier, delete expense (no screens for them yet), and attendance import. (Edit customer is enforced since item 3 — it gates price-level changes.)
 - The full 15-page browser comparison against the original demo and the security re-test are still pending (the rest of Stage 9).
 - **Full accounting is deferred:** there is no double-entry general ledger, chart of accounts, or journal entries. Money is tracked operationally — invoices, payments, treasury wallets/movements, expenses, obligations and reports — which is not a substitute for statutory accounting. A ledger module is a future, separately-decided project, not part of the EgyPrint set.
@@ -276,7 +281,7 @@ Stages **0–8 and 10 are complete** on `main` (skeleton and auth, multi-tenancy
 ## FAQ
 
 **Can I run it in production today?**
-No — honestly. There is no production deployment yet — official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is for evaluation only (and a local run binds all interfaces on `":PORT"`, not loopback only), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
+No — honestly. There is no production deployment yet — official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is for evaluation only (and a local run binds loopback by default (`HOST=0.0.0.0` serves a network)), the licence is evaluation-only, and Stage 9 still has the 15-page browser comparison and security re-test outstanding, with nine pricing tabs preliminary. Production or commercial use first needs a written commercial licence from the owner.
 
 **What exactly is the licence?**
 Proprietary and closed — not MIT or any open-source licence. You may view the source **for evaluation only**, and download and run the official [v0.1.0 release binaries](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) for evaluation only. Production, commercial or hosted use, or redistribution, needs a written commercial licence. Full text in [`LICENSE`](LICENSE).
@@ -291,7 +296,7 @@ Through the owner's own GOWA gateway, not a new provider, with no secrets in cod
 They are labelled "preliminary pricing" in the UI itself. Offset and digital are verified against acceptance numbers from the original (see [Worked example](#worked-example-acceptance-tests)); the other nine have a built, tested basis but their exact formulas have not yet been extracted from, or verified line by line against, the original demo. Access to the original public demo was observed on 13 December 2026; extraction is still pending. The tabs implement the recorded basis maths only, with no extra terms beyond that basis, which does not by itself prove the basis matches the original. Ready-made comparison cases are documented in [`docs/stage4-parity.md`](docs/stage4-parity.md).
 
 **Where does it run — Windows or Linux?**
-One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. Official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation, but there is no production server deployment in this version, and a local run binds `":PORT"` (all interfaces), not loopback only — keep it off untrusted networks.
+One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. Official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation, but there is no production server deployment in this version, and a local run binds loopback by default (`HOST=0.0.0.0` serves a network).
 
 **Will the workshop see prices?**
 No. Workshop and designer see stages and machines and move work forward with no prices anywhere; pricing, profit and payments are management-only, and only management can move a job back a stage.

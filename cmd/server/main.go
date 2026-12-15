@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,28 +65,61 @@ func main() {
 	}
 	defer systemDB.Close()
 
-	// First super-admin bootstrap (FIX-BOOT, HANDOFF §7): on an empty
-	// system DB, PRINTFLOW_ADMIN_PASSWORD creates login "admin" with a
-	// forced password change at first login. Once any super-admin
-	// exists the env password is ignored (never a reset). The password
-	// itself is never logged.
+	// First super-admin bootstrap: on an empty system DB,
+	// PRINTFLOW_ADMIN_PASSWORD creates login "admin" with a forced
+	// password change. Double-click runs without env vars get a
+	// generated password, shown once in this console window and
+	// saved in DATA_DIR/first-login.txt (0600), removed on a later
+	// start once the password has been changed. Once any
+	// super-admin exists the env password is ignored (never a reset).
+	firstLoginPath := filepath.Join(cfg.DataDir, "first-login.txt")
+	cleanupFirstLogin(systemDB, firstLoginPath)
 	adminPassword := os.Getenv("PRINTFLOW_ADMIN_PASSWORD")
-	created, err := seed.BootstrapSuperAdmin(systemDB, adminPassword)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "bootstrap super-admin: %v\n", err)
-		os.Exit(1)
-	}
-	if created {
-		fmt.Println("created first super-admin \"admin\" from PRINTFLOW_ADMIN_PASSWORD; password change forced at first login")
-	} else if adminPassword == "" {
+	generated := ""
+	if adminPassword == "" {
 		var superAdmins int
 		if err := systemDB.QueryRow("SELECT COUNT(*) FROM super_admins").Scan(&superAdmins); err != nil {
 			fmt.Fprintf(os.Stderr, "bootstrap super-admin: check existing super-admins: %v\n", err)
 			os.Exit(1)
 		}
 		if superAdmins == 0 {
-			fmt.Fprintln(os.Stderr, "warning: no super-admin exists and PRINTFLOW_ADMIN_PASSWORD is not set; set PRINTFLOW_ADMIN_PASSWORD and restart to create the first super-admin (login \"admin\")")
+			pw, err := generateFirstPassword()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "generate first password: %v\n", err)
+				os.Exit(1)
+			}
+			adminPassword, generated = pw, pw
 		}
+	}
+	// Write first-login.txt BEFORE creating the admin: if the write
+	// fails, no account exists yet and the next start retries,
+	// instead of a permanent lockout with an unknown password.
+	if generated != "" {
+		if err := writeFirstLogin(firstLoginPath, generated); err != nil {
+			fmt.Fprintf(os.Stderr, "write first-login.txt: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	created, err := seed.BootstrapSuperAdmin(systemDB, adminPassword)
+	if err != nil {
+		if generated != "" {
+			_ = os.Remove(firstLoginPath)
+		}
+		fmt.Fprintf(os.Stderr, "bootstrap super-admin: %v\n", err)
+		os.Exit(1)
+	}
+	if created && generated != "" {
+		fmt.Println("==================================================")
+		fmt.Println("First login / أول دخول:")
+		fmt.Println("  Tenant slug / معرف المطبعة: system")
+		fmt.Println("  Username / اسم المستخدم: admin")
+		fmt.Printf("  Password / كلمة المرور: %s\n", generated)
+		fmt.Printf("Saved in %s - change it at first login, then delete that file.\n", firstLoginPath)
+		fmt.Println("==================================================")
+	} else if created {
+		fmt.Println("created first super-admin \"admin\" from PRINTFLOW_ADMIN_PASSWORD; password change forced at first login")
+	} else if _, err := os.Stat(firstLoginPath); err == nil {
+		fmt.Printf("First-login details are in %s (delete it after changing the password)\n", firstLoginPath)
 	}
 
 	reg := tenant.NewRegistry(systemDB, cfg.DataDir)
@@ -459,13 +491,18 @@ func main() {
 	mux.HandleFunc("GET /export/all.json", srv.ExportAllJSON)
 
 	// Listen first (not ListenAndServe) so PORT=0 works and the real
-	// bound address can be printed.
-	listener, err := net.Listen("tcp", ":"+cfg.Port)
+	// bound address can be printed. Default bind is loopback
+	// (HOST=0.0.0.0 serves a network); a busy port falls through to
+	// the next ones so a second double-click still opens the app.
+	listener, boundPort, err := listenWithFallback(cfg.Host, cfg.Port)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "listen: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("PrintFlow Go listening on %s\n", listener.Addr())
+	appURL := fmt.Sprintf("http://localhost:%d", boundPort)
+	fmt.Printf("Open / افتح: %s  (keep this window open / سيب النافذة دي مفتوحة)\n", appURL)
+	maybeOpenBrowser(cfg.NoBrowser, appURL)
 	// SecurityHeaders (Task 7, wired in Task 9 — Instinct Stage 1A
 	// blocker 2) is the outermost wrap so EVERY normal-run response
 	// carries CSP / X-Frame-Options / nosniff, including redirects,
