@@ -19,132 +19,227 @@ import (
 // 18px) and RTL shifted the whole page right, clipping the top
 // bar and cards. body overflow-x:clip alone did not stop the
 // html-level horizontal scroll.
-func cssBlock(t *testing.T, selector string) string {
-	t.Helper()
-	i := strings.Index(static.StyleCSS, "\n"+selector+" {")
-	if i < 0 {
-		t.Fatalf("static/style.css: missing %q rule", selector)
+//
+// Review rounds on PR #217 hardened this guard: later combined
+// rules reinstated nowrap at equal specificity, and first-block
+// checks missed combined/multiline/descendant/@media rules. The
+// guard therefore walks every rule in the cascade (see
+// overflowViolations) and is itself mutation-tested below.
+func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
+	for _, v := range overflowViolations(static.StyleCSS) {
+		t.Error(v)
 	}
-	rest := static.StyleCSS[i:]
-	j := strings.Index(rest, "}")
-	if j < 0 {
-		t.Fatalf("static/style.css: unterminated %q rule", selector)
-	}
-	return rest[:j]
 }
 
-func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
-	// The viewport itself must not scroll sideways: clip on html
-	// as well as body (body-only clip propagated and still let
-	// the RTL page shift).
-	if block := cssBlock(t, "html"); !strings.Contains(block, "overflow-x: clip;") {
-		t.Errorf("html rule lacks overflow-x: clip:\n%s", block)
+// overflowViolations reports every rule in css that could widen
+// the page sideways or spill pill/button text: nowrap/pre on the
+// wrap-required selectors, max-width:none removing their cap,
+// and any non-clip overflow on html. Wrap must also be explicit
+// somewhere in each selector's cascade.
+func overflowViolations(css string) []string {
+	var violations []string
+	// html must clip, never scroll/shift (visible/auto/scroll) and
+	// never hidden (breaks sticky). The overflow shorthand counts.
+	htmlBlocks := cssBlocksFor(css, "html")
+	if len(htmlBlocks) == 0 {
+		violations = append(violations, "no html rule found")
 	}
-	for _, block := range cssBlocksFor("html") {
+	clip := false
+	for _, block := range htmlBlocks {
 		if badOverflowRe.MatchString(block) {
-			t.Errorf("html rule sets a non-clip overflow-x (page can scroll/shift sideways, or sticky breaks):\n%s", block)
+			violations = append(violations, "html rule sets a non-clip overflow (page can scroll/shift sideways, or sticky breaks):\n"+block)
+		}
+		if clipOverflowRe.MatchString(block) {
+			clip = true
 		}
 	}
-	// Long filter pills wrap inside their panel instead of
-	// widening the page.
-	filters := cssBlock(t, ".filters a")
-	for _, want := range []string{"max-width: 100%;", "min-width: 0;", "white-space: normal;"} {
-		if !strings.Contains(filters, want) {
-			t.Errorf(".filters a lacks %q:\n%s", want, filters)
-		}
+	if !clip {
+		violations = append(violations, "html: no rule sets overflow-x: clip — viewport can scroll sideways")
 	}
-	if strings.Contains(filters, "white-space: nowrap;") {
-		t.Errorf(".filters a still nowrap — long pill widens the page:\n%s", filters)
-	}
-	// Same nowrap-pill pattern elsewhere: badges and the shell
-	// back link must cap at their container and wrap.
-	for _, selector := range []string{".badge", ".stage", ".shell-back"} {
-		block := cssBlock(t, selector)
-		if !strings.Contains(block, "max-width: 100%;") {
-			t.Errorf("%s lacks max-width: 100%%:\n%s", selector, block)
-		}
-	}
-	// PR #217 review: a later combined rule (.badge, .stage) can
-	// reinstate nowrap at equal specificity and win the cascade,
-	// invisible to a first-block-only check. Scan EVERY rule
-	// whose selector list contains the target (combined selectors
-	// included): none may set nowrap, and wrap must be explicit
-	// somewhere in the cascade for badge/stage/shell-back/button.
-	for _, selector := range []string{".badge", ".stage", ".shell-back", "button", ".btn", ".filters a"} {
-		blocks := cssBlocksFor(selector)
+	for _, selector := range []string{".filters a", ".badge", ".stage", ".shell-back", "button", ".btn"} {
+		blocks := cssBlocksFor(css, selector)
 		if len(blocks) == 0 {
-			t.Errorf("no CSS rules found for %s", selector)
+			violations = append(violations, "no CSS rules found for "+selector)
 			continue
 		}
-		wraps := false
+		wraps, capped := false, false
 		for _, block := range blocks {
-			// Deliberate exception: top-bar buttons carry fixed
-			// short labels and the bar wraps between controls;
-			// button max-width:100% still caps the box.
-			if selector == "button" && strings.Contains(block, ".shell-topbar button") {
-				continue
-			}
-			if noWrapRe.MatchString(block) {
-				t.Errorf("%s rule still sets nowrap/pre (wins cascade over wrap):\n%s", selector, block)
+			// Deliberate exception, exact selector list only:
+			// top-bar buttons carry fixed short labels and the
+			// bar wraps between controls. The cap check below
+			// still applies to this block.
+			exempt := selector == "button" && blockSelector(block) == topbarButtonSelectors
+			if !exempt && noWrapRe.MatchString(block) {
+				violations = append(violations, selector+" rule sets nowrap/pre (wins cascade over wrap):\n"+block)
 			}
 			if normalRe.MatchString(block) {
 				wraps = true
 			}
+			if maxWidthCapRe.MatchString(block) {
+				capped = true
+			}
 			if maxWidthNoneRe.MatchString(block) {
-				t.Errorf("%s rule removes the width cap (max-width: none):\n%s", selector, block)
+				violations = append(violations, selector+" rule removes the width cap (max-width: none):\n"+block)
 			}
 		}
 		if !wraps {
-			t.Errorf("%s: no rule sets white-space: normal — long text spills instead of wrapping", selector)
+			violations = append(violations, selector+": no rule sets white-space: normal — long text spills instead of wrapping")
+		}
+		if selector != "button" && !capped {
+			violations = append(violations, selector+": no rule caps max-width: 100%")
 		}
 	}
+	return violations
 }
 
+const topbarButtonSelectors = ".shell-topbar button, .shell-topbar summary, .shell-menu-btn, .shell-current-app"
+
 var (
-	noWrapRe       = regexp.MustCompile(`white-space\s*:\s*(nowrap|pre)\b`)
-	normalRe       = regexp.MustCompile(`white-space\s*:\s*normal\b`)
-	maxWidthNoneRe = regexp.MustCompile(`max-width\s*:\s*none\b`)
-	badOverflowRe  = regexp.MustCompile(`overflow-x\s*:\s*(visible|auto|scroll|hidden)\b`)
+	noWrapRe       = regexp.MustCompile(`(?i)(white-space|text-wrap)\s*:\s*(nowrap|pre)([\s;!}]|$)`)
+	normalRe       = regexp.MustCompile(`(?i)white-space\s*:\s*normal\b`)
+	maxWidthCapRe  = regexp.MustCompile(`(?i)max-width\s*:\s*100%`)
+	maxWidthNoneRe = regexp.MustCompile(`(?i)max-width\s*:\s*none\b`)
+	badOverflowRe  = regexp.MustCompile(`(?i)overflow(-x)?\s*:\s*(visible|auto|scroll|hidden)\b`)
+	clipOverflowRe = regexp.MustCompile(`(?i)overflow-x\s*:\s*clip\b`)
 	commentRe      = regexp.MustCompile(`(?s)/\*.*?\*/`)
 )
 
+// blockSelector returns the normalised selector list of a block
+// returned by cssBlocksFor.
+func blockSelector(block string) string {
+	sel, _, _ := strings.Cut(block, "{")
+	parts := strings.Split(sel, ",")
+	for i := range parts {
+		parts[i] = strings.Join(strings.Fields(parts[i]), " ")
+	}
+	return strings.Join(parts, ", ")
+}
+
 // cssBlocksFor returns every rule block that can style selector:
-// combined selector lists (including multiline), descendant and
-// compound selectors ending in the target (td .badge, a.badge),
-// and rules nested in @media. A part matches when it equals the
-// selector or ends with it at a combinator/compound boundary, so
-// ".btn" does not match ".btn-secondary" and ".badge" does not
-// match ".badge--success".
-func cssBlocksFor(selector string) []string {
-	css := commentRe.ReplaceAllString(static.StyleCSS, "")
+// combined and multiline selector lists, descendant/compound/
+// pseudo selectors (td .badge, span.badge, .badge:hover,
+// .filters a.active, :is(.badge, .stage)), and rules nested in
+// @media/@supports/@layer or native nesting. ".btn" does not
+// match ".btn-secondary" and ".badge" does not match
+// ".badge--success".
+func cssBlocksFor(css, selector string) []string {
 	var blocks []string
-	for {
-		open := strings.Index(css, "{")
-		if open < 0 {
-			break
+	var walk func(css string)
+	walk = func(css string) {
+		for {
+			open := strings.Index(css, "{")
+			if open < 0 {
+				return
+			}
+			depth, close := 0, -1
+			for i := open; i < len(css); i++ {
+				switch css[i] {
+				case '{':
+					depth++
+				case '}':
+					depth--
+					if depth == 0 {
+						close = i
+					}
+				}
+				if close >= 0 {
+					break
+				}
+			}
+			if close < 0 {
+				return
+			}
+			selectorText := css[:open]
+			if i := strings.LastIndex(selectorText, "}"); i >= 0 {
+				selectorText = selectorText[i+1:]
+			}
+			if i := strings.LastIndex(selectorText, ";"); i >= 0 {
+				selectorText = selectorText[i+1:]
+			}
+			selectorText = strings.TrimSpace(selectorText)
+			body := css[open+1 : close]
+			if strings.HasPrefix(selectorText, "@") {
+				walk(body) // @media/@supports/@layer: nested rules
+			} else {
+				if selectorMatches(selectorText, selector) {
+					blocks = append(blocks, selectorText+" {"+body+"}")
+				}
+				if strings.Contains(body, "{") {
+					walk(body) // native nesting
+				}
+			}
+			css = css[close+1:]
 		}
-		close := strings.Index(css[open:], "}")
-		if close < 0 {
-			break
+	}
+	walk(commentRe.ReplaceAllString(css, ""))
+	return blocks
+}
+
+func selectorMatches(selectorText, selector string) bool {
+	component := regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(selector) + `([^A-Za-z0-9_-]|$)`)
+	for _, part := range strings.Split(selectorText, ",") {
+		part = strings.Join(strings.Fields(part), " ")
+		if part == selector || component.MatchString(part) {
+			return true
 		}
-		close += open
-		selectorText := css[:open]
-		if i := strings.LastIndex(selectorText, "}"); i >= 0 {
-			selectorText = selectorText[i+1:]
-		}
-		if i := strings.LastIndex(selectorText, ";"); i >= 0 {
-			selectorText = selectorText[i+1:]
-		}
-		body := css[open : close+1]
-		for _, part := range strings.Split(selectorText, ",") {
-			part = strings.Join(strings.Fields(part), " ")
-			if part == selector || strings.HasSuffix(part, " "+selector) ||
-				strings.HasSuffix(part, ">"+selector) || strings.HasSuffix(part, "a"+selector) {
-				blocks = append(blocks, strings.TrimSpace(selectorText)+" "+body)
-				break
+		// Compound ending in the target: span.badge, a.badge,
+		// .x.badge. Element targets (button) need a combinator
+		// boundary so .mybutton does not match.
+		if strings.HasSuffix(part, selector) && len(part) > len(selector) {
+			before := part[len(part)-len(selector)-1]
+			if strings.HasPrefix(selector, ".") {
+				if before != '-' && before != '_' {
+					return true
+				}
+			} else if strings.ContainsRune(" >+~", rune(before)) {
+				return true
 			}
 		}
-		css = css[close+1:]
 	}
-	return blocks
+	return false
+}
+
+// The guard itself is mutation-tested: each synthetic stylesheet
+// is the real one plus one bad rule (or, for the exception case,
+// only the legitimate rule), and must be caught (or allowed).
+func TestOverflowGuardMutations(t *testing.T) {
+	bad := map[string]string{
+		"media-first badge nowrap":   "@media (max-width:40rem){ .badge{white-space:nowrap} }",
+		"media-first filters nowrap": "@media (max-width:40rem){ .filters a{white-space:nowrap} }",
+		"media-first html visible":   "@media (max-width:40rem){ html{overflow-x:visible} }",
+		"supports badge nowrap":      "@supports (display:flex){ .stage{white-space:nowrap} }",
+		"uppercase nowrap":           ".badge{WHITE-SPACE:NOWRAP}",
+		"uppercase max-width none":   ".badge{Max-Width:None}",
+		"uppercase html visible":     "html{OVERFLOW-X:VISIBLE}",
+		"html overflow shorthand":    "html{overflow:visible}",
+		"compound span badge":        "span.badge{white-space:nowrap}",
+		"pseudo badge hover":         ".badge:hover{white-space:nowrap}",
+		"compound badge active":      ".badge.active{white-space:nowrap}",
+		"filters a active":           ".filters a.active{white-space:nowrap}",
+		"sibling badge":              ".x+.badge{white-space:nowrap}",
+		"is badge":                   ":is(.badge,.stage){white-space:nowrap}",
+		"multiline list badge":       ".badge,\n.other{white-space:nowrap !important}",
+		"btn nowrap":                 ".btn{white-space:nowrap}",
+		"exception poisoning":        ".shell-topbar button, .pos-panel button{white-space:nowrap;max-width:none}",
+		"text-wrap nowrap":           ".badge{text-wrap:nowrap}",
+		"badge max-width none":       ".badge{max-width:none}",
+		"shell-back nowrap":          ".shell-back{white-space:pre}",
+	}
+	for name, rule := range bad {
+		if got := overflowViolations(static.StyleCSS + "\n" + rule); len(got) == 0 {
+			t.Errorf("%s: mutation not caught: %s", name, rule)
+		}
+	}
+	// Legitimate rules must not false-positive.
+	good := map[string]string{
+		"pre-wrap wraps":     ".badge{white-space:pre-wrap}",
+		"badge variant":      ".badge--success{white-space:nowrap}",
+		"btn variant":        ".btn-secondary{white-space:nowrap}",
+		"media badge normal": "@media (max-width:40rem){ .badge{white-space:normal} }",
+	}
+	for name, rule := range good {
+		if got := overflowViolations(static.StyleCSS + "\n" + rule); len(got) != 0 {
+			t.Errorf("%s: false positive %v for %s", name, got, rule)
+		}
+	}
 }
