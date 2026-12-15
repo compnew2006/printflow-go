@@ -1390,6 +1390,26 @@ func (s *Store) posCheckout(ctx context.Context, shiftPublicID string, sc Branch
 		}
 		return POSSale{}, 0, posCartFinalisedError()
 	}
+	// The sale must land in the treasury (Instinct v0.6.0): a method
+	// with no wallet, or a wallet that no longer sits in the shift's
+	// branch, REFUSES the sale before anything is stored — the
+	// warning banner alone let money vanish from the treasury.
+	// Checked inside the transaction so a concurrent unlink/move
+	// cannot slip past. The cart stays intact for a retry after
+	// linking (إعدادات نقطة البيع).
+	var walletBranch sql.NullInt64
+	err = tx.QueryRowContext(ctx,
+		`SELECT w.branch_id FROM pos_payment_methods m
+		 LEFT JOIN wallets w ON w.id = m.wallet_id WHERE m.id = ?`,
+		method.ID).Scan(&walletBranch)
+	if err != nil {
+		return POSSale{}, 0, fmt.Errorf("pos method wallet check: %w", err)
+	}
+	if !walletBranch.Valid || walletBranch.Int64 != sh.BranchID {
+		return POSSale{}, 0, validationErrorf(
+			"وسيلة الدفع «%s» مش مربوطة بخزنة في الفرع ده — اربطها بخزنة من إعدادات نقطة البيع الأول، والبيع ما اتسجلش", method.Name)
+	}
+
 	var gross int64
 	var lineCount int
 	if err := tx.QueryRowContext(ctx,

@@ -189,6 +189,9 @@ func TestPOSInvoiceMonthLimitApplies(t *testing.T) {
 	db := openTenantDB(t)
 	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 1, MaxWorkOrdersMonth: 500})
 	sc := store.BranchScope{BranchID: 1}
+	if err := s.EnsurePOSDefaults(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
 	terminals, err := s.ListPOSTerminals(ctx, sc)
 	if err != nil || len(terminals) != 1 {
 		t.Fatalf("terminals = %+v err %v", terminals, err)
@@ -291,6 +294,11 @@ func posReviewSetup(t *testing.T) (*store.Store, store.BranchScope, store.POSShi
 	db := openTenantDB(t)
 	s := store.NewStore(db, limits.Limits{MaxBranches: 3, MaxInvoicesMonth: 500, MaxWorkOrdersMonth: 500})
 	sc := store.BranchScope{BranchID: 1}
+	// Checkout refuses unlinked methods: link the seeded cash
+	// method's wallet the way first POS use does.
+	if err := s.EnsurePOSDefaults(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
 	terminals, err := s.ListPOSTerminals(ctx, sc)
 	if err != nil || len(terminals) != 1 {
 		t.Fatalf("terminals = %+v err %v", terminals, err)
@@ -481,8 +489,12 @@ func TestPOSZeroTotalCheckoutRefusedCleanly(t *testing.T) {
 func TestPOSFeeSemanticsWithDiscount(t *testing.T) {
 	ctx := context.Background()
 	s, sc, shift, _ := posReviewSetup(t)
+	wallet, err := s.AddWallet(ctx, store.Wallet{Name: "بنك", Kind: "bank", BranchID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
 	card, err := s.CreatePOSPaymentMethod(ctx, store.POSPaymentMethod{
-		Name: "كارت برسوم", Kind: store.POSMethodCard, FeeBps: 250, BranchID: 1,
+		Name: "كارت برسوم", Kind: store.POSMethodCard, FeeBps: 250, BranchID: 1, WalletID: wallet.ID,
 	}, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -524,8 +536,12 @@ func TestPOSFeeSemanticsWithDiscount(t *testing.T) {
 func TestPOSFeeRoundingHalfUpExact(t *testing.T) {
 	ctx := context.Background()
 	s, sc, shift, _ := posReviewSetup(t)
+	wallet, err := s.AddWallet(ctx, store.Wallet{Name: "بنك", Kind: "bank", BranchID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
 	card, err := s.CreatePOSPaymentMethod(ctx, store.POSPaymentMethod{
-		Name: "كارت برسوم", Kind: store.POSMethodCard, FeeBps: 250, BranchID: 1,
+		Name: "كارت برسوم", Kind: store.POSMethodCard, FeeBps: 250, BranchID: 1, WalletID: wallet.ID,
 	}, 1)
 	if err != nil {
 		t.Fatal(err)

@@ -171,6 +171,8 @@ PF_TENANT_SLUG=demo ./printflow -seed-demo
 | `DATA_DIR` | No | Databases and uploaded-files directory. Default: an existing `./data` containing `system.db` in the working directory if present (older data is never silently moved), otherwise a `data` folder next to the binary, so double-clicking from anywhere finds the same data. Keep the binary in a writable folder and move `data/` with it |
 | `PF_TENANT_SLUG` | With `-seed-demo` only | Slug of the tenant to seed with demo data |
 
+**Upgrading:** replace the binary only; your `data/` folder stays as it is. If your data lives somewhere other than next to the new binary (older versions kept it in the folder you launched from), either move the whole `data/` folder next to the new binary **with the program stopped**, or pin it explicitly: `DATA_DIR=/path/to/old/data ./printflow`. Back up first: stop the program, then copy the whole `data/` folder — never copy SQLite/WAL files one by one while it is running.
+
 ---
 
 ## Worked example (acceptance tests)
