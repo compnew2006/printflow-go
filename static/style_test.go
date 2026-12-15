@@ -304,6 +304,20 @@ func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
 	if strings.Contains(StyleCSS, "body.workorder-page .tabs {\n  position: sticky;\n  top: var(--space-2);") {
 		t.Errorf("pricing tabs still stick at top: var(--space-2), under the shell top bar")
 	}
+	// Font zoom (18/20px root, headless-measured 2026-12-16): the
+	// top bar wraps taller than the CSS rem guess (390px/20px:
+	// 202px chrome vs 139px offset, tabs hidden under it), so
+	// live.js measures the real sticky chrome and publishes
+	// --sticky-offset in px; CSS value is the no-JS fallback.
+	for _, want := range []string{
+		"syncStickyOffset",
+		"setProperty(\n        '--sticky-offset'",
+		"ResizeObserver",
+	} {
+		if !strings.Contains(LiveJS, want) {
+			t.Errorf("live.js missing sticky-offset sync %q", want)
+		}
+	}
 }
 
 // Simulation fixes P2 (2026-12-15): invoices KPI cards used
