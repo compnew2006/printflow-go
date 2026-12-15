@@ -40,7 +40,7 @@ func overflowViolations(css string) []string {
 	var violations []string
 	// html must clip, never scroll/shift (visible/auto/scroll) and
 	// never hidden (breaks sticky). The overflow shorthand counts.
-	htmlBlocks := cssBlocksFor(css, "html")
+	htmlBlocks := append(cssBlocksFor(css, "html"), cssBlocksFor(css, ":root")...)
 	if len(htmlBlocks) == 0 {
 		violations = append(violations, "no html rule found")
 	}
@@ -95,11 +95,11 @@ func overflowViolations(css string) []string {
 const topbarButtonSelectors = ".shell-topbar button, .shell-topbar summary, .shell-menu-btn, .shell-current-app"
 
 var (
-	noWrapRe       = regexp.MustCompile(`(?i)(white-space|text-wrap)\s*:\s*(nowrap|pre)([\s;!}]|$)`)
+	noWrapRe       = regexp.MustCompile(`(?i)(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre)([\s;!}]|$)`)
 	normalRe       = regexp.MustCompile(`(?i)white-space\s*:\s*normal\b`)
 	maxWidthCapRe  = regexp.MustCompile(`(?i)max-width\s*:\s*100%`)
-	maxWidthNoneRe = regexp.MustCompile(`(?i)max-width\s*:\s*none\b`)
-	badOverflowRe  = regexp.MustCompile(`(?i)overflow(-x)?\s*:\s*(visible|auto|scroll|hidden)\b`)
+	maxWidthNoneRe = regexp.MustCompile(`(?i)max-width\s*:\s*(none|initial|unset|revert)\b`)
+	badOverflowRe  = regexp.MustCompile(`(?i)overflow(-x|-inline)?\s*:\s*(visible|auto|scroll|hidden|initial|unset|revert)\b`)
 	clipOverflowRe = regexp.MustCompile(`(?i)overflow-x\s*:\s*clip\b`)
 	commentRe      = regexp.MustCompile(`(?s)/\*.*?\*/`)
 )
@@ -115,7 +115,10 @@ func blockSelector(block string) string {
 	return strings.Join(parts, ", ")
 }
 
-// cssBlocksFor returns every rule block that can style selector:
+// cssBlocksFor returns the rule blocks that can style selector
+// in the shapes this stylesheet uses (heuristic guard, not a
+// CSS engine — attribute selectors, universal !important and
+// var() values are out of scope):
 // combined and multiline selector lists, descendant/compound/
 // pseudo selectors (td .badge, span.badge, .badge:hover,
 // .filters a.active, :is(.badge, .stage)), and rules nested in
@@ -124,8 +127,8 @@ func blockSelector(block string) string {
 // ".badge--success".
 func cssBlocksFor(css, selector string) []string {
 	var blocks []string
-	var walk func(css string)
-	walk = func(css string) {
+	var walk func(css, parent string)
+	walk = func(css, parent string) {
 		for {
 			open := strings.Index(css, "{")
 			if open < 0 {
@@ -159,24 +162,48 @@ func cssBlocksFor(css, selector string) []string {
 			selectorText = strings.TrimSpace(selectorText)
 			body := css[open+1 : close]
 			if strings.HasPrefix(selectorText, "@") {
-				walk(body) // @media/@supports/@layer: nested rules
+				walk(body, parent) // @media/@supports/@layer: nested rules
 			} else {
+				if parent != "" {
+					if strings.Contains(selectorText, "&") {
+						selectorText = strings.ReplaceAll(selectorText, "&", parent)
+					} else {
+						selectorText = parent + " " + selectorText
+					}
+				}
 				if selectorMatches(selectorText, selector) {
 					blocks = append(blocks, selectorText+" {"+body+"}")
 				}
 				if strings.Contains(body, "{") {
-					walk(body) // native nesting
+					walk(body, selectorText) // native nesting
 				}
 			}
 			css = css[close+1:]
 		}
 	}
-	walk(commentRe.ReplaceAllString(css, ""))
+	walk(commentRe.ReplaceAllString(css, ""), "")
 	return blocks
 }
 
+// selectorPattern quotes selector for regex use, matching
+// element names case-insensitively (BUTTON, .filters A, HTML)
+// while class names stay case-sensitive (.BADGE is not .badge).
+func selectorPattern(selector string) string {
+	tokens := strings.Fields(selector)
+	for i, tok := range tokens {
+		if strings.HasPrefix(tok, ".") || strings.HasPrefix(tok, ":") {
+			tokens[i] = regexp.QuoteMeta(tok)
+		} else if j := strings.Index(tok, "."); j > 0 {
+			tokens[i] = "(?i:" + regexp.QuoteMeta(tok[:j]) + ")" + regexp.QuoteMeta(tok[j:])
+		} else {
+			tokens[i] = "(?i:" + regexp.QuoteMeta(tok) + ")"
+		}
+	}
+	return strings.Join(tokens, `\s+`)
+}
+
 func selectorMatches(selectorText, selector string) bool {
-	component := regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(selector) + `([^A-Za-z0-9_-]|$)`)
+	component := regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + selectorPattern(selector) + `([^A-Za-z0-9_-]|$)`)
 	for _, part := range strings.Split(selectorText, ",") {
 		part = strings.Join(strings.Fields(part), " ")
 		if part == selector || component.MatchString(part) {
@@ -185,7 +212,8 @@ func selectorMatches(selectorText, selector string) bool {
 		// Compound ending in the target: span.badge, a.badge,
 		// .x.badge. Element targets (button) need a combinator
 		// boundary so .mybutton does not match.
-		if strings.HasSuffix(part, selector) && len(part) > len(selector) {
+		if len(part) > len(selector) && strings.EqualFold(part[len(part)-len(selector):], selector) &&
+			(strings.HasPrefix(selector, ".") || part[len(part)-len(selector):] == selector) {
 			before := part[len(part)-len(selector)-1]
 			if strings.HasPrefix(selector, ".") {
 				if before != '-' && before != '_' {
