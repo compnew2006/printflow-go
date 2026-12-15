@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -164,5 +165,56 @@ func TestPrimaryColorDerivation(t *testing.T) {
 	// A malformed stored value can never inject CSS: falls back.
 	if css := store.PrimaryColorCSS("red}body{display:none"); !strings.Contains(css, "--color-accent:#0b6e4f") {
 		t.Errorf("malformed CSS input did not fall back to default: %s", css)
+	}
+}
+
+// Sweep: EVERY base colour a tenant can pick (full 16-step RGB grid
+// = 4096 hexes, incl. light yellow/sky/white/black extremes) must
+// derive a palette whose accent-text clears 4.5:1 on every surface
+// it renders on, whose light focus ring clears 3:1 on every light
+// surface it outlines against, and whose on-accent text clears
+// 4.5:1 on accent/hover/active in both themes. Surfaces mirror the
+// tokens in static/style.css.
+func TestPrimaryPaletteContrastSweep(t *testing.T) {
+	lightSurfaces := []string{"#ffffff", "#f4f6f3", "#edf1ec", "#e4eae3"} // surface/raised, bg, muted, hover
+	darkSurfaces := []string{"#1b231e", "#232d26", "#2b372e"}             // surface, raised/muted, hover
+	failures := 0
+	check := func(base, what, fg, bg string, min float64) {
+		if ratio := store.ContrastRatio(fg, bg); ratio < min {
+			failures++
+			if failures <= 20 {
+				t.Errorf("%s %s %s on %s = %.2f, want >= %.1f", base, what, fg, bg, ratio, min)
+			}
+		}
+	}
+	hexes := []string{"#facc15", "#38bdf8", "#ffffff", "#000000", "#808080", "#fef08a"}
+	for r := 0; r <= 255; r += 17 {
+		for g := 0; g <= 255; g += 17 {
+			for b := 0; b <= 255; b += 17 {
+				hexes = append(hexes, fmt.Sprintf("#%02x%02x%02x", r, g, b))
+			}
+		}
+	}
+	for _, hex := range hexes {
+		p := store.DerivePrimaryPalette(hex)
+		for _, bg := range append([]string{p.Light.Soft}, lightSurfaces...) {
+			check(hex, "light accent-text", p.Light.Text, bg, 4.5)
+		}
+		for _, bg := range []string{"#ffffff", "#f4f6f3", "#e4eae3"} {
+			check(hex, "light focus", p.Light.Focus, bg, 3)
+		}
+		for _, fill := range []string{p.Light.Accent, p.Light.Hover, p.Light.Active} {
+			check(hex, "light on-accent", p.Light.OnAccent, fill, 4.5)
+		}
+		for _, bg := range append([]string{p.Dark.Soft}, darkSurfaces...) {
+			check(hex, "dark accent-text", p.Dark.Text, bg, 4.5)
+		}
+		for _, fill := range []string{p.Dark.Accent, p.Dark.Hover, p.Dark.Active} {
+			check(hex, "dark on-accent", p.Dark.OnAccent, fill, 4.5)
+		}
+		check(hex, "dark accent", p.Dark.Accent, "#1b231e", 4.5)
+	}
+	if failures > 20 {
+		t.Errorf("... and %d more contrast failures", failures-20)
 	}
 }

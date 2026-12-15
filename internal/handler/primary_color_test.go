@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"printflow-go/internal/handler"
+	"printflow-go/internal/store"
 )
 
 // Primary colour over HTTP: appearance page offers presets + custom
@@ -170,5 +172,28 @@ func TestPrimaryColorAppearanceFlow(t *testing.T) {
 	// Bad token: generic refusal, no CSS leak.
 	if status, _, _ := getPortal(t, ts, "/p/"+strings.Repeat("0", 64)+"/primary.css"); status == http.StatusOK {
 		t.Fatal("bad portal token served primary.css")
+	}
+
+	// Scoped storefront-request surface: page links its
+	// token-scoped CSS and the CSS serves; bad token refused.
+	_, _, raw, err := portalStore(sqldb).CreateStorefrontRequest(
+		context.Background(), store.StorefrontInput{
+			Name: "عميل اللون", Phone: "01012345678", BranchID: 1,
+			WorkType: store.StorefrontWorkTypes[0], Description: "فلاير",
+			Qty: 100, NeededBy: "2099-01-10",
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body, _ = getPortal(t, ts, "/r/"+raw)
+	if status != http.StatusOK || !strings.Contains(body, `href="/r/`+raw+`/primary.css"`) {
+		t.Fatalf("scoped request page = %d missing primary.css link; body: %s", status, body)
+	}
+	status, css, _ = getPortal(t, ts, "/r/"+raw+"/primary.css")
+	if status != http.StatusOK || !strings.Contains(css, "--color-accent:#0b6e4f") {
+		t.Fatalf("scoped request primary.css = %d; css: %s", status, css)
+	}
+	if status, _, _ := getPortal(t, ts, "/r/"+strings.Repeat("0", 64)+"/primary.css"); status == http.StatusOK {
+		t.Fatal("bad request token served primary.css")
 	}
 }

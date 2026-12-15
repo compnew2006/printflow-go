@@ -146,7 +146,12 @@
       }).join('');
     }
     function mix(c, other, t) {
-      return c.map(function (v, i) { return v + (other[i] - v) * t; });
+      // Round per channel exactly like the server's mix(): contrast
+      // is checked on the rounded colour that will be emitted, so
+      // the preview never passes a hex the saved palette fails.
+      return c.map(function (v, i) {
+        return Math.round(v + (other[i] - v) * t);
+      });
     }
     function luminance(c) {
       var rgb = c.map(function (v) {
@@ -161,6 +166,22 @@
       return (la + 0.05) / (lb + 0.05);
     }
     var WHITE = [255, 255, 255], BLACK = [0, 0, 0], DARK_SURFACE = [27, 35, 30];
+    // Surfaces accent-text/focus render on (style.css tokens),
+    // mirroring store.lightTextSurfaces etc.: checking only
+    // soft/white left yellow text at 3.90:1 on surface-hover.
+    var LIGHT_TEXT_SURFACES = [WHITE, [244, 246, 243], [237, 241, 236], [228, 234, 227]];
+    var LIGHT_FOCUS_SURFACES = [WHITE, [244, 246, 243], [228, 234, 227]];
+    var DARK_TEXT_SURFACES = [DARK_SURFACE, [35, 45, 38], [43, 55, 46]];
+    function ensureSurfaceContrast(base, toward, start, surfaces, min) {
+      for (var t = start; ; t += 0.01) {
+        if (t > 1) { t = 1; }
+        var c = mix(base, toward, t);
+        var ok = surfaces.every(function (bg) {
+          return contrast(c, bg) >= min;
+        });
+        if (ok || t >= 1) { return c; }
+      }
+    }
     function onAccentFor(base) {
       if (contrast(WHITE, base) >= 4.5) { return WHITE; }
       var tinted = mix(base, BLACK, 0.88);
@@ -176,15 +197,11 @@
       var vars = {};
       if (!dark) {
         var soft = mix(base, WHITE, 0.90);
-        var text = base, t;
-        for (t = 0; contrast(text, soft) < 4.5 && t < 1; t += 0.05) {
-          text = mix(base, BLACK, t + 0.05);
-        }
+        var text = ensureSurfaceContrast(base, BLACK, 0,
+          [soft].concat(LIGHT_TEXT_SURFACES), 4.5);
         var on = onAccentFor(base);
-        var focus = base;
-        for (t = 0; contrast(focus, WHITE) < 3 && t < 1; t += 0.05) {
-          focus = mix(base, BLACK, t + 0.05);
-        }
+        var focus = ensureSurfaceContrast(base, BLACK, 0,
+          LIGHT_FOCUS_SURFACES, 3);
         vars = {
           '--color-accent': base,
           '--color-accent-hover': ensureFill(mix(base, BLACK, 0.14), on),
@@ -205,12 +222,8 @@
               contrast(onDark, accent) >= 4.5) { break; }
         }
         var darkSoft = mix(base, DARK_SURFACE, 0.78);
-        var darkText = accent;
-        for (t2 = 0.30; t2 <= 1; t2 += 0.05) {
-          darkText = mix(base, WHITE, t2);
-          if (contrast(darkText, darkSoft) >= 4.5 &&
-              contrast(darkText, DARK_SURFACE) >= 4.5) { break; }
-        }
+        var darkText = ensureSurfaceContrast(base, WHITE, 0.30,
+          [darkSoft].concat(DARK_TEXT_SURFACES), 4.5);
         var hover = mix(accent, WHITE, 0.16);
         var active = mix(accent, BLACK, 0.12);
         if (contrast(onDark, active) < 4.5) { active = accent; }

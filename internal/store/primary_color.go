@@ -76,8 +76,15 @@ func (c rgb) mix(other rgb, t float64) rgb {
 var (
 	rgbWhite = rgb{255, 255, 255}
 	rgbBlack = rgb{0, 0, 0}
-	// Dark-theme surfaces from static/style.css (.app-shell.theme-dark).
-	rgbDarkSurface = rgb{0x1b, 0x23, 0x1e}
+	// Surfaces accent-text renders on, from static/style.css tokens.
+	// Light: surface/raised (white), bg, surface-muted, surface-hover
+	// (the darkest, so the binding one). Dark: surface, raised/muted,
+	// surface-hover (the lightest, binding). The derived soft tint is
+	// checked on top of these at each call site.
+	lightTextSurfaces  = []rgb{rgbWhite, {0xf4, 0xf6, 0xf3}, {0xed, 0xf1, 0xec}, {0xe4, 0xea, 0xe3}}
+	lightFocusSurfaces = []rgb{rgbWhite, {0xf4, 0xf6, 0xf3}, {0xe4, 0xea, 0xe3}}
+	darkTextSurfaces   = []rgb{{0x1b, 0x23, 0x1e}, {0x23, 0x2d, 0x26}, {0x2b, 0x37, 0x2e}}
+	rgbDarkSurface     = darkTextSurfaces[0]
 )
 
 // parseHexColor parses a normalised #rrggbb (NormalizePrimaryColor
@@ -174,6 +181,32 @@ func validatePrimaryColor(color string) error {
 	return nil
 }
 
+// ensureSurfaceContrast mixes base toward `toward` (starting at
+// start, 1% steps, each candidate rounded exactly as it will be
+// emitted) until the result clears min contrast on EVERY surface.
+// Terminates: toward is black or white, which clears every light
+// resp. dark surface. Checking only soft/white was the review
+// defect: text that passed on white failed on bg/muted/hover
+// (yellow accent-text was 3.90:1 on surface-hover).
+func ensureSurfaceContrast(base, toward rgb, start float64, surfaces []rgb, min float64) rgb {
+	for t := start; ; t += 0.01 {
+		if t > 1 {
+			t = 1
+		}
+		c := base.mix(toward, t)
+		ok := true
+		for _, bg := range surfaces {
+			if ContrastRatio(c.hex(), bg.hex()) < min {
+				ok = false
+				break
+			}
+		}
+		if ok || t >= 1 {
+			return c
+		}
+	}
+}
+
 // ensureFillContrast nudges a derived fill (hover/active) toward
 // `toward` until the on-accent text reads on it at min ratio.
 func ensureFillContrast(fill, on, toward rgb, min float64) rgb {
@@ -261,15 +294,18 @@ type PrimaryPalette struct {
 // accent, hover and active), hover/active darken toward black
 // (nudged back toward white when dark text needs it, e.g. a mid
 // grey), soft is a pale tint, accent-text darkens until it reads
-// on soft and white (>= 4.5:1), and the focus ring darkens until
-// it is visible on white (>= 3:1, WCAG non-text).
+// at >= 4.5:1 on soft AND white/surface, bg, surface-muted and
+// surface-hover, and the focus ring darkens until it is >= 3:1
+// (WCAG non-text) on white, bg and surface-hover.
 //
 // Dark: following the existing dark design (bright fill, dark text
 // on it), the accent lightens toward white until it reads on the
 // dark surface and the tinted near-black on-accent reads on it;
-// accent-text lightens until it reads on the dark soft tint and
-// surface. The loops always terminate: pure white clears every
-// dark check and pure black clears the light text check.
+// accent-text lightens until it reads at >= 4.5:1 on the dark
+// soft tint, surface, raised and surface-hover. The loops always
+// terminate: pure white clears every dark check and pure black
+// clears the light checks. All guarantees are pinned over a
+// 4096-colour grid by TestPrimaryPaletteContrastSweep.
 func DerivePrimaryPalette(hex string) PrimaryPalette {
 	base, ok := parseHexColor(hex)
 	if !ok {
@@ -277,17 +313,12 @@ func DerivePrimaryPalette(hex string) PrimaryPalette {
 	}
 
 	soft := base.mix(rgbWhite, 0.90)
-	text := base
-	for t := 0.0; ContrastRatio(text.hex(), soft.hex()) < 4.5 && t < 1; t += 0.05 {
-		text = base.mix(rgbBlack, t+0.05)
-	}
+	text := ensureSurfaceContrast(base, rgbBlack, 0,
+		append([]rgb{soft}, lightTextSurfaces...), 4.5)
 	onAccentLight := onAccentFor(base)
 	hoverLight := ensureFillContrast(base.mix(rgbBlack, 0.14), onAccentLight, rgbWhite, 4.5)
 	activeLight := ensureFillContrast(base.mix(rgbBlack, 0.26), onAccentLight, rgbWhite, 4.5)
-	focus := base
-	for t := 0.0; ContrastRatio(focus.hex(), "#ffffff") < 3 && t < 1; t += 0.05 {
-		focus = base.mix(rgbBlack, t+0.05)
-	}
+	focus := ensureSurfaceContrast(base, rgbBlack, 0, lightFocusSurfaces, 3)
 	light := PrimaryVariant{
 		Accent:      base.hex(),
 		Hover:       hoverLight.hex(),
@@ -314,14 +345,8 @@ func DerivePrimaryPalette(hex string) PrimaryPalette {
 		active = accent
 	}
 	darkSoft := base.mix(rgbDarkSurface, 0.78)
-	darkText := accent
-	for t := 0.30; t <= 1; t += 0.05 {
-		darkText = base.mix(rgbWhite, t)
-		if ContrastRatio(darkText.hex(), darkSoft.hex()) >= 4.5 &&
-			ContrastRatio(darkText.hex(), rgbDarkSurface.hex()) >= 4.5 {
-			break
-		}
-	}
+	darkText := ensureSurfaceContrast(base, rgbWhite, 0.30,
+		append([]rgb{darkSoft}, darkTextSurfaces...), 4.5)
 	dark := PrimaryVariant{
 		Accent:      accent.hex(),
 		Hover:       hover.hex(),
