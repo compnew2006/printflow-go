@@ -428,3 +428,9 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 - #215 merged main b0d0173: /settings/appearance primary colour — 7 presets + custom hex, per-tenant org_settings migration 077, server-generated CSS vars (CSP-safe) all pages incl POS/storefront/portal, light+dark, live preview, reset.
 - Automatic on-colour: dark primary -> white text, light (yellow #facc15) -> dark text; accent-text/focus contrast guaranteed >=4.5/3:1 on every surface, 4096-hex sweep test.
 - Limits: login/middleware error pages stay default green; semantic colours fixed. No release published; parent publishes.
+
+## POS 390px clipping fix (2026-12-15)
+- Instinct evidence 70405 (v0.4.1): POS open shift clipped ~20px at 390px. Reproduced headless at root font 18px (larger device font scale): scrollWidth 429, scrollLeft -38, body shifted right 38px. Root cause: shift-head «تفاصيل الوردية» link is a .filters pill with white-space:nowrap in a flex row — flex item cannot shrink below nowrap min-content (377px pill in 287px panel), widening the page; body-only overflow-x:clip did not stop html-level RTL scroll/shift.
+- Fix: .filters a wraps (max-width:100%, min-width:0, white-space:normal), html overflow-x:clip, same cap/wrap for .badge/.stage/.shell-back/button/.btn (review rounds: combined .badge,.stage rule and button base also wrap; guard test scans whole cascade incl. combined/multiline/descendant selectors, html overflow, max-width:none). Regression test TestNoPageLevelHorizontalOverflowGuards.
+- Verified headless 390px root-font 18px: POS open/cart/returns-modal/closed + dashboard/work-orders-new/tracking/appearance/reports/shop/customers all scrollWidth=390, scrollLeft=0, zero uncontained wide elements. Screenshots ~/workspace/your_files/printflow-pos390-fix/.
+- No release published; parent publishes, then Instinct re-verifies.

@@ -224,6 +224,11 @@ body:has(> .app-shell.theme-dark) { background: #121713; }
 html {
   -webkit-text-size-adjust: 100%;
   scrollbar-color: var(--color-border-strong) var(--color-bg);
+  /* clip on html too, not body alone: a wide nowrap pill inside
+     a panel otherwise widened the page and RTL shifted the whole
+     layout right, clipping the top bar (Instinct 2026-12-15,
+     POS open shift at 390px). Sticky keeps working with clip. */
+  overflow-x: clip;
 }
 
 body {
@@ -323,7 +328,10 @@ button, .btn {
   font-size: .9375rem;
   font-weight: var(--weight-semibold);
   line-height: var(--leading-control);
-  white-space: nowrap;
+  /* Long user-named buttons wrap inside the capped button
+     instead of spilling text outside the pill. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-on-accent);
   background: var(--color-accent);
   border: 1px solid var(--color-accent);
@@ -864,7 +872,8 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
   font-size: var(--text-sm);
   font-weight: 700;
   line-height: 1.5;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .stage-badge--grey { background: var(--color-stage-grey); }
 .stage-badge--purple { background: var(--color-stage-purple); }
@@ -885,7 +894,8 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.5;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .badge--success { background: var(--color-success-bg); border-color: var(--color-success-border); color: var(--color-success-text); }
 .badge--warning { background: var(--color-warning-bg); border-color: var(--color-warning-border); color: var(--color-warning-text); }
@@ -3170,6 +3180,9 @@ body.invoice-print-page .pay-code strong {
 .shell-back {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: var(--touch-min);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border-strong);
@@ -3478,7 +3491,7 @@ dialog {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.shell-back { white-space: nowrap; }
+.shell-back { white-space: normal; } /* long back labels wrap, never widen the page */
 
 /* Below desktop: search takes its own full-width row; the rest of
    the bar stays one row. Sidebar narrows, then collapses. */
@@ -3644,7 +3657,10 @@ td .btn, td button, td .btn-sm, td .input-sm {
   font-size: var(--text-xs);
   font-weight: 700;
   line-height: 1.5;
-  white-space: nowrap;
+  /* Long badge text (user category names, cart summaries) wraps
+     inside the capped pill instead of spilling out of it. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   vertical-align: middle;
 }
 .badge--success::before, .badge--warning::before,
@@ -3704,6 +3720,13 @@ a.badge:hover { border-color: var(--color-accent); }
 .filters a {
   display: inline-flex;
   align-items: center;
+  /* A long pill (POS shift-details link) wraps inside its panel:
+     nowrap + flex min-content widened the whole page at 390px
+     with a larger device font (Instinct 2026-12-15). */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
   min-height: var(--touch-min);
   padding: var(--space-1) var(--space-4);
   border: 1px solid var(--color-border-strong);
@@ -3713,7 +3736,7 @@ a.badge:hover { border-color: var(--color-accent); }
   font-size: var(--text-sm);
   font-weight: 600;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
 }
 .filters a:hover { background: var(--color-accent-soft); border-color: var(--color-accent); }
 .filters a.active {
