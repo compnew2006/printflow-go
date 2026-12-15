@@ -203,3 +203,40 @@ func TestActivityLogTxRollback(t *testing.T) {
 		t.Fatalf("after rollback total=%d err=%v, want 0", total, err)
 	}
 }
+
+// TestActivityDateFilterUsesLocalDay (Instinct): created_at is UTC
+// and display converts to server-local, so the From/To filter must
+// compare the LOCAL calendar day — an entry at 22:30 UTC is already
+// tomorrow in Cairo (UTC+2) and must match tomorrow's filter, not
+// today's.
+func TestActivityDateFilterUsesLocalDay(t *testing.T) {
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	if _, err := db.Exec(
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000006', 1, 'invoice.finalise', 'invoice', 'invLate', 1, '2026-12-15T22:30:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	st := newStore(t, db)
+	ctx := context.Background()
+	// Guard: this test only means something east of UTC.
+	var localDay string
+	if err := db.QueryRow(`SELECT date('2026-12-15T22:30:00.000Z', 'localtime')`).Scan(&localDay); err != nil {
+		t.Fatal(err)
+	}
+	if localDay != "2026-12-16" {
+		t.Skipf("server local day for 22:30Z is %s (TZ not east of UTC); run with TZ=Africa/Cairo", localDay)
+	}
+	entries, total, err := st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-12-16", To: "2026-12-16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invLate"})
+	entries, total, err = st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-12-15", To: "2026-12-15"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{})
+}
