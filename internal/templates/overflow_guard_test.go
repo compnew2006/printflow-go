@@ -97,8 +97,8 @@ const topbarButtonSelectors = ".shell-topbar button, .shell-topbar summary, .she
 var (
 	noWrapRe       = regexp.MustCompile(`(?i)(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre)([\s;!}]|$)`)
 	normalRe       = regexp.MustCompile(`(?i)white-space\s*:\s*normal\b`)
-	maxWidthCapRe  = regexp.MustCompile(`(?i)max-width\s*:\s*100%`)
-	maxWidthNoneRe = regexp.MustCompile(`(?i)max-width\s*:\s*(none|initial|unset|revert)\b`)
+	maxWidthCapRe  = regexp.MustCompile(`(?i)max-(width|inline-size)\s*:\s*100%`)
+	maxWidthNoneRe = regexp.MustCompile(`(?i)max-(width|inline-size)\s*:\s*(none|initial|unset|revert)\b`)
 	badOverflowRe  = regexp.MustCompile(`(?i)overflow(-x|-inline)?\s*:\s*(visible|auto|scroll|hidden|initial|unset|revert)\b`)
 	clipOverflowRe = regexp.MustCompile(`(?i)overflow-x\s*:\s*clip\b`)
 	commentRe      = regexp.MustCompile(`(?s)/\*.*?\*/`)
@@ -191,15 +191,18 @@ func cssBlocksFor(css, selector string) []string {
 func selectorPattern(selector string) string {
 	tokens := strings.Fields(selector)
 	for i, tok := range tokens {
-		if strings.HasPrefix(tok, ".") || strings.HasPrefix(tok, ":") {
+		if strings.HasPrefix(tok, ".") {
 			tokens[i] = regexp.QuoteMeta(tok)
+		} else if strings.HasPrefix(tok, ":") {
+			// Pseudo-classes are ASCII case-insensitive (:ROOT).
+			tokens[i] = "(?i:" + regexp.QuoteMeta(tok) + ")"
 		} else if j := strings.Index(tok, "."); j > 0 {
 			tokens[i] = "(?i:" + regexp.QuoteMeta(tok[:j]) + ")" + regexp.QuoteMeta(tok[j:])
 		} else {
 			tokens[i] = "(?i:" + regexp.QuoteMeta(tok) + ")"
 		}
 	}
-	return strings.Join(tokens, `\s+`)
+	return strings.Join(tokens, `\s*(?:>\s*|\s+)`)
 }
 
 func selectorMatches(selectorText, selector string) bool {
@@ -248,10 +251,24 @@ func TestOverflowGuardMutations(t *testing.T) {
 		"is badge":                   ":is(.badge,.stage){white-space:nowrap}",
 		"multiline list badge":       ".badge,\n.other{white-space:nowrap !important}",
 		"btn nowrap":                 ".btn{white-space:nowrap}",
-		"exception poisoning":        ".shell-topbar button, .pos-panel button{white-space:nowrap;max-width:none}",
+		"exception poisoning":        ".shell-topbar button, .pos-panel button{white-space:nowrap}",
 		"text-wrap nowrap":           ".badge{text-wrap:nowrap}",
 		"badge max-width none":       ".badge{max-width:none}",
 		"shell-back nowrap":          ".shell-back{white-space:pre}",
+		"element case button":        "BUTTON{white-space:nowrap}",
+		"element case html":          "HTML{overflow-x:visible}",
+		"element case filters A":     ".filters A{white-space:nowrap}",
+		"root alias html":            ":root{overflow-x:visible}",
+		"root alias uppercase":       ":ROOT{overflow-x:visible}",
+		"native nesting filters":     ".filters{a{white-space:nowrap}}",
+		"native nesting child":       ".filters{>a{white-space:nowrap}}",
+		"child combinator filters":   ".filters>a{white-space:nowrap}",
+		"child combinator case":      ".filters>A{white-space:nowrap}",
+		"text-wrap-mode nowrap":      ".badge{text-wrap-mode:nowrap}",
+		"overflow-inline visible":    "html{overflow-inline:visible}",
+		"overflow-x initial":         "html{overflow-x:initial}",
+		"max-width initial":          ".badge{max-width:initial}",
+		"max-inline-size none":       ".badge{max-inline-size:none}",
 	}
 	for name, rule := range bad {
 		if got := overflowViolations(static.StyleCSS + "\n" + rule); len(got) == 0 {
@@ -264,6 +281,7 @@ func TestOverflowGuardMutations(t *testing.T) {
 		"badge variant":      ".badge--success{white-space:nowrap}",
 		"btn variant":        ".btn-secondary{white-space:nowrap}",
 		"media badge normal": "@media (max-width:40rem){ .badge{white-space:normal} }",
+		"class case differs": ".BADGE{white-space:nowrap}",
 	}
 	for name, rule := range good {
 		if got := overflowViolations(static.StyleCSS + "\n" + rule); len(got) != 0 {
