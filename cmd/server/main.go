@@ -580,10 +580,7 @@ func runSeedDemo() error {
 // fails clearly and creates no tenant file. The returned close func
 // releases the system DB (tenant DBs are registry-owned).
 func openSeedTenant(slug string) (*sql.DB, func(), error) {
-	dataDir := os.Getenv("DATA_DIR")
-	if dataDir == "" {
-		dataDir = "./data" // same default as config.Load
-	}
+	dataDir := config.DefaultDataDir() // same resolution as the server
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, nil, fmt.Errorf("data dir: %w", err)
 	}

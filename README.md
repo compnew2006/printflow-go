@@ -134,7 +134,7 @@ cd printflow-go
 # and saved in data/first-login.txt, then opens your browser.
 # Optional overrides: SESSION_SECRET, PRINTFLOW_ADMIN_PASSWORD (first
 # run), HOST (default 127.0.0.1), PORT (default 8080; busy ports fall
-# through to the next ones), DATA_DIR (default ./data),
+# through to the next ones), DATA_DIR (default: existing ./data with system.db if present, else a data folder next to the binary),
 # PRINTFLOW_NO_BROWSER=1 to not open the browser (opening is not
 # terminal-gated, so headless servers/tests should set it).
 go run ./cmd/server
@@ -164,11 +164,11 @@ PF_TENANT_SLUG=demo ./printflow -seed-demo
 | Environment variable | Required? | What it does |
 |---|---|---|
 | `SESSION_SECRET` | No | Optional override. When unset, a random secret is generated once into `DATA_DIR/session-secret` (0600) and reused. Note: it does **not** currently sign sessions — sessions are random server-side tokens stored hashed in the database |
-| `PRINTFLOW_ADMIN_PASSWORD` | No | Optional first-run password for super-admin `admin`; when unset one is generated into `DATA_DIR/first-login.txt`. Forced change either way |
+| `PRINTFLOW_ADMIN_PASSWORD` | No | Optional first-run password for super-admin `admin`; when unset one is generated into `DATA_DIR/first-login.txt`. Forced change either way; while first login is pending the login page shows that file's path to local (loopback) visitors only (never the password) |
 | `HOST` | No (`127.0.0.1`) | Bind address; `0.0.0.0` serves a network |
 | `PRINTFLOW_NO_BROWSER` | No | `1` stops auto-opening the browser on startup (the only opt-out — opening works with no terminal, e.g. file-manager double-click) |
 | `PORT` | No (8080) | Listen port; if busy, the next ports up to +10 are tried and the real URL is printed |
-| `DATA_DIR` | No (`./data`) | Databases and uploaded-files directory |
+| `DATA_DIR` | No | Databases and uploaded-files directory. Default: an existing `./data` containing `system.db` in the working directory if present (older data is never silently moved), otherwise a `data` folder next to the binary, so double-clicking from anywhere finds the same data. Keep the binary in a writable folder and move `data/` with it |
 | `PF_TENANT_SLUG` | With `-seed-demo` only | Slug of the tenant to seed with demo data |
 
 ---

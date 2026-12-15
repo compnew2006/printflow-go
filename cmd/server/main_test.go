@@ -33,7 +33,7 @@ func TestConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Port != "8080" || cfg.DataDir != "./data" {
+	if cfg.Port != "8080" || filepath.Base(cfg.DataDir) != "data" {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }
