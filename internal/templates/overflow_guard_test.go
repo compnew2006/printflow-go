@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -57,8 +58,48 @@ func TestNoPageLevelHorizontalOverflowGuards(t *testing.T) {
 		if !strings.Contains(block, "max-width: 100%;") {
 			t.Errorf("%s lacks max-width: 100%%:\n%s", selector, block)
 		}
-		if strings.Contains(block, "white-space: nowrap;") {
-			t.Errorf("%s still nowrap:\n%s", selector, block)
+	}
+	// PR #217 review: a later combined rule (.badge, .stage) can
+	// reinstate nowrap at equal specificity and win the cascade,
+	// invisible to a first-block-only check. Scan EVERY rule
+	// whose selector list contains the target (combined selectors
+	// included): none may set nowrap, and wrap must be explicit
+	// somewhere in the cascade for badge/stage/shell-back/button.
+	for _, selector := range []string{".badge", ".stage", ".shell-back", "button"} {
+		blocks := cssBlocksFor(selector)
+		if len(blocks) == 0 {
+			t.Errorf("no CSS rules found for %s", selector)
+			continue
+		}
+		wraps := false
+		for _, block := range blocks {
+			if strings.Contains(block, "white-space: nowrap;") {
+				t.Errorf("%s rule still sets nowrap (wins cascade over wrap):\n%s", selector, block)
+			}
+			if strings.Contains(block, "white-space: normal;") {
+				wraps = true
+			}
+		}
+		if !wraps {
+			t.Errorf("%s: no rule sets white-space: normal — long text spills instead of wrapping", selector)
 		}
 	}
+}
+
+// cssBlocksFor returns every top-level rule block whose selector
+// list contains selector as a whole selector (so ".badge" matches
+// ".badge {" and ".badge, .stage {" but not ".badge--success {"
+// or "a.badge {").
+func cssBlocksFor(selector string) []string {
+	re := regexp.MustCompile(`(?m)^([^\n{}]*` + regexp.QuoteMeta(selector) + `[^\n{}]*)\{([^}]*)\}`)
+	var blocks []string
+	for _, m := range re.FindAllStringSubmatch(static.StyleCSS, -1) {
+		for _, part := range strings.Split(m[1], ",") {
+			if strings.TrimSpace(part) == selector {
+				blocks = append(blocks, m[0])
+				break
+			}
+		}
+	}
+	return blocks
 }

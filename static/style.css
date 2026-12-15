@@ -328,7 +328,10 @@ button, .btn {
   font-size: .9375rem;
   font-weight: var(--weight-semibold);
   line-height: var(--leading-control);
-  white-space: nowrap;
+  /* Long user-named buttons wrap inside the capped button
+     instead of spilling text outside the pill. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-on-accent);
   background: var(--color-accent);
   border: 1px solid var(--color-accent);
@@ -3654,7 +3657,10 @@ td .btn, td button, td .btn-sm, td .input-sm {
   font-size: var(--text-xs);
   font-weight: 700;
   line-height: 1.5;
-  white-space: nowrap;
+  /* Long badge text (user category names, cart summaries) wraps
+     inside the capped pill instead of spilling out of it. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   vertical-align: middle;
 }
 .badge--success::before, .badge--warning::before,
