@@ -59,7 +59,7 @@ func TestListTablesWrappedForStickyHeader(t *testing.T) {
 		"min-width: 100%;",
 		".table-wrap thead th {",
 		"position: sticky;",
-		".tabs a.active {",
+		".tabs a.active, .tabs a.active:visited, .tabs a.active:hover {",
 		".filter-bar {",
 		".pagination {",
 		".form-grid--3 {",
