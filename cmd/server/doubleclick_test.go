@@ -86,3 +86,52 @@ func TestDoubleClickFirstRunLogin(t *testing.T) {
 		t.Fatalf("login -> %d %s\n%s", resp.StatusCode, resp.Request.URL, body)
 	}
 }
+
+// TestBinaryFindsDataNextToItselfFromOtherCwd (Instinct v0.6.0):
+// launching the binary from a different working directory (shortcut,
+// file manager, another folder) with no DATA_DIR must create/use the
+// data folder NEXT TO THE BINARY, never a fresh one in the cwd.
+func TestBinaryFindsDataNextToItselfFromOtherCwd(t *testing.T) {
+	built := buildScenarioBinary(t)
+	installDir := t.TempDir()
+	bin := filepath.Join(installDir, "printflow")
+	raw, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	otherCwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Dir = otherCwd
+	env := []string{}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "SESSION_SECRET=") || strings.HasPrefix(kv, "DATA_DIR=") ||
+			strings.HasPrefix(kv, "PRINTFLOW_ADMIN_PASSWORD=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "PORT=0", "PRINTFLOW_NO_BROWSER=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+	_ = waitForListeningLine(t, stdout)
+	if _, err := os.Stat(filepath.Join(installDir, "data", "system.db")); err != nil {
+		t.Fatalf("data not created next to binary: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(otherCwd, "data")); !os.IsNotExist(err) {
+		t.Fatalf("data leaked into cwd %s (err=%v)", otherCwd, err)
+	}
+}

@@ -12,7 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
-{{if .UnlinkedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.UnlinkedMethods}}» مش مربوطة بمحفظة خزينة — البيع بيها مش هيتسجل في الخزينة. اربطها بمحفظة من «إعدادات نقطة البيع» تحت.</p>{{end}}
+{{if .UnlinkedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.UnlinkedMethods}}» مش مربوطة بمحفظة خزينة — البيع بيها هيترفض ومش هيتسجل. اربطها بمحفظة من «إعدادات نقطة البيع» تحت.</p>{{end}}
 
 <p class="filters pos-nav"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a> · <a href="/pos/reports">تقارير نقطة البيع</a></p>
 <p class="pos-shortcuts">اختصارات: <strong>F2</strong> بحث المنتج · <strong>F9</strong> إتمام البيع</p>
@@ -365,7 +365,7 @@
 </form>
 
 <h3>وسائل الدفع ومحافظ الخزينة</h3>
-<p class="note">كل وسيلة دفع مربوطة بمحفظة خزينة، والبيع بيها بيتنزل في المحفظة دي. الوسيلة اللي مش مربوطة البيع بيها مش بيظهر في الخزينة.</p>
+<p class="note">كل وسيلة دفع مربوطة بمحفظة خزينة، والبيع بيها بيتنزل في المحفظة دي. الوسيلة اللي مش مربوطة البيع بيها بيترفض لحد ما تتربط.</p>
 {{range .SettingsMethods}}
 <form method="post" action="/pos/methods/{{.PublicID}}/wallet" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
