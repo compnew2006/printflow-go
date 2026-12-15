@@ -191,17 +191,21 @@ type StorefrontInput struct {
 }
 
 // NormalizeEgyptianMobile normalises a WhatsApp mobile to the local
-// 01xxxxxxxxx form (+20 / 0020 / spaces / dashes accepted) and
-// reports whether it is a plausible Egyptian mobile
-// (010/011/012/015 + 8 digits). Anything else is refused — the
-// number is the customer's identity for reuse and follow-up, so a
-// junk number would orphan the request.
+// 01xxxxxxxxx form (+20 / 0020 / spaces / dashes / Arabic-Indic
+// digits accepted) and reports whether it is a plausible Egyptian
+// mobile (010/011/012/015 + 8 digits). Anything else is refused —
+// the number is the customer's identity for reuse and follow-up, so
+// a junk number would orphan the request.
 func NormalizeEgyptianMobile(raw string) (string, bool) {
 	var digits strings.Builder
 	for _, c := range strings.TrimSpace(raw) {
 		switch {
 		case c >= '0' && c <= '9':
 			digits.WriteRune(c)
+		case c >= '٠' && c <= '٩': // Arabic-Indic digits
+			digits.WriteRune('0' + (c - '٠'))
+		case c >= '۰' && c <= '۹': // Eastern Arabic digits
+			digits.WriteRune('0' + (c - '۰'))
 		case c == '+' && digits.Len() == 0:
 		case c == ' ' || c == '-' || c == '(' || c == ')':
 		default:
@@ -549,16 +553,34 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 }
 
 // customerByPhoneTx finds the earliest customer whose stored phone
-// normalises to phone, inside the caller's transaction (the dedupe
-// race guard: BEGIN IMMEDIATE serialises same-phone submits, so the
-// loser finds the winner's customer instead of minting a second).
-// Stored phones are free-form (staff may have typed +20…), so
-// candidates are narrowed by the last 9 digits and compared
-// normalised in Go — never a substring identity match.
+// OR whatsapp normalises to phone, inside the caller's transaction
+// (the dedupe race guard: BEGIN IMMEDIATE serialises same-phone
+// submits, so the loser finds the winner's customer instead of
+// minting a second). Stored numbers are free-form — staff may have
+// typed +20…, spaces/dashes inside the number, Arabic-Indic
+// digits, or put the mobile in the whatsapp field — so candidates
+// are narrowed by the last 4 digits in each digit script and
+// compared normalised in Go, never a substring identity match.
+// (Narrowing by more digits missed spaced/dashed stored forms and
+// duplicated the customer: walkthrough defect 2026-12-15.)
 func customerByPhoneTx(ctx context.Context, tx *sql.Tx, phone string) (Customer, bool, error) {
+	last4 := phone[len(phone)-4:]
+	patterns := []string{"%" + last4 + "%"}
+	for _, zero := range []rune{'٠', '۰'} {
+		var b strings.Builder
+		b.WriteByte('%')
+		for _, d := range last4 {
+			b.WriteRune(zero + (d - '0'))
+		}
+		b.WriteByte('%')
+		patterns = append(patterns, b.String())
+	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, public_id, name, phone, balance, created_at FROM customers
-		  WHERE phone LIKE ? ORDER BY id LIMIT 50`, "%"+phone[2:])
+		`SELECT id, public_id, name, phone, whatsapp, balance, created_at FROM customers
+		  WHERE phone LIKE ? OR phone LIKE ? OR phone LIKE ?
+		     OR whatsapp LIKE ? OR whatsapp LIKE ? OR whatsapp LIKE ?
+		  ORDER BY id LIMIT 500`,
+		patterns[0], patterns[1], patterns[2], patterns[0], patterns[1], patterns[2])
 	if err != nil {
 		return Customer{}, false, fmt.Errorf("find customer by phone: %w", err)
 	}
@@ -566,13 +588,15 @@ func customerByPhoneTx(ctx context.Context, tx *sql.Tx, phone string) (Customer,
 	for rows.Next() {
 		var cust Customer
 		var balance int64
-		if err := rows.Scan(&cust.ID, &cust.PublicID, &cust.Name, &cust.Phone,
+		if err := rows.Scan(&cust.ID, &cust.PublicID, &cust.Name, &cust.Phone, &cust.WhatsApp,
 			&balance, &cust.CreatedAt); err != nil {
 			return Customer{}, false, fmt.Errorf("scan customer by phone: %w", err)
 		}
-		if normalised, ok := NormalizeEgyptianMobile(cust.Phone); ok && normalised == phone {
-			cust.Balance = money.Piaster(balance)
-			return cust, true, nil
+		for _, stored := range []string{cust.Phone, cust.WhatsApp} {
+			if normalised, ok := NormalizeEgyptianMobile(stored); ok && normalised == phone {
+				cust.Balance = money.Piaster(balance)
+				return cust, true, nil
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -117,6 +117,11 @@ func TestCatalogProductTabsSizesAvailability(t *testing.T) {
 		!strings.Contains(body, "بانر كتالوج") || !strings.Contains(body, "كبير") {
 		t.Fatalf("shop = %d, want available product + ready size; body: %s", status, body)
 	}
+	// The product renders in ONE shop section, not duplicated
+	// across the legacy list and the orderable grid.
+	if n := strings.Count(body, "بانر كتالوج"); n != 1 {
+		t.Fatalf("shop renders product %d times, want exactly 1; body: %s", n, body)
+	}
 
 	// Availability off: product leaves the shop and the POS grid,
 	// but stays in the catalog list marked unavailable.
