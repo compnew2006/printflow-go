@@ -67,6 +67,7 @@ var activityActionLabels = map[string]string{
 	"pos.shift.close":          "قفل وردية كاشير",
 	"pos.terminal.create":      "أضاف نقطة بيع",
 	"pos.method.create":        "أضاف وسيلة دفع",
+	"pos.method.wallet":        "ربط وسيلة دفع بمحفظة خزينة",
 	"pos.product.create":       "أضاف منتج نقطة بيع",
 	"bom.create":               "ربط خامة بمنتج (BOM)",
 	"bom.delete":               "حذف خامة منتج (BOM)",

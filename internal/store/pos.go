@@ -249,7 +249,13 @@ func posBranch(branchID int64) int64 {
 // EnsurePOSDefaults seeds a branch's default terminal + cash/card/
 // transfer methods when missing (branch 1 is seeded by migration 039;
 // a branch created later gets them on first POS use). Idempotent via
-// the UNIQUE(branch_id, name) constraints.
+// the UNIQUE(branch_id, name) constraints. It also guarantees the
+// cash method is wallet-linked (migration 078 does the same for
+// existing tenants): a branch with no wallet gets the default
+// «خزنة الكاشير», and an unlinked cash method is linked to the
+// branch's earliest wallet — a cash sale must always write its
+// treasury movement. Card/transfer links stay the owner's choice;
+// the POS page warns while they are unlinked.
 func (s *Store) EnsurePOSDefaults(ctx context.Context, branchID int64) error {
 	branchID = posBranch(branchID)
 	for _, seed := range []struct{ table, name, kind string }{
@@ -274,6 +280,24 @@ func (s *Store) EnsurePOSDefaults(ctx context.Context, branchID int64) error {
 		if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
 			return fmt.Errorf("seed pos default %s: %w", seed.name, err)
 		}
+	}
+	walletPublicID, err := newPublicID()
+	if err != nil {
+		return fmt.Errorf("generate pos default wallet public id: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO wallets (public_id, name, kind, branch_id)
+		 SELECT ?, 'خزنة الكاشير', 'cash', ?
+		 WHERE NOT EXISTS (SELECT 1 FROM wallets WHERE branch_id = ?)`,
+		walletPublicID, branchID, branchID); err != nil {
+		return fmt.Errorf("seed pos default wallet: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE pos_payment_methods
+		 SET wallet_id = (SELECT MIN(id) FROM wallets WHERE branch_id = ?)
+		 WHERE branch_id = ? AND kind = 'cash' AND wallet_id IS NULL`,
+		branchID, branchID); err != nil {
+		return fmt.Errorf("link pos cash method wallet: %w", err)
 	}
 	return nil
 }
@@ -392,6 +416,61 @@ func (s *Store) CreatePOSPaymentMethod(ctx context.Context, m POSPaymentMethod, 
 		return POSPaymentMethod{}, fmt.Errorf("commit create pos method: %w", err)
 	}
 	m.ID, m.PublicID, m.Active = id, publicID, true
+	return m, nil
+}
+
+// SetPOSPaymentMethodWallet (re)links a payment method to a
+// treasury wallet of the method's own branch — the visible fix for
+// a method seeded/created without a wallet, whose sales wrote no
+// treasury movement. The method must be visible under sc; an
+// unknown method is ErrPOSNotFound, an unknown wallet
+// ErrWalletNotFound, a cross-branch wallet ErrValidation.
+func (s *Store) SetPOSPaymentMethodWallet(ctx context.Context, methodPublicID string, walletID int64, sc BranchScope, actorID int64) (POSPaymentMethod, error) {
+	if walletID <= 0 {
+		return POSPaymentMethod{}, validationErrorf("اختار محفظة الخزينة اللي هتتربط بيها وسيلة الدفع")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("begin set pos method wallet: %w", err)
+	}
+	defer tx.Rollback()
+	var m POSPaymentMethod
+	var active int
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, public_id, name, kind, fee_bps, COALESCE(wallet_id, 0), branch_id, active
+		 FROM pos_payment_methods WHERE public_id = ?`, methodPublicID,
+	).Scan(&m.ID, &m.PublicID, &m.Name, &m.Kind, &m.FeeBps, &m.WalletID, &m.BranchID, &active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return POSPaymentMethod{}, ErrPOSNotFound
+	}
+	if err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("pos method lookup: %w", err)
+	}
+	if !sc.CrossBranch && m.BranchID != sc.BranchID {
+		return POSPaymentMethod{}, ErrPOSNotFound
+	}
+	var walletBranch int64
+	err = tx.QueryRowContext(ctx, "SELECT branch_id FROM wallets WHERE id = ?", walletID).Scan(&walletBranch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return POSPaymentMethod{}, ErrWalletNotFound
+	}
+	if err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("pos method wallet lookup: %w", err)
+	}
+	if walletBranch != m.BranchID {
+		return POSPaymentMethod{}, validationErrorf("المحفظة دي من فرع تاني غير فرع وسيلة الدفع")
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE pos_payment_methods SET wallet_id = ? WHERE id = ?`, walletID, m.ID); err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("set pos method wallet: %w", err)
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "pos.method.wallet", "pos_payment_method", m.PublicID, m.BranchID); err != nil {
+		return POSPaymentMethod{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return POSPaymentMethod{}, fmt.Errorf("commit set pos method wallet: %w", err)
+	}
+	m.WalletID, m.Active = walletID, active == 1
 	return m, nil
 }
 
