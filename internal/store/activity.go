@@ -55,7 +55,10 @@ type ActivityEntry struct {
 
 // ActivityFilter narrows ListActivity. Every non-empty field filters
 // server-side; fields AND together. From/To are inclusive YYYY-MM-DD
-// calendar days (compared against date(created_at)). UserID <= 0,
+// calendar days in server-local time (created_at is stored UTC
+// and displayed local, so the filter compares
+// date(created_at, 'localtime') — the reports' convention).
+// UserID <= 0,
 // empty Action/Table/Q mean "no filter". Page is 1-based; < 1 is 1.
 type ActivityFilter struct {
 	From   string
@@ -199,11 +202,11 @@ func activityWhere(sc BranchScope, f ActivityFilter) (string, []any, error) {
 		return "", nil, validationErrorf("تاريخ البداية بعد تاريخ النهاية — راجع الفترة")
 	}
 	if from != "" {
-		conds = append(conds, "date(a.created_at) >= ?")
+		conds = append(conds, "date(a.created_at, 'localtime') >= ?")
 		args = append(args, from)
 	}
 	if to != "" {
-		conds = append(conds, "date(a.created_at) <= ?")
+		conds = append(conds, "date(a.created_at, 'localtime') <= ?")
 		args = append(args, to)
 	}
 	if f.UserID > 0 {
