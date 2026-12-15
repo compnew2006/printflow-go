@@ -152,6 +152,16 @@
   --control-padding-inline: 1rem;
   --touch-min: 2.75rem; /* 44px */
   --touch-pos: 3rem; /* 48px: cashier targets, hit fast all shift */
+
+  /* Height of the sticky shell chrome a page-level sticky bar
+     must clear: below 80rem the top bar is two rows (controls +
+     search, ~110px); from 80rem it is one 3.75rem row plus the
+     sticky sub-bar (~56px). Page sticky bars stick at this
+     offset instead of sliding under the top bar. */
+  --sticky-offset: 6.9375rem; /* 111px: two-row top bar */
+}
+@media (min-width: 80rem) {
+  :root { --sticky-offset: 7.375rem; /* 118px: top bar + sub-bar */ }
 }
 
 /* Dark theme: the shell carries .theme-dark (user preference,
@@ -1872,17 +1882,29 @@ body.workorder-page .totals, body.invoice-page .totals {
    CSS — no script, CSP-safe; offset is active before any jump. */
 body.workorder-page .tabs {
   position: sticky;
-  top: var(--space-2);
+  /* Below the sticky shell top bar (+ sub-bar on desktop):
+     top: var(--space-2) slid the pills under the top bar while
+     scrolling, hiding them (simulation P2, 2026-12-15). */
+  top: var(--sticky-offset);
   z-index: 6;
   flex-wrap: nowrap;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
+  scroll-padding-inline: var(--space-4);
   gap: var(--space-2);
   margin-bottom: var(--space-5);
   padding-block: var(--space-2);
+  padding-inline: var(--space-2);
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
+}
+/* End spacer: padding-inline-end of a scroll container is not
+   reachable in every RTL engine, so the last pricing tabs could
+   not be scrolled fully into view; a flex spacer always is. */
+body.workorder-page .tabs::after {
+  content: "";
+  flex: 0 0 var(--space-2);
 }
 body.workorder-page .tabs a {
   display: inline-flex;
@@ -1929,11 +1951,21 @@ body.workorder-page main > h2 {
   margin-top: var(--space-10);
   padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
-  scroll-margin-top: 5rem;
+  /* Clear top bar + sub-bar + the sticky tab bar itself. */
+  scroll-margin-top: calc(var(--sticky-offset) + 5rem);
 }
 body.workorder-page main > h2:target { color: var(--color-accent-text); }
 body.workorder-page .row { gap: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
 body.workorder-page .row label { margin-bottom: 0; min-width: 0; }
+/* Machine picker: name + plate/impression price clipped at one
+   grid column (~172px on desktop); span two so the whole label
+   reads, smaller type as a second guard (simulation P3). */
+@media (min-width: 40rem) {
+  body.workorder-page .row label:has(> select[name="machine_id"]) {
+    grid-column: span 2;
+  }
+}
+body.workorder-page select[name="machine_id"] { font-size: var(--text-sm); }
 /* Price tiers read as من / لحد / السعر triples at every width. */
 body.workorder-page .tier-row {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2080,7 +2112,6 @@ body.invoice-page .finalise-form {
 }
 
 @media (max-width: 40rem) {
-  body.workorder-page .tabs { top: var(--space-1); }
   body.workorder-page main > h2 { margin-top: var(--space-8); }
   body.workorder-page .tier-row { gap: var(--space-2); }
   body.workorder-page .totals, body.invoice-page .totals { max-width: none; }
