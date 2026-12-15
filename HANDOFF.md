@@ -477,3 +477,5 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 
 ## Activity date filter local day (Instinct, 2026-12-16)
 - `ListActivity` From/To now compares `date(created_at, 'localtime')` (reports convention): created_at is UTC, display is server-local, so an entry after local midnight no longer hides under the previous UTC day. Pinned by TZ=Africa/Cairo test (skips when server TZ is not east of UTC).
+## Customer phone_norm (Instinct, 2026-12-16)
+- Migration 079 adds `customers.phone_norm/whatsapp_norm` (normalised Egyptian mobile or ''), backfilled in SQL with NormalizeEgyptianMobile's rules, maintained on AddCustomer/UpdateCustomer/merge/storefront-create. Storefront dedupe matches norm columns exactly (mixed Arabic/Latin digits + separators no longer duplicate), legacy last-4 scan only for norm-empty rows written outside maintained paths. Customer search with a phone-shaped query also matches norm columns.
