@@ -239,3 +239,40 @@ func TestStyleLargeSurfacesNeutral(t *testing.T) {
 		}
 	}
 }
+
+// Simulation fix P1 (2026-12-15): the active sub-bar chip rendered
+// green-on-green — a:not(.btn):visited (0,2,1) outranked
+// .shell-chip.is-active (0,2,0), so a visited active chip took
+// --color-accent-text on the --color-accent fill and its label
+// vanished. Every accent-filled active link must pin its
+// on-accent text in :visited and :hover too, with specificity
+// above the global visited/hover link rules. --color-on-accent
+// itself is derived per tenant primary (dark on light colours)
+// and contrast-swept in internal/store, so this holds for light
+// tenant colours as well.
+func TestStyleActivePillOnAccentText(t *testing.T) {
+	for _, sel := range []string{
+		".shell-subbar .shell-chip.is-active",
+		".shell-subbar .shell-chip.is-active:visited",
+		".shell-subbar .shell-chip.is-active:hover",
+		".tabs a.active:visited",
+		".tabs a.active:hover",
+		".filters a.active:visited",
+		".filters a.active:hover",
+	} {
+		i := strings.Index(StyleCSS, sel)
+		if i < 0 {
+			t.Errorf("style.css missing active-pill rule %q", sel)
+			continue
+		}
+		rest := StyleCSS[i:]
+		end := strings.Index(rest, "}")
+		if end < 0 {
+			t.Fatalf("unterminated rule %q", sel)
+		}
+		if block := rest[:end]; !strings.Contains(block, "color: var(--color-on-accent)") &&
+			!strings.Contains(block, "color:var(--color-on-accent)") {
+			t.Errorf("active-pill rule %q does not pin on-accent text: %s", sel, block)
+		}
+	}
+}

@@ -448,3 +448,6 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 - SESSION_SECRET env overrides; unset -> random secret persisted DATA_DIR/session-secret (0600), reused.
 - PRINTFLOW_ADMIN_PASSWORD env overrides first run; unset on empty system DB -> generated password shown in console + DATA_DIR/first-login.txt (0600), forced change, file deleted immediately on password change (startup cleanup backstop); password printed only on interactive console, not in ordinary redirected output (explicit TTY check via go-isatty, PR #224); password change revokes other sessions and rotates current. Login slug system / admin.
 - Env behaviour backward compatible. No release published; parent publishes (start-printflow.bat no longer needed).
+
+## Simulation visual fixes batch (2026-12-15)
+- P1 active sub-bar chip green-on-green: `a:not(.btn):visited` (0,2,1) outranked `.shell-chip.is-active` (0,2,0), so a visited active chip took accent-text on the accent fill and the label vanished (dashboard/work-order/tracking/store requests). Fix pins on-accent text for `.shell-subbar .shell-chip.is-active` in `:visited`/`:hover` too, same pinning for `.tabs a.active`/`.filters a.active`; on-accent is tenant-derived (dark on light primaries, contrast-swept >= 4.5:1). Guard: `TestStyleActivePillOnAccentText`. No release; parent publishes.
