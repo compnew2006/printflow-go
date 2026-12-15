@@ -482,3 +482,5 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 
 ## Sticky pricing tabs font zoom (Instinct, 2026-12-16)
 - Headless-measured real work-order page at 390/768/1280/1440 x root font 16/18/20: CSS rem --sticky-offset under-measured wrapped chrome (390/20 topbar 202px vs 139px offset — tabs hidden under it; desktop sub-bar overlap too). live.js now measures sticky topbar (+subbar when sticky) and publishes --sticky-offset in px on load/resize/ResizeObserver; CSS rem stays no-JS fallback. Re-measured: tabs top >= chrome bottom and section heading below tabs at all 12 combos, no page h-overflow.
+## Monthly refunds + discount allocation (Instinct, 2026-12-16)
+- MonthlySummary.GrossProfit now deducts POS refunds at ex-VAT share (refundExVAT, same basis as job profitability; new POSRefunds field + report row). Invoice discount and refunds are allocated to cost-known lines by known-gross/invoice-gross share instead of charging the whole discount to known profit; SalesDiscount still reports the full discount. All-known invoices: monthly gross == job profitability profit.

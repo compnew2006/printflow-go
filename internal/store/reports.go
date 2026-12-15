@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"sort"
 	"time"
 
@@ -195,7 +196,14 @@ type MonthlySummary struct {
 	// when every line's cost is known, where it then equals job
 	// profitability's profit plus POS refunds (refunds are not
 	// deducted here). VAT is not revenue and never enters profit.
-	CostKnown             money.Piaster
+	CostKnown money.Piaster
+	// POSRefunds is the ex-VAT share of POS refunds against the
+	// period's invoices that was deducted from GrossProfit: the
+	// same refundExVAT basis as job profitability, allocated to
+	// cost-known lines by their share of each invoice's gross
+	// (like the discount), so with every line cost-known monthly
+	// gross equals job profitability profit exactly.
+	POSRefunds            money.Piaster
 	CostKnownLines        int
 	CostUnknownLines      int
 	CostUnknownSubtotal   money.Piaster
@@ -274,10 +282,14 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		fee          int64 // stored POS surcharge (migration 042)
 		vatBps       int   // invoice VAT snapshot (migration 051)
 		rateMicro    int64 // invoice exchange-rate snapshot (migration 052)
+		refunded     int64 // POS refunds against the invoice (incl VAT+fee)
+		knownGross   int64 // cost-known lines' gross, base currency
+		grossBase    int64 // all lines' gross, base currency
 	}
 	invoices := map[int64]*invoiceRef{}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount, i.vat_bps, i.exchange_rate_micro
+		`SELECT i.id, i.customer_id, COALESCE(c.name, ''), i.discount_pct, i.fee_amount, i.vat_bps, i.exchange_rate_micro,
+		        COALESCE((SELECT SUM(amount) FROM pos_sales WHERE invoice_id = i.id AND kind = 'refund'), 0)
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
@@ -288,7 +300,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		var id int64
 		var customerID sql.NullInt64
 		ref := &invoiceRef{}
-		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee, &ref.vatBps, &ref.rateMicro); err != nil {
+		if err := rows.Scan(&id, &customerID, &ref.customerName, &ref.discountPct, &ref.fee, &ref.vatBps, &ref.rateMicro, &ref.refunded); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan report invoice: %w", err)
 		}
@@ -350,6 +362,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		if ref := invoices[invoiceID]; ref != nil {
 			ref.subtotal += lineSubtotal
 			lineBase = money.ConvertMinor(lineBase, ref.rateMicro)
+			ref.grossBase += int64(lineBase)
 		}
 		svc := services[label]
 		if svc == nil {
@@ -369,6 +382,9 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		}
 		sum.CostKnownLines++
 		knownSubtotal += int64(lineBase)
+		if ref := invoices[invoiceID]; ref != nil {
+			ref.knownGross += int64(lineBase)
+		}
 		acc := accByInvoice[invoiceID]
 		if acc == nil {
 			acc = &costAcc{}
@@ -419,11 +435,10 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 
 	// Per-invoice discount + VAT (InvoiceTotals semantics), then
 	// aggregate; top customers from the same per-invoice grand
-	// totals. The discount is revenue given up, so it also comes
-	// off GrossProfit (it is not allocated per line: with
-	// cost-unknown lines present this understates known-line profit
-	// by the unknown lines' share of the discount — the honest
-	// direction, and exact when every line's cost is known).
+	// totals. The discount is revenue given up, so its cost-known
+	// share comes off GrossProfit; POS refunds likewise at their
+	// ex-VAT share (refundExVAT, job profitability's basis),
+	// allocated by the same known-gross ratio.
 	customers := map[int64]*TopCustomer{}
 	for _, ref := range invoices {
 		totals := TotalsWithFeeVAT(money.Piaster(ref.subtotal), ref.discountPct, money.Piaster(ref.fee), ref.vatBps)
@@ -433,16 +448,44 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		// SalesSubtotal + VAT == SalesGrand invariant holds exact.
 		grandBase := money.ConvertMinor(totals.Grand, ref.rateMicro)
 		vatBase := money.ConvertMinor(totals.VAT, ref.rateMicro)
-		sum.SalesDiscount += money.ConvertMinor(totals.Discount, ref.rateMicro)
+		discountBase := money.ConvertMinor(totals.Discount, ref.rateMicro)
+		sum.SalesDiscount += discountBase
+		// Allocate discount + refunds to cost-known lines by their
+		// share of the invoice gross (half-up, capped at the whole).
+		knownShare := func(amount money.Piaster) money.Piaster {
+			if amount <= 0 || ref.knownGross <= 0 || ref.grossBase <= 0 {
+				return 0
+			}
+			if ref.knownGross >= ref.grossBase {
+				return amount
+			}
+			// big.Int: amount x knownGross overflows int64 on
+			// large invoices (same care as refundExVAT).
+			num := big.NewInt(int64(amount))
+			num.Mul(num, big.NewInt(ref.knownGross))
+			den := big.NewInt(ref.grossBase)
+			num.Add(num, new(big.Int).Div(den, big.NewInt(2))) // half-up
+			share := money.Piaster(new(big.Int).Div(num, den).Int64())
+			if share > amount {
+				return amount
+			}
+			return share
+		}
+		sum.GrossProfit -= knownShare(discountBase)
+		revenue := money.ConvertMinor(totals.Net+totals.Fee, ref.rateMicro)
+		refundShare := knownShare(refundExVAT(money.Piaster(ref.refunded), revenue, grandBase))
+		sum.POSRefunds += refundShare
+		sum.GrossProfit -= refundShare
 		// The POS fee is revenue before VAT (never in the VAT base),
 		// so it joins SalesSubtotal and the invariant
 		// SalesSubtotal + VAT == SalesGrand holds; with no cost of
 		// its own it is also gross profit, like the grossed-up fee
-		// line it replaced.
+		// line it replaced — allocated to cost-known lines by the
+		// same share as discount/refunds.
 		sum.SalesSubtotal += grandBase - vatBase
 		sum.VAT += vatBase
 		sum.SalesGrand += grandBase
-		sum.GrossProfit += money.ConvertMinor(totals.Fee, ref.rateMicro)
+		sum.GrossProfit += knownShare(money.ConvertMinor(totals.Fee, ref.rateMicro))
 		if ref.customerID > 0 {
 			top := customers[ref.customerID]
 			if top == nil {
@@ -453,7 +496,6 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 			top.Grand += grandBase
 		}
 	}
-	sum.GrossProfit -= sum.SalesDiscount
 	for _, top := range customers {
 		sum.TopCustomers = append(sum.TopCustomers, *top)
 	}

@@ -67,3 +67,59 @@ func TestMonthlySummaryUsesBOMMaterialCost(t *testing.T) {
 		t.Fatalf("job profit %d != report gross profit %d, want agreement", totals.Profit, sum.GrossProfit)
 	}
 }
+
+// TestMonthlySummaryRefundsAndDiscountAllocation (Instinct): POS
+// refunds hit monthly gross at their ex-VAT share, consistently
+// with job profitability, and the invoice discount is allocated
+// to cost-known lines by their share of the invoice gross instead
+// of charging the whole discount against known-line profit.
+func TestMonthlySummaryRefundsAndDiscountAllocation(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	stmts := []string{
+		// Invoice 1: all cost-known. Gross 5700, cost 700, VAT 798,
+		// grand 6498; half refunded (3249 incl VAT = 2850 ex-VAT).
+		`INSERT INTO invoices (id, public_id, number, status, created_by, created_at, branch_id)
+		 VALUES (1, 'inv000000000000000000001', '1', 'finalised', 1, '2026-12-10T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (1, 1, 'منتج', 1, 5700, 5700, '{"cost_piasters":700}', 1)`,
+		// Invoice 2: gross 10000, 10% discount; known line 6000
+		// (cost 3000), unknown line 4000. Discount 1000, known
+		// share 600. Grand 10260, half refunded 5130 = 4500 ex-VAT,
+		// known share 2700.
+		`INSERT INTO invoices (id, public_id, number, status, discount_pct, created_by, created_at, branch_id)
+		 VALUES (2, 'inv000000000000000000002', '2', 'finalised', 10, 1, '2026-12-10T13:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (2, 2, 'معروف', 1, 6000, 6000, '{"cost_piasters":3000}', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (3, 2, 'مجهول', 1, 4000, 4000, '{}', 1)`,
+		`INSERT INTO pos_terminals (id, public_id, name, branch_id) VALUES (99, 'trm000000000000000000001', 'كاشير', 1)`,
+		`INSERT INTO pos_shifts (id, public_id, terminal_id, branch_id, status) VALUES (99, 'shf000000000000000000001', 99, 1, 'closed')`,
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+		 VALUES ('ref000000000000000000001', 99, 1, 'cash', 'refund', 3249, 1)`,
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+		 VALUES ('ref000000000000000000002', 99, 2, 'cash', 'refund', 5130, 1)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3})
+	sum, err := s.MonthlySummary(ctx, store.BranchScope{BranchID: 1}, "2026-12-01", "2026-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Allocated refunds deducted: 2850 (inv1, all known) + 2700
+	// (inv2 known share) = 5550.
+	if sum.POSRefunds != 5550 {
+		t.Fatalf("POS refunds deducted = %d, want 5550", sum.POSRefunds)
+	}
+	// Gross: inv1 5700-700-2850=2150; inv2 6000-3000-600-2700=-300.
+	if sum.GrossProfit != 1850 {
+		t.Fatalf("gross profit = %d, want 1850 (2150 + -300)", sum.GrossProfit)
+	}
+	if sum.SalesDiscount != 1000 {
+		t.Fatalf("sales discount = %d, want 1000 (full discount still reported)", sum.SalesDiscount)
+	}
+}
