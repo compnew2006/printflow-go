@@ -171,19 +171,30 @@ type MonthlySummary struct {
 	SalesGrand    money.Piaster
 	AvgOrder      money.Piaster // SalesGrand / InvoiceCount, 0 when none
 
-	// Cost/profit from the pricing_json TRUE cost (pricingJSONCost:
-	// the line's total cost as the calculators record it — not per
-	// unit; an external line's margin is profit, never cost). Lines
-	// without a usable cost are unknown: counted, subtotalled
+	// Cost/profit on the same effective-cost basis as job
+	// profitability (JobProfitability): the pricing_json TRUE cost
+	// (pricingJSONCost: the line's total cost as the calculators
+	// record it — not per unit; an external line's margin is
+	// profit, never cost) PLUS BOM material actually deducted
+	// (stock_consumptions snapshot), with the paper_cost_piasters
+	// part of the pricing cost removed only where deducted
+	// material replaced it (same line first, then the invoice's
+	// remaining material as the cap) — paper is neither counted
+	// twice nor made to vanish. A line whose cost is known either
+	// way (pricing record or a BOM deduction) is cost-known; a
+	// line with neither is unknown: counted, subtotalled
 	// (CostUnknownSubtotal is their GROSS line sum, before discount
 	// and VAT, like TopService.Amount), and excluded from
-	// GrossProfit. GrossProfit is therefore (cost-known lines'
-	// gross subtotal) - CostKnown - SalesDiscount: the period's
+	// GrossProfit — never silently zeroed into it. CostKnown is
+	// the effective cost (material + other) of the cost-known
+	// lines, so GrossProfit = (cost-known lines' gross subtotal)
+	// - CostKnown - SalesDiscount (+ POS fees below): the period's
 	// whole discount comes off (summarySales), unallocated per
 	// line, so with cost-unknown lines present it understates
 	// known-line profit by their share of the discount — exact
-	// when every line's cost is known. VAT is not revenue and
-	// never enters profit.
+	// when every line's cost is known, where it then equals job
+	// profitability's profit plus POS refunds (refunds are not
+	// deducted here). VAT is not revenue and never enters profit.
 	CostKnown             money.Piaster
 	CostKnownLines        int
 	CostUnknownLines      int
@@ -292,11 +303,25 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	sum.InvoiceCount = len(invoices)
 
 	// Lines of those invoices: subtotals, cost, top services — all
-	// recomputed from qty x unit_price and pricing_json.
+	// recomputed from qty x unit_price, pricing_json and the BOM
+	// material actually deducted per line (stock_consumptions).
 	services := map[string]*TopService{}
 	var knownSubtotal int64
+	// Per-invoice effective-cost accumulator, mirroring
+	// JobProfitability: pricing cost, paper replaced by same-line
+	// material, remaining paper awaiting the invoice material cap,
+	// and total material deducted on the invoice.
+	type costAcc struct {
+		cost           int64
+		replaced       int64
+		remainingPaper int64
+		material       int64
+	}
+	accByInvoice := map[int64]*costAcc{}
 	lineRows, err := s.db.QueryContext(ctx,
-		`SELECT l.invoice_id, l.label, l.qty, l.unit_price, l.pricing_json
+		`SELECT l.invoice_id, l.label, l.qty, l.unit_price, l.pricing_json,
+		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_line_id = l.id), 0),
+		        (SELECT COUNT(*) FROM stock_consumptions WHERE invoice_line_id = l.id)
 		 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause,
 		append([]any{InvoiceStatusFinalised, from, to}, scopeArgs...)...)
@@ -308,8 +333,9 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		var invoiceID int64
 		var label, pricingJSON string
 		var qty int
-		var unitPrice int64
-		if err := lineRows.Scan(&invoiceID, &label, &qty, &unitPrice, &pricingJSON); err != nil {
+		var unitPrice, lineMaterial int64
+		var consumptions int
+		if err := lineRows.Scan(&invoiceID, &label, &qty, &unitPrice, &pricingJSON, &lineMaterial, &consumptions); err != nil {
 			return fmt.Errorf("scan report line: %w", err)
 		}
 		lineSubtotal := int64(qty) * unitPrice
@@ -332,17 +358,62 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		}
 		svc.LineCount++
 		svc.Amount += lineBase
-		if cost, ok := pricingJSONCost(pricingJSON); ok {
-			sum.CostKnown += money.Piaster(cost)
-			sum.CostKnownLines++
-			knownSubtotal += int64(lineBase)
-		} else {
+		cost, costOK := pricingJSONCost(pricingJSON)
+		if !costOK && consumptions == 0 {
+			// No pricing cost and no BOM deduction: honestly
+			// unknown, excluded from profit with its subtotal
+			// reported — never counted at zero cost.
 			sum.CostUnknownLines++
 			sum.CostUnknownSubtotal += lineBase
+			continue
+		}
+		sum.CostKnownLines++
+		knownSubtotal += int64(lineBase)
+		acc := accByInvoice[invoiceID]
+		if acc == nil {
+			acc = &costAcc{}
+			accByInvoice[invoiceID] = acc
+		}
+		acc.material += lineMaterial
+		if costOK {
+			acc.cost += cost
+			var record struct {
+				PaperCostPiasters *int64 `json:"paper_cost_piasters"`
+			}
+			if err := json.Unmarshal([]byte(pricingJSON), &record); err == nil &&
+				record.PaperCostPiasters != nil && *record.PaperCostPiasters > 0 {
+				paper := *record.PaperCostPiasters
+				if paper > cost {
+					paper = cost // paper is part of cost; never remove more
+				}
+				replaced := paper
+				if lineMaterial < replaced {
+					replaced = lineMaterial
+				}
+				if replaced < 0 {
+					replaced = 0
+				}
+				acc.replaced += replaced
+				acc.remainingPaper += paper - replaced
+			}
 		}
 	}
 	if err := lineRows.Err(); err != nil {
 		return fmt.Errorf("report invoice lines: %w", err)
+	}
+	// Effective known cost per invoice: material deducted + other
+	// (pricing) cost less paper that material replaced, capped at
+	// the material actually deducted — JobProfitability's rule.
+	for _, acc := range accByInvoice {
+		pool := acc.material - acc.replaced
+		if pool < 0 {
+			pool = 0
+		}
+		extra := acc.remainingPaper
+		if pool < extra {
+			extra = pool
+		}
+		sum.CostKnown += money.Piaster(acc.material + acc.cost - acc.replaced - extra)
 	}
 	sum.GrossProfit = money.Piaster(knownSubtotal) - sum.CostKnown
 
