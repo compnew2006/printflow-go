@@ -142,11 +142,14 @@ type posPage struct {
 	CanRefund   bool
 	CanManage   bool
 
-	Terminals  []store.POSTerminal
-	Methods    []posMethodRow
-	Wallets    []invoiceWalletOption
-	OpenShifts []store.POSShift
-	Closed     []posClosedRow
+	Terminals []store.POSTerminal
+	// FreeTerminals are session-branch terminals with no open
+	// shift — the open-shift form shows only while one exists.
+	FreeTerminals []store.POSTerminal
+	Methods       []posMethodRow
+	Wallets       []invoiceWalletOption
+	OpenShifts    []store.POSShift
+	Closed        []posClosedRow
 	// SettingsMethods are the session branch's methods for the
 	// manage section (Methods may swap to an open shift's branch
 	// at checkout); UnlinkedMethods names checkout methods with
@@ -341,6 +344,15 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	page.SettingsMethods = page.Methods
 	if page.OpenShifts, err = st.ListOpenPOSShifts(r.Context(), sc); err != nil {
 		log.Printf("pos open shifts: %v", err)
+	}
+	busyTerminals := map[int64]bool{}
+	for _, sh := range page.OpenShifts {
+		busyTerminals[sh.TerminalID] = true
+	}
+	for _, terminal := range page.Terminals {
+		if !busyTerminals[terminal.ID] {
+			page.FreeTerminals = append(page.FreeTerminals, terminal)
+		}
 	}
 	if closed, err := st.ListClosedPOSShifts(r.Context(), sc, 10); err == nil {
 		for _, sh := range closed {

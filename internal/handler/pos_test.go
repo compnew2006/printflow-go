@@ -402,3 +402,29 @@ func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
 		t.Fatalf("empty wallet relink = %d, want 422", status)
 	}
 }
+
+// TestPOSOpenShiftFormHidesWhenShiftOpen: once a shift is open on
+// the only terminal, the open-shift form disappears (walkthrough
+// defect: it stayed visible); it returns after close.
+func TestPOSOpenShiftFormHidesWhenShiftOpen(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234571", "employee", "employee")
+	ts := newPOSServer(t, sqldb)
+	emp := loginAs(t, ts, "employee")
+
+	_, body := getPage(t, ts, "/pos", emp)
+	if !strings.Contains(body, `action="/pos/shifts/open"`) {
+		t.Fatalf("open-shift form missing before opening; body: %s", body)
+	}
+	csrf := extractCSRFToken(t, body)
+	status, location := posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
+	}, emp)
+	if status != http.StatusSeeOther {
+		t.Fatalf("open shift = %d, want 303", status)
+	}
+	_, body = getPage(t, ts, location, emp)
+	if strings.Contains(body, `action="/pos/shifts/open"`) {
+		t.Fatalf("open-shift form still visible after shift open; body: %s", body)
+	}
+}
