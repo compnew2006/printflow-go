@@ -203,3 +203,39 @@ func TestStyleContrastBothThemes(t *testing.T) {
 		}
 	}
 }
+
+// Neutral surfaces (Instinct review 2026-12-15): a bright tenant
+// primary (yellow) tinted large card backgrounds dark olive in
+// dark mode. Large surfaces stay neutral; the primary colour is
+// for buttons, active indicators, icons and small badges only.
+func TestStyleLargeSurfacesNeutral(t *testing.T) {
+	large := []string{
+		"body.pos-page .pos-shift-head {",
+		"body.pos-page .pos-totals {",
+		"body.workorder-page .totals, body.invoice-page .totals {",
+		"body.portal-invoice-page .totals {",
+		"body.invoice-print-page .totals {",
+		"body.sheetcut-page .result {",
+		"body.shop-page .banner-card {",
+		"body.shop-page .announcement-bar {",
+		".report-table tr.total-tr td {",
+		".shell-nav-link.is-active {",
+		".tile:hover {",
+	}
+	for _, sel := range large {
+		i := strings.Index(StyleCSS, sel)
+		if i < 0 {
+			t.Errorf("style.css missing rule %q", sel)
+			continue
+		}
+		rest := StyleCSS[i:]
+		end := strings.Index(rest, "}")
+		if end < 0 {
+			t.Fatalf("unterminated rule %q", sel)
+		}
+		if block := rest[:end]; strings.Contains(block, "background: var(--color-accent-soft)") ||
+			strings.Contains(block, "background-color: var(--color-accent-soft)") {
+			t.Errorf("large surface %q uses accent-soft background: %s", sel, block)
+		}
+	}
+}

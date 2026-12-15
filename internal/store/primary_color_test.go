@@ -218,3 +218,18 @@ func TestPrimaryPaletteContrastSweep(t *testing.T) {
 		t.Errorf("... and %d more contrast failures", failures-20)
 	}
 }
+
+// Soft tint neutrality (Instinct review 2026-12-15): bright yellow
+// primary made the dark soft tint a heavy olive. The derived soft
+// must stay close to the neutral surface in both themes.
+func TestPrimarySoftTintStaysNeutral(t *testing.T) {
+	for _, hex := range []string{"#ffeb3b", "#facc15", "#38bdf8", "#0b6e4f", "#be123c"} {
+		p := store.DerivePrimaryPalette(hex)
+		if ratio := store.ContrastRatio(p.Dark.Soft, "#1b231e"); ratio > 1.25 {
+			t.Errorf("%s dark soft %s vs dark surface = %.2f, want <= 1.25 (neutral)", hex, p.Dark.Soft, ratio)
+		}
+		if ratio := store.ContrastRatio(p.Light.Soft, "#ffffff"); ratio > 1.12 {
+			t.Errorf("%s light soft %s vs white = %.2f, want <= 1.12 (neutral)", hex, p.Light.Soft, ratio)
+		}
+	}
+}
