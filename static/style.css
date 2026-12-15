@@ -4399,3 +4399,33 @@ body.settings-page .primary-preview-chip {
   border-radius: var(--radius-pill);
   font-weight: var(--weight-semibold);
 }
+
+/* POS cart small-screen fit: the cart is where the money is, so at
+   phone widths the line total must be fully visible without
+   scrolling inside the table (Instinct v0.4.3 note). Below the
+   tablet breakpoint the cart table opts out of the bare-table
+   block/scroll trick: fixed layout with column priority — item
+   name widest but shrinkable, quantity narrow, unit price and
+   line total guaranteed their share. Long names and large
+   quantities wrap instead of pushing the total off-panel.
+   Desktop (>=48rem) is untouched. */
+@media (max-width: 47.99rem) {
+  body.pos-page .pos-cart-table {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    overflow-x: visible;
+    font-size: var(--text-xs);
+  }
+  body.pos-page .pos-cart-table th:nth-child(1) { width: 32%; }
+  body.pos-page .pos-cart-table th:nth-child(2) { width: 16%; }
+  body.pos-page .pos-cart-table th:nth-child(3) { width: 24%; }
+  body.pos-page .pos-cart-table th:nth-child(4) { width: 28%; }
+  body.pos-page .pos-cart-table th,
+  body.pos-page .pos-cart-table td {
+    padding-inline: var(--space-1);
+    overflow-wrap: anywhere;
+  }
+  body.pos-page .pos-cart-table td:first-child { min-width: 0; overflow-wrap: anywhere; }
+  body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; }
+}
