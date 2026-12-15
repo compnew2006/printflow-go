@@ -3264,7 +3264,20 @@ body:has(> .app-shell) { padding: 0; }
 .shell-drawer{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:60;width:min(22rem,90vw);padding:1rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);display:grid;gap:.5rem}
 .shell-subbar{display:flex;gap:.5rem;flex-wrap:wrap;padding:.6rem 1rem;background:var(--color-surface-muted);border-bottom:1px solid var(--color-border)}
 .shell-chip{padding:.4rem .9rem;border-radius:999px;border:1px solid var(--color-border);background:var(--color-surface);text-decoration:none}
-.shell-chip.is-active{background:var(--color-accent);color:var(--color-on-accent);border-color:var(--color-accent)}
+/* Active chip text is pinned in :visited/:hover too:
+   a:not(.btn):visited (0,2,1) outranked the old
+   .shell-chip.is-active (0,2,0), so a visited active chip took
+   accent-text on the accent fill — green on green, label gone
+   (simulation P1, 2026-12-15). On-accent is derived per tenant
+   primary, dark on light colours, contrast-swept >= 4.5:1. */
+.shell-subbar .shell-chip.is-active,
+.shell-subbar .shell-chip.is-active:visited,
+.shell-subbar .shell-chip.is-active:hover {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-color: var(--color-accent);
+  font-weight: 700;
+}
 .shell-current-app{font-weight:700;color:var(--color-accent-text)}
 @media(max-width:640px){.shell-apps-grid{grid-template-columns:repeat(2,7rem)}}
 
@@ -3708,7 +3721,7 @@ a.badge:hover { border-color: var(--color-accent); }
   white-space: nowrap;
 }
 .tabs a:hover { background: var(--color-surface); color: var(--color-accent-text); }
-.tabs a.active {
+.tabs a.active, .tabs a.active:visited, .tabs a.active:hover {
   background: var(--color-accent);
   color: var(--color-on-accent);
   box-shadow: var(--shadow-sm);
@@ -3740,7 +3753,7 @@ a.badge:hover { border-color: var(--color-accent); }
   white-space: normal;
 }
 .filters a:hover { background: var(--color-accent-soft); border-color: var(--color-accent); }
-.filters a.active {
+.filters a.active, .filters a.active:visited, .filters a.active:hover {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-on-accent);
