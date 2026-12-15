@@ -1398,14 +1398,20 @@ func (s *Store) posCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	// cannot slip past. The cart stays intact for a retry after
 	// linking (إعدادات نقطة البيع).
 	var walletBranch sql.NullInt64
+	var freshWalletID sql.NullInt64
+	var freshActive int
 	err = tx.QueryRowContext(ctx,
-		`SELECT w.branch_id FROM pos_payment_methods m
+		`SELECT m.wallet_id, m.active, w.branch_id FROM pos_payment_methods m
 		 LEFT JOIN wallets w ON w.id = m.wallet_id WHERE m.id = ?`,
-		method.ID).Scan(&walletBranch)
+		method.ID).Scan(&freshWalletID, &freshActive, &walletBranch)
 	if err != nil {
 		return POSSale{}, 0, fmt.Errorf("pos method wallet check: %w", err)
 	}
-	if !walletBranch.Valid || walletBranch.Int64 != sh.BranchID {
+	// Use the in-transaction wallet, never the pre-transaction read:
+	// a relink between the two must move the money to the wallet
+	// that was just validated, not the stale one.
+	method.WalletID = freshWalletID.Int64
+	if freshActive != 1 || !walletBranch.Valid || walletBranch.Int64 != sh.BranchID {
 		return POSSale{}, 0, validationErrorf(
 			"وسيلة الدفع «%s» مش مربوطة بخزنة في الفرع ده — اربطها بخزنة من إعدادات نقطة البيع الأول، والبيع ما اتسجلش", method.Name)
 	}

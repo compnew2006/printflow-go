@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"printflow-go/internal/limits"
@@ -257,8 +258,12 @@ func TestPOSCheckoutRefusedWhenWalletBranchMoved(t *testing.T) {
 	}, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.POSCheckout(ctx, shift.PublicID, sc, card.PublicID, 0, 1); err == nil {
+	_, _, err = s.POSCheckout(ctx, shift.PublicID, sc, card.PublicID, 0, 1)
+	if err == nil {
 		t.Fatal("checkout accepted with wallet in another branch")
+	}
+	if !errors.Is(err, store.ErrValidation) || !strings.Contains(err.Error(), "مش مربوطة بخزنة في الفرع ده") {
+		t.Fatalf("refusal err = %v, want the unlinked-wallet Arabic refusal", err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM payments`).Scan(&n); err != nil || n != 0 {
