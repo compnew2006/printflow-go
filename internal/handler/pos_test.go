@@ -6,6 +6,7 @@ package handler_test
 
 import (
 	"database/sql"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -211,9 +212,10 @@ func TestPOSCrossBranchDropdownsStayInBranch(t *testing.T) {
 	}
 }
 
-// TestPOSDefaultsFailureSurfaces: if seeding the branch defaults
-// fails, the page is a 500 — not a silently half-empty 200.
-func TestPOSDefaultsFailureSurfaces(t *testing.T) {
+// TestPOSLoadFailureSurfaces: rendering provisions nothing, but if
+// loading the branch terminals/methods/open shifts fails, the page
+// is a 500 — not a silently half-empty 200.
+func TestPOSLoadFailureSurfaces(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedRoleUser(t, sqldb, "0123456789abcdef01234551", "management", "management")
 	ts := newPOSServer(t, sqldb)
@@ -223,7 +225,7 @@ func TestPOSDefaultsFailureSurfaces(t *testing.T) {
 	}
 	status, _ := getPage(t, ts, "/pos", mgmt)
 	if status != http.StatusInternalServerError {
-		t.Fatalf("GET /pos with broken defaults = %d, want 500", status)
+		t.Fatalf("GET /pos with broken terminals load = %d, want 500", status)
 	}
 }
 
@@ -344,10 +346,12 @@ func TestPOSPriorShiftRefundVisibleInUI(t *testing.T) {
 	}
 }
 
-// TestPOSUnlinkedMethodWarnsAndRelinks: the seeded cash method is
-// wallet-linked (migration 078), unlinked card/transfer methods
-// raise a visible warning, and management can link a method to a
-// wallet from settings — an employee cannot.
+// TestPOSUnlinkedMethodWarnsAndRelinks: rendering provisions
+// nothing (fresh GET leaves cash unlinked, no default wallet);
+// the explicit shift-open POST provisions «خزنة الكاشير» and links
+// cash, unlinked card/transfer methods raise a visible warning,
+// and management can link a method to a wallet from settings —
+// an employee cannot.
 func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedRoleUser(t, sqldb, "0123456789abcdef01234561", "management", "management")
@@ -362,10 +366,22 @@ func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
 	if !strings.Contains(body, "مش مربوطة بمحفظة خزينة") || !strings.Contains(body, "كارت") {
 		t.Fatalf("unlinked-method warning missing; body: %s", body)
 	}
-	if !strings.Contains(body, "خزنة الكاشير") {
-		t.Fatalf("default cash wallet not shown as linked; body: %s", body)
+	if strings.Contains(body, "خزنة الكاشير") {
+		t.Fatalf("GET /pos provisioned the default cash wallet; body: %s", body)
 	}
 	csrf := extractCSRFToken(t, body)
+	// Explicit shift-open POST provisions the default wallet and
+	// links cash; only then is it shown as linked.
+	if status, _ := posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("open shift (provisioning) = %d, want 303", status)
+	}
+	_, body = getPage(t, ts, "/pos", mgmt)
+	if !strings.Contains(body, "خزنة الكاشير") {
+		t.Fatalf("default cash wallet not shown as linked after shift-open; body: %s", body)
+	}
+	csrf = extractCSRFToken(t, body)
 	var cashWalletPublicID string
 	if err := sqldb.QueryRow(
 		`SELECT w.public_id FROM pos_payment_methods m JOIN wallets w ON w.id = m.wallet_id
@@ -426,5 +442,262 @@ func TestPOSOpenShiftFormHidesWhenShiftOpen(t *testing.T) {
 	_, body = getPage(t, ts, location, emp)
 	if strings.Contains(body, `action="/pos/shifts/open"`) {
 		t.Fatalf("open-shift form still visible after shift open; body: %s", body)
+	}
+}
+
+// posPostBody is posPost plus the response body (422 re-renders).
+func posPostBody(t *testing.T, ts *httptest.Server, path string, form url.Values, cookie *http.Cookie) (int, string, string) {
+	t.Helper()
+	resp := postForm(t, ts.URL+path, form, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header.Get("Location"), string(body)
+}
+
+// TestPOSRenderDoesNotProvisionCashRetry: rendering /pos (GET or a
+// 422 checkout-refusal re-render) must never provision the default
+// wallet or link the cash method — only the explicit shift-open
+// POST provisions. The refusal re-render must show the shift that
+// was acted on (the second one), create nothing, and the same cart
+// must sell exactly once after management links a wallet in the UI.
+func TestPOSRenderDoesNotProvisionCashRetry(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234581", "management", "management")
+	ts := newPOSServer(t, sqldb)
+	mgmt := loginAs(t, ts, "management")
+
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := sqldb.QueryRow(query).Scan(&n); err != nil {
+			t.Fatalf("count %q: %v", query, err)
+		}
+		return n
+	}
+	cashUnlinked := func() bool {
+		t.Helper()
+		return count(`SELECT COUNT(*) FROM pos_payment_methods
+			WHERE public_id = '000000000000000000000311' AND wallet_id IS NULL`) == 1
+	}
+
+	// Fresh branch: terminal/methods seeded by migration, no wallet,
+	// cash unlinked. GET /pos warns but provisions nothing.
+	status, body := getPage(t, ts, "/pos", mgmt)
+	if status != http.StatusOK {
+		t.Fatalf("fresh GET /pos = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, "مش مربوطة بمحفظة خزينة") || !strings.Contains(body, "كاش") {
+		t.Fatalf("unlinked cash warning missing on fresh GET; body: %s", body)
+	}
+	if n := count(`SELECT COUNT(*) FROM wallets`); n != 0 {
+		t.Fatalf("GET /pos created %d wallets, want 0 (render must not provision)", n)
+	}
+	if !cashUnlinked() {
+		t.Fatal("GET /pos linked the cash method, want still NULL")
+	}
+	csrf := extractCSRFToken(t, body)
+
+	// Explicit shift-open POST provisions + links.
+	status, loc := posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
+	}, mgmt)
+	if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
+		t.Fatalf("open first shift = %d loc %q, want 303 with shift", status, loc)
+	}
+	firstShift := strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
+	if n := count(`SELECT COUNT(*) FROM wallets`); n != 1 {
+		t.Fatalf("shift-open POST left %d wallets, want 1 provisioned", n)
+	}
+	if cashUnlinked() {
+		t.Fatal("cash still unlinked after explicit shift-open provisioning")
+	}
+
+	// Second terminal + shift; the sale happens on the SECOND shift.
+	if status, _ := posPost(t, ts, "/pos/terminals", url.Values{
+		"csrf_token": {csrf}, "name": {"كاشير 2"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("create second terminal = %d, want 303", status)
+	}
+	var secondTerminal string
+	if err := sqldb.QueryRow(`SELECT public_id FROM pos_terminals WHERE name = 'كاشير 2'`).Scan(&secondTerminal); err != nil {
+		t.Fatal(err)
+	}
+	status, loc = posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {secondTerminal}, "opening_float": {"0"},
+	}, mgmt)
+	if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
+		t.Fatalf("open second shift = %d loc %q, want 303 with shift", status, loc)
+	}
+	secondShift := strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
+	if status, _ := posPost(t, ts, "/pos/shifts/"+secondShift+"/lines", url.Values{
+		"csrf_token": {csrf}, "custom_label": {"بند الوردية التانية"}, "custom_price": {"10"}, "qty": {"1"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("add custom line to second shift = %d, want 303", status)
+	}
+
+	// Unlink cash and delete the wallet: checkout must refuse and
+	// the refusal render must NOT re-provision or re-link.
+	for _, q := range []string{
+		`UPDATE pos_payment_methods SET wallet_id = NULL WHERE public_id = '000000000000000000000311'`,
+		`DELETE FROM wallets`,
+	} {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body = getPage(t, ts, "/pos?shift="+secondShift, mgmt)
+	csrf = extractCSRFToken(t, body)
+	// The GET above must not have re-provisioned either.
+	if n := count(`SELECT COUNT(*) FROM wallets`); n != 0 || !cashUnlinked() {
+		t.Fatalf("GET /pos re-provisioned: wallets=%d cashUnlinked=%v, want 0/true", n, cashUnlinked())
+	}
+	status, _, body = posPostBody(t, ts, "/pos/shifts/"+secondShift+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, mgmt)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("unlinked cash checkout = %d, want 422; body: %s", status, body)
+	}
+	if !strings.Contains(body, "مش مربوطة بخزنة في الفرع ده") {
+		t.Fatalf("Arabic unlinked refusal missing; body: %s", body)
+	}
+	// Refusal shows the acted (second) shift's cart + checkout form,
+	// not the first shift's.
+	if !strings.Contains(body, "بند الوردية التانية") ||
+		!strings.Contains(body, `action="/pos/shifts/`+secondShift+`/checkout"`) {
+		t.Fatalf("refusal render does not show second shift cart/checkout; body: %s", body)
+	}
+	if strings.Contains(body, `action="/pos/shifts/`+firstShift+`/checkout"`) {
+		t.Fatalf("refusal render showed first shift checkout form; body: %s", body)
+	}
+	if n := count(`SELECT COUNT(*) FROM wallets`); n != 0 {
+		t.Fatalf("refusal render created %d wallets, want 0", n)
+	}
+	if !cashUnlinked() {
+		t.Fatal("refusal render re-linked cash, want still NULL")
+	}
+	for table, want := range map[string]int{
+		"payments": 0, "movements": 0, "pos_sales": 0, "pos_shifts": 2,
+	} {
+		if n := count(`SELECT COUNT(*) FROM ` + table); n != want {
+			t.Fatalf("after refusal %s = %d, want %d", table, n, want)
+		}
+	}
+
+	// Plain GET again: still no wallet, cash still unlinked.
+	if status, _ := getPage(t, ts, "/pos", mgmt); status != http.StatusOK {
+		t.Fatalf("GET /pos after refusal = %d, want 200", status)
+	}
+	if n := count(`SELECT COUNT(*) FROM wallets`); n != 0 || !cashUnlinked() {
+		t.Fatalf("GET /pos after refusal provisioned: wallets=%d cashUnlinked=%v", n, cashUnlinked())
+	}
+
+	// Management inserts a wallet and links cash through the UI,
+	// then the same second-shift cart sells exactly once.
+	if _, err := sqldb.Exec(
+		`INSERT INTO wallets (public_id, name, kind, branch_id) VALUES ('posretrywallet0000000001', 'خزنة إعادة المحاولة', 'cash', 1)`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	_, body = getPage(t, ts, "/pos?shift="+secondShift, mgmt)
+	csrf = extractCSRFToken(t, body)
+	if status, _ := posPost(t, ts, "/pos/methods/000000000000000000000311/wallet", url.Values{
+		"csrf_token": {csrf}, "wallet": {"posretrywallet0000000001"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("link cash via UI = %d, want 303", status)
+	}
+	if status, _ := posPost(t, ts, "/pos/shifts/"+secondShift+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("retry checkout = %d, want 303", status)
+	}
+	for table := range map[string]bool{"payments": true, "movements": true, "pos_sales": true} {
+		if n := count(`SELECT COUNT(*) FROM ` + table); n != 1 {
+			t.Fatalf("after retry %s = %d, want exactly 1", table, n)
+		}
+	}
+	var movementAmount int64
+	if err := sqldb.QueryRow(`SELECT amount FROM movements`).Scan(&movementAmount); err != nil {
+		t.Fatal(err)
+	}
+	if movementAmount != 1140 {
+		t.Fatalf("treasury movement amount = %d piasters, want 1140 (10 + 14%% VAT)", movementAmount)
+	}
+}
+
+// TestPOSFreshBranchOpenShiftFormAndAutoPick: a branch with no
+// terminals at all still gets an explicit open-shift form (empty
+// terminal value, defaults created on open); submitting it
+// provisions and opens on the sole terminal. An empty terminal
+// pick with more than one terminal is an Arabic refusal that
+// opens nothing — never a silently created second shift.
+func TestPOSFreshBranchOpenShiftFormAndAutoPick(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234582", "management", "management")
+	if _, err := sqldb.Exec(`DELETE FROM pos_terminals`); err != nil {
+		t.Fatal(err)
+	}
+	ts := newPOSServer(t, sqldb)
+	mgmt := loginAs(t, ts, "management")
+
+	status, body := getPage(t, ts, "/pos", mgmt)
+	if status != http.StatusOK {
+		t.Fatalf("GET /pos no terminals = %d; body: %s", status, body)
+	}
+	if !strings.Contains(body, `action="/pos/shifts/open"`) ||
+		!strings.Contains(body, `name="terminal" value=""`) {
+		t.Fatalf("explicit open-shift form with empty terminal missing; body: %s", body)
+	}
+	if !strings.Contains(body, "هتتعمل") {
+		t.Fatalf("note that defaults are created on open missing; body: %s", body)
+	}
+	var terminals, wallets int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM pos_terminals`).Scan(&terminals); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM wallets`).Scan(&wallets); err != nil {
+		t.Fatal(err)
+	}
+	if terminals != 0 || wallets != 0 {
+		t.Fatalf("GET /pos provisioned terminals=%d wallets=%d, want 0/0", terminals, wallets)
+	}
+	csrf := extractCSRFToken(t, body)
+
+	// Empty terminal pick: provision, then auto-pick the sole free
+	// terminal and open.
+	status, loc := posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {""}, "opening_float": {"0"},
+	}, mgmt)
+	if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
+		t.Fatalf("open with empty terminal = %d loc %q, want 303 with shift", status, loc)
+	}
+	var shifts int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM pos_shifts`).Scan(&shifts); err != nil {
+		t.Fatal(err)
+	}
+	if shifts != 1 {
+		t.Fatalf("shifts = %d, want 1", shifts)
+	}
+
+	// Now a second terminal exists (one busy, one free): an empty
+	// pick is ambiguous — Arabic refusal, no new shift.
+	if status, _ := posPost(t, ts, "/pos/terminals", url.Values{
+		"csrf_token": {csrf}, "name": {"كاشير إضافي"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("create extra terminal = %d, want 303", status)
+	}
+	status, _, body = posPostBody(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {""}, "opening_float": {"0"},
+	}, mgmt)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "اختار نقطة البيع") {
+		t.Fatalf("ambiguous empty terminal pick = %d, want 422 Arabic refusal; body: %s", status, body)
+	}
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM pos_shifts`).Scan(&shifts); err != nil {
+		t.Fatal(err)
+	}
+	if shifts != 1 {
+		t.Fatalf("shifts after ambiguous pick = %d, want still 1", shifts)
 	}
 }

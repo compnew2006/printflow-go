@@ -55,10 +55,11 @@ type ActivityEntry struct {
 
 // ActivityFilter narrows ListActivity. Every non-empty field filters
 // server-side; fields AND together. From/To are inclusive YYYY-MM-DD
-// calendar days in server-local time (created_at is stored UTC
-// and displayed local, so the filter compares
-// date(created_at, 'localtime') — the reports' convention).
-// UserID <= 0,
+// calendar days in server-local time (time.Local — the same zone
+// display converts to): activityWhere turns them into Go-computed
+// UTC bounds [from 00:00 local, to+1day 00:00 local) compared
+// against the fixed ISO-UTC created_at strings, so the result does
+// not depend on SQLite's localtime/TZ. UserID <= 0,
 // empty Action/Table/Q mean "no filter". Page is 1-based; < 1 is 1.
 type ActivityFilter struct {
 	From   string
@@ -190,24 +191,39 @@ func activityWhere(sc BranchScope, f ActivityFilter) (string, []any, error) {
 	}
 	from := strings.TrimSpace(f.From)
 	to := strings.TrimSpace(f.To)
-	for _, d := range []string{from, to} {
-		if d == "" {
-			continue
-		}
-		if _, err := time.Parse("2006-01-02", d); err != nil {
+	// Local calendar days -> UTC instant bounds. created_at is
+	// stored in one fixed ISO-UTC format
+	// (strftime '%Y-%m-%dT%H:%M:%fZ'), so lexicographic string
+	// comparison against bounds in the same format is exact,
+	// millisecond boundaries included.
+	parseLocalDay := func(d string) (time.Time, error) {
+		return time.ParseInLocation("2006-01-02", d, time.Local)
+	}
+	utcBound := func(t time.Time) string {
+		return t.UTC().Format("2006-01-02T15:04:05.000") + "Z"
+	}
+	var fromDay, toDay time.Time
+	var err error
+	if from != "" {
+		if fromDay, err = parseLocalDay(from); err != nil {
 			return "", nil, validationErrorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
 		}
 	}
-	if from != "" && to != "" && from > to {
+	if to != "" {
+		if toDay, err = parseLocalDay(to); err != nil {
+			return "", nil, validationErrorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
+		}
+	}
+	if from != "" && to != "" && fromDay.After(toDay) {
 		return "", nil, validationErrorf("تاريخ البداية بعد تاريخ النهاية — راجع الفترة")
 	}
 	if from != "" {
-		conds = append(conds, "date(a.created_at, 'localtime') >= ?")
-		args = append(args, from)
+		conds = append(conds, "a.created_at >= ?")
+		args = append(args, utcBound(fromDay))
 	}
 	if to != "" {
-		conds = append(conds, "date(a.created_at, 'localtime') <= ?")
-		args = append(args, to)
+		conds = append(conds, "a.created_at < ?")
+		args = append(args, utcBound(toDay.AddDate(0, 0, 1)))
 	}
 	if f.UserID > 0 {
 		conds = append(conds, "a.user_id = ?")

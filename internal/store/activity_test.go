@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"testing"
+	"time"
 
 	"printflow-go/internal/store"
 )
@@ -56,6 +57,15 @@ func wantIDs(t *testing.T, entries []store.ActivityEntry, total int, want []stri
 
 var crossScope = store.BranchScope{CrossBranch: true}
 
+// pinLocalEET pins time.Local to UTC+2 (Cairo winter) so local-day
+// filter tests are deterministic on any machine TZ — no skips.
+func pinLocalEET(t *testing.T) {
+	t.Helper()
+	old := time.Local
+	time.Local = time.FixedZone("EET", 2*3600)
+	t.Cleanup(func() { time.Local = old })
+}
+
 func TestActivityFilterByAction(t *testing.T) {
 	db := openTenantDB(t)
 	seedActivity(t, db)
@@ -72,6 +82,7 @@ func TestActivityFilterByAction(t *testing.T) {
 }
 
 func TestActivityFiltersDateUserTableQ(t *testing.T) {
+	pinLocalEET(t)
 	db := openTenantDB(t)
 	seedActivity(t, db)
 	st := newStore(t, db)
@@ -205,38 +216,54 @@ func TestActivityLogTxRollback(t *testing.T) {
 }
 
 // TestActivityDateFilterUsesLocalDay (Instinct): created_at is UTC
-// and display converts to server-local, so the From/To filter must
-// compare the LOCAL calendar day — an entry at 22:30 UTC is already
-// tomorrow in Cairo (UTC+2) and must match tomorrow's filter, not
-// today's.
+// and display converts to server-local (time.Local), so the From/To
+// filter must compare the LOCAL calendar day — an entry at 22:30 UTC
+// is already tomorrow in Cairo (UTC+2) and must match tomorrow's
+// filter, not today's. Deterministic: time.Local is pinned, no skip
+// on machines whose TZ is not east of UTC.
 func TestActivityDateFilterUsesLocalDay(t *testing.T) {
+	pinLocalEET(t)
 	db := openTenantDB(t)
 	seedActivity(t, db)
-	if _, err := db.Exec(
+	for _, stmt := range []string{
 		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
-		 VALUES ('act000000000000000000006', 1, 'invoice.finalise', 'invoice', 'invLate', 1, '2026-12-15T22:30:00.000Z')`); err != nil {
-		t.Fatal(err)
+		 VALUES ('act000000000000000000006', 1, 'invoice.finalise', 'invoice', 'invLate', 1, '2026-12-15T22:30:00.000Z')`,
+		// Last millisecond of Dec 15 local (23:59:59.999 at UTC+2).
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000007', 1, 'invoice.finalise', 'invoice', 'invBeforeMidnight', 1, '2026-12-15T21:59:59.999Z')`,
+		// First instant of Dec 16 local (00:00:00.000 at UTC+2).
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000008', 1, 'invoice.finalise', 'invoice', 'invMidnight', 1, '2026-12-15T22:00:00.000Z')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	st := newStore(t, db)
 	ctx := context.Background()
-	// Guard: this test only means something east of UTC.
-	var localDay string
-	if err := db.QueryRow(`SELECT date('2026-12-15T22:30:00.000Z', 'localtime')`).Scan(&localDay); err != nil {
-		t.Fatal(err)
-	}
-	if localDay != "2026-12-16" {
-		t.Skipf("server local day for 22:30Z is %s (TZ not east of UTC); run with TZ=Africa/Cairo", localDay)
-	}
 	entries, total, err := st.ListActivity(ctx, crossScope,
 		store.ActivityFilter{From: "2026-12-16", To: "2026-12-16"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIDs(t, entries, total, []string{"invLate"})
+	wantIDs(t, entries, total, []string{"invMidnight", "invLate"})
 	entries, total, err = st.ListActivity(ctx, crossScope,
 		store.ActivityFilter{From: "2026-12-15", To: "2026-12-15"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIDs(t, entries, total, []string{})
+	wantIDs(t, entries, total, []string{"invBeforeMidnight"})
+	// One-sided bounds use the same local-day edges.
+	entries, total, err = st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-12-16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invMidnight", "invLate", "usr000000000000000000001"})
+	entries, total, err = st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{To: "2026-12-15", Q: "inv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invBeforeMidnight", "invAAA"})
 }

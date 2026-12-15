@@ -248,7 +248,8 @@ func posBranch(branchID int64) int64 {
 
 // EnsurePOSDefaults seeds a branch's default terminal + cash/card/
 // transfer methods when missing (branch 1 is seeded by migration 039;
-// a branch created later gets them on first POS use). Idempotent via
+// a branch created later gets them on its first explicit shift-open
+// POST — rendering the POS page never calls this). Idempotent via
 // the UNIQUE(branch_id, name) constraints. It also guarantees the
 // cash method is wallet-linked (migration 078 does the same for
 // existing tenants): a branch with no wallet gets the default

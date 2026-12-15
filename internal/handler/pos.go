@@ -144,7 +144,9 @@ type posPage struct {
 
 	Terminals []store.POSTerminal
 	// FreeTerminals are session-branch terminals with no open
-	// shift — the open-shift form shows only while one exists.
+	// shift — the open-shift form shows while one exists, or
+	// while the branch has no terminals at all (fresh branch:
+	// defaults are created by the explicit shift-open POST).
 	FreeTerminals []store.POSTerminal
 	Methods       []posMethodRow
 	Wallets       []invoiceWalletOption
@@ -246,14 +248,13 @@ func posNotice(code, invoice, change string) string {
 
 func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, status int, errMsg string) {
 	user := UserFromContext(r)
-	// First POS use in a branch seeds its terminal + default methods.
-	// A seeding failure surfaces as a 500, never a silently
-	// half-empty page with no terminal/methods to pick.
-	if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
-		log.Printf("pos defaults: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
+	// Rendering NEVER provisions: no terminal/method/wallet is
+	// created and no method is wallet-linked here, on GET or on a
+	// 422 refusal re-render — otherwise a checkout refusal for an
+	// unlinked cash method would silently fix itself and defeat
+	// the refusal/retry flow. Provisioning happens only on the
+	// explicit shift-open POST (POSShiftOpen). Load failures
+	// below surface as 500, never a silently half-empty page.
 	csrf, err := s.sessionCSRFToken(r)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -313,6 +314,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	var loadErr error
 	if page.Terminals, loadErr = st.ListPOSTerminals(r.Context(), sessionScope); loadErr != nil {
 		log.Printf("pos terminals: %v", loadErr)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 	walletByID := map[int64]invoiceWalletOption{}
 	if wallets, _, err := st.ListWallets(r.Context(), sessionScope); err == nil {
@@ -339,11 +342,15 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	methods, err := st.ListPOSPaymentMethods(r.Context(), sessionScope)
 	if err != nil {
 		log.Printf("pos methods: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 	page.Methods = methodRows(methods)
 	page.SettingsMethods = page.Methods
 	if page.OpenShifts, err = st.ListOpenPOSShifts(r.Context(), sc); err != nil {
 		log.Printf("pos open shifts: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 	busyTerminals := map[int64]bool{}
 	for _, sh := range page.OpenShifts {
@@ -366,8 +373,14 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		}
 	}
 
-	// Current shift: the picked one, else the first open shift.
-	shiftID := strings.TrimSpace(r.URL.Query().Get("shift"))
+	// Current shift: the acted-on shift first (POST error
+	// re-renders carry it in the path — a refusal must show that
+	// shift's cart, not another open shift's), then the ?shift=
+	// pick, else the first open shift.
+	shiftID := strings.TrimSpace(r.PathValue("shiftID"))
+	if shiftID == "" {
+		shiftID = strings.TrimSpace(r.URL.Query().Get("shift"))
+	}
 	var current *store.POSShift
 	for i := range page.OpenShifts {
 		if shiftID == "" || page.OpenShifts[i].PublicID == shiftID {
@@ -779,15 +792,54 @@ func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
 			}
 			float = parsed
 		}
-		// Defaults (incl. the cash method's treasury wallet link)
-		// must exist before any sale, even if the shift is opened
-		// without rendering the page first.
+		// The ONLY provisioning point: defaults (terminal,
+		// methods, the cash method's treasury wallet link) are
+		// created here, on the explicit shift-open POST — never
+		// by rendering the page. They must exist before any sale,
+		// even if the shift is opened without rendering first.
 		if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
 			log.Printf("pos defaults: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		shift, err := st.OpenPOSShift(r.Context(), strings.TrimSpace(r.FormValue("terminal")), sc, float, user.ID)
+		terminalID := strings.TrimSpace(r.FormValue("terminal"))
+		if terminalID == "" {
+			// Fresh-branch form posts no terminal (none existed
+			// at render). Auto-pick ONLY when the session branch
+			// has exactly one terminal total and it is free;
+			// anything else is an Arabic refusal — never
+			// silently open a second shift or guess a terminal.
+			sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
+			terminals, err := st.ListPOSTerminals(r.Context(), sessionScope)
+			if err != nil {
+				log.Printf("pos terminals: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			openShifts, err := st.ListOpenPOSShifts(r.Context(), sessionScope)
+			if err != nil {
+				log.Printf("pos open shifts: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if len(terminals) == 1 {
+				busy := false
+				for _, open := range openShifts {
+					if open.TerminalID == terminals[0].ID {
+						busy = true
+					}
+				}
+				if !busy {
+					terminalID = terminals[0].PublicID
+				}
+			}
+			if terminalID == "" {
+				s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+					"اختار نقطة البيع اللي هتفتح عليها الوردية")
+				return
+			}
+		}
+		shift, err := st.OpenPOSShift(r.Context(), terminalID, sc, float, user.ID)
 		if err != nil {
 			s.posError(w, r, st, sqldb, sc, err)
 			return

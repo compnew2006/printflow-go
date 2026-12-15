@@ -26,16 +26,19 @@
 </section>
 {{end}}
 
-{{if and .CanShift .FreeTerminals}}
+{{if and .CanShift (or .FreeTerminals (not .Terminals))}}
 <section class="pos-panel pos-shift-open">
 <h2>فتح وردية</h2>
 <form method="post" action="/pos/shifts/open" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-<label>نقطة البيع
+{{if .FreeTerminals}}<label>نقطة البيع
 <select name="terminal">
 {{range .FreeTerminals}}<option value="{{.PublicID}}">{{.Name}}</option>{{end}}
 </select>
 </label>
+{{else}}<input type="hidden" name="terminal" value="">
+<p class="note">لسه مفيش نقطة بيع في الفرع ده — نقطة البيع ووسائل الدفع وخزنة الكاشير هتتعمل تلقائيًا أول ما تفتح الوردية.</p>
+{{end}}
 <label>العهدة الافتتاحية بالجنيه
 <input type="text" name="opening_float" inputmode="decimal" placeholder="0">
 </label>
