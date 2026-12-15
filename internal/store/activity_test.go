@@ -313,3 +313,104 @@ func TestActivityDateFilterDSTStartAtMidnight(t *testing.T) {
 	}
 	wantIDs(t, entries, total, []string{"invDSTOut"})
 }
+
+// TestActivityDateFilterDSTStartAtMidnightNegativeOffset: Chile
+// starts DST at local midnight too (2026-09-06 00:00 -04 does not
+// exist; the day starts 01:00 -03 = 2026-09-06T04:00Z), but in a
+// negative-offset zone ParseInLocation normalizes the nonexistent
+// midnight BACKWARD to 2026-09-05 23:00 -04 (03:00Z). Used as a
+// bound that cut Sep 5's last hour off To=2026-09-05 and started
+// From=2026-09-06 an hour early; both bounds must be the true
+// first instant of the local day (04:00Z).
+func TestActivityDateFilterDSTStartAtMidnightNegativeOffset(t *testing.T) {
+	santiago, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Skipf("tzdata for America/Santiago unavailable: %v", err)
+	}
+	old := time.Local
+	time.Local = santiago
+	t.Cleanup(func() { time.Local = old })
+
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	for _, stmt := range []string{
+		// 2026-09-05 23:30 local (-04): inside Sep 5.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000011', 1, 'invoice.finalise', 'invoice', 'invSantiagoIn', 1, '2026-09-06T03:30:00.000Z')`,
+		// Last millisecond of Sep 5 local (23:59:59.999 -04).
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000012', 1, 'invoice.finalise', 'invoice', 'invSantiagoLast', 1, '2026-09-06T03:59:59.999Z')`,
+		// First instant of Sep 6 local (01:00 -03; 00:00-00:59 do not exist).
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000013', 1, 'invoice.finalise', 'invoice', 'invSantiagoFirst', 1, '2026-09-06T04:00:00.000Z')`,
+		// 2026-09-06 01:30 local (-03): inside Sep 6.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000014', 1, 'invoice.finalise', 'invoice', 'invSantiagoOut', 1, '2026-09-06T04:30:00.000Z')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := newStore(t, db)
+	ctx := context.Background()
+	// To bound: Sep 5 keeps its last hour, excludes Sep 6.
+	entries, total, err := st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-09-05", To: "2026-09-05"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invSantiagoLast", "invSantiagoIn"})
+	// From bound: Sep 6 starts at 04:00Z, not 03:00Z.
+	entries, total, err = st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-09-06", To: "2026-09-06"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invSantiagoOut", "invSantiagoFirst"})
+}
+
+// TestActivityDateFilterSkippedLocalDate: Pacific/Apia skipped
+// 2011-12-30 entirely (2011-12-29 23:59:59 -10 -> 2011-12-31
+// 00:00 +14). The skipped date matches nothing, and its neighbours
+// keep their exact edges.
+func TestActivityDateFilterSkippedLocalDate(t *testing.T) {
+	apia, err := time.LoadLocation("Pacific/Apia")
+	if err != nil {
+		t.Skipf("tzdata for Pacific/Apia unavailable: %v", err)
+	}
+	old := time.Local
+	time.Local = apia
+	t.Cleanup(func() { time.Local = old })
+
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	for _, stmt := range []string{
+		// 2011-12-29 23:30 local (-10): inside Dec 29.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000015', 1, 'invoice.finalise', 'invoice', 'invApiaBefore', 1, '2011-12-30T09:30:00.000Z')`,
+		// 2011-12-31 00:30 local (+14): inside Dec 31.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000016', 1, 'invoice.finalise', 'invoice', 'invApiaAfter', 1, '2011-12-30T10:30:00.000Z')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := newStore(t, db)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		day  string
+		want []string
+	}{
+		{"2011-12-29", []string{"invApiaBefore"}},
+		{"2011-12-30", []string{}},
+		{"2011-12-31", []string{"invApiaAfter"}},
+	} {
+		entries, total, err := st.ListActivity(ctx, crossScope,
+			store.ActivityFilter{From: tc.day, To: tc.day})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantIDs(t, entries, total, tc.want)
+	}
+}
