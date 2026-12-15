@@ -202,7 +202,7 @@ func activityWhere(sc BranchScope, f ActivityFilter) (string, []any, error) {
 	utcBound := func(t time.Time) string {
 		return t.UTC().Format("2006-01-02T15:04:05.000") + "Z"
 	}
-	var fromDay, toDay time.Time
+	var fromDay, toDay, toNextDay time.Time
 	var err error
 	if from != "" {
 		if fromDay, err = parseLocalDay(from); err != nil {
@@ -211,6 +211,19 @@ func activityWhere(sc BranchScope, f ActivityFilter) (string, []any, error) {
 	}
 	if to != "" {
 		if toDay, err = parseLocalDay(to); err != nil {
+			return "", nil, validationErrorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
+		}
+		// Next calendar date FIRST, then resolve its local
+		// midnight: toDay.AddDate would preserve a normalized
+		// wall time when To's own midnight does not exist (DST
+		// starts at midnight, e.g. Egypt 2026-04-24 00:00 ->
+		// 01:00), putting the bound an hour late and letting
+		// the next day's first hour match.
+		toDate, err := time.Parse("2006-01-02", to)
+		if err != nil {
+			return "", nil, validationErrorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
+		}
+		if toNextDay, err = parseLocalDay(toDate.AddDate(0, 0, 1).Format("2006-01-02")); err != nil {
 			return "", nil, validationErrorf("اكتب التاريخ صح بصيغة سنة-شهر-يوم، زي 2026-12-01")
 		}
 	}
@@ -223,7 +236,7 @@ func activityWhere(sc BranchScope, f ActivityFilter) (string, []any, error) {
 	}
 	if to != "" {
 		conds = append(conds, "a.created_at < ?")
-		args = append(args, utcBound(toDay.AddDate(0, 0, 1)))
+		args = append(args, utcBound(toNextDay))
 	}
 	if f.UserID > 0 {
 		conds = append(conds, "a.user_id = ?")

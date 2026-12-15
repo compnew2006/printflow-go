@@ -267,3 +267,49 @@ func TestActivityDateFilterUsesLocalDay(t *testing.T) {
 	}
 	wantIDs(t, entries, total, []string{"invBeforeMidnight", "invAAA"})
 }
+
+// TestActivityDateFilterDSTStartAtMidnight: Egypt starts DST at
+// local midnight (2026-04-24 00:00 -> 01:00, UTC+2 -> UTC+3), so
+// that day's local midnight does not exist and ParseInLocation
+// normalizes it to 01:00. The To bound must still be the NEXT
+// calendar day's local midnight (2026-04-25 00:00 +03 =
+// 2026-04-24T21:00Z), not 01:00 next day (22:00Z) — otherwise
+// Apr 25 00:00-00:59 local wrongly matches To=2026-04-24.
+func TestActivityDateFilterDSTStartAtMidnight(t *testing.T) {
+	cairo, err := time.LoadLocation("Africa/Cairo")
+	if err != nil {
+		t.Skipf("tzdata for Africa/Cairo unavailable: %v", err)
+	}
+	old := time.Local
+	time.Local = cairo
+	t.Cleanup(func() { time.Local = old })
+
+	db := openTenantDB(t)
+	seedActivity(t, db)
+	for _, stmt := range []string{
+		// 2026-04-24 23:30 local (+03): inside Apr 24.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000009', 1, 'invoice.finalise', 'invoice', 'invDSTIn', 1, '2026-04-24T20:30:00.000Z')`,
+		// 2026-04-25 00:30 local (+03): outside Apr 24.
+		`INSERT INTO activity_log (public_id, user_id, action, entity, entity_public_id, branch_id, created_at)
+		 VALUES ('act000000000000000000010', 1, 'invoice.finalise', 'invoice', 'invDSTOut', 1, '2026-04-24T21:30:00.000Z')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := newStore(t, db)
+	ctx := context.Background()
+	entries, total, err := st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-04-24", To: "2026-04-24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invDSTIn"})
+	entries, total, err = st.ListActivity(ctx, crossScope,
+		store.ActivityFilter{From: "2026-04-25", To: "2026-04-25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, entries, total, []string{"invDSTOut"})
+}
