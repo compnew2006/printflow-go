@@ -87,3 +87,34 @@ func TestWriteFirstLoginTightensExistingPerms(t *testing.T) {
 		t.Fatalf("perm %o want 600", info.Mode().Perm())
 	}
 }
+
+func TestIsInteractiveFileRequiresRealTTY(t *testing.T) {
+	// /dev/null (NUL on Windows) is a character device but NOT a
+	// terminal: the old ModeCharDevice check wrongly called it
+	// interactive, so a password could print into redirected output.
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	if isInteractiveFile(devNull) {
+		t.Fatal("character device that is not a TTY must not be interactive")
+	}
+	f, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isInteractiveFile(f) {
+		t.Fatal("regular file must not be interactive")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if isInteractiveFile(w) {
+		t.Fatal("pipe must not be interactive")
+	}
+}
