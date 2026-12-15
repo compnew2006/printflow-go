@@ -293,7 +293,7 @@ type PrimaryPalette struct {
 // dark base, dark tinted text on a light base — both >= 4.5:1 on
 // accent, hover and active), hover/active darken toward black
 // (nudged back toward white when dark text needs it, e.g. a mid
-// grey), soft is a pale tint, accent-text darkens until it reads
+// grey), soft is a near-neutral tint (94% white light, 92% dark surface dark — a stronger tint turned bright yellow into heavy olive on large cards, Instinct 2026-12-15), accent-text darkens until it reads
 // at >= 4.5:1 on soft AND white/surface, bg, surface-muted and
 // surface-hover, and the focus ring darkens until it is >= 3:1
 // (WCAG non-text) on white, bg and surface-hover.
@@ -312,7 +312,7 @@ func DerivePrimaryPalette(hex string) PrimaryPalette {
 		base, _ = parseHexColor(DefaultPrimaryColor)
 	}
 
-	soft := base.mix(rgbWhite, 0.90)
+	soft := base.mix(rgbWhite, 0.94)
 	text := ensureSurfaceContrast(base, rgbBlack, 0,
 		append([]rgb{soft}, lightTextSurfaces...), 4.5)
 	onAccentLight := onAccentFor(base)
@@ -344,7 +344,7 @@ func DerivePrimaryPalette(hex string) PrimaryPalette {
 	if ContrastRatio(onAccent.hex(), active.hex()) < 4.5 {
 		active = accent
 	}
-	darkSoft := base.mix(rgbDarkSurface, 0.78)
+	darkSoft := base.mix(rgbDarkSurface, 0.92)
 	darkText := ensureSurfaceContrast(base, rgbWhite, 0.30,
 		append([]rgb{darkSoft}, darkTextSurfaces...), 4.5)
 	dark := PrimaryVariant{

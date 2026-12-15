@@ -58,7 +58,7 @@
   --color-accent: #0b6e4f; /* primary fill, white text 6.25:1 */
   --color-accent-hover: #095c42;
   --color-accent-active: #074c36;
-  --color-accent-soft: #e6f3ed;
+  --color-accent-soft: #eef5f1;
   --color-accent-text: #0a5c42; /* 7.1:1 on accent-soft */
   --color-on-accent: #fff;
   --color-focus: #0b6e4f;
@@ -176,7 +176,7 @@
   --color-accent: #35c26e;
   --color-accent-hover: #4ade80;
   --color-accent-active: #2aa95e;
-  --color-accent-soft: #173d27;
+  --color-accent-soft: #1f2c24;
   --color-accent-text: #7fd6a4; /* 9.2:1 on surface */
   --color-on-accent: #06281a; /* 8.1:1 on accent */
   --color-focus: #4ade80;
@@ -830,7 +830,7 @@ tbody tr:nth-child(even) {
   background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
 }
 tbody tr:hover {
-  background: color-mix(in srgb, var(--color-accent-soft) 65%, var(--color-surface));
+  background: var(--color-surface-hover);
 }
 
 /* The one "nothing here" row a list renders instead of data. */
@@ -1086,7 +1086,7 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
 
 .tile:hover {
   color: var(--color-accent-text);
-  background: var(--color-accent-soft);
+  background: var(--color-surface-hover);
   border-color: var(--color-accent);
   box-shadow: var(--shadow-md);
   transform: translateY(-1px);
@@ -1411,7 +1411,7 @@ body.users-page .switches label.check {
   overflow-wrap: break-word;
 }
 body.users-page .switches label.check:has(> input:checked) {
-  background: var(--color-accent-soft);
+  background: var(--color-surface-hover);
   border-color: var(--color-accent);
 }
 body.users-page .switches label.check:has(> input:disabled) { cursor: default; }
@@ -1845,8 +1845,8 @@ body.workorder-page .totals, body.invoice-page .totals {
   max-width: 30rem;
   margin: var(--space-4) 0 var(--space-5);
   margin-inline-start: auto;
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-success-border);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   line-height: 1.6;
@@ -2005,8 +2005,8 @@ body.scan-page .notice strong, body.scan-page .warning strong {
 /* Sheet-cut result: tinted panel, ruled result rows. */
 body.sheetcut-page .result {
   margin-top: var(--space-6);
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-success-border);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
 }
@@ -2147,8 +2147,9 @@ body.pos-page .pos-panel {
 body.pos-page .pos-panel > h2 { margin-top: 0; }
 body.pos-page .pos-panel > :last-child { margin-bottom: 0; }
 body.pos-page .pos-shift-head {
-  background: var(--color-accent-soft);
-  border-color: var(--color-success-border);
+  /* Neutral card; primary is only the indicator + heading. A
+     tinted fill turned bright yellow olive in dark mode. */
+  border-inline-start: 3px solid var(--color-accent);
 }
 body.pos-page .pos-shift-head h2 { color: var(--color-accent-text); margin-bottom: var(--space-2); }
 body.pos-page .pos-shift-close {
@@ -2311,8 +2312,8 @@ body.pos-page .pos-cart-table td:first-child { min-width: 5.5rem; }
 body.pos-page .pos-line-total { font-weight: 700; color: var(--color-accent-text); }
 body.pos-page .pos-cart-empty td { font-size: var(--text-lg); font-weight: 600; }
 body.pos-page .pos-totals {
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-success-border);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   line-height: 1.6;
@@ -2467,8 +2468,8 @@ body.shop-page .shop-form { margin-bottom: 0; }
   font: inherit;
   font-weight: 600;
   color: var(--color-accent-text);
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-success-border);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   cursor: pointer;
 }
@@ -2526,7 +2527,7 @@ td.price-cell { min-width: 13rem; }
 /* Request detail: label column kept quiet, price row tinted so
    the amount and its approve button read as one decision. */
 .detail-table th { width: 9rem; white-space: normal; }
-.detail-table .price-cell { background: var(--color-accent-soft); }
+.detail-table .price-cell { background: var(--color-surface-muted); }
 .price-line {
   display: block;
   font-size: var(--text-lg);
@@ -2614,8 +2615,8 @@ body.portal-invoice-page .totals {
   max-width: 30rem;
   margin: var(--space-4) 0 var(--space-5);
   margin-inline-start: auto;
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-success-border);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   line-height: 1.6;
@@ -2749,7 +2750,7 @@ body.reports-page main > h2:first-of-type { margin-top: var(--space-6); }
 .report-table td:first-child { font-weight: 600; }
 .report-table td.change { font-weight: 700; }
 .report-table tr.total-tr td {
-  background: var(--color-accent-soft);
+  background: var(--color-surface-muted);
   border-top: 2px solid var(--color-accent);
   border-bottom: none;
   padding-block: var(--space-3);
@@ -2822,8 +2823,8 @@ body.invoice-print-page .totals {
   max-width: 30rem;
   margin: var(--space-4) 0 var(--space-5);
   margin-inline-start: auto;
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-success-border);
+  background: color-mix(in srgb, var(--color-surface-muted) 55%, var(--color-surface));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   line-height: 1.6;
@@ -2995,7 +2996,7 @@ body.invoice-print-page .pay-code strong {
   color: var(--color-accent-text);
 }
 .shell-nav-link.is-active {
-  background: var(--color-accent-soft);
+  background: var(--color-surface-hover);
   color: var(--color-accent-text);
   font-weight: 700;
   border-inline-start-color: var(--color-accent);
@@ -3259,7 +3260,7 @@ body:has(> .app-shell) { padding: 0; }
 .shell-apps summary:hover,.shell-notifications summary:hover,.shell-user-menu summary:hover{background:var(--color-accent-soft);border-color:var(--color-accent)}
 .shell-apps-grid{position:absolute;inset-inline-start:0;top:calc(100% + 8px);z-index:60;display:grid;grid-template-columns:repeat(4,7rem);gap:.5rem;padding:.75rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg)}
 .shell-app{display:flex;flex-direction:column;align-items:center;gap:.35rem;padding:.8rem .4rem;border-radius:12px;text-decoration:none;color:var(--color-text)}
-.shell-app:hover,.shell-app.is-active{background:var(--color-accent-soft)}
+.shell-app:hover,.shell-app.is-active{background:var(--color-surface-hover)}
 .shell-drawer{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:60;width:min(22rem,90vw);padding:1rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);display:grid;gap:.5rem}
 .shell-subbar{display:flex;gap:.5rem;flex-wrap:wrap;padding:.6rem 1rem;background:var(--color-surface-muted);border-bottom:1px solid var(--color-border)}
 .shell-chip{padding:.4rem .9rem;border-radius:999px;border:1px solid var(--color-border);background:var(--color-surface);text-decoration:none}
@@ -3617,7 +3618,7 @@ body.tracking-page th, body.tracking-page td { padding-inline: var(--space-2); }
 .table-wrap tbody td { padding-block: .625rem; }
 .table-wrap tbody tr:last-child td { border-bottom: none; }
 .table-wrap tbody tr:focus-within {
-  background: color-mix(in srgb, var(--color-accent-soft) 65%, var(--color-surface));
+  background: var(--color-surface-hover);
 }
 /* Totals row stays visible at the card foot while rows scroll. */
 .table-wrap tfoot th, .table-wrap tfoot td {
@@ -4092,9 +4093,10 @@ body.shop-page main { max-width: 72rem; }
 body.shop-page .announcement-bar {
   margin: 0 0 var(--space-5);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-success-border);
+  border: 1px solid var(--color-border);
+  border-inline-start: 3px solid var(--color-accent);
   border-radius: var(--radius-lg);
-  background: var(--color-accent-soft);
+  background: var(--color-surface-muted);
   color: var(--color-accent-text);
   font-weight: 700;
   text-align: center;
@@ -4149,9 +4151,10 @@ body.shop-page main > section > .card table { margin-bottom: 0; }
 body.shop-page .banner-card {
   margin-bottom: var(--space-6);
   padding: var(--space-6);
-  border-color: var(--color-success-border);
+  border-color: var(--color-border);
+  border-top: 3px solid var(--color-accent);
   border-radius: var(--radius-xl);
-  background: var(--color-accent-soft);
+  background: var(--color-surface);
 }
 body.shop-page .banner-card h2 { margin-top: 0; color: var(--color-accent-text); }
 body.shop-page .banner-card img {
@@ -4269,9 +4272,10 @@ body.shop-page .cart-section .empty-row td { min-width: 0; }
 body.shop-page .cart-section td:not(:first-child) { white-space: nowrap; }
 body.shop-page .cart-section .amount {
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-success-border);
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-accent);
   border-radius: var(--radius-lg);
-  background: var(--color-accent-soft);
+  background: var(--color-surface-muted);
   color: var(--color-accent-text);
   font-size: var(--text-lg);
   font-weight: 800;
