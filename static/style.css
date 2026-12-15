@@ -4400,38 +4400,49 @@ body.settings-page .primary-preview-chip {
   font-weight: var(--weight-semibold);
 }
 
-/* POS cart narrow-panel fit: the cart is where the money is, so
-   the line total must be fully visible without scrolling inside
-   the table (Instinct v0.4.3 note, PR #219 reviewer follow-up).
-   The cart panel is narrow at every width below desktop: full
-   width on phones, a 19rem side column on tablets (768px), a
-   22rem side column at 1024px — so the fit is scoped to the same
-   breakpoint as the generic bare-table block/scroll trick it
-   opts out of (below 80rem). Fixed layout with column priority —
-   item name widest but shrinkable, quantity narrow, unit price
-   and line total guaranteed their share. Long names and large
-   quantities/amounts wrap instead of pushing the total
-   off-panel. Desktop (>=80rem, 1280px) is untouched. */
-@media (max-width: 79.99rem) {
-  body.pos-page .pos-cart-table {
-    display: table;
-    width: 100%;
-    table-layout: fixed;
-    overflow-x: visible;
-    font-size: var(--text-xs);
-  }
-  body.pos-page .pos-cart-table th:nth-child(1) { width: 30%; }
-  body.pos-page .pos-cart-table th:nth-child(2) { width: 18%; }
-  body.pos-page .pos-cart-table th:nth-child(3) { width: 24%; }
-  body.pos-page .pos-cart-table th:nth-child(4) { width: 28%; }
-  body.pos-page .pos-cart-table th,
-  body.pos-page .pos-cart-table td {
-    padding-inline: var(--space-1);
-    overflow-wrap: anywhere;
-  }
-  body.pos-page .pos-cart-table td:first-child { min-width: 0; overflow-wrap: anywhere; }
-  body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; }
+/* POS cart panel fit: the cart is where the money is, so the
+   line total must be fully visible without scrolling inside the
+   table (Instinct v0.4.3 note; PR #219 phone, PR #220 side
+   panel). The cart panel is narrow at EVERY width: full width
+   on phones, a 19rem side column on tablets (768px), and a
+   22rem side column from 1024px up — the column does not grow
+   with the viewport, so capping the fit below 80rem left large
+   totals clipped at 1280/1440 desktop (Instinct v0.4.4 note).
+   The fit is therefore unconditional: fixed layout with column
+   priority — item name widest but shrinkable, quantity narrow,
+   unit price and line total guaranteed their share. Long names
+   and large quantities/amounts wrap instead of pushing the
+   total off-panel. From 48rem the table font is text-sm (the
+   size it always had off-phone) and from 80rem the cell padding
+   returns to space-2, so normal amounts on desktop look as they
+   did before the fit; only oversized figures wrap. */
+body.pos-page .pos-cart-table {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  overflow-x: visible;
+  font-size: var(--text-xs);
 }
-@media (min-width: 48rem) and (max-width: 79.99rem) {
+body.pos-page .pos-cart-table th:nth-child(1) { width: 30%; }
+body.pos-page .pos-cart-table th:nth-child(2) { width: 18%; }
+body.pos-page .pos-cart-table th:nth-child(3) { width: 24%; }
+body.pos-page .pos-cart-table th:nth-child(4) { width: 28%; }
+body.pos-page .pos-cart-table th,
+body.pos-page .pos-cart-table td {
+  padding-inline: var(--space-1);
+  overflow-wrap: anywhere;
+}
+body.pos-page .pos-cart-table th { white-space: normal; overflow-wrap: break-word; }
+body.pos-page .pos-cart-table td:first-child { min-width: 0; overflow-wrap: anywhere; }
+body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 48rem) {
   body.pos-page .pos-cart-table { font-size: var(--text-sm); }
+}
+@media (min-width: 80rem) {
+  body.pos-page .pos-cart-table th:nth-child(1) { width: 31%; }
+  body.pos-page .pos-cart-table th:nth-child(2) { width: 20%; }
+  body.pos-page .pos-cart-table th:nth-child(3) { width: 23%; }
+  body.pos-page .pos-cart-table th:nth-child(4) { width: 26%; }
+  body.pos-page .pos-cart-table th,
+  body.pos-page .pos-cart-table td { padding-inline: var(--space-2); }
 }

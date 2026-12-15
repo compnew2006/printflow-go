@@ -10,16 +10,20 @@ import (
 
 // Instinct note (v0.4.3 visual acceptance): at 390px the POS cart
 // line total was only reachable by scrolling inside the table.
-// PR #219 fixed the phone width, but its reviewer found the same
-// defect in the narrow side panel: at 768px the tablet cart is a
-// 19rem column, so even normal amounts scroll inside the table
-// (measured headless: table scrollWidth 317 > clientWidth 262,
-// line-total cell clipped outside the panel), and at 1024px the
-// 22rem cart scrolls with extreme amounts. The cart is the money
-// surface: whenever the generic bare-table block/scroll trick
-// applies (below 80rem) the cart table must fit its panel with no
-// in-table horizontal scroll, while desktop (>=80rem, 1280px)
-// stays untouched.
+// PR #219 fixed the phone width, PR #220 extended the fit to the
+// narrow side panel below 80rem (768px tablet 19rem column,
+// 1024px 22rem column), and Instinct accepted 390/768/1024 in
+// v0.4.4 — but at 1280px with a 16px root font some large line
+// totals were still clipped, a pre-existing defect: the cart
+// column stays 22rem at every desktop width, so the panel is
+// exactly as narrow at 1280/1440 as at 1024, only the fit stopped
+// applying (measured headless before this fix: table 407px inside
+// a 352px panel at 1280 and 1440 font16, 458px inside 396px at
+// 1440 font18; 1280 font18 already fit because 79.99rem grows
+// with the root font). The cart is the money surface: the fit
+// must apply at ALL widths with no upper breakpoint, while the
+// desktop look for normal amounts stays as it was (text-sm table
+// font and space-2 cell padding restored from 80rem).
 func TestPOSCartFitsNarrowPanelWithoutTableScroll(t *testing.T) {
 	for _, v := range cartFitViolations(static.StyleCSS) {
 		t.Error(v)
@@ -32,22 +36,28 @@ var (
 )
 
 // cartFitViolations walks the cascade in the style of the #217
-// overflow guard: the fit block must exist, be scoped below the
-// 80rem desktop breakpoint (covering the 768px tablet panel and
-// the 1024px side panel, excluding 1280px), carry the fixed-layout
-// declarations, and no later cart rule may reinstate block/scroll/
-// nowrap — nor may any cart rule do so with !important, which
-// would win regardless of order.
+// overflow guard: the fit block must exist at top level with NO
+// max-width breakpoint capping it (the 22rem cart column is just
+// as narrow at 1280/1440 as at 1024), carry the fixed-layout
+// declarations, restore the desktop font/padding from 80rem so
+// normal amounts look unchanged, and no later cart rule may
+// reinstate block/scroll/nowrap — nor may any cart rule do so
+// with !important, which would win regardless of order.
 func cartFitViolations(css string) []string {
 	var violations []string
-	marker := "/* POS cart narrow-panel fit"
+	marker := "/* POS cart panel fit"
 	i := strings.Index(css, marker)
 	if i < 0 {
-		return []string{"missing " + marker + " block: cart table still scrolls sideways in the narrow side panel"}
+		return []string{"missing " + marker + " block: cart table still scrolls sideways in its panel"}
 	}
 	block := css[i:]
-	if !strings.Contains(block, "@media (max-width: 79.99rem)") {
-		violations = append(violations, "cart fit is not scoped to max-width: 79.99rem (must cover 768/1024 side panel, exclude 1280 desktop)")
+	// The fit rule itself must be unconditional: no @media may
+	// open between the marker comment and the fit rule, or a
+	// max-width cap would re-clip large totals on desktop.
+	if i := strings.Index(block, "body.pos-page .pos-cart-table {"); i < 0 {
+		violations = append(violations, "cart fit rule missing after marker")
+	} else if strings.Contains(block[:i], "@media") {
+		violations = append(violations, "cart fit is wrapped in a media query (must apply at all widths incl. 1280/1440 desktop)")
 	}
 	for _, want := range []string{
 		"body.pos-page .pos-cart-table {",
@@ -56,9 +66,14 @@ func cartFitViolations(css string) []string {
 		"overflow-x: visible;",
 		"body.pos-page .pos-cart-table td:first-child { min-width: 0;",
 		"body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; }",
+		"body.pos-page .pos-cart-table th { white-space: normal; overflow-wrap: break-word; }",
+		// Desktop look for normal amounts: same table font and
+		// cell padding as before the fit existed.
+		"@media (min-width: 80rem)",
+		"body.pos-page .pos-cart-table th,\n  body.pos-page .pos-cart-table td { padding-inline: var(--space-2); }",
 	} {
 		if !strings.Contains(block, want) {
-			violations = append(violations, "narrow-panel cart block missing "+want)
+			violations = append(violations, "cart panel fit block missing "+want)
 		}
 	}
 	// Later rules at equal specificity win the cascade: none may
@@ -86,7 +101,8 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"table-layout auto":        static.StyleCSS + "\n.pos-cart-table{table-layout:auto}",
 		"important nowrap pre-fit": "body.pos-page .pos-cart-table td.amount{white-space:nowrap !important}\n" + static.StyleCSS,
 		"important scroll pre-fit": ".pos-cart-table{overflow-x:scroll !important}\n" + static.StyleCSS,
-		"phone-only breakpoint":    strings.Replace(static.StyleCSS, "@media (max-width: 79.99rem) {\n  body.pos-page .pos-cart-table", "@media (max-width: 47.99rem) {\n  body.pos-page .pos-cart-table", 1),
+		"capped breakpoint":        strings.Replace(static.StyleCSS, "body.pos-page .pos-cart-table {\n  display: table;", "@media (max-width: 79.99rem) {\nbody.pos-page .pos-cart-table {\n  display: table;", 1),
+		"desktop restore removed":  strings.Replace(static.StyleCSS, "body.pos-page .pos-cart-table td { padding-inline: var(--space-2); }", "body.pos-page .pos-cart-table td { padding-inline: var(--space-1); }", 1),
 		"combined selector scroll": static.StyleCSS + "\n.pos-cart-table, .other{overflow-x:auto}",
 		"descendant amount nowrap": static.StyleCSS + "\n.pos-cart .pos-cart-table .amount{white-space:nowrap}",
 		"text-wrap nowrap":         static.StyleCSS + "\n.pos-cart-table td.amount{text-wrap:nowrap}",
