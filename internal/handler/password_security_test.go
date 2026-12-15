@@ -12,7 +12,8 @@ import (
 // and delete first-login.txt immediately for the super-admin.
 func TestPasswordChangeRevokesSessionsRotatesAndDeletesFirstLogin(t *testing.T) {
 	env := newTenantEnv(t)
-	if _, err := env.sysdb.Exec("UPDATE super_admins SET must_change = 1 WHERE login = 'superadmin'"); err != nil {
+	// Bootstrap super-admin login is "admin" (first-login.txt owner).
+	if _, err := env.sysdb.Exec("UPDATE super_admins SET must_change = 1, login = 'admin' WHERE login = 'superadmin'"); err != nil {
 		t.Fatal(err)
 	}
 	firstLogin := filepath.Join(t.TempDir(), "first-login.txt")
@@ -21,8 +22,8 @@ func TestPasswordChangeRevokesSessionsRotatesAndDeletesFirstLogin(t *testing.T) 
 	}
 	env.srv.FirstLoginPath = firstLogin
 
-	current := loginSessionSlug(t, env.ts, "system", "superadmin", "super-secret")
-	other := loginSessionSlug(t, env.ts, "system", "superadmin", "super-secret")
+	current := loginSessionSlug(t, env.ts, "system", "admin", "super-secret")
+	other := loginSessionSlug(t, env.ts, "system", "admin", "super-secret")
 	csrf := getChangePasswordCSRF(t, env.ts, current)
 	resp := postChangePassword(t, env.ts, current, "super-secret", "new-super-pass-9", "new-super-pass-9", csrf)
 	io.ReadAll(resp.Body)

@@ -756,7 +756,7 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 			// change, not at next startup. Failure is logged
 			// visibly; the password is already changed so the
 			// file content is stale, but it must not linger.
-			if user.Role == "super_admin" && s.FirstLoginPath != "" {
+			if user.Role == "super_admin" && user.Login == "admin" && s.FirstLoginPath != "" {
 				if err := os.Remove(s.FirstLoginPath); err != nil && !os.IsNotExist(err) {
 					log.Printf("WARNING: could not delete first-login file %s after password change: %v - delete it manually", s.FirstLoginPath, err)
 				}

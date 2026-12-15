@@ -95,11 +95,19 @@ func writeFirstLogin(path, password string) error {
 		"Password / كلمة المرور: " + password + "\n" +
 		"You will be asked to change it at first login. Delete this file after changing it.\n" +
 		"هيطلب منك تغييرها عند أول دخول. امسح الملف ده بعد ما تغيرها.\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	// Remove any leftover first so the secret is never written
+	// into a pre-existing loose-permission file, then create
+	// exclusively at 0600.
+	_ = os.Remove(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
 	}
-	// WriteFile does not tighten an existing file's permissions.
-	return os.Chmod(path, 0o600)
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // isInteractive reports whether stdout is a terminal (double-click
