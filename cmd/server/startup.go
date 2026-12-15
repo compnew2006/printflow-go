@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -59,7 +61,7 @@ func maybeOpenBrowser(noBrowser bool, url string) {
 	if noBrowser {
 		return
 	}
-	if info, err := os.Stdout.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+	if !isInteractive() {
 		return
 	}
 	name, args, ok := browserCommand(runtime.GOOS, url)
@@ -93,7 +95,33 @@ func writeFirstLogin(path, password string) error {
 		"Password / كلمة المرور: " + password + "\n" +
 		"You will be asked to change it at first login. Delete this file after changing it.\n" +
 		"هيطلب منك تغييرها عند أول دخول. امسح الملف ده بعد ما تغيرها.\n"
-	return os.WriteFile(path, []byte(content), 0o600)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return err
+	}
+	// WriteFile does not tighten an existing file's permissions.
+	return os.Chmod(path, 0o600)
+}
+
+// isInteractive reports whether stdout is a terminal (double-click
+// console), not redirected to a file/log/pipe.
+func isInteractive() bool {
+	info, err := os.Stdout.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// printFirstLogin shows the generated initial password ONLY on an
+// interactive console; redirected/logged output never contains it —
+// first-login.txt (0600) is the source there.
+func printFirstLogin(w io.Writer, interactive bool, password, path string) {
+	fmt.Fprintln(w, "==================================================")
+	fmt.Fprintln(w, "First login / أول دخول:")
+	fmt.Fprintln(w, "  Tenant slug / معرف المطبعة: system")
+	fmt.Fprintln(w, "  Username / اسم المستخدم: admin")
+	if interactive {
+		fmt.Fprintf(w, "  Password / كلمة المرور: %s\n", password)
+	}
+	fmt.Fprintf(w, "Saved in %s - change it at first login; the file is deleted automatically after the change.\n", path)
+	fmt.Fprintln(w, "==================================================")
 }
 
 // cleanupFirstLogin removes first-login.txt once the super-admin
@@ -102,6 +130,8 @@ func cleanupFirstLogin(systemDB *sql.DB, path string) {
 	var mustChange int
 	err := systemDB.QueryRow("SELECT must_change FROM super_admins WHERE login='admin'").Scan(&mustChange)
 	if err == nil && mustChange == 0 {
-		_ = os.Remove(path)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Printf("WARNING: could not delete first-login file %s: %v - delete it manually", path, err)
+		}
 	}
 }

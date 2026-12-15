@@ -25,6 +25,7 @@ type tenantEnv struct {
 	dir   string
 	reg   *tenant.Registry
 	ts    *httptest.Server
+	srv   *handler.Server
 }
 
 func newTenantEnv(t *testing.T) *tenantEnv {
@@ -64,7 +65,7 @@ func newTenantEnv(t *testing.T) *tenantEnv {
 	mux.HandleFunc("/__test/whoami", whoamiHandler(reg))
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	return &tenantEnv{sysdb: sysdb, dir: dir, reg: reg, ts: ts}
+	return &tenantEnv{sysdb: sysdb, dir: dir, reg: reg, ts: ts, srv: srv}
 }
 
 // whoamiHandler is a TEST-ONLY handler (the real customers pages belong
@@ -447,6 +448,18 @@ func postChangePassword(t *testing.T, ts *httptest.Server, sessionCookie *http.C
 	return postForm(t, ts.URL+"/change-password", form, []*http.Cookie{sessionCookie})
 }
 
+
+// rotatedSessionCookie returns the pf_session cookie a successful
+// password change rotates to (browser behaviour), or fallback.
+func rotatedSessionCookie(resp *http.Response, fallback *http.Cookie) *http.Cookie {
+	for _, c := range resp.Cookies() {
+		if c.Name == "pf_session" && c.Value != "" {
+			return c
+		}
+	}
+	return fallback
+}
+
 // mustChangeFlag reads users.must_change (tenant DB) or
 // super_admins.must_change (system DB) for a login.
 func mustChangeFlag(t *testing.T, sqldb *sql.DB, table, login string) int {
@@ -551,6 +564,7 @@ func TestMustChangeBlocksHomeUntilChanged(t *testing.T) {
 	cookie = loginSessionSlug(t, env.ts, "aa", "admin-a", "pass-a")
 	csrfToken = getChangePasswordCSRF(t, env.ts, cookie)
 	resp = postChangePassword(t, env.ts, cookie, "pass-a", "new-admin-pass-1", "new-admin-pass-1", csrfToken)
+	cookie = rotatedSessionCookie(resp, cookie)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("POST /change-password (valid) status = %d, want 302", resp.StatusCode)
@@ -622,6 +636,7 @@ func TestMustChangeEnforcedForSuperAdmin(t *testing.T) {
 	// Valid change: 302 to /, home reachable, flag cleared in the
 	// system DB (and no tenant DB was touched).
 	resp = postChangePassword(t, env.ts, cookie, "super-secret", "new-super-pass-1", "new-super-pass-1", csrfToken)
+	cookie = rotatedSessionCookie(resp, cookie)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("POST /change-password (valid) status = %d, want 302", resp.StatusCode)

@@ -37,12 +37,12 @@ const orgLogoMaxBytes = 512 << 10
 // shop and portal pages. LogoURL is surface-specific (each surface
 // resolves the tenant differently); empty fields render nothing.
 type orgHeader struct {
-	OrgName        string
-	OrgTaxNumber   string
-	OrgPhone       string
-	OrgMobile      string
-	OrgAddress     string
-	OrgLogoURL     string
+	OrgName      string
+	OrgTaxNumber string
+	OrgPhone     string
+	OrgMobile    string
+	OrgAddress   string
+	OrgLogoURL   string
 	// PrimaryCSSURL is this surface's tenant colour stylesheet
 	// (primary_color.go), derived from the logo URL: every logo
 	// surface (/settings/logo, /shop/{slug}/logo, /p/{token}/logo)

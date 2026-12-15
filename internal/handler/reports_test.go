@@ -180,8 +180,8 @@ func TestReportsTopServicesHeaderGrossLabel(t *testing.T) {
 		t.Fatalf("reports status = %d; body: %s", status, body)
 	}
 	for _, want := range []string{
-		"<th class=\"num\">المبيعات قبل الخصم والضريبة</th>",  // TopServices header: gross
-		"<td>المبيعات قبل الضريبة</td>",         // summary row: net, unchanged
+		"<th class=\"num\">المبيعات قبل الخصم والضريبة</th>",                     // TopServices header: gross
+		"<td>المبيعات قبل الضريبة</td>",                                          // summary row: net, unchanged
 		"فيه 1 بند — التكلفة مش معروفة (المبيعات قبل الخصم والضريبة 50.00 جنيه)", // cost-unknown note: gross + count form
 	} {
 		if !strings.Contains(body, want) {

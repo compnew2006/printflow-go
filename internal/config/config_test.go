@@ -50,3 +50,24 @@ func TestLoadEnvOverrides(t *testing.T) {
 		t.Fatalf("env secret should not write file: %v", err)
 	}
 }
+
+func TestLoadTightensExistingSecretPerms(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	t.Setenv("SESSION_SECRET", "")
+	path := filepath.Join(dir, "session-secret")
+	if err := os.WriteFile(path, []byte("0123456789abcdef0123456789abcdef0123456789abcdef\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SessionSecret) < 32 {
+		t.Fatalf("secret %q", cfg.SessionSecret)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("perm=%o want 600", info.Mode().Perm())
+	}
+}

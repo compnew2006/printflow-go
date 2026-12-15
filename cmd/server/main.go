@@ -69,8 +69,8 @@ func main() {
 	// PRINTFLOW_ADMIN_PASSWORD creates login "admin" with a forced
 	// password change. Double-click runs without env vars get a
 	// generated password, shown once in this console window and
-	// saved in DATA_DIR/first-login.txt (0600), removed on a later
-	// start once the password has been changed. Once any
+	// saved in DATA_DIR/first-login.txt (0600), deleted immediately
+	// when the password is changed (startup cleanup is a backstop). Once any
 	// super-admin exists the env password is ignored (never a reset).
 	firstLoginPath := filepath.Join(cfg.DataDir, "first-login.txt")
 	cleanupFirstLogin(systemDB, firstLoginPath)
@@ -109,13 +109,7 @@ func main() {
 		os.Exit(1)
 	}
 	if created && generated != "" {
-		fmt.Println("==================================================")
-		fmt.Println("First login / أول دخول:")
-		fmt.Println("  Tenant slug / معرف المطبعة: system")
-		fmt.Println("  Username / اسم المستخدم: admin")
-		fmt.Printf("  Password / كلمة المرور: %s\n", generated)
-		fmt.Printf("Saved in %s - change it at first login, then delete that file.\n", firstLoginPath)
-		fmt.Println("==================================================")
+		printFirstLogin(os.Stdout, isInteractive(), generated, firstLoginPath)
 	} else if created {
 		fmt.Println("created first super-admin \"admin\" from PRINTFLOW_ADMIN_PASSWORD; password change forced at first login")
 	} else if _, err := os.Stat(firstLoginPath); err == nil {
@@ -124,6 +118,7 @@ func main() {
 
 	reg := tenant.NewRegistry(systemDB, cfg.DataDir)
 	srv := handler.NewWithRegistry(reg)
+	srv.FirstLoginPath = firstLoginPath
 	// Customer WhatsApp notifications (Task F3) via the owner's
 	// existing Gowa gateway, configured by environment only
 	// (PRINTFLOW_WHATSAPP_GATEWAY_URL + username/password/device).

@@ -286,14 +286,24 @@ func TestShellPreferencesReturnToCurrentPage(t *testing.T) {
 	}
 }
 
-func TestShellV2LauncherSearchTheme(t *testing.T){
- sqldb:=openTestDB(t); ts:=newShellServer(t,sqldb); cookie:=loginSession(t,ts)
- _,body,_:=getCustomers(t,ts,"/customers",cookie)
- for _,want:=range []string{"مشغل التطبيقات","shell-apps-grid","shell-subbar","الإشعارات","shell-user-menu",`name="theme"`}{if !strings.Contains(body,want){t.Errorf("shell v2 missing %q",want)}}
- csrf:=extractCSRFToken(t,body)
- postCustomerForm(t,ts,"/preferences",url.Values{"csrf_token":{csrf},"theme":{"dark"},"next":{"/customers"}},cookie)
- _,body,_=getCustomers(t,ts,"/customers",cookie)
- if !strings.Contains(body,"theme-dark"){t.Errorf("dark theme not persisted")}
- _,body,_=getCustomers(t,ts,"/search?q="+url.QueryEscape("العملاء"),cookie)
- if !strings.Contains(body,"الشاشات"){t.Errorf("global search missing screens: %s",body)}
+func TestShellV2LauncherSearchTheme(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newShellServer(t, sqldb)
+	cookie := loginSession(t, ts)
+	_, body, _ := getCustomers(t, ts, "/customers", cookie)
+	for _, want := range []string{"مشغل التطبيقات", "shell-apps-grid", "shell-subbar", "الإشعارات", "shell-user-menu", `name="theme"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("shell v2 missing %q", want)
+		}
+	}
+	csrf := extractCSRFToken(t, body)
+	postCustomerForm(t, ts, "/preferences", url.Values{"csrf_token": {csrf}, "theme": {"dark"}, "next": {"/customers"}}, cookie)
+	_, body, _ = getCustomers(t, ts, "/customers", cookie)
+	if !strings.Contains(body, "theme-dark") {
+		t.Errorf("dark theme not persisted")
+	}
+	_, body, _ = getCustomers(t, ts, "/search?q="+url.QueryEscape("العملاء"), cookie)
+	if !strings.Contains(body, "الشاشات") {
+		t.Errorf("global search missing screens: %s", body)
+	}
 }
