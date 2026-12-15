@@ -3790,6 +3790,55 @@ a.badge:hover { border-color: var(--color-accent); }
   color: var(--color-on-accent);
 }
 
+/* Invoices KPI row + equal filter tabs (simulation P2,
+   2026-12-15): .kpi-row had no rule, so the three cards
+   stacked full-width and tall; the tabs grew from content
+   width and came out unequal. Equal grid cards, equal tabs. */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.kpi-row .kpi-card > span {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.kpi-row .kpi-card > strong {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.kpi-row .kpi-card > small { color: var(--color-text-muted); }
+body.invoices-page .tabs a {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: var(--space-2);
+}
+
+/* Suppliers: the payment/adjustment forms live in a table cell
+   and sized the whole table to max-content (~1798px), so the
+   forms were clipped inside an endless internal scroll. Cap
+   the form cell; its fields wrap into two usable columns
+   (one on phones) and the table scrolls a short way instead. */
+body.suppliers-page td:has(> form.inline-form) {
+  width: min(34rem, 85vw);
+  min-width: min(34rem, 85vw);
+  vertical-align: top;
+}
+body.suppliers-page td:has(> form.inline-form) form.inline-form {
+  margin-bottom: var(--space-3);
+}
+body.suppliers-page td:has(> form.inline-form) form.inline-form + form.inline-form {
+  border-top: 1px dashed var(--color-border-strong);
+  padding-top: var(--space-3);
+  margin-bottom: 0;
+}
+body.suppliers-page .table-wrap td:nth-child(2),
+body.suppliers-page .table-wrap td:nth-child(3) { white-space: nowrap; }
+
 /* Search/filter bar: a quiet tinted card, fields share the row,
    the submit sits on the fields' baseline. */
 .filter-bar {
