@@ -59,9 +59,11 @@ func loadOrCreateSecret(dataDir string) (string, error) {
 	}
 	path := filepath.Join(dataDir, "session-secret")
 	if b, err := os.ReadFile(path); err == nil {
-		if s := strings.TrimSpace(string(b)); s != "" {
+		if s := strings.TrimSpace(string(b)); len(s) >= 32 {
 			return s, nil
 		}
+		// Empty/short file (crash mid-write): regenerate below.
+		_ = os.Remove(path)
 	} else if !os.IsNotExist(err) {
 		return "", fmt.Errorf("read session secret: %w", err)
 	}

@@ -91,16 +91,24 @@ func main() {
 			adminPassword, generated = pw, pw
 		}
 	}
-	created, err := seed.BootstrapSuperAdmin(systemDB, adminPassword)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "bootstrap super-admin: %v\n", err)
-		os.Exit(1)
-	}
-	if created && generated != "" {
+	// Write first-login.txt BEFORE creating the admin: if the write
+	// fails, no account exists yet and the next start retries,
+	// instead of a permanent lockout with an unknown password.
+	if generated != "" {
 		if err := writeFirstLogin(firstLoginPath, generated); err != nil {
 			fmt.Fprintf(os.Stderr, "write first-login.txt: %v\n", err)
 			os.Exit(1)
 		}
+	}
+	created, err := seed.BootstrapSuperAdmin(systemDB, adminPassword)
+	if err != nil {
+		if generated != "" {
+			_ = os.Remove(firstLoginPath)
+		}
+		fmt.Fprintf(os.Stderr, "bootstrap super-admin: %v\n", err)
+		os.Exit(1)
+	}
+	if created && generated != "" {
 		fmt.Println("==================================================")
 		fmt.Println("First login / أول دخول:")
 		fmt.Println("  Tenant slug / معرف المطبعة: system")
