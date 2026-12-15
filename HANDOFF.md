@@ -442,3 +442,9 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 - Fix: .filters a wraps (max-width:100%, min-width:0, white-space:normal), html overflow-x:clip, same cap/wrap for .badge/.stage/.shell-back/button/.btn (review rounds: combined .badge,.stage rule and button base also wrap; guard test scans whole cascade incl. combined/multiline/descendant selectors, html overflow, max-width:none). Regression test TestNoPageLevelHorizontalOverflowGuards.
 - Verified headless 390px root-font 18px: POS open/cart/returns-modal/closed + dashboard/work-orders-new/tracking/appearance/reports/shop/customers all scrollWidth=390, scrollLeft=0, zero uncontained wide elements. Screenshots ~/workspace/your_files/printflow-pos390-fix/.
 - No release published; parent publishes, then Instinct re-verifies.
+
+## Double-click startup (2026-12-15)
+- Windows/macOS/Linux binary runs by double-click, no start script/env vars: HOST default 127.0.0.1 (HOST=0.0.0.0 serves network), busy PORT falls through +10 with real URL printed, browser auto-opens on interactive runs (PRINTFLOW_NO_BROWSER=1 disables; non-terminal/test runs never open).
+- SESSION_SECRET env overrides; unset -> random secret persisted DATA_DIR/session-secret (0600), reused.
+- PRINTFLOW_ADMIN_PASSWORD env overrides first run; unset on empty system DB -> generated password shown in console + DATA_DIR/first-login.txt (0600), forced change, file removed on later start after change. Login slug system / admin.
+- Env behaviour backward compatible. No release published; parent publishes (start-printflow.bat no longer needed).
