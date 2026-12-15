@@ -3,8 +3,10 @@ package handler_test
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +53,48 @@ func TestPasswordChangeRevokesSessionsRotatesAndDeletesFirstLogin(t *testing.T) 
 	}
 	if status, _ := getHome(t, env.ts, rotated); status != http.StatusOK {
 		t.Fatalf("rotated session home status %d", status)
+	}
+}
+
+// While first-login is pending, the login page tells the owner where
+// first-login.txt lives (never its contents); after the file is gone
+// the hint disappears.
+func TestLoginPageFirstLoginHint(t *testing.T) {
+	env := newTenantEnv(t)
+	firstLogin := filepath.Join(t.TempDir(), "first-login.txt")
+	if err := os.WriteFile(firstLogin, []byte("password: DoNotShowMe-123"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.srv.FirstLoginPath = firstLogin
+	get := func() string {
+		resp, err := http.Get(env.ts.URL + "/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	body := get()
+	if !strings.Contains(body, firstLogin) {
+		t.Fatalf("login page missing first-login path hint:\n%s", body)
+	}
+	if strings.Contains(body, "DoNotShowMe-123") {
+		t.Fatal("login page leaked first-login password")
+	}
+	// A non-loopback visitor (HOST=0.0.0.0) must not learn the path
+	// or that first login is pending.
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	req.RemoteAddr = "192.168.1.50:12345"
+	rec := httptest.NewRecorder()
+	env.srv.Login(rec, req)
+	if strings.Contains(rec.Body.String(), "first-login.txt") {
+		t.Fatal("hint disclosed to non-loopback visitor")
+	}
+	if err := os.Remove(firstLogin); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); strings.Contains(body, "first-login.txt") {
+		t.Fatalf("hint still shown after file deletion:\n%s", body)
 	}
 }

@@ -29,17 +29,79 @@ type Config struct {
 	RobotsAllow bool
 }
 
+// ResolveDataDir picks the data directory. An explicit DATA_DIR
+// always wins. Otherwise ./data in the working directory wins only
+// when it is real PrintFlow data (contains system.db, which every
+// older-version run creates) — migration safety without letting an
+// empty/unrelated folder named "data" hijack the install and split
+// data across two locations. Otherwise the data folder sits next to
+// the executable, so double-clicking the binary from any working
+// directory always finds the same data. A go run / go test build
+// directory falls back to ./data — anchoring there would scatter
+// data into the build cache.
+func ResolveDataDir(envVal, cwd, exeDir string) string {
+	if envVal != "" {
+		return envVal
+	}
+	cwdData := filepath.Join(cwd, "data")
+	if info, err := os.Stat(filepath.Join(cwdData, "system.db")); err == nil && !info.IsDir() {
+		return cwdData
+	}
+	if exeDir == "" || isGoBuildTemp(exeDir) {
+		return cwdData
+	}
+	return filepath.Join(exeDir, "data")
+}
+
+// isGoBuildTemp reports whether dir is a go run / go test build
+// directory: a "go-build<digits>" path segment anywhere. Matching
+// the segment alone (not "under OS temp") survives macOS symlinked
+// temp (/var -> /private/var) and GOTMPDIR outside OS temp.
+func isGoBuildTemp(dir string) bool {
+	for _, seg := range strings.Split(dir, string(filepath.Separator)) {
+		rest, ok := strings.CutPrefix(seg, "go-build")
+		if !ok || rest == "" {
+			continue
+		}
+		digits := true
+		for _, c := range rest {
+			if c < '0' || c > '9' {
+				digits = false
+				break
+			}
+		}
+		if digits {
+			return true
+		}
+	}
+	return false
+}
+
+// DefaultDataDir resolves DATA_DIR for the running process (server
+// and -seed/-seed-demo share it, so they always agree).
+func DefaultDataDir() string {
+	cwd, _ := os.Getwd()
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		exeDir = filepath.Dir(exe)
+	}
+	return ResolveDataDir(os.Getenv("DATA_DIR"), cwd, exeDir)
+}
+
 // Load reads configuration from the environment.
 // HOST defaults to "127.0.0.1" (local double-click safety; set
-// HOST=0.0.0.0 to serve a network), PORT to "8080", DATA_DIR to
-// "./data". SESSION_SECRET from the environment overrides; when
-// unset, a random secret is generated once and persisted in
+// HOST=0.0.0.0 to serve a network), PORT to "8080", DATA_DIR per
+// ResolveDataDir. SESSION_SECRET from the environment overrides;
+// when unset, a random secret is generated once and persisted in
 // DATA_DIR/session-secret (0600) and reused on restart.
 func Load() (Config, error) {
 	cfg := Config{
 		Host:          envOrDefault("HOST", "127.0.0.1"),
 		Port:          envOrDefault("PORT", "8080"),
-		DataDir:       envOrDefault("DATA_DIR", "./data"),
+		DataDir:       DefaultDataDir(),
 		SessionSecret: os.Getenv("SESSION_SECRET"),
 		NoBrowser:     envBool("PRINTFLOW_NO_BROWSER"),
 		RobotsAllow:   envBool("PRINTFLOW_ROBOTS_ALLOW"),

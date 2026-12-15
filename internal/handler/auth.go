@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -359,7 +360,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		setCSRFCookie(w, r, token)
-		renderLogin(w, "", http.StatusOK, token)
+		s.renderLogin(w, r, "", http.StatusOK, token)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -367,7 +368,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		renderLogin(w, genericFailure, http.StatusBadRequest, "")
+		s.renderLogin(w, r, genericFailure, http.StatusBadRequest, "")
 		return
 	}
 	// CSRF first: a missing cookie, a missing field, or a mismatch is
@@ -383,12 +384,12 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 	password := r.FormValue("password")
 	key := lockoutKey(slug, login, clientIP(r))
 	if s.isLocked(key) {
-		renderLogin(w, lockoutMessage, http.StatusTooManyRequests, csrfToken)
+		s.renderLogin(w, r, lockoutMessage, http.StatusTooManyRequests, csrfToken)
 		return
 	}
 	fail := func() {
 		s.recordFailure(key)
-		renderLogin(w, genericFailure, http.StatusUnauthorized, csrfToken)
+		s.renderLogin(w, r, genericFailure, http.StatusUnauthorized, csrfToken)
 	}
 	// Password guard: bcrypt silently truncates past 72 bytes, so an
 	// empty or over-long password can never be a real password. Reject
@@ -780,17 +781,42 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}, true)(w, r)
 }
 
+// firstLoginHint returns the absolute first-login.txt path while
+// first login is pending (the file exists), else "". Decision: show
+// the resolved path, not a generic hint — the owner asked exactly
+// where the credentials are — but only to loopback visitors: with
+// HOST=0.0.0.0 a remote visitor must not learn the filesystem path
+// or that the generated super-admin password is still live. Anyone
+// who can read the file is on the host and can browse loopback, so
+// the owner loses nothing. clientIP uses RemoteAddr only (no proxy
+// headers), so loopback cannot be spoofed directly. The file
+// contents (the password) are never read here. The hint disappears
+// by itself once the password change deletes the file.
+func (s *Server) firstLoginHint(r *http.Request) string {
+	if s.FirstLoginPath == "" || !net.ParseIP(clientIP(r)).IsLoopback() {
+		return ""
+	}
+	if info, err := os.Stat(s.FirstLoginPath); err != nil || info.IsDir() {
+		return ""
+	}
+	if abs, err := filepath.Abs(s.FirstLoginPath); err == nil {
+		return abs
+	}
+	return s.FirstLoginPath
+}
+
 // renderLogin renders the login template with msg (empty for a plain
 // form) at the given status. csrfToken is the double-submit token to
 // render into the form's hidden field ("" when there is none, e.g. a
 // malformed POST — the user just reloads the form).
-func renderLogin(w http.ResponseWriter, msg string, status int, csrfToken string) {
+func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, msg string, status int, csrfToken string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = loginTemplate.Execute(w, struct {
-		Error     string
-		CSRFToken string
-	}{Error: msg, CSRFToken: csrfToken})
+		Error          string
+		CSRFToken      string
+		FirstLoginHint string
+	}{Error: msg, CSRFToken: csrfToken, FirstLoginHint: s.firstLoginHint(r)})
 }
 
 // renderChangePassword renders the change-password template with msg
