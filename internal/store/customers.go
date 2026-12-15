@@ -118,11 +118,11 @@ func (s *Store) AddCustomer(ctx context.Context, c Customer) (Customer, error) {
 		return Customer{}, fmt.Errorf("generate customer public id: %w", err)
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO customers (public_id, name, phone, balance, price_level,
-		                        credit_limit, tax_number, commercial_reg, address, email, whatsapp, notes)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?`,
-		publicID, c.Name, c.Phone, int64(c.Balance), c.PriceLevel,
-		int64(c.CreditLimit), c.TaxNumber, c.CommercialReg, c.Address, c.Email, c.WhatsApp, c.Notes,
+		`INSERT INTO customers (public_id, name, phone, phone_norm, balance, price_level,
+		                        credit_limit, tax_number, commercial_reg, address, email, whatsapp, whatsapp_norm, notes)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?`,
+		publicID, c.Name, c.Phone, phoneNormValue(c.Phone), int64(c.Balance), c.PriceLevel,
+		int64(c.CreditLimit), c.TaxNumber, c.CommercialReg, c.Address, c.Email, c.WhatsApp, phoneNormValue(c.WhatsApp), c.Notes,
 		s.lim.MaxCustomers,
 	)
 	if err != nil {
@@ -217,22 +217,28 @@ func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, l
 		offset = 0
 	}
 	pattern := "%" + escapeLike(strings.TrimSpace(q)) + "%"
+	// A phone-shaped query also matches the normalised columns, so
+	// searching 01001234567 finds a number stored spaced or in
+	// Arabic digits (migration 079).
+	norm := phoneNormValue(q)
 
 	var total int
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM customers
-		 WHERE name LIKE ? ESCAPE '\' OR phone LIKE ? ESCAPE '\'`,
-		pattern, pattern,
+		 WHERE name LIKE ? ESCAPE '\' OR phone LIKE ? ESCAPE '\'
+		    OR (? != '' AND (phone_norm = ? OR whatsapp_norm = ?))`,
+		pattern, pattern, norm, norm, norm,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count customers: %w", err)
 	}
 
 	reconciled, reconciledArgs := customerReconciledExpr(sc)
-	args := append(reconciledArgs, pattern, pattern, limit, offset)
+	args := append(reconciledArgs, pattern, pattern, norm, norm, norm, limit, offset)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT c.id, c.public_id, c.name, c.phone, `+reconciled+`, c.created_at, c.price_level, c.credit_limit, c.tax_number, c.commercial_reg, c.address, c.email, c.whatsapp, c.notes
 		 FROM customers c
 		 WHERE c.name LIKE ? ESCAPE '\' OR c.phone LIKE ? ESCAPE '\'
+		    OR (? != '' AND (c.phone_norm = ? OR c.whatsapp_norm = ?))
 		 ORDER BY c.id LIMIT ? OFFSET ?`,
 		args...,
 	)

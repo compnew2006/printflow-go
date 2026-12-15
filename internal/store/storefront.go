@@ -229,6 +229,18 @@ func NormalizeEgyptianMobile(raw string) (string, bool) {
 	return "", false
 }
 
+// phoneNormValue is the searchable normalised form stored in
+// customers.phone_norm/whatsapp_norm (migration 079): the
+// normalised Egyptian mobile, or "" when raw is not one. Dedupe
+// matches on this column, so separators and mixed Arabic/Latin
+// digits in the stored number cannot hide an existing customer.
+func phoneNormValue(raw string) string {
+	if n, ok := NormalizeEgyptianMobile(raw); ok {
+		return n
+	}
+	return ""
+}
+
 func cappedField(name, value string, max int) (string, error) {
 	value = strings.TrimSpace(value)
 	if utf8.RuneCountInString(value) > max {
@@ -427,9 +439,9 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 		// Guarded insert mirrors AddCustomer's customers-limit race
 		// guard; storefront_pending marks the quarantine.
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO customers (public_id, name, phone, balance, storefront_pending)
-			 SELECT ?, ?, ?, 0, 1 WHERE (SELECT COUNT(*) FROM customers) < ?`,
-			custPublicID, in.Name, in.Phone, s.lim.MaxCustomers)
+			`INSERT INTO customers (public_id, name, phone, phone_norm, balance, storefront_pending)
+			 SELECT ?, ?, ?, ?, 0, 1 WHERE (SELECT COUNT(*) FROM customers) < ?`,
+			custPublicID, in.Name, in.Phone, phoneNormValue(in.Phone), s.lim.MaxCustomers)
 		if err != nil {
 			return StorefrontRequest{}, Customer{}, "", fmt.Errorf("insert storefront customer: %w", err)
 		}
@@ -558,12 +570,29 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 // submits, so the loser finds the winner's customer instead of
 // minting a second). Stored numbers are free-form — staff may have
 // typed +20…, spaces/dashes inside the number, Arabic-Indic
-// digits, or put the mobile in the whatsapp field — so candidates
-// are narrowed by the last 4 digits in each digit script and
-// compared normalised in Go, never a substring identity match.
-// (Narrowing by more digits missed spaced/dashed stored forms and
-// duplicated the customer: walkthrough defect 2026-12-15.)
+// digits, or put the mobile in the whatsapp field — so the match
+// runs on the maintained phone_norm/whatsapp_norm columns
+// (migration 079), with a last-4 legacy scan only for rows written
+// outside the maintained paths. Never a substring identity match.
 func customerByPhoneTx(ctx context.Context, tx *sql.Tx, phone string) (Customer, bool, error) {
+	// Fast path: exact match on the normalised columns.
+	var cust Customer
+	var balance int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT id, public_id, name, phone, whatsapp, balance, created_at FROM customers
+		  WHERE phone_norm = ? OR whatsapp_norm = ? ORDER BY id LIMIT 1`,
+		phone, phone).Scan(&cust.ID, &cust.PublicID, &cust.Name, &cust.Phone,
+		&cust.WhatsApp, &balance, &cust.CreatedAt)
+	if err == nil {
+		cust.Balance = money.Piaster(balance)
+		return cust, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Customer{}, false, fmt.Errorf("find customer by phone: %w", err)
+	}
+	// Legacy fallback: rows written outside the maintained paths
+	// (raw seed/import) have empty norm columns; narrow those by
+	// last-4 in each digit script and compare normalised in Go.
 	last4 := phone[len(phone)-4:]
 	patterns := []string{"%" + last4 + "%"}
 	for _, zero := range []rune{'٠', '۰'} {
@@ -577,8 +606,9 @@ func customerByPhoneTx(ctx context.Context, tx *sql.Tx, phone string) (Customer,
 	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, public_id, name, phone, whatsapp, balance, created_at FROM customers
-		  WHERE phone LIKE ? OR phone LIKE ? OR phone LIKE ?
-		     OR whatsapp LIKE ? OR whatsapp LIKE ? OR whatsapp LIKE ?
+		  WHERE phone_norm = '' AND whatsapp_norm = ''
+		    AND (phone LIKE ? OR phone LIKE ? OR phone LIKE ?
+		     OR whatsapp LIKE ? OR whatsapp LIKE ? OR whatsapp LIKE ?)
 		  ORDER BY id LIMIT 500`,
 		patterns[0], patterns[1], patterns[2], patterns[0], patterns[1], patterns[2])
 	if err != nil {

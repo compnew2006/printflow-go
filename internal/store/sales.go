@@ -44,12 +44,12 @@ func (s *Store) UpdateCustomerDetails(ctx context.Context, publicID string, c Cu
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE customers SET name = ?, phone = ?, credit_limit = ?,
+		`UPDATE customers SET name = ?, phone = ?, phone_norm = ?, credit_limit = ?,
 		        tax_number = ?, commercial_reg = ?, address = ?, email = ?,
-		        whatsapp = ?, notes = ?
+		        whatsapp = ?, whatsapp_norm = ?, notes = ?
 		  WHERE public_id = ?`,
-		c.Name, c.Phone, int64(c.CreditLimit), c.TaxNumber, c.CommercialReg,
-		c.Address, c.Email, c.WhatsApp, c.Notes, publicID)
+		c.Name, c.Phone, phoneNormValue(c.Phone), int64(c.CreditLimit), c.TaxNumber, c.CommercialReg,
+		c.Address, c.Email, c.WhatsApp, phoneNormValue(c.WhatsApp), c.Notes, publicID)
 	if err != nil {
 		return Customer{}, fmt.Errorf("update customer: %w", err)
 	}
@@ -202,13 +202,13 @@ func (s *Store) MergeCustomers(ctx context.Context, sourcePublicID, targetPublic
 		merged.PriceLevel = src.PriceLevel
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE customers SET balance = ?, credit_limit = ?, phone = ?,
+		`UPDATE customers SET balance = ?, credit_limit = ?, phone = ?, phone_norm = ?,
 		        tax_number = ?, commercial_reg = ?, address = ?, email = ?,
-		        whatsapp = ?, notes = ?, price_level = ?
+		        whatsapp = ?, whatsapp_norm = ?, notes = ?, price_level = ?
 		  WHERE id = ?`,
-		int64(merged.Balance), int64(merged.CreditLimit), merged.Phone,
+		int64(merged.Balance), int64(merged.CreditLimit), merged.Phone, phoneNormValue(merged.Phone),
 		merged.TaxNumber, merged.CommercialReg, merged.Address, merged.Email,
-		merged.WhatsApp, merged.Notes, merged.PriceLevel, dst.ID); err != nil {
+		merged.WhatsApp, phoneNormValue(merged.WhatsApp), merged.Notes, merged.PriceLevel, dst.ID); err != nil {
 		return MergeResult{}, fmt.Errorf("merge target update: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM customers WHERE id = ?`, src.ID); err != nil {
