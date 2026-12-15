@@ -151,7 +151,7 @@ go run ./cmd/server
 
 ```bash
 CGO_ENABLED=0 go build -o printflow ./cmd/server
-SESSION_SECRET='سر-طويل-عشوائي' PRINTFLOW_ADMIN_PASSWORD='كلمة-مرور-أولية' ./printflow
+./printflow
 ```
 
 ### الخطوة 2: أول أدمن وأول مستأجر (وبذرة تجريبية لو عايز)

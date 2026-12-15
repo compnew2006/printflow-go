@@ -145,7 +145,7 @@ Or one static binary (Windows, macOS and Linux — pure Go, no CGO):
 
 ```bash
 CGO_ENABLED=0 go build -o printflow ./cmd/server
-SESSION_SECRET='a-long-random-secret' PRINTFLOW_ADMIN_PASSWORD='an-initial-password' ./printflow
+./printflow
 ```
 
 ### Step 2: first admin, first tenant (and demo seed if you want it)
