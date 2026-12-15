@@ -4414,8 +4414,10 @@ body.settings-page .primary-preview-chip {
    and large quantities/amounts wrap instead of pushing the
    total off-panel. From 48rem the table font is text-sm (the
    size it always had off-phone) and from 80rem the cell padding
-   returns to space-2, so normal amounts on desktop look as they
-   did before the fit; only oversized figures wrap. */
+   returns to space-2, so normal amounts on desktop keep their
+   old font and padding; fixed shares make long names wrap an
+   extra line and very large figures wrap mid-amount instead of
+   clipping. */
 body.pos-page .pos-cart-table {
   display: table;
   width: 100%;

@@ -22,8 +22,9 @@ import (
 // 1440 font18; 1280 font18 already fit because 79.99rem grows
 // with the root font). The cart is the money surface: the fit
 // must apply at ALL widths with no upper breakpoint, while the
-// desktop look for normal amounts stays as it was (text-sm table
-// font and space-2 cell padding restored from 80rem).
+// desktop look for normal amounts stays close to what it was
+// (text-sm table font, space-2 cell padding restored from 80rem;
+// fixed shares wrap long names an extra line).
 func TestPOSCartFitsNarrowPanelWithoutTableScroll(t *testing.T) {
 	for _, v := range cartFitViolations(static.StyleCSS) {
 		t.Error(v)
@@ -31,7 +32,7 @@ func TestPOSCartFitsNarrowPanelWithoutTableScroll(t *testing.T) {
 }
 
 var (
-	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll)|table-layout\s*:\s*auto|(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre))([\s;!}]|$)`)
+	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll|hidden)|overflow-wrap\s*:\s*normal|table-layout\s*:\s*auto|(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre))([\s;!}]|$)`)
 	cartImportantRe = regexp.MustCompile(`(?i)!\s*important`)
 )
 
@@ -58,6 +59,12 @@ func cartFitViolations(css string) []string {
 		violations = append(violations, "cart fit rule missing after marker")
 	} else if strings.Contains(block[:i], "@media") {
 		violations = append(violations, "cart fit is wrapped in a media query (must apply at all widths incl. 1280/1440 desktop)")
+	}
+	// No part of the fit may be capped either: wrapping just the
+	// sub-rules (column shares, amount wrap) in a max-width query
+	// would re-clip desktop while the first rule stays bare.
+	if strings.Contains(block, "@media (max-width") {
+		violations = append(violations, "part of the cart fit is capped by a max-width media query (must apply at all widths incl. 1280/1440 desktop)")
 	}
 	for _, want := range []string{
 		"body.pos-page .pos-cart-table {",
@@ -102,6 +109,8 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"important nowrap pre-fit": "body.pos-page .pos-cart-table td.amount{white-space:nowrap !important}\n" + static.StyleCSS,
 		"important scroll pre-fit": ".pos-cart-table{overflow-x:scroll !important}\n" + static.StyleCSS,
 		"capped breakpoint":        strings.Replace(static.StyleCSS, "body.pos-page .pos-cart-table {\n  display: table;", "@media (max-width: 79.99rem) {\nbody.pos-page .pos-cart-table {\n  display: table;", 1),
+		"partial cap on sub-rule":  strings.Replace(static.StyleCSS, "body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; }", "@media (max-width: 79.99rem) { body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; } }", 1),
+		"amount wrap removed":      static.StyleCSS + "\n.pos-cart-table td.amount{overflow-wrap:normal}",
 		"desktop restore removed":  strings.Replace(static.StyleCSS, "body.pos-page .pos-cart-table td { padding-inline: var(--space-2); }", "body.pos-page .pos-cart-table td { padding-inline: var(--space-1); }", 1),
 		"combined selector scroll": static.StyleCSS + "\n.pos-cart-table, .other{overflow-x:auto}",
 		"descendant amount nowrap": static.StyleCSS + "\n.pos-cart .pos-cart-table .amount{white-space:nowrap}",
