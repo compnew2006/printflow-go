@@ -299,6 +299,9 @@ They are labelled "preliminary pricing" in the UI itself. Offset and digital are
 **Where does it run — Windows or Linux?**
 One static binary from pure Go with no CGO, so it builds and runs on Windows, macOS and Linux. Official release [v0.1.0](https://github.com/compnew2006/printflow-go/releases/tag/v0.1.0) is published for evaluation, but there is no production server deployment in this version, and a local run binds loopback by default (`HOST=0.0.0.0` serves a network).
 
+**Which timezone are times shown in?**
+The server's local timezone. Timestamps are stored in UTC, but every displayed time (invoices, payments, activity, purchase orders, shipments, counters…) is converted to the local time of the machine running PrintFlow — so run it on a machine set to the shop's timezone. There is no per-tenant timezone setting yet.
+
 **Will the workshop see prices?**
 No. Workshop and designer see stages and machines and move work forward with no prices anywhere; pricing, profit and payments are management-only, and only management can move a job back a stage.
 

@@ -174,6 +174,9 @@ func (s *Server) renderCounters(w http.ResponseWriter, r *http.Request, st *stor
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	for i := range readings {
+		readings[i].RecordedAt = formatInvoiceDate(readings[i].RecordedAt)
+	}
 	data := form
 	data.Error = errMsg
 	data.Machines = machines

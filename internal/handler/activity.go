@@ -261,7 +261,7 @@ func (s *Server) renderActivity(w http.ResponseWriter, r *http.Request, st *stor
 					name = fmt.Sprintf("مستخدم #%d", e.UserID)
 				}
 				page.Rows = append(page.Rows, activityRow{
-					CreatedAt: e.CreatedAt, UserName: name,
+					CreatedAt: formatInvoiceDate(e.CreatedAt), UserName: name,
 					Action: e.Action, ActionLabel: activityLabel(activityActionLabels, e.Action),
 					Entity: e.Entity, EntityLabel: activityLabel(activityEntityLabels, e.Entity),
 					EntityPublicID: e.EntityPublicID, BranchID: e.BranchID,

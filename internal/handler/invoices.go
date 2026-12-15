@@ -300,15 +300,18 @@ func listInvoiceLines(ctx context.Context, sqldb *sql.DB, invoiceID int64) ([]in
 	return lines, rows.Err()
 }
 
-// formatInvoiceDate renders the stored CreatedAt timestamp
-// (strftime '%Y-%m-%dT%H:%M:%fZ') as a readable date for the printed
-// invoice; an unparseable value is shown as stored.
+// formatInvoiceDate renders a stored UTC timestamp
+// (strftime '%Y-%m-%dT%H:%M:%fZ') for display in the server-local
+// timezone (time.Local — there is no per-tenant timezone setting;
+// storage stays UTC, only display converts, matching the reports'
+// date(..., 'localtime') calendar convention). An unparseable or
+// date-only value is shown as stored.
 func formatInvoiceDate(createdAt string) string {
 	t, err := time.Parse("2006-01-02T15:04:05.999Z07:00", createdAt)
 	if err != nil {
 		return createdAt
 	}
-	return t.Format("2006-01-02 15:04")
+	return t.In(time.Local).Format("2006-01-02 15:04")
 }
 
 // renderInvoice renders the invoice view at status — the working
