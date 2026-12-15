@@ -25,6 +25,7 @@ func newPOSServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	mux.HandleFunc("GET /pos", srv.POSPage)
 	mux.HandleFunc("POST /pos/terminals", srv.POSTerminalCreate)
 	mux.HandleFunc("POST /pos/methods", srv.POSMethodCreate)
+	mux.HandleFunc("POST /pos/methods/{methodID}/wallet", srv.POSMethodWallet)
 	mux.HandleFunc("POST /pos/products", srv.POSProductCreate)
 	mux.HandleFunc("POST /pos/shifts/open", srv.POSShiftOpen)
 	mux.HandleFunc("POST /pos/shifts/{shiftID}/lines", srv.POSLineAdd)
@@ -340,5 +341,64 @@ func TestPOSPriorShiftRefundVisibleInUI(t *testing.T) {
 	_, body = getPage(t, ts, "/pos?shift="+currentShift, mgmt)
 	if strings.Contains(body, `name="sale" value="`+saleID+`"`) {
 		t.Fatal("fully refunded prior sale still listed as refundable")
+	}
+}
+
+// TestPOSUnlinkedMethodWarnsAndRelinks: the seeded cash method is
+// wallet-linked (migration 078), unlinked card/transfer methods
+// raise a visible warning, and management can link a method to a
+// wallet from settings — an employee cannot.
+func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234561", "management", "management")
+	seedRoleUser(t, sqldb, "0123456789abcdef01234562", "employee", "employee")
+	ts := newPOSServer(t, sqldb)
+
+	mgmt := loginAs(t, ts, "management")
+	status, body := getPage(t, ts, "/pos", mgmt)
+	if status != http.StatusOK {
+		t.Fatalf("GET /pos = %d", status)
+	}
+	if !strings.Contains(body, "مش مربوطة بمحفظة خزينة") || !strings.Contains(body, "كارت") {
+		t.Fatalf("unlinked-method warning missing; body: %s", body)
+	}
+	if !strings.Contains(body, "خزنة الكاشير") {
+		t.Fatalf("default cash wallet not shown as linked; body: %s", body)
+	}
+	csrf := extractCSRFToken(t, body)
+	var cashWalletPublicID string
+	if err := sqldb.QueryRow(
+		`SELECT w.public_id FROM pos_payment_methods m JOIN wallets w ON w.id = m.wallet_id
+		 WHERE m.kind = 'cash'`).Scan(&cashWalletPublicID); err != nil {
+		t.Fatalf("seeded cash method not wallet-linked: %v", err)
+	}
+
+	// Employee cannot re-link (pos.manage).
+	emp := loginAs(t, ts, "employee")
+	_, empBody := getPage(t, ts, "/pos", emp)
+	empCSRF := extractCSRFToken(t, empBody)
+	if status, _ := posPost(t, ts, "/pos/methods/000000000000000000000312/wallet", url.Values{
+		"csrf_token": {empCSRF}, "wallet": {cashWalletPublicID},
+	}, emp); status != http.StatusForbidden {
+		t.Fatalf("employee relink = %d, want 403", status)
+	}
+
+	// Management links the card method to the default wallet.
+	if status, _ := posPost(t, ts, "/pos/methods/000000000000000000000312/wallet", url.Values{
+		"csrf_token": {csrf}, "wallet": {cashWalletPublicID},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("management relink = %d, want 303", status)
+	}
+	var walletID int64
+	if err := sqldb.QueryRow(
+		`SELECT COALESCE(wallet_id, 0) FROM pos_payment_methods WHERE public_id = '000000000000000000000312'`,
+	).Scan(&walletID); err != nil || walletID == 0 {
+		t.Fatalf("card method wallet_id = %d err %v, want linked", walletID, err)
+	}
+	// Empty wallet pick is a clear Arabic refusal, not a silent no-op.
+	if status, _ := posPost(t, ts, "/pos/methods/000000000000000000000313/wallet", url.Values{
+		"csrf_token": {csrf}, "wallet": {""},
+	}, mgmt); status != http.StatusUnprocessableEntity {
+		t.Fatalf("empty wallet relink = %d, want 422", status)
 	}
 }

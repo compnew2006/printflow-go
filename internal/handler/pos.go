@@ -70,6 +70,12 @@ type posMethodRow struct {
 	Name     string
 	Kind     string
 	FeeLabel string
+	// WalletName/WalletPublicID name the linked treasury wallet
+	// ("" when unlinked — sales by this method write no treasury
+	// movement, so the page warns and settings offer the link).
+	WalletName     string
+	WalletPublicID string
+	Unlinked       bool
 }
 
 type posSaleRow struct {
@@ -141,6 +147,12 @@ type posPage struct {
 	Wallets    []invoiceWalletOption
 	OpenShifts []store.POSShift
 	Closed     []posClosedRow
+	// SettingsMethods are the session branch's methods for the
+	// manage section (Methods may swap to an open shift's branch
+	// at checkout); UnlinkedMethods names checkout methods with
+	// no treasury wallet, for the warning banner.
+	SettingsMethods []posMethodRow
+	UnlinkedMethods string
 
 	// Current shift ("" = none open / none picked).
 	ShiftID      string
@@ -299,20 +311,34 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	if page.Terminals, loadErr = st.ListPOSTerminals(r.Context(), sessionScope); loadErr != nil {
 		log.Printf("pos terminals: %v", loadErr)
 	}
+	walletByID := map[int64]invoiceWalletOption{}
+	if wallets, _, err := st.ListWallets(r.Context(), sessionScope); err == nil {
+		for _, wallet := range wallets {
+			opt := invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name}
+			page.Wallets = append(page.Wallets, opt)
+			walletByID[wallet.ID] = opt
+		}
+	}
+	methodRows := func(methods []store.POSPaymentMethod) []posMethodRow {
+		rows := make([]posMethodRow, 0, len(methods))
+		for _, m := range methods {
+			row := posMethodRow{
+				PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
+				Unlinked: m.WalletID == 0,
+			}
+			if opt, ok := walletByID[m.WalletID]; ok {
+				row.WalletName, row.WalletPublicID = opt.Name, opt.PublicID
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
 	methods, err := st.ListPOSPaymentMethods(r.Context(), sessionScope)
 	if err != nil {
 		log.Printf("pos methods: %v", err)
 	}
-	for _, m := range methods {
-		page.Methods = append(page.Methods, posMethodRow{
-			PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
-		})
-	}
-	if wallets, _, err := st.ListWallets(r.Context(), sessionScope); err == nil {
-		for _, wallet := range wallets {
-			page.Wallets = append(page.Wallets, invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name})
-		}
-	}
+	page.Methods = methodRows(methods)
+	page.SettingsMethods = page.Methods
 	if page.OpenShifts, err = st.ListOpenPOSShifts(r.Context(), sc); err != nil {
 		log.Printf("pos open shifts: %v", err)
 	}
@@ -344,12 +370,7 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		// Methods of the shift's own branch only at checkout.
 		if current.BranchID != sessionBranchID(user) {
 			if branchMethods, err := st.ListPOSPaymentMethods(r.Context(), store.BranchScope{BranchID: current.BranchID}); err == nil {
-				page.Methods = page.Methods[:0]
-				for _, m := range branchMethods {
-					page.Methods = append(page.Methods, posMethodRow{
-						PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
-					})
-				}
+				page.Methods = methodRows(branchMethods)
 			}
 		}
 		// Linked cart customer wins over the ?level= preview pick,
@@ -462,6 +483,13 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		}
 	}
 
+	var unlinked []string
+	for _, m := range page.Methods {
+		if m.Unlinked {
+			unlinked = append(unlinked, m.Name)
+		}
+	}
+	page.UnlinkedMethods = strings.Join(unlinked, "، ")
 	page.LevelLabel = store.PriceLevelLabel(page.Level)
 	if page.CanManage {
 		if products, err := st.ListPOSProducts(r.Context(), sessionScope, ""); err == nil {
@@ -560,6 +588,25 @@ func (s *Server) POSMethodCreate(w http.ResponseWriter, r *http.Request) {
 			Name: r.FormValue("name"), Kind: strings.TrimSpace(r.FormValue("kind")),
 			FeeBps: feeBps, WalletID: walletID, BranchID: sessionBranchID(user),
 		}, user.ID)
+		return err
+	})
+}
+
+// POSMethodWallet serves POST /pos/methods/{methodID}/wallet
+// (pos.manage): (re)link a method to a treasury wallet of the
+// session branch, so its sales land in the treasury.
+func (s *Server) POSMethodWallet(w http.ResponseWriter, r *http.Request) {
+	s.posManage(w, r, func(st *store.Store, sc store.BranchScope, user *auth.User) error {
+		walletPublicID := strings.TrimSpace(r.FormValue("wallet"))
+		if walletPublicID == "" {
+			return fmt.Errorf("%w: اختار محفظة الخزينة اللي هتتربط بيها وسيلة الدفع", store.ErrValidation)
+		}
+		wallet, err := scopedWallet(r, st, sc, walletPublicID)
+		if err != nil {
+			return err
+		}
+		_, err = st.SetPOSPaymentMethodWallet(r.Context(), r.PathValue("methodID"), wallet.ID,
+			store.BranchScope{BranchID: sessionBranchID(user)}, user.ID)
 		return err
 	})
 }
@@ -719,6 +766,14 @@ func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			float = parsed
+		}
+		// Defaults (incl. the cash method's treasury wallet link)
+		// must exist before any sale, even if the shift is opened
+		// without rendering the page first.
+		if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
+			log.Printf("pos defaults: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
 		}
 		shift, err := st.OpenPOSShift(r.Context(), strings.TrimSpace(r.FormValue("terminal")), sc, float, user.ID)
 		if err != nil {
