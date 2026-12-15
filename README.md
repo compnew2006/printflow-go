@@ -150,7 +150,7 @@ CGO_ENABLED=0 go build -o printflow ./cmd/server
 
 ### Step 2: first admin, first tenant (and demo seed if you want it)
 
-1. Sign in with tenant slug `system`, username `admin`, and the first-login password from the console window / `data/first-login.txt` (or your `PRINTFLOW_ADMIN_PASSWORD` if you set one), and change it when asked (forced on first login). Delete `first-login.txt` after changing it; it is also removed automatically on a later start. `PRINTFLOW_ADMIN_PASSWORD` is ignored on every later run.
+1. Sign in with tenant slug `system`, username `admin`, and the first-login password from the console window / `data/first-login.txt` (or your `PRINTFLOW_ADMIN_PASSWORD` if you set one), and change it when asked (forced on first login). `first-login.txt` is deleted automatically the moment you change the password. The generated password is shown only in an interactive console window, never in redirected/logged output. `PRINTFLOW_ADMIN_PASSWORD` is ignored on every later run.
 2. From the tenant-admin page create the first shop (tenant) with a short slug — sign-in then uses that slug field on the login form. Sign in as the tenant admin and change its password.
 3. **Optional demo seed** with the original audit totals (15 customers, 60,270 EGP debts, 5 wallets, 16 orders…): it seeds into a tenant that already exists under that slug (an unknown slug fails and creates nothing), **before that tenant's first login**; it refuses a database with operational data, and re-running it after success is a no-op:
 

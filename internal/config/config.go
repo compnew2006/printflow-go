@@ -60,6 +60,13 @@ func loadOrCreateSecret(dataDir string) (string, error) {
 	path := filepath.Join(dataDir, "session-secret")
 	if b, err := os.ReadFile(path); err == nil {
 		if s := strings.TrimSpace(string(b)); len(s) >= 32 {
+			// Tighten a pre-existing loose file; the secret must
+			// never be group/world readable.
+			if info, serr := os.Stat(path); serr == nil && info.Mode().Perm() != 0o600 {
+				if cerr := os.Chmod(path, 0o600); cerr != nil {
+					return "", fmt.Errorf("tighten session secret permissions: %w", cerr)
+				}
+			}
 			return s, nil
 		}
 		// Empty/short file (crash mid-write): regenerate below.
@@ -79,7 +86,10 @@ func loadOrCreateSecret(dataDir string) (string, error) {
 			if rerr != nil {
 				return "", fmt.Errorf("read session secret: %w", rerr)
 			}
-			return strings.TrimSpace(string(b)), nil
+			if s := strings.TrimSpace(string(b)); len(s) >= 32 {
+				return s, nil
+			}
+			return "", fmt.Errorf("read session secret: existing file too short")
 		}
 		return "", fmt.Errorf("write session secret: %w", err)
 	}

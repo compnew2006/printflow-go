@@ -57,3 +57,33 @@ func TestFirstLoginFile(t *testing.T) {
 		t.Fatalf("perm %o", info.Mode().Perm())
 	}
 }
+
+func TestFirstLoginPasswordPrintedOnlyInteractive(t *testing.T) {
+	var buf strings.Builder
+	printFirstLogin(&buf, false, "Gen-Pass-123", "/data/first-login.txt")
+	if strings.Contains(buf.String(), "Gen-Pass-123") {
+		t.Fatalf("password printed to non-TTY output:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "first-login.txt") {
+		t.Fatalf("non-TTY output should point at file:\n%s", buf.String())
+	}
+	buf.Reset()
+	printFirstLogin(&buf, true, "Gen-Pass-123", "/data/first-login.txt")
+	if !strings.Contains(buf.String(), "Gen-Pass-123") {
+		t.Fatalf("interactive output should show password:\n%s", buf.String())
+	}
+}
+
+func TestWriteFirstLoginTightensExistingPerms(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "first-login.txt")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFirstLogin(path, "pw"); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("perm %o want 600", info.Mode().Perm())
+	}
+}

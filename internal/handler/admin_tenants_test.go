@@ -510,6 +510,7 @@ func TestSuperAdminMustChangeBlocksAdminTenants(t *testing.T) {
 	// Change the password for real; the same session then reaches the
 	// page and can create a tenant.
 	resp = postChangePassword(t, env.ts, cookie, "super-secret", "new-super-pass-1", "new-super-pass-1", csrfToken)
+	cookie = rotatedSessionCookie(resp, cookie)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("POST /change-password (valid) status = %d, want 302", resp.StatusCode)

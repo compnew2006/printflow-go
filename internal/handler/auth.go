@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,11 @@ type Server struct {
 	// environment (notify.FromEnv); nil means disabled — sends are
 	// no-ops and the shop runs exactly as before.
 	Notifier notify.Notifier
+
+	// FirstLoginPath is DATA_DIR/first-login.txt (generated initial
+	// super-admin password). Deleted immediately on successful
+	// super-admin password change; empty disables.
+	FirstLoginPath string
 
 	// notifyWG tracks in-flight automatic notifications, which are
 	// dispatched in a goroutine so they never delay the triggering
@@ -689,13 +695,82 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return
 			}
-			if _, err := sqldb.Exec(
+			// Password change revokes every other session for this
+			// user and rotates the current one (new token + CSRF),
+			// atomically with the hash update: a stolen/old session
+			// must not survive the change.
+			cookie, _ := r.Cookie(auth.SessionCookieName)
+			currentToken := ""
+			if cookie != nil {
+				currentToken = cookie.Value
+			}
+			newToken, err := auth.NewSessionToken()
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			newCSRF, err := auth.NewCSRFToken()
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			tx, err := sqldb.Begin()
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			defer tx.Rollback()
+			if _, err := tx.Exec(
 				"UPDATE "+table+" SET password_hash = ?, must_change = 0 WHERE id = ?",
 				newHash, user.ID,
 			); err != nil {
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return
 			}
+			if _, err := tx.Exec(
+				"DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+				user.ID, auth.HashSessionToken(currentToken),
+			); err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			res, err := tx.Exec(
+				"UPDATE sessions SET token_hash = ?, csrf_token = ?, expires_at = ? WHERE user_id = ? AND token_hash = ?",
+				auth.HashSessionToken(newToken), newCSRF,
+				time.Now().UTC().Add(sessionTTL).Format(time.RFC3339Nano),
+				user.ID, auth.HashSessionToken(currentToken),
+			)
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			// The generated initial password file dies with the
+			// change, not at next startup. Failure is logged
+			// visibly; the password is already changed so the
+			// file content is stale, but it must not linger.
+			if user.Role == "super_admin" && user.Login == "admin" && s.FirstLoginPath != "" {
+				if err := os.Remove(s.FirstLoginPath); err != nil && !os.IsNotExist(err) {
+					log.Printf("WARNING: could not delete first-login file %s after password change: %v - delete it manually", s.FirstLoginPath, err)
+				}
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name:     auth.SessionCookieName,
+				Value:    newToken,
+				Path:     "/",
+				MaxAge:   int(sessionTTL.Seconds()),
+				Expires:  time.Now().Add(sessionTTL),
+				HttpOnly: true,
+				Secure:   r.TLS != nil,
+				SameSite: http.SameSiteLaxMode,
+			})
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		default:
