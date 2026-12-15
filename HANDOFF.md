@@ -423,3 +423,8 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 - Full go test -p 1 ./... green 2026-12-14 (cmd/server 49s, handler 100s, store 101s).
 - Screenshots: ~/workspace/your_files/printflow-design3/, printflow-design4/.
 - No release published in this batch; parent publishes.
+
+## Primary colour (2026-12-15)
+- #215 merged main b0d0173: /settings/appearance primary colour — 7 presets + custom hex, per-tenant org_settings migration 077, server-generated CSS vars (CSP-safe) all pages incl POS/storefront/portal, light+dark, live preview, reset.
+- Automatic on-colour: dark primary -> white text, light (yellow #facc15) -> dark text; accent-text/focus contrast guaranteed >=4.5/3:1 on every surface, 4096-hex sweep test.
+- Limits: login/middleware error pages stay default green; semantic colours fixed. No release published; parent publishes.
