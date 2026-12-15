@@ -112,8 +112,11 @@
   // fixed rem value — at large font sizes the top bar wraps to an
   // extra row (390px/20px measured 202px vs the 139px CSS guess)
   // and the tabs slid under it. Measure the real sticky chrome
-  // (top bar + sub-bar when it is sticky) and publish its height;
-  // the CSS rem value stays as the no-JS fallback.
+  // (top bar + sub-bar when it is sticky) and publish its height.
+  // Sticky page bars are progressive enhancement: the CSS
+  // default keeps them static (never hidden under chrome with
+  // no JS), and .has-measured-sticky is added only after the
+  // first measurement publishes the exact px offset.
   var topbar = document.querySelector('.shell-topbar');
   if (topbar) {
     var subbar = document.querySelector('.shell-subbar');
@@ -126,6 +129,7 @@
         '--sticky-offset', Math.ceil(height) + 'px');
     };
     syncStickyOffset();
+    document.documentElement.classList.add('has-measured-sticky');
     window.addEventListener('resize', syncStickyOffset);
     if (window.ResizeObserver) {
       var observer = new ResizeObserver(syncStickyOffset);
