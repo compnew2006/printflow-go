@@ -153,6 +153,14 @@ type AssigneePerformance struct {
 // invoices convert at their snapshot rate (per invoice for
 // discount/VAT/grand, per line for TopServices/CostUnknownSubtotal
 // and the cost-known subtotal behind GrossProfit).
+//
+// Period basis: invoices are selected by their own date (the
+// original invoice's month), and POS refunds against an invoice
+// follow that invoice — they are deducted in the invoice's period
+// at their ex-VAT share (POSRefunds below), whenever the refund
+// itself happened. A refund recorded in a later month is therefore
+// NOT charged to that later month; re-running the invoice month's
+// report after the refund restates that month's gross profit.
 type MonthlySummary struct {
 	From string
 	To   string
@@ -188,14 +196,14 @@ type MonthlySummary struct {
 	// and VAT, like TopService.Amount), and excluded from
 	// GrossProfit — never silently zeroed into it. CostKnown is
 	// the effective cost (material + other) of the cost-known
-	// lines, so GrossProfit = (cost-known lines' gross subtotal)
-	// - CostKnown - SalesDiscount (+ POS fees below): the period's
-	// whole discount comes off (summarySales), unallocated per
-	// line, so with cost-unknown lines present it understates
-	// known-line profit by their share of the discount — exact
-	// when every line's cost is known, where it then equals job
-	// profitability's profit plus POS refunds (refunds are not
-	// deducted here). VAT is not revenue and never enters profit.
+	// lines. GrossProfit = (cost-known lines' gross subtotal)
+	// - CostKnown - the cost-known share of the discount
+	// - POSRefunds + the cost-known share of POS fees, each
+	// allocated per invoice by the cost-known lines' share of
+	// the invoice gross (summarySales) — exact when every line's
+	// cost is known, where it then equals job profitability's
+	// profit for the same invoices. VAT is not revenue and never
+	// enters profit.
 	CostKnown money.Piaster
 	// POSRefunds is the ex-VAT share of POS refunds against the
 	// period's invoices that was deducted from GrossProfit: the
@@ -203,6 +211,14 @@ type MonthlySummary struct {
 	// cost-known lines by their share of each invoice's gross
 	// (like the discount), so with every line cost-known monthly
 	// gross equals job profitability profit exactly.
+	//
+	// Basis: the ORIGINAL INVOICE's period, not the refund's.
+	// Every refund recorded against a period invoice counts here
+	// regardless of the refund's own date — a partial refund in
+	// the invoice month and another in a later month both deduct
+	// from the invoice month, and the later month (which has no
+	// such invoice) is charged neither. The refund subquery in
+	// summarySales therefore deliberately has no date filter.
 	POSRefunds            money.Piaster
 	CostKnownLines        int
 	CostUnknownLines      int
@@ -231,6 +247,8 @@ type MonthlySummary struct {
 
 // MonthlySummary computes the report for the inclusive period
 // from..to under the branch scope sc, from source rows only.
+// Invoices (and, with them, their POS refunds — see POSRefunds)
+// belong to the period by the invoice's date, not the refund's.
 func (s *Store) MonthlySummary(ctx context.Context, sc BranchScope, from, to string) (MonthlySummary, error) {
 	if _, _, err := parseReportPeriod(from, to); err != nil {
 		return MonthlySummary{}, err
@@ -274,6 +292,10 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 	// Finalised invoices in the period (count + customer link). A
 	// finalised invoice always has lines (Finalise guard), but the
 	// count comes from the invoice rows themselves, not the lines.
+	// The refund subquery sums ALL refunds against the invoice with
+	// no date filter on purpose: refunds belong to the original
+	// invoice's period even when refunded in a later month (see
+	// POSRefunds), so the refund month is never charged.
 	type invoiceRef struct {
 		customerID   int64
 		customerName string

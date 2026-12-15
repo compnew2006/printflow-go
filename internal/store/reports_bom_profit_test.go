@@ -123,3 +123,65 @@ func TestMonthlySummaryRefundsAndDiscountAllocation(t *testing.T) {
 		t.Fatalf("sales discount = %d, want 1000 (full discount still reported)", sum.SalesDiscount)
 	}
 }
+
+// TestMonthlySummaryRefundBelongsToInvoiceMonth (Instinct v0.6.1
+// queue item 2): POS refunds are deducted on the ORIGINAL INVOICE
+// month basis, not the refund month. A cost-known invoice
+// finalised in Dec 2026 is partially refunded in Dec 2026 and
+// again in Jan 2027; December's summary must deduct BOTH refunds'
+// ex-VAT shares, and January's summary (no invoice) neither.
+func TestMonthlySummaryRefundBelongsToInvoiceMonth(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	stmts := []string{
+		// Invoice finalised 2026-12-10: gross 10000, cost 3000
+		// (cost-known), VAT 1400, grand 11400.
+		`INSERT INTO invoices (id, public_id, number, status, created_by, created_at, branch_id)
+		 VALUES (1, 'inv000000000000000000001', '1', 'finalised', 1, '2026-12-10T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (1, 1, 'منتج', 1, 10000, 10000, '{"cost_piasters":3000}', 1)`,
+		`INSERT INTO pos_terminals (id, public_id, name, branch_id) VALUES (99, 'trm000000000000000000001', 'كاشير', 1)`,
+		`INSERT INTO pos_shifts (id, public_id, terminal_id, branch_id, status) VALUES (99, 'shf000000000000000000001', 99, 1, 'closed')`,
+		// Partial refund in the invoice month: 2850 incl VAT =
+		// 2500 ex-VAT (2850 x 10000/11400).
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id, created_at)
+		 VALUES ('ref000000000000000000001', 99, 1, 'cash', 'refund', 2850, 1, '2026-12-20T12:00:00.000Z')`,
+		// Partial refund in the NEXT month: 1710 incl VAT =
+		// 1500 ex-VAT (1710 x 10000/11400).
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id, created_at)
+		 VALUES ('ref000000000000000000002', 99, 1, 'cash', 'refund', 1710, 1, '2027-01-15T12:00:00.000Z')`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3})
+
+	dec, err := s.MonthlySummary(ctx, store.BranchScope{BranchID: 1}, "2026-12-01", "2026-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.InvoiceCount != 1 {
+		t.Fatalf("December invoice count = %d, want 1", dec.InvoiceCount)
+	}
+	// Both refunds deduct in the invoice month: 2500 + 1500.
+	if dec.POSRefunds != 4000 {
+		t.Fatalf("December POS refunds deducted = %d, want 4000 (2500 Dec refund + 1500 Jan refund, ex-VAT)", dec.POSRefunds)
+	}
+	// Gross: 10000 - 3000 cost - 4000 refunds.
+	if dec.GrossProfit != 3000 {
+		t.Fatalf("December gross profit = %d, want 3000 (10000-3000-4000)", dec.GrossProfit)
+	}
+
+	jan, err := s.MonthlySummary(ctx, store.BranchScope{BranchID: 1}, "2027-01-01", "2027-01-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The refund month is charged neither refund: no invoice
+	// falls in January, so no refund deduction and no profit.
+	if jan.InvoiceCount != 0 || jan.POSRefunds != 0 || jan.GrossProfit != 0 {
+		t.Fatalf("January = invoices %d refunds %d gross %d, want 0/0/0 (refunds belong to the invoice month)",
+			jan.InvoiceCount, jan.POSRefunds, jan.GrossProfit)
+	}
+}
