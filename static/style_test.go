@@ -308,7 +308,7 @@ func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
 	// top bar wraps taller than the CSS rem guess (390px/20px:
 	// 202px chrome vs 139px offset, tabs hidden under it), so
 	// live.js measures the real sticky chrome and publishes
-	// --sticky-offset in px; CSS value is the no-JS fallback.
+	// --sticky-offset in px.
 	for _, want := range []string{
 		"syncStickyOffset",
 		"setProperty(\n        '--sticky-offset'",
@@ -317,6 +317,37 @@ func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
 		if !strings.Contains(LiveJS, want) {
 			t.Errorf("live.js missing sticky-offset sync %q", want)
 		}
+	}
+	// No-JS fallback (Instinct v0.6.1 queue): the rem guess can
+	// never be trusted to clear wrapped chrome, so without JS
+	// the tab bar must not stick at all — it stays static in
+	// flow (always fully visible/reachable) and section
+	// headings get a generous fixed scroll-margin that clears
+	// the tallest measured chrome + tab bar. Sticky tabs and
+	// the exact measured margin are progressive enhancement:
+	// live.js adds .has-measured-sticky to <html> only after
+	// publishing the measured px offset.
+	for _, want := range []string{
+		"body.workorder-page .tabs {\n  position: static;",
+		"html.has-measured-sticky body.workorder-page .tabs {\n  position: sticky;\n  top: var(--sticky-offset);",
+		"scroll-margin-top: 14.5rem;",
+		"html.has-measured-sticky body.workorder-page main > h2 {\n  scroll-margin-top: calc(var(--sticky-offset) + 5rem);",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing no-JS sticky fallback %q", want)
+		}
+	}
+	if strings.Contains(StyleCSS, "\nbody.workorder-page .tabs {\n  position: sticky;") {
+		t.Errorf("pricing tabs stick without JS at the rem-guess offset, under wrapped chrome")
+	}
+	if !strings.Contains(LiveJS, "classList.add('has-measured-sticky')") {
+		t.Errorf("live.js does not enable measured sticky tabs")
+	}
+	// The class must be added only after the first measurement,
+	// never before it (tabs would stick at the rem guess).
+	if i, j := strings.Index(LiveJS, "syncStickyOffset();"),
+		strings.Index(LiveJS, "classList.add('has-measured-sticky')"); i < 0 || j < i {
+		t.Errorf("live.js enables sticky tabs before measuring the chrome")
 	}
 }
 
