@@ -295,6 +295,7 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 		moneyRow("إجمالي المبيعات", cur.SalesGrand, prev.SalesGrand),
 		moneyRow("متوسط الفاتورة", cur.AvgOrder, prev.AvgOrder),
 		moneyRow("التكلفة المعروفة", cur.CostKnown, prev.CostKnown),
+		moneyRow("استردادات نقطة البيع (من غير ضريبة، حصة البنود معروفة التكلفة)", cur.POSRefunds, prev.POSRefunds),
 		moneyRow("مجمل الربح (بنود معروفة التكلفة)", cur.GrossProfit, prev.GrossProfit),
 		moneyRow("المصروفات", cur.ExpensesTotal, prev.ExpensesTotal),
 		moneyRow("الصافي بعد المصروفات", cur.NetAfterExpenses, prev.NetAfterExpenses),
