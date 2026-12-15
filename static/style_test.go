@@ -305,3 +305,28 @@ func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
 		t.Errorf("pricing tabs still stick at top: var(--space-2), under the shell top bar")
 	}
 }
+
+// Simulation fixes P2 (2026-12-15): invoices KPI cards used
+// .kpi-row, which had no rule at all — three full-width tall
+// cards stacked (977x110px on desktop) — and the filter tabs
+// grew from content width, so the five buttons were unequal.
+// Suppliers table measured ~1798px wide because the in-cell
+// payment/adjustment forms sized to max-content (~1413px),
+// clipping the forms inside an endless internal scroll. The
+// KPI row is now an equal grid, invoice tabs share width
+// equally, and the supplier form cell is capped so its fields
+// wrap into a usable form.
+func TestStyleInvoicesKPIAndSuppliersFormCell(t *testing.T) {
+	for _, want := range []string{
+		".kpi-row {",
+		"grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));",
+		"body.invoices-page .tabs a {",
+		"flex: 1 1 0;",
+		"body.suppliers-page td:has(> form.inline-form) {",
+		"width: min(34rem, 85vw);",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+}
