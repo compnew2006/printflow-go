@@ -4400,16 +4400,19 @@ body.settings-page .primary-preview-chip {
   font-weight: var(--weight-semibold);
 }
 
-/* POS cart small-screen fit: the cart is where the money is, so at
-   phone widths the line total must be fully visible without
-   scrolling inside the table (Instinct v0.4.3 note). Below the
-   tablet breakpoint the cart table opts out of the bare-table
-   block/scroll trick: fixed layout with column priority — item
-   name widest but shrinkable, quantity narrow, unit price and
-   line total guaranteed their share. Long names and large
-   quantities wrap instead of pushing the total off-panel.
-   Desktop (>=48rem) is untouched. */
-@media (max-width: 47.99rem) {
+/* POS cart narrow-panel fit: the cart is where the money is, so
+   the line total must be fully visible without scrolling inside
+   the table (Instinct v0.4.3 note, PR #219 reviewer follow-up).
+   The cart panel is narrow at every width below desktop: full
+   width on phones, a 19rem side column on tablets (768px), a
+   22rem side column at 1024px — so the fit is scoped to the same
+   breakpoint as the generic bare-table block/scroll trick it
+   opts out of (below 80rem). Fixed layout with column priority —
+   item name widest but shrinkable, quantity narrow, unit price
+   and line total guaranteed their share. Long names and large
+   quantities/amounts wrap instead of pushing the total
+   off-panel. Desktop (>=80rem, 1280px) is untouched. */
+@media (max-width: 79.99rem) {
   body.pos-page .pos-cart-table {
     display: table;
     width: 100%;
@@ -4417,8 +4420,8 @@ body.settings-page .primary-preview-chip {
     overflow-x: visible;
     font-size: var(--text-xs);
   }
-  body.pos-page .pos-cart-table th:nth-child(1) { width: 32%; }
-  body.pos-page .pos-cart-table th:nth-child(2) { width: 16%; }
+  body.pos-page .pos-cart-table th:nth-child(1) { width: 30%; }
+  body.pos-page .pos-cart-table th:nth-child(2) { width: 18%; }
   body.pos-page .pos-cart-table th:nth-child(3) { width: 24%; }
   body.pos-page .pos-cart-table th:nth-child(4) { width: 28%; }
   body.pos-page .pos-cart-table th,
@@ -4428,4 +4431,7 @@ body.settings-page .primary-preview-chip {
   }
   body.pos-page .pos-cart-table td:first-child { min-width: 0; overflow-wrap: anywhere; }
   body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (min-width: 48rem) and (max-width: 79.99rem) {
+  body.pos-page .pos-cart-table { font-size: var(--text-sm); }
 }
