@@ -94,17 +94,23 @@ func startRestartServer(t *testing.T, dataDir, cwd string) *restartServer {
 
 // stop ends the process the way closing the console window does
 // (interrupt signal) and waits for it to actually exit, so the
-// restart below reopens files no live process still holds.
+// restart below reopens files no live process still holds. On
+// Windows Signal(os.Interrupt) is unsupported (only Kill is), so
+// fall back to Kill: the product installs no signal handler, so
+// either way the process ends abruptly and the persistence proof
+// is the same.
 func (s *restartServer) stop(t *testing.T) {
 	t.Helper()
 	if err := s.cmd.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("interrupt server: %v", err)
+		if err := s.cmd.Process.Kill(); err != nil {
+			t.Fatalf("stop server (interrupt unsupported, kill failed): %v", err)
+		}
 	}
 	select {
 	case <-s.exited:
 		s.stopped = true
 	case <-time.After(15 * time.Second):
-		t.Fatal("server did not exit within 15s of interrupt")
+		t.Fatal("server did not exit within 15s of stop")
 	}
 }
 
