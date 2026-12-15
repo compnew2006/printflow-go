@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/mattn/go-isatty"
 )
 
 // listenWithFallback binds host:port, trying the next ports (up to
@@ -110,15 +112,19 @@ func writeFirstLogin(path, password string) error {
 	return f.Close()
 }
 
-// isInteractive reports whether stdout is a terminal (double-click
-// console), not redirected to a file/log/pipe.
-func isInteractive() bool {
-	info, err := os.Stdout.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+// isInteractive reports whether stdout is a real terminal
+// (double-click console). Explicit TTY check via go-isatty
+// (already an indirect dependency): a character device such as
+// /dev/null or a redirected log file is NOT interactive, so the
+// initial password never prints into ordinary redirected output.
+func isInteractive() bool { return isInteractiveFile(os.Stdout) }
+
+func isInteractiveFile(f *os.File) bool {
+	return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())
 }
 
 // printFirstLogin shows the generated initial password ONLY on an
-// interactive console; redirected/logged output never contains it —
+// interactive console; ordinary redirected output does not contain it —
 // first-login.txt (0600) is the source there.
 func printFirstLogin(w io.Writer, interactive bool, password, path string) {
 	fmt.Fprintln(w, "==================================================")
