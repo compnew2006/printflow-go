@@ -118,3 +118,28 @@ func TestIsInteractiveFileRequiresRealTTY(t *testing.T) {
 		t.Fatal("pipe must not be interactive")
 	}
 }
+
+func TestMaybeOpenBrowserDoesNotRequireTTY(t *testing.T) {
+	// Linux file-manager double-click has no terminal: browser
+	// auto-open must not be gated on TTY (only the initial
+	// password print is). Test stdout here is not a TTY.
+	if isInteractive() {
+		t.Skip("stdout is a TTY; this test proves the no-TTY path")
+	}
+	var opened []string
+	orig := startBrowserProcess
+	startBrowserProcess = func(name string, args []string) error {
+		opened = append([]string{name}, args...)
+		return nil
+	}
+	defer func() { startBrowserProcess = orig }()
+	maybeOpenBrowser(false, "http://localhost:8080")
+	if len(opened) == 0 {
+		t.Fatal("browser not opened without TTY; double-click from file manager would show nothing")
+	}
+	opened = nil
+	maybeOpenBrowser(true, "http://localhost:8080")
+	if len(opened) != 0 {
+		t.Fatalf("PRINTFLOW_NO_BROWSER must suppress open, got %v", opened)
+	}
+}

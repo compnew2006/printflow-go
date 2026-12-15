@@ -444,7 +444,7 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 - No release published; parent publishes, then Instinct re-verifies.
 
 ## Double-click startup (2026-12-15)
-- Windows/macOS/Linux binary runs by double-click, no start script/env vars: HOST default 127.0.0.1 (HOST=0.0.0.0 serves network), busy PORT falls through +10 with real URL printed, browser auto-opens on interactive runs (PRINTFLOW_NO_BROWSER=1 disables; non-terminal/test runs never open).
+- Windows/macOS/Linux binary runs by double-click, no start script/env vars: HOST default 127.0.0.1 (HOST=0.0.0.0 serves network), busy PORT falls through +10 with real URL printed, browser auto-opens on every run incl. no-terminal file-manager double-click (PRINTFLOW_NO_BROWSER=1 is the only opt-out; test harness sets it — browser gate is separate from the TTY-only password print).
 - SESSION_SECRET env overrides; unset -> random secret persisted DATA_DIR/session-secret (0600), reused.
 - PRINTFLOW_ADMIN_PASSWORD env overrides first run; unset on empty system DB -> generated password shown in console + DATA_DIR/first-login.txt (0600), forced change, file deleted immediately on password change (startup cleanup backstop); password printed only on interactive console, not in ordinary redirected output (explicit TTY check via go-isatty, PR #224); password change revokes other sessions and rotates current. Login slug system / admin.
 - Env behaviour backward compatible. No release published; parent publishes (start-printflow.bat no longer needed).

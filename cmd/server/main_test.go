@@ -544,6 +544,7 @@ func startRealServer(t *testing.T, dataDir string, extraEnv ...string) (string, 
 	}
 	cmd.Env = append(env,
 		"PORT=0",
+		"PRINTFLOW_NO_BROWSER=1",
 		"DATA_DIR="+dataDir,
 		"SESSION_SECRET=test-secret",
 	)

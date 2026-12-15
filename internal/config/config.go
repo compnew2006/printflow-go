@@ -20,7 +20,8 @@ type Config struct {
 	DataDir       string
 	SessionSecret string
 	// NoBrowser disables auto-opening the browser on startup
-	// (PRINTFLOW_NO_BROWSER=1). Tests and servers set it.
+	// (PRINTFLOW_NO_BROWSER=1) — the only opt-out; opening is not
+	// TTY-gated, so tests and headless servers must set it.
 	NoBrowser bool
 	// RobotsAllow opens /robots.txt crawling. Default false = deny
 	// all; set PRINTFLOW_ROBOTS_ALLOW=1 only for a public marketing
