@@ -15,7 +15,11 @@
 --      separators space/-/(/) wherever they appear. '+' is kept.
 --   3. Reject (norm '') if anything but digits and '+' remains --
 --      letters, dots, internal tabs, other digit scripts -- or if a
---      '+' appears after the first digit. A '+' before any digit is
+--      '+' appears after the first digit. An embedded NUL is rejected
+--      explicitly via instr(..., char(0)): SQLite's GLOB and length()
+--      stop at a NUL, so '01001234567' || char(0) || 'junk' would
+--      otherwise pass every later check on its valid prefix, while
+--      Go rejects the NUL. A '+' before any digit is
 --      allowed, however many, separators notwithstanding: that is
 --      Go's `c == '+' && digits.Len() == 0` exactly.
 --   4. Strip the surviving leading '+' characters.
@@ -30,8 +34,10 @@ UPDATE customers SET
     whatsapp_norm = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(whatsapp_norm, '٠', '0'), '۰', '0'), '١', '1'), '۱', '1'), '٢', '2'), '۲', '2'), '٣', '3'), '۳', '3'), '٤', '4'), '۴', '4'), '٥', '5'), '۵', '5'), '٦', '6'), '۶', '6'), '٧', '7'), '۷', '7'), '٨', '8'), '۸', '8'), '٩', '9'), '۹', '9'), ' ', ''), '-', ''), '(', ''), ')', '');
 UPDATE customers SET
     phone_norm = CASE WHEN phone_norm GLOB '*[^0-9+]*' OR phone_norm GLOB '*[0-9]*+*'
+            OR instr(phone_norm, char(0)) > 0
         THEN '' ELSE phone_norm END,
     whatsapp_norm = CASE WHEN whatsapp_norm GLOB '*[^0-9+]*' OR whatsapp_norm GLOB '*[0-9]*+*'
+            OR instr(whatsapp_norm, char(0)) > 0
         THEN '' ELSE whatsapp_norm END;
 UPDATE customers SET
     phone_norm = replace(phone_norm, '+', ''),

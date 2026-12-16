@@ -68,6 +68,10 @@ func TestMigration080PhoneNormGoExact(t *testing.T) {
 		{" - ( 0100 ) - 123 - 4567 - ", "(011) 5555-1234", "01001234567", "01155551234"},
 		// Empty and punctuation-only.
 		{"", " -()+ ", "", ""},
+		// Embedded NUL: Go rejects it, but SQLite's GLOB/length stop
+		// at the NUL, so without an explicit instr(..., char(0))
+		// rejection the valid prefix before it would be normalised.
+		{"01001234567\x00junk", "+201001234567\x00", "", ""},
 		// Plain valid numbers stay valid.
 		{"01001234567", "01598765432", "01001234567", "01598765432"},
 	}
