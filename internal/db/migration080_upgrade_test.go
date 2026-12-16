@@ -153,3 +153,64 @@ func TestMigration080PhoneNormGoExact(t *testing.T) {
 		t.Fatalf("integrity_check after 080 = %q, want ok", integrity)
 	}
 }
+
+// NULL phone/whatsapp (Instinct #249): current schema is NOT NULL,
+// but a legacy/imported DB may carry NULLs. Migration 080 must
+// recompute norms to ” (coalesce) without failing or touching the
+// stored NULLs. The fixture recreates customers with nullable
+// phone/whatsapp to reproduce that legacy shape pre-080.
+func TestMigration080NullPhone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tenant.db")
+	sqldb, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`PRAGMA foreign_keys = OFF`,
+		`PRAGMA legacy_alter_table = ON`,
+		`ALTER TABLE customers RENAME TO customers_real`,
+		`CREATE TABLE customers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			public_id TEXT NOT NULL UNIQUE,
+			name TEXT NOT NULL,
+			phone TEXT,
+			whatsapp TEXT,
+			phone_norm TEXT NOT NULL DEFAULT '',
+			whatsapp_norm TEXT NOT NULL DEFAULT '',
+			balance INTEGER NOT NULL DEFAULT 0
+		)`,
+		`INSERT INTO customers (public_id, name, phone, whatsapp, phone_norm, whatsapp_norm, balance)
+		 VALUES ('nullphone000000000000001', 'عميل', NULL, NULL, 'stale079', 'stale079', 0)`,
+		`INSERT INTO customers (public_id, name, phone, whatsapp, phone_norm, whatsapp_norm, balance)
+		 VALUES ('nullphone000000000000002', 'عميل', NULL, '01001234567', 'stale079', 'stale079', 0)`,
+		`DELETE FROM schema_migrations WHERE version = '080_customer_phone_norm_go_exact'`,
+	} {
+		if _, err := sqldb.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := sqldb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sqldb, err = db.Open(path)
+	if err != nil {
+		t.Fatalf("upgrade with NULL phone failed: %v", err)
+	}
+	defer sqldb.Close()
+	for pub, wantWhatsappNorm := range map[string]string{
+		"nullphone000000000000001": "",
+		"nullphone000000000000002": "01001234567",
+	} {
+		var whatsappNorm, phoneNorm string
+		var phoneIsNull int
+		if err := sqldb.QueryRow(
+			`SELECT phone IS NULL, phone_norm, whatsapp_norm FROM customers WHERE public_id = ?`, pub,
+		).Scan(&phoneIsNull, &phoneNorm, &whatsappNorm); err != nil {
+			t.Fatal(err)
+		}
+		if phoneIsNull != 1 || phoneNorm != "" || whatsappNorm != wantWhatsappNorm {
+			t.Fatalf("%s: phoneIsNull=%d phoneNorm=%q whatsappNorm=%q, want 1/\"\"/%q",
+				pub, phoneIsNull, phoneNorm, whatsappNorm, wantWhatsappNorm)
+		}
+	}
+}
