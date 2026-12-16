@@ -12,6 +12,17 @@ package main
 // session-secret untouched, changed passwords still the ones that
 // log in. A third start on a different empty DATA_DIR must see none
 // of it (isolation sanity).
+//
+// Scope of the stop (Instinct #246 caveat): this proves
+// abrupt-stop persistence — closing the console window / killing
+// the process — NOT graceful shutdown. The product installs no
+// signal handler and never calls http.Server.Shutdown, so there
+// is no graceful path to prove: on Unix the interrupt's default
+// action terminates the process, and on Windows Signal(os.Interrupt)
+// is unsupported so stop() falls back to Kill (TerminateProcess).
+// Either way the process ends without cleanup code running, which
+// is exactly the double-click user's close-the-window case; the
+// records must already be durable on disk before the stop.
 
 import (
 	"bytes"
@@ -92,13 +103,15 @@ func startRestartServer(t *testing.T, dataDir, cwd string) *restartServer {
 	return s
 }
 
-// stop ends the process the way closing the console window does
-// (interrupt signal) and waits for it to actually exit, so the
-// restart below reopens files no live process still holds. On
-// Windows Signal(os.Interrupt) is unsupported (only Kill is), so
-// fall back to Kill: the product installs no signal handler, so
-// either way the process ends abruptly and the persistence proof
-// is the same.
+// stop ends the process abruptly, the way closing the console
+// window does, and waits for it to actually exit, so the restart
+// below reopens files no live process still holds. Unix: interrupt
+// signal, whose default action terminates the process (the
+// product installs no signal handler, so no cleanup runs).
+// Windows: Signal(os.Interrupt) is unsupported (only Kill is), so
+// fall back to Kill. Neither path is a graceful shutdown — this
+// scenario proves abrupt-stop (window close / kill) persistence
+// only, on every platform.
 func (s *restartServer) stop(t *testing.T) {
 	t.Helper()
 	if err := s.cmd.Process.Signal(os.Interrupt); err != nil {
