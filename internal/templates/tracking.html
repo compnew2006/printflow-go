@@ -13,8 +13,8 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 <p class="filters">
-<a href="/work-orders"{{if not .LateOnly}} class="active" aria-current="page"{{end}}>كل الأوامر</a>
-<a href="/work-orders?late=1"{{if .LateOnly}} class="active" aria-current="page"{{end}}>المتأخرة بس</a>
+<a href="/work-orders"{{if and (not .LateOnly) (not .Board)}} class="active" aria-current="page"{{end}}>كل الأوامر</a>
+<a href="/work-orders?late=1"{{if and .LateOnly (not .Board)}} class="active" aria-current="page"{{end}}>المتأخرة بس</a>
 <a href="/work-orders?view=board"{{if .Board}} class="active" aria-current="page"{{end}}>لوحة الإنتاج</a>
 <a href="/counters">عدادات الماكينات</a>{{if .CanScan}}
 <a href="/scan">مسح باركود الورشة</a>{{end}}

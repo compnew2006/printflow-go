@@ -114,6 +114,11 @@ var shellNav = []shellNavGroup{
 		{Label: "المستخدمون والصلاحيات", Href: "/users", Screen: "users", Op: "view"},
 		{Label: "سجل النشاط", Href: "/activity", Screen: "activity", Op: "view"},
 		{Label: "مركز الإعدادات", Href: "/settings/center", Screen: "settings", Op: "view"},
+		// «المظهر» needs its own item (fix 4, 2026-12-16): without
+		// it /settings/appearance longest-prefix-matched /settings
+		// and the sub-bar marked «إعدادات المؤسسة» active instead.
+		// Gated by settings.view, the appearance page's own gate.
+		{Label: "المظهر", Href: "/settings/appearance", Screen: "settings", Op: "view"},
 		{Label: "إعدادات المؤسسة", Href: "/settings", Screen: "users", Op: "view"},
 	}},
 }
