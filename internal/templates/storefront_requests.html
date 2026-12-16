@@ -44,7 +44,8 @@
 <form class="price-form" method="post" action="/storefront-requests/{{.PublicID}}/price">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>الإجمالي قبل الضريبة (جنيه) <input type="text" name="total" inputmode="decimal" required></label>
-<label>العرض صالح لحد <input type="date" name="valid_until" value="{{$.DefaultValidUntil}}" required></label>
+<label>العرض صالح لحد <input type="date" name="valid_until" value="{{$.DefaultValidUntil}}" required>
+<span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span></label>
 <label>فرع التنفيذ
 <select name="branch_id">
 {{range .Branches}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>

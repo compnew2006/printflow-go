@@ -32,9 +32,9 @@
 
 <div class="totals">
 {{if .DiscountPct}}<p class="total-row">المجموع قبل الخصم: {{.Gross}} {{.CurrencySymbol}}</p>
-<p class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} {{.CurrencySymbol}}</p>
+<p class="total-row">خصم <span class="pct">{{.DiscountPct}}%</span>: <span class="money">-{{.Discount}}</span> {{.CurrencySymbol}}</p>
 {{end}}<p class="total-row">المجموع: {{.Subtotal}} {{.CurrencySymbol}}</p>
-<p class="total-row">ضريبة القيمة المضافة {{.VATPercent}}%: {{.VAT}} {{.CurrencySymbol}}</p>
+<p class="total-row">ضريبة القيمة المضافة <span class="pct">{{.VATPercent}}%</span>: <span class="money">{{.VAT}}</span> {{.CurrencySymbol}}</p>
 {{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</p>
 {{end}}<p class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></p>
 </div>

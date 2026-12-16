@@ -98,7 +98,7 @@
 <tr><th>رقم الفاتورة</th><th>الحالة</th><th>الإجمالي</th><th>حالة الدفع</th><th>المدفوع</th><th>المتبقي</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} {{.Symbol}}</td><td>{{.PayStatus}}</td><td>{{.Paid}} {{$.CurrencySymbol}}</td><td>{{.Balance}} {{$.CurrencySymbol}}</td><td>{{.CreatedAt}}</td></tr>
+{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.Status}}</td><td>{{.Grand}} {{.Symbol}}</td><td>{{.PayStatus}}</td><td>{{.Paid}} {{$.CurrencySymbol}}</td><td>{{.Balance}} {{$.CurrencySymbol}}</td><td class="num"><bdi>{{.CreatedAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="7">مفيش فواتير لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>

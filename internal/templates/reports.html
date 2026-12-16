@@ -16,6 +16,7 @@
 </label>
 <label>لحد تاريخ
 <input type="date" name="to" value="{{.To}}">
+<span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span>
 </label>
 <button type="submit">اعرض التقرير</button>
 </form>
@@ -30,7 +31,7 @@
 {{end}}
 
 {{if .HasSummary}}
-<p class="report-period">الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بـ{{.CurrencySymbol}}.</p>
+<p class="report-period">الفترة: <bdi>{{.From}}</bdi> لحد <bdi>{{.To}}</bdi> — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بـ{{.CurrencySymbol}}.</p>
 
 <p class="report-actions">{{if .CanExport}}<a class="btn btn-secondary" href="{{.ExportURL}}">تصدير التقرير CSV</a>{{end}}<a class="back-link" href="/reports/vat?from={{.From}}&amp;to={{.To}}">تقرير ضريبة القيمة المضافة لنفس الفترة</a></p>
 

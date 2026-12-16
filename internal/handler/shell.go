@@ -114,10 +114,17 @@ var shellNav = []shellNavGroup{
 		{Label: "المستخدمون والصلاحيات", Href: "/users", Screen: "users", Op: "view"},
 		{Label: "سجل النشاط", Href: "/activity", Screen: "activity", Op: "view"},
 		{Label: "مركز الإعدادات", Href: "/settings/center", Screen: "settings", Op: "view"},
-		// «المظهر» needs its own item (fix 4, 2026-12-16): without
-		// it /settings/appearance longest-prefix-matched /settings
-		// and the sub-bar marked «إعدادات المؤسسة» active instead.
-		// Gated by settings.view, the appearance page's own gate.
+		// Every settings section needs its own item (fix 4 for
+		// appearance, polish Group C for the rest, 2026-12-16):
+		// without one, /settings/branches|numbering|
+		// whatsapp-templates|setup longest-prefix-match /settings
+		// and the sub-bar/side menu mark «إعدادات المؤسسة» active
+		// on a page that is not org settings. Gated by
+		// settings.view, each section page's own gate.
+		{Label: "معالج الإعداد", Href: "/settings/setup", Screen: "settings", Op: "view"},
+		{Label: "الفروع", Href: "/settings/branches", Screen: "settings", Op: "view"},
+		{Label: "ترقيم الفواتير", Href: "/settings/numbering", Screen: "settings", Op: "view"},
+		{Label: "قوالب واتساب", Href: "/settings/whatsapp-templates", Screen: "settings", Op: "view"},
 		{Label: "المظهر", Href: "/settings/appearance", Screen: "settings", Op: "view"},
 		{Label: "إعدادات المؤسسة", Href: "/settings", Screen: "users", Op: "view"},
 	}},
@@ -377,6 +384,11 @@ func shellGroups(nav []shellNavGroup, effective map[string]bool, user *auth.User
 	// /work-orders/new beats /work-orders and /reports/vat beats
 	// /reports even when the winner itself is filtered out.
 	activeHref := ""
+	// Detail pages with no nav item of their own map to their
+	// parent section: a proof belongs to work-order tracking.
+	if strings.HasPrefix(path, "/proofs/") {
+		activeHref = "/work-orders"
+	}
 	for _, g := range nav {
 		for _, item := range g.Items {
 			if shellPathMatches(item.Href, path) && len(item.Href) > len(activeHref) {
@@ -388,7 +400,12 @@ func shellGroups(nav []shellNavGroup, effective map[string]bool, user *auth.User
 	for _, g := range nav {
 		group := shellNavGroup{Label: g.Label}
 		for _, item := range g.Items {
-			if simple && advancedTiles[item.Href] {
+			// Simple mode hides advanced items — except the one
+			// for the page being viewed: treasury/expenses in
+			// simple mode otherwise carried no active sidebar
+			// item or sub-bar chip at all and the sub-bar fell
+			// back to الرئيسية (polish Group C, 2026-12-16).
+			if simple && advancedTiles[item.Href] && item.Href != activeHref {
 				continue
 			}
 			if item.Screen != "" && !shellAllowed(effective, user, item.Screen, item.Op) {
@@ -615,7 +632,10 @@ func shellApps(groups []shellNavGroup, path string) ([]shellApp, string, []shell
 		}
 		active := false
 		for _, it := range g.Items {
-			if shellPathMatches(it.Href, path) {
+			// it.Active (not a fresh path match) so aliased
+			// detail pages (/proofs/{id} -> tracking) and the
+			// simple-mode-kept active item pick their group.
+			if it.Active || shellPathMatches(it.Href, path) {
 				active = true
 				current = g.Label
 				sub = g.Items

@@ -13,7 +13,8 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
 <form class="filter-bar" method="get" action="/installation-calendar">
-<label>الشهر <input type="month" name="month" value="{{.Month}}"></label>
+<label>الشهر <input type="month" name="month" value="{{.Month}}">
+<span class="native-input-hint">اختار الشهر من التقويم اللي هيفتح — اسم الشهر حسب لغة متصفحك.</span></label>
 <button type="submit">اعرض</button>
 <a class="back-link" href="/installation-calendar?month={{.PrevMonth}}">الشهر اللي فات</a>
 <a class="back-link" href="/installation-calendar?month={{.NextMonth}}">الشهر الجاي</a>
@@ -26,7 +27,7 @@
 <thead><tr><th>التاريخ</th><th>العميل</th><th>الفاتورة</th><th>المرحلة</th><th>غيّر التاريخ</th></tr></thead>
 <tbody>
 {{range .Scheduled}}<tr>
-<td>{{.Date}}</td><td>{{.CustomerName}}</td><td>{{.InvoiceNumber}}</td><td>{{.Stage}}</td>
+<td class="num"><bdi>{{.Date}}</bdi></td><td>{{.CustomerName}}</td><td>{{.InvoiceNumber}}</td><td>{{.Stage}}</td>
 <td><form class="row-form" method="post" action="/installation-calendar/{{.OrderPublicID}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="month" value="{{$.Month}}">

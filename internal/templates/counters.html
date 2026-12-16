@@ -36,7 +36,7 @@
 <tr><th>الماكينة</th><th>وقت التسجيل</th><th>العداد</th><th>الفرق عن القراءة اللي قبلها</th><th>الهالك (ورقة)</th></tr>
 </thead>
 <tbody>
-{{range .Readings}}<tr><td>{{.MachineName}}</td><td>{{.RecordedAt}}</td><td>{{.Value}}</td><td>{{if .HasDelta}}{{.Delta}}{{else}}—{{end}}</td><td>{{.Waste}}</td></tr>
+{{range .Readings}}<tr><td>{{.MachineName}}</td><td class="num"><bdi>{{.RecordedAt}}</bdi></td><td>{{.Value}}</td><td>{{if .HasDelta}}{{.Delta}}{{else}}—{{end}}</td><td>{{.Waste}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="5">مفيش قراءات متسجلة لسه</td></tr>
 {{end}}</tbody>
 </table>

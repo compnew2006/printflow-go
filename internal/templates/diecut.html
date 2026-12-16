@@ -20,6 +20,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الملف (SVG أو PDF أو AI أو JPG أو PNG — لحد 10 ميجا)
 <input type="file" name="file" accept=".svg,.pdf,.ai,.jpg,.jpeg,.png" required>
+<span class="native-input-hint">دوس «اختيار ملف» واختار الملف من جهازك — اسم الزر حسب لغة متصفحك.</span>
 </label>
 <button type="submit">ارفع الملف</button>
 </form>
@@ -35,7 +36,7 @@
 {{range .Files}}<tr>
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
-<td>{{.CreatedAt}}</td>
+<td class="num"><bdi>{{.CreatedAt}}</bdi></td>
 <td><a class="btn btn-secondary btn-sm" href="/uploads/{{.PublicID}}">نزّل</a></td>
 {{if .CanDelete}}<td>
 <form class="delete-form" method="post" action="/uploads/{{.PublicID}}/delete">

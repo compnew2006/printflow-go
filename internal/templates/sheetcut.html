@@ -47,7 +47,7 @@
 <ul class="result-list">
 <li>{{.PiecesLabel}} في الفرخ ({{.ColsLabel}} × {{.RowsLabel}}{{if .Result.Rotated}} — القطعة مدوّرة 90 درجة{{end}})</li>
 <li>عدد الأفرخ المطلوبة: {{.Result.SheetsNeeded}}</li>
-<li>الهالك: {{.WastePct}}%</li>
+<li>الهالك: <span class="pct">{{.WastePct}}%</span></li>
 <li>إجمالي تكلفة الأفرخ: {{.TotalCost}} جنيه</li>
 <li>تكلفة القطعة: {{.CostPerPiece}} جنيه</li>
 </ul>

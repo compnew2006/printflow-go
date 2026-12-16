@@ -31,7 +31,7 @@
 <tr><th>الوصف</th><th>التصنيف</th><th>المبلغ (جنيه)</th><th>ضريبة مدخلات مسجلة (جنيه)</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Category}}</td><td>{{.Amount}}</td><td>{{.VAT}}</td><td>{{.SpentAt}}</td></tr>
+{{range .Expenses}}<tr><td>{{.Label}}</td><td>{{.Category}}</td><td class="num">{{.Amount}}</td><td class="num">{{.VAT}}</td><td class="num"><bdi>{{.SpentAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="5">مفيش مصروفات لسه</td></tr>
 {{end}}</tbody>
 </table>

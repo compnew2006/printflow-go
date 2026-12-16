@@ -21,6 +21,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label class="upload-field">ملف البروفة (SVG أو PDF أو AI أو JPG أو PNG — لحد 10 ميجا)
 <input type="file" name="file" accept=".svg,.pdf,.ai,.jpg,.jpeg,.png" required>
+<span class="native-input-hint">دوس «اختيار ملف» واختار الملف من جهازك — اسم الزر حسب لغة متصفحك.</span>
 </label>
 <label>مدة التنفيذ بعد اعتماد العميل (بالأيام — سيبها فاضية لو مش هتغيّرها)
 <input type="number" name="turnaround_days" min="0" max="365">
@@ -41,7 +42,7 @@
 <td><span class="badge">{{.StatusLabel}}</span></td>
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
-<td>{{.CreatedAt}}</td>
+<td class="num"><bdi>{{.CreatedAt}}</bdi></td>
 <td>{{if .Readiness}}<p class="readiness">{{.Readiness}}</p>{{else}}—{{end}}</td>
 <td>{{if .CustomerNote}}{{.CustomerNote}}{{else}}—{{end}}</td>
 <td><a class="btn btn-secondary" href="/proofs/{{.PublicID}}">نزّل</a></td>

@@ -16,31 +16,32 @@
 <form class="form-grid" method="post" action="/settings" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم المنظمة
-<input type="text" name="name" value="{{.Name}}" maxlength="200">
+<input type="text" name="name" value="{{.Name}}" maxlength="200" placeholder="مثال: مطبعة الأركان">
 </label>
 <label>الرقم الضريبي
-<input type="text" name="tax_number" value="{{.TaxNumber}}" maxlength="50">
+<input type="text" name="tax_number" value="{{.TaxNumber}}" maxlength="50" placeholder="مثال: 123-456-789" dir="ltr">
 </label>
 <label>التليفون
-<input type="tel" name="phone" value="{{.Phone}}" maxlength="30">
+<input type="tel" name="phone" value="{{.Phone}}" maxlength="30" placeholder="مثال: 0223456789" dir="ltr">
 </label>
 <label>الموبايل
-<input type="tel" name="mobile" value="{{.Mobile}}" maxlength="30">
+<input type="tel" name="mobile" value="{{.Mobile}}" maxlength="30" placeholder="مثال: 01012345678" dir="ltr">
 </label>
 <label class="span-2">العنوان
-<input type="text" name="address" value="{{.Address}}" maxlength="500">
+<input type="text" name="address" value="{{.Address}}" maxlength="500" placeholder="مثال: 12 شارع مصطفى النحاس، مدينة نصر">
 </label>
 <label>نسبة ضريبة القيمة المضافة %
-<input type="text" name="vat_percent" value="{{.VATPercent}}" inputmode="decimal">
+<input type="text" name="vat_percent" value="{{.VATPercent}}" inputmode="decimal" placeholder="مثال: 14">
 </label>
 <label>العملة الأساسية (كود)
-<input type="text" name="base_currency" value="{{.BaseCurrency}}" maxlength="5">
+<input type="text" name="base_currency" value="{{.BaseCurrency}}" maxlength="5" placeholder="مثال: EGP" dir="ltr">
 </label>
 <label>رمز العملة
-<input type="text" name="currency_symbol" value="{{.CurrencySymbol}}" maxlength="10">
+<input type="text" name="currency_symbol" value="{{.CurrencySymbol}}" maxlength="10" placeholder="مثال: جنيه">
 </label>
 <label class="span-2">الشعار (PNG أو JPG، أقل من 512 كيلوبايت — سيبه فاضي لو مش عايز تغيّره)
 <input type="file" name="logo" accept=".png,.jpg,.jpeg">
+<span class="native-input-hint">دوس «اختيار ملف» واختار الملف من جهازك — اسم الزر حسب لغة متصفحك.</span>
 </label>
 <button type="submit">حفظ الإعدادات</button>
 </form>
@@ -50,20 +51,20 @@
 <table>
 <thead><tr><th>الكود</th><th>الرمز</th><th>سعر الصرف للأساسية</th></tr></thead>
 <tbody>
-{{range .Currencies}}<tr><td>{{.Code}}</td><td>{{.Symbol}}</td><td>{{.Rate}}</td></tr>
+{{range .Currencies}}<tr><td><bdi>{{.Code}}</bdi></td><td>{{.Symbol}}</td><td class="num">{{.Rate}}</td></tr>
 {{end}}</tbody>
 </table>
 </div>{{end}}
 <form class="form-grid" method="post" action="/settings/currencies">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>كود العملة
-<input type="text" name="code" maxlength="5" placeholder="USD" required>
+<input type="text" name="code" maxlength="5" placeholder="مثال: USD" dir="ltr" required>
 </label>
 <label>الرمز
-<input type="text" name="symbol" maxlength="10" placeholder="$" required>
+<input type="text" name="symbol" maxlength="10" placeholder="مثال: $" required>
 </label>
 <label>سعر الصرف (للوحدة بالأساسية)
-<input type="text" name="rate" inputmode="decimal" placeholder="50.25" required>
+<input type="text" name="rate" inputmode="decimal" placeholder="مثال: 50.25" required>
 </label>
 <button type="submit">حفظ العملة</button>
 </form>

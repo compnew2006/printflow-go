@@ -61,8 +61,10 @@ func TestSettingsVATCurrencyRenderOnInvoice(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("GET %s = %d; body: %s", path, status, body)
 		}
-		// Line 120.00 + 15% VAT 18.00 = 138.00 ريال.
-		for _, want := range []string{"ضريبة القيمة المضافة 15%", "18.00 ريال", "138.00 ريال"} {
+		// Line 120.00 + 15% VAT 18.00 = 138.00 ريال. Percent and
+		// VAT amount sit in bidi-isolated spans (polish Group C)
+		// so "15%" never renders "%15" in RTL.
+		for _, want := range []string{`ضريبة القيمة المضافة <span class="pct">15%</span>`, `<span class="money">18.00</span> ريال`, "138.00 ريال"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("%s missing %q; body: %s", path, want, body)
 			}

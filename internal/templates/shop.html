@@ -118,7 +118,7 @@
 <input type="text" name="name" value="{{.FormName}}" required maxlength="100">
 </label>
 <label>رقم الواتساب
-<input type="tel" name="phone" value="{{.FormPhone}}" required placeholder="01012345678">
+<input type="tel" name="phone" value="{{.FormPhone}}" required placeholder="مثال: 01012345678" dir="ltr">
 </label>
 <label>فرع الاستلام
 <select name="branch_id">
@@ -147,6 +147,7 @@
 </label>
 <label>محتاج الشغل يوم
 <input type="date" name="needed_by" value="{{.FormNeededBy}}" required>
+<span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span>
 </label>
 {{if .DeliveryZones}}<label>منطقة التوصيل (اختياري — سيبها لو هتستلم من الفرع)
 <select name="delivery_zone_id">

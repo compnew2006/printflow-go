@@ -177,7 +177,7 @@
 <form class="form-grid" method="post" action="/store-admin/zones">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم المنطقة <input type="text" name="name" required maxlength="100"></label>
-<label>رسوم التوصيل (جنيه) <input type="text" name="fee" inputmode="decimal" placeholder="40"></label>
+<label>رسوم التوصيل (جنيه) <input type="text" name="fee" inputmode="decimal" placeholder="مثال: 40"></label>
 <label>مدة التوصيل <input type="text" name="eta_text" maxlength="100" placeholder="زي نفس اليوم"></label>
 <label>الترتيب <input type="number" name="sort_order" value="0"></label>
 <label><input type="checkbox" name="active" value="1" checked> ظاهر</label>
@@ -224,17 +224,17 @@
 <h3>كوبون جديد</h3>
 <form class="form-grid" method="post" action="/store-admin/coupons">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-<label>الكود <input type="text" name="code" required maxlength="32" dir="ltr" placeholder="WELCOME10"></label>
+<label>الكود <input type="text" name="code" required maxlength="32" dir="ltr" placeholder="مثال: WELCOME10"></label>
 <label>نوع الخصم
 <select name="kind">
 <option value="percent">نسبة ٪</option>
 <option value="fixed">مبلغ ثابت (جنيه)</option>
 </select></label>
-<label>القيمة (٪ أو جنيه) <input type="text" name="value" required inputmode="decimal" placeholder="10"></label>
+<label>القيمة (٪ أو جنيه) <input type="text" name="value" required inputmode="decimal" placeholder="مثال: 10"></label>
 <label>الحد الأدنى للسلة (جنيه، فاضي = مفيش) <input type="text" name="min_subtotal" inputmode="decimal"></label>
 <label>أقصى خصم (جنيه، فاضي = مفيش) <input type="text" name="max_discount" inputmode="decimal"></label>
 <label>يبدأ يوم <input type="date" name="starts_on"></label>
-<label>ينتهي يوم <input type="date" name="ends_on"></label>
+<label>ينتهي يوم <input type="date" name="ends_on"><span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span></label>
 <label>أقصى مرات استخدام (0 = مفتوح) <input type="number" name="max_uses" value="0" min="0"></label>
 <label><input type="checkbox" name="active" value="1" checked> شغال</label>
 <button type="submit">ضيف كوبون</button>

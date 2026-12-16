@@ -38,7 +38,7 @@
 <tr><th>رقم الفاتورة</th><th>العميل</th><th>الحالة</th><th>الدفع</th><th>التاريخ</th><th>الإجمالي (جنيه)</th><th>المدفوع (جنيه)</th><th>المتبقي (جنيه)</th></tr>
 </thead>
 <tbody>
-{{range .Rows}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.CustomerName}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.PayStatus}}</td><td>{{.IssuedAt}}</td><td>{{.Grand}}</td><td>{{.Paid}}</td><td>{{.Balance}}</td></tr>
+{{range .Rows}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.CustomerName}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.PayStatus}}</td><td class="num"><bdi>{{.IssuedAt}}</bdi></td><td class="num">{{.Grand}}</td><td class="num">{{.Paid}}</td><td class="num">{{.Balance}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="8">مفيش فواتير في التبويب ده</td></tr>
 {{end}}</tbody>
 </table>
