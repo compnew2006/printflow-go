@@ -16,7 +16,9 @@ import (
 // as a side effect of the refused POST. Provisioning
 // (EnsurePOSDefaults) runs only once the terminal choice is known
 // valid, or when the branch has no terminal at all and the default
-// must be created to open on it.
+// must be created to open on it. A valid open provisions TWO
+// wallets since fix 2 («خزنة الكاشير» for cash, «حساب بنكي» for
+// the seeded card/transfer defaults).
 
 type posProvisionSnapshot struct {
 	terminals  int
@@ -182,7 +184,7 @@ func TestPOSShiftOpenValidChoiceProvisions(t *testing.T) {
 		if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
 			t.Fatalf("fresh empty open = %d loc %q, want 303 with shift", status, loc)
 		}
-		want := posProvisionSnapshot{terminals: 1, methods: 3, wallets: 1, shifts: 1, cashLinked: 1}
+		want := posProvisionSnapshot{terminals: 1, methods: 3, wallets: 2, shifts: 1, cashLinked: 1}
 		if snap := posSnapshot(t, sqldb); snap != want {
 			t.Fatalf("fresh empty open snapshot = %+v, want %+v", snap, want)
 		}
@@ -202,7 +204,7 @@ func TestPOSShiftOpenValidChoiceProvisions(t *testing.T) {
 		if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
 			t.Fatalf("valid explicit open = %d loc %q, want 303 with shift", status, loc)
 		}
-		want := posProvisionSnapshot{terminals: 1, methods: 3, wallets: 1, shifts: 1, cashLinked: 1}
+		want := posProvisionSnapshot{terminals: 1, methods: 3, wallets: 2, shifts: 1, cashLinked: 1}
 		if snap := posSnapshot(t, sqldb); snap != want {
 			t.Fatalf("valid explicit open snapshot = %+v, want %+v", snap, want)
 		}
@@ -221,7 +223,7 @@ func TestPOSShiftOpenValidChoiceProvisions(t *testing.T) {
 		if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
 			t.Fatalf("sole free empty open = %d loc %q, want 303 with shift", status, loc)
 		}
-		want := posProvisionSnapshot{terminals: 1, methods: 3, wallets: 1, shifts: 1, cashLinked: 1}
+		want := posProvisionSnapshot{terminals: 1, methods: 3, wallets: 2, shifts: 1, cashLinked: 1}
 		if snap := posSnapshot(t, sqldb); snap != want {
 			t.Fatalf("sole free empty open snapshot = %+v, want %+v", snap, want)
 		}
@@ -305,7 +307,7 @@ func TestPOSShiftOpenConcurrentSameTerminal(t *testing.T) {
 	}
 	// Single provisioning: renamed terminal + reseeded default,
 	// card method reseeded, one wallet, cash linked, one shift.
-	want := posProvisionSnapshot{terminals: 2, methods: 3, wallets: 1, shifts: 1, cashLinked: 1}
+	want := posProvisionSnapshot{terminals: 2, methods: 3, wallets: 2, shifts: 1, cashLinked: 1}
 	if snap := posSnapshot(t, sqldb); snap != want {
 		t.Fatalf("after race snapshot = %+v, want %+v (provisioning exactly once)", snap, want)
 	}
