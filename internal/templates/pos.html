@@ -13,6 +13,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 {{if .UnlinkedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.UnlinkedMethods}}» مش مربوطة بمحفظة خزينة — البيع بيها هيترفض ومش هيتسجل. اربطها بمحفظة من «إعدادات نقطة البيع» تحت.</p>{{end}}
+{{if .AutoLinkMethods}}<p class="notice">وسائل الدفع «{{.AutoLinkMethods}}» هتتربط تلقائيًا بمحافظ الخزينة (خزنة الكاشير والحساب البنكي) أول ما تفتح الوردية — مش محتاج تربط حاجة يدويًا.</p>{{end}}
 
 <p class="filters pos-nav"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a> · <a href="/pos/reports">تقارير نقطة البيع</a></p>
 <p class="pos-shortcuts">اختصارات: <strong>F2</strong> بحث المنتج · <strong>F9</strong> إتمام البيع</p>
@@ -37,7 +38,7 @@
 </select>
 </label>
 {{else}}<input type="hidden" name="terminal" value="">
-<p class="note">لسه مفيش نقطة بيع في الفرع ده — نقطة البيع ووسائل الدفع وخزنة الكاشير هتتعمل تلقائيًا أول ما تفتح الوردية.</p>
+<p class="note">لسه مفيش نقطة بيع في الفرع ده — نقطة البيع ووسائل الدفع وخزنة الكاشير والحساب البنكي هتتعمل وتتربط تلقائيًا أول ما تفتح الوردية.</p>
 {{end}}
 <label>العهدة الافتتاحية بالجنيه
 <input type="text" name="opening_float" inputmode="decimal" placeholder="0">
@@ -372,7 +373,7 @@
 {{range .SettingsMethods}}
 <form method="post" action="/pos/methods/{{.PublicID}}/wallet" class="pos-form-grid">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-<p><strong>{{.Name}}</strong> ({{.Kind}}){{if .WalletName}} — مربوطة بمحفظة «{{.WalletName}}»{{else}} — <span class="error">مش مربوطة بمحفظة</span>{{end}}</p>
+<p><strong>{{.Name}}</strong> ({{.Kind}}){{if .WalletName}} — مربوطة بمحفظة «{{.WalletName}}»{{else if .AutoLinkPending}} — هتتربط تلقائيًا عند فتح الوردية{{else}} — <span class="error">مش مربوطة بمحفظة</span>{{end}}</p>
 <label>محفظة الخزينة
 <select name="wallet" required>
 <option value="">اختار محفظة</option>

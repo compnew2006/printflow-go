@@ -246,17 +246,38 @@ func posBranch(branchID int64) int64 {
 	return branchID
 }
 
+// IsPOSDefaultMethod reports whether (name, kind) is one of the
+// three seeded default methods EnsurePOSDefaults auto-links. A
+// custom method (e.g. «فيزا») is never auto-linked: created without
+// a wallet it stays unlinked and checkout refuses it until the
+// owner links it — that refusal is deliberate.
+func IsPOSDefaultMethod(name, kind string) bool {
+	switch kind {
+	case POSMethodCash:
+		return name == "كاش"
+	case POSMethodCard:
+		return name == "كارت"
+	case POSMethodTransfer:
+		return name == "تحويل"
+	}
+	return false
+}
+
 // EnsurePOSDefaults seeds a branch's default terminal + cash/card/
 // transfer methods when missing (branch 1 is seeded by migration 039;
 // a branch created later gets them on its first explicit shift-open
 // POST — rendering the POS page never calls this). Idempotent via
-// the UNIQUE(branch_id, name) constraints. It also guarantees the
-// cash method is wallet-linked (migration 078 does the same for
-// existing tenants): a branch with no wallet gets the default
-// «خزنة الكاشير», and an unlinked cash method is linked to the
-// branch's earliest wallet — a cash sale must always write its
-// treasury movement. Card/transfer links stay the owner's choice;
-// the POS page warns while they are unlinked.
+// the UNIQUE(branch_id, name) constraints. It also guarantees all
+// three seeded defaults are wallet-linked, so a fresh tenant sells
+// with no manual linking step (owner walkthrough, fix 2): a branch
+// with no wallet gets the default «خزنة الكاشير» and unlinked
+// cash-kind methods link to the branch's earliest wallet
+// (migration 078 does the same for existing tenants); the seeded
+// «كارت»/«تحويل» defaults link to the branch's earliest bank
+// wallet, creating «حساب بنكي» when the branch has none — card and
+// transfer money must not land in the cash drawer. Custom methods
+// are never auto-linked; the POS page warns while they are
+// unlinked and checkout refuses them.
 func (s *Store) EnsurePOSDefaults(ctx context.Context, branchID int64) error {
 	branchID = posBranch(branchID)
 	for _, seed := range []struct{ table, name, kind string }{
@@ -299,6 +320,33 @@ func (s *Store) EnsurePOSDefaults(ctx context.Context, branchID int64) error {
 		 WHERE branch_id = ? AND kind = 'cash' AND wallet_id IS NULL`,
 		branchID, branchID); err != nil {
 		return fmt.Errorf("link pos cash method wallet: %w", err)
+	}
+	// Seeded card/transfer defaults: bank wallet, created only
+	// while one of them is actually unlinked (a branch whose
+	// owner already linked them gets no surprise wallet).
+	bankPublicID, err := newPublicID()
+	if err != nil {
+		return fmt.Errorf("generate pos default bank wallet public id: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO wallets (public_id, name, kind, branch_id)
+		 SELECT ?, 'حساب بنكي', 'bank', ?
+		 WHERE NOT EXISTS (SELECT 1 FROM wallets WHERE branch_id = ? AND kind = 'bank')
+		   AND EXISTS (SELECT 1 FROM pos_payment_methods
+		               WHERE branch_id = ? AND wallet_id IS NULL
+		                 AND ((name = 'كارت' AND kind = 'card')
+		                   OR (name = 'تحويل' AND kind = 'transfer')))`,
+		bankPublicID, branchID, branchID, branchID); err != nil {
+		return fmt.Errorf("seed pos default bank wallet: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE pos_payment_methods
+		 SET wallet_id = (SELECT MIN(id) FROM wallets WHERE branch_id = ? AND kind = 'bank')
+		 WHERE branch_id = ? AND wallet_id IS NULL
+		   AND ((name = 'كارت' AND kind = 'card')
+		     OR (name = 'تحويل' AND kind = 'transfer'))`,
+		branchID, branchID); err != nil {
+		return fmt.Errorf("link pos card/transfer method wallet: %w", err)
 	}
 	return nil
 }

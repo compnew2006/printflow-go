@@ -529,11 +529,13 @@ func TestPOSPriorShiftRefundVisibleInUI(t *testing.T) {
 }
 
 // TestPOSUnlinkedMethodWarnsAndRelinks: rendering provisions
-// nothing (fresh GET leaves cash unlinked, no default wallet);
-// the explicit shift-open POST provisions «خزنة الكاشير» and links
-// cash, unlinked card/transfer methods raise a visible warning,
-// and management can link a method to a wallet from settings —
-// an employee cannot.
+// nothing (fresh GET leaves the defaults unlinked, no wallets)
+// but shows an auto-link note, not a manual-link error (fix 2:
+// the owner must not be forced to link by hand on first open);
+// the explicit shift-open POST provisions «خزنة الكاشير» +
+// «حساب بنكي» and links all three seeded defaults, and
+// management can still re-link a method from settings — an
+// employee cannot.
 func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedRoleUser(t, sqldb, "0123456789abcdef01234561", "management", "management")
@@ -545,23 +547,30 @@ func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /pos = %d", status)
 	}
-	if !strings.Contains(body, "مش مربوطة بمحفظة خزينة") || !strings.Contains(body, "كارت") {
-		t.Fatalf("unlinked-method warning missing; body: %s", body)
+	if strings.Contains(body, "مش مربوطة بمحفظة خزينة") {
+		t.Fatalf("fresh GET /pos shows the manual-link error banner; body: %s", body)
 	}
-	if strings.Contains(body, "خزنة الكاشير") {
-		t.Fatalf("GET /pos provisioned the default cash wallet; body: %s", body)
+	if !strings.Contains(body, "هتتربط تلقائيًا") || !strings.Contains(body, "كارت") {
+		t.Fatalf("auto-link note missing; body: %s", body)
+	}
+	var walletCount int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM wallets`).Scan(&walletCount); err != nil || walletCount != 0 {
+		t.Fatalf("GET /pos provisioned %d wallets err %v, want 0", walletCount, err)
 	}
 	csrf := extractCSRFToken(t, body)
-	// Explicit shift-open POST provisions the default wallet and
-	// links cash; only then is it shown as linked.
+	// Explicit shift-open POST provisions the default wallets and
+	// links all three seeded defaults; only then shown as linked.
 	if status, _ := posPost(t, ts, "/pos/shifts/open", url.Values{
 		"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
 	}, mgmt); status != http.StatusSeeOther {
 		t.Fatalf("open shift (provisioning) = %d, want 303", status)
 	}
 	_, body = getPage(t, ts, "/pos", mgmt)
-	if !strings.Contains(body, "خزنة الكاشير") {
-		t.Fatalf("default cash wallet not shown as linked after shift-open; body: %s", body)
+	if !strings.Contains(body, "خزنة الكاشير") || !strings.Contains(body, "حساب بنكي") {
+		t.Fatalf("default wallets not shown as linked after shift-open; body: %s", body)
+	}
+	if strings.Contains(body, "مش مربوطة بمحفظة خزينة") {
+		t.Fatalf("unlinked warning still shown after shift-open auto-link; body: %s", body)
 	}
 	csrf = extractCSRFToken(t, body)
 	var cashWalletPublicID string
@@ -581,7 +590,8 @@ func TestPOSUnlinkedMethodWarnsAndRelinks(t *testing.T) {
 		t.Fatalf("employee relink = %d, want 403", status)
 	}
 
-	// Management links the card method to the default wallet.
+	// Management re-links the (auto-linked) card method to the
+	// cash wallet instead of the bank wallet.
 	if status, _ := posPost(t, ts, "/pos/methods/000000000000000000000312/wallet", url.Values{
 		"csrf_token": {csrf}, "wallet": {cashWalletPublicID},
 	}, mgmt); status != http.StatusSeeOther {
@@ -666,13 +676,14 @@ func TestPOSRenderDoesNotProvisionCashRetry(t *testing.T) {
 	}
 
 	// Fresh branch: terminal/methods seeded by migration, no wallet,
-	// cash unlinked. GET /pos warns but provisions nothing.
+	// cash unlinked. GET /pos shows the auto-link note (fix 2, not
+	// a manual-link error) but provisions nothing.
 	status, body := getPage(t, ts, "/pos", mgmt)
 	if status != http.StatusOK {
 		t.Fatalf("fresh GET /pos = %d; body: %s", status, body)
 	}
-	if !strings.Contains(body, "مش مربوطة بمحفظة خزينة") || !strings.Contains(body, "كاش") {
-		t.Fatalf("unlinked cash warning missing on fresh GET; body: %s", body)
+	if strings.Contains(body, "مش مربوطة بمحفظة خزينة") || !strings.Contains(body, "هتتربط تلقائيًا") {
+		t.Fatalf("auto-link note missing / manual-link error shown on fresh GET; body: %s", body)
 	}
 	if n := count(`SELECT COUNT(*) FROM wallets`); n != 0 {
 		t.Fatalf("GET /pos created %d wallets, want 0 (render must not provision)", n)
@@ -690,8 +701,8 @@ func TestPOSRenderDoesNotProvisionCashRetry(t *testing.T) {
 		t.Fatalf("open first shift = %d loc %q, want 303 with shift", status, loc)
 	}
 	firstShift := strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
-	if n := count(`SELECT COUNT(*) FROM wallets`); n != 1 {
-		t.Fatalf("shift-open POST left %d wallets, want 1 provisioned", n)
+	if n := count(`SELECT COUNT(*) FROM wallets`); n != 2 {
+		t.Fatalf("shift-open POST left %d wallets, want 2 provisioned (خزنة الكاشير + حساب بنكي)", n)
 	}
 	if cashUnlinked() {
 		t.Fatal("cash still unlinked after explicit shift-open provisioning")
@@ -720,10 +731,12 @@ func TestPOSRenderDoesNotProvisionCashRetry(t *testing.T) {
 		t.Fatalf("add custom line to second shift = %d, want 303", status)
 	}
 
-	// Unlink cash and delete the wallet: checkout must refuse and
-	// the refusal render must NOT re-provision or re-link.
+	// Unlink every method and delete the wallets mid-shift:
+	// checkout must refuse, the manual-link error banner returns
+	// (a shift is open, so no auto-link is pending), and the
+	// refusal render must NOT re-provision or re-link.
 	for _, q := range []string{
-		`UPDATE pos_payment_methods SET wallet_id = NULL WHERE public_id = '000000000000000000000311'`,
+		`UPDATE pos_payment_methods SET wallet_id = NULL`,
 		`DELETE FROM wallets`,
 	} {
 		if _, err := sqldb.Exec(q); err != nil {
@@ -731,6 +744,9 @@ func TestPOSRenderDoesNotProvisionCashRetry(t *testing.T) {
 		}
 	}
 	_, body = getPage(t, ts, "/pos?shift="+secondShift, mgmt)
+	if !strings.Contains(body, "مش مربوطة بمحفظة خزينة") {
+		t.Fatalf("mid-shift unlinked error banner missing; body: %s", body)
+	}
 	csrf = extractCSRFToken(t, body)
 	// The GET above must not have re-provisioned either.
 	if n := count(`SELECT COUNT(*) FROM wallets`); n != 0 || !cashUnlinked() {
