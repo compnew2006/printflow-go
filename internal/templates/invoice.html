@@ -46,12 +46,12 @@
 </div>
 
 <div class="totals">
-{{if .DiscountPct}}<div class="total-row">المجموع قبل الخصم: {{.Gross}} {{.CurrencySymbol}}</div>
+{{if .DiscountPct}}<div class="total-row">المجموع قبل الخصم: <span class="money">{{.Gross}}</span> {{.CurrencySymbol}}</div>
 <div class="total-row">خصم <span class="pct">{{.DiscountPct}}%</span>: <span class="money">-{{.Discount}}</span> {{.CurrencySymbol}}</div>
-{{end}}<div class="total-row">المجموع قبل الضريبة: {{.Subtotal}} {{.CurrencySymbol}}</div>
+{{end}}<div class="total-row">المجموع قبل الضريبة: <span class="money">{{.Subtotal}}</span> {{.CurrencySymbol}}</div>
 <div class="total-row">ضريبة القيمة المضافة <span class="pct">{{.VATPercent}}%</span>: <span class="money">{{.VAT}}</span> {{.CurrencySymbol}}</div>
 {{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</div>
-{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} {{.CurrencySymbol}}</strong></div>
+{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: <span class="money">{{.Grand}}</span> {{.CurrencySymbol}}</strong></div>
 {{if .BaseGrand}}<div class="total-row">ما يعادل: {{.BaseGrand}} {{.BaseSymbol}}</div>{{end}}</div>
 {{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
 

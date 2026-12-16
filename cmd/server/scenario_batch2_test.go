@@ -535,7 +535,7 @@ func scenarioOffsetForm(t *testing.T, page scenarioResp, finishingLabels ...stri
 	}
 	form := url.Values{
 		"tab": {"offset"}, "label": {"فلايرز A4"}, "qty": {"1000"},
-		"paper_id":         {option(`<option value="([0-9]+)">كوشيه 150 جرام — 700×1000 مم — 6.00 جنيه/فرخ</option>`, "audit paper")},
+		"paper_id":         {option(`<option value="([0-9]+)" title="[^"]*">كوشيه 150 جرام — 700×1000 مم — 6.00 جنيه/فرخ</option>`, "audit paper")},
 		"machine_id":       {option(`<option value="([0-9]+)">SM102 —`, "SM102 machine")},
 		"colours":          {"1"},
 		"pieces_per_sheet": {"8"},
@@ -600,9 +600,9 @@ func TestScenario_Pricing_AuditNumbers(t *testing.T) {
 	scenarioMustAddLine(t, manager, scenarioOffsetForm(t, page)).
 		requireContains(t, "1010.00", "offset cost").
 		requireContains(t, "1212.00", "offset after 20% profit").
-		requireContains(t, "الإجمالي قبل الضريبة: 1212.00 جنيه", "offset subtotal").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 169.68 جنيه", "offset VAT").
-		requireContains(t, "الإجمالي: 1381.68 جنيه", "offset grand")
+		requireContains(t, `الإجمالي قبل الضريبة: <span class="money">1212.00</span> جنيه`, "offset subtotal").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">169.68</span> جنيه`, "offset VAT").
+		requireContains(t, `الإجمالي: <span class="money">1381.68</span> جنيه`, "offset grand")
 	finaliseDraft()
 
 	// Offset with finishing: cost 1450.00, after profit 1740.00 —
@@ -664,20 +664,20 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	scenarioMustAddLine(t, owner, line).
 		requireContains(t, "1010.00", "line cost").
 		requireContains(t, "1212.00", "line after 20% profit").
-		requireContains(t, "الإجمالي قبل الضريبة: 1212.00 جنيه", "gross before discount").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 169.68 جنيه", "VAT before discount").
-		requireContains(t, "الإجمالي: 1381.68 جنيه", "grand before discount")
+		requireContains(t, `الإجمالي قبل الضريبة: <span class="money">1212.00</span> جنيه`, "gross before discount").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">169.68</span> جنيه`, "VAT before discount").
+		requireContains(t, `الإجمالي: <span class="money">1381.68</span> جنيه`, "grand before discount")
 
 	// 10% discount through the work-order totals form.
 	owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page before discount")
 	discounted := owner.post("/work-orders/new/discount", url.Values{"discount_pct": {"10"}}).
 		requireStatus(t, http.StatusOK, "POST work-order discount 10%")
 	discounted.requireContains(t, "اتسجل الخصم على المسودة", "discount saved notice").
-		requireContains(t, "الإجمالي قبل الخصم: 1212.00 جنيه", "gross 1212.00").
-		requireContains(t, "خصم 10%: -121.20 جنيه", "discount amount 121.20").
-		requireContains(t, "الإجمالي قبل الضريبة: 1090.80 جنيه", "net 1090.80").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "VAT 152.71").
-		requireContains(t, "الإجمالي: 1243.51 جنيه", "grand 1243.51").
+		requireContains(t, `الإجمالي قبل الخصم: <span class="money">1212.00</span> جنيه`, "gross 1212.00").
+		requireContains(t, `خصم <span class="pct">10%</span>: <span class="money">-121.20</span> جنيه`, "discount amount 121.20").
+		requireContains(t, `الإجمالي قبل الضريبة: <span class="money">1090.80</span> جنيه`, "net 1090.80").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">152.71</span> جنيه`, "VAT 152.71").
+		requireContains(t, `الإجمالي: <span class="money">1243.51</span> جنيه`, "grand 1243.51").
 		requireContains(t, `name="discount_pct" min="0" max="100" step="1" value="10"`,
 			"discount field carries the stored 10%").
 		requireNotContains(t, "1381.68", "pre-discount grand is gone")
@@ -685,10 +685,10 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	// Persisted: a fresh GET of the work-order page shows the same
 	// discounted totals.
 	owner.get("/work-orders/new").requireStatus(t, http.StatusOK, "GET work-order page after discount").
-		requireContains(t, "خصم 10%: -121.20 جنيه", "reloaded discount 121.20").
-		requireContains(t, "الإجمالي قبل الضريبة: 1090.80 جنيه", "reloaded net 1090.80").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "reloaded VAT 152.71").
-		requireContains(t, "الإجمالي: 1243.51 جنيه", "reloaded grand 1243.51")
+		requireContains(t, `خصم <span class="pct">10%</span>: <span class="money">-121.20</span> جنيه`, "reloaded discount 121.20").
+		requireContains(t, `الإجمالي قبل الضريبة: <span class="money">1090.80</span> جنيه`, "reloaded net 1090.80").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">152.71</span> جنيه`, "reloaded VAT 152.71").
+		requireContains(t, `الإجمالي: <span class="money">1243.51</span> جنيه`, "reloaded grand 1243.51")
 
 	// Finalise: the invoice page shows the identical totals.
 	invoiceID := scenarioDraftInvoiceID(t, owner)
@@ -696,21 +696,21 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "finalised invoice view").
 		requireContains(t, "رقم الفاتورة: 1", "invoice number issued").
 		requireContains(t, "الحالة: مقفولة", "finalised status").
-		requireContains(t, "المجموع قبل الخصم: 1212.00 جنيه", "invoice gross 1212.00").
-		requireContains(t, "خصم 10%: -121.20 جنيه", "invoice discount 121.20").
-		requireContains(t, "المجموع قبل الضريبة: 1090.80 جنيه", "invoice net 1090.80").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "invoice VAT 152.71").
-		requireContains(t, "الإجمالي: 1243.51 جنيه", "invoice grand 1243.51")
+		requireContains(t, `المجموع قبل الخصم: <span class="money">1212.00</span> جنيه`, "invoice gross 1212.00").
+		requireContains(t, `خصم <span class="pct">10%</span>: <span class="money">-121.20</span> جنيه`, "invoice discount 121.20").
+		requireContains(t, `المجموع قبل الضريبة: <span class="money">1090.80</span> جنيه`, "invoice net 1090.80").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">152.71</span> جنيه`, "invoice VAT 152.71").
+		requireContains(t, `الإجمالي: <span class="money">1243.51</span> جنيه`, "invoice grand 1243.51")
 
 	// Print copy: same grand (and every total), no forms.
 	owner.get("/invoices/"+invoiceID+"/print").
 		requireStatus(t, http.StatusOK, "invoice print view").
 		requireContains(t, "رقم الفاتورة: 1", "print number").
-		requireContains(t, "المجموع قبل الخصم: 1212.00 جنيه", "print gross 1212.00").
-		requireContains(t, "خصم 10%: -121.20 جنيه", "print discount 121.20").
-		requireContains(t, "المجموع قبل الضريبة: 1090.80 جنيه", "print net 1090.80").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 152.71 جنيه", "print VAT 152.71").
-		requireContains(t, "الإجمالي: 1243.51 جنيه", "print grand 1243.51").
+		requireContains(t, `المجموع قبل الخصم: <span class="money">1212.00</span> جنيه`, "print gross 1212.00").
+		requireContains(t, `خصم <span class="pct">10%</span>: <span class="money">-121.20</span> جنيه`, "print discount 121.20").
+		requireContains(t, `المجموع قبل الضريبة: <span class="money">1090.80</span> جنيه`, "print net 1090.80").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">152.71</span> جنيه`, "print VAT 152.71").
+		requireContains(t, `الإجمالي: <span class="money">1243.51</span> جنيه`, "print grand 1243.51").
 		requireNotContains(t, "<form", "print view has no forms")
 
 	// CSV export: the finalised row carries gross, discount % and
@@ -797,9 +797,9 @@ func TestScenario_Pricing_AllElevenTabsProduceLines(t *testing.T) {
 	} {
 		last.requireContains(t, label, "draft line "+label)
 	}
-	last.requireContains(t, "الإجمالي قبل الضريبة: 10974.00 جنيه", "eleven-tab subtotal").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 1536.36 جنيه", "eleven-tab VAT").
-		requireContains(t, "الإجمالي: 12510.36 جنيه", "eleven-tab grand")
+	last.requireContains(t, `الإجمالي قبل الضريبة: <span class="money">10974.00</span> جنيه`, "eleven-tab subtotal").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">1536.36</span> جنيه`, "eleven-tab VAT").
+		requireContains(t, `الإجمالي: <span class="money">12510.36</span> جنيه`, "eleven-tab grand")
 }
 
 // --- Invoice lifecycle ------------------------------------------------------
@@ -817,9 +817,9 @@ func TestScenario_Invoice_DraftFinalisePrintCSV(t *testing.T) {
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "draft invoice view").
 		requireContains(t, "مسودة — لسه ما اتقفلتش", "draft has no number").
 		requireContains(t, "بند الفاتورة", "draft line").
-		requireContains(t, "المجموع قبل الضريبة: 100.00 جنيه", "draft subtotal").
-		requireContains(t, "ضريبة القيمة المضافة 14%: 14.00 جنيه", "draft VAT").
-		requireContains(t, "الإجمالي: 114.00 جنيه", "draft grand").
+		requireContains(t, `المجموع قبل الضريبة: <span class="money">100.00</span> جنيه`, "draft subtotal").
+		requireContains(t, `ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">14.00</span> جنيه`, "draft VAT").
+		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "draft grand").
 		requireContains(t, "قفل الفاتورة وإصدار الرقم", "finalise form")
 
 	scenarioFinalise(t, owner, invoiceID)
@@ -829,7 +829,7 @@ func TestScenario_Invoice_DraftFinalisePrintCSV(t *testing.T) {
 		requireStatus(t, http.StatusOK, "finalised invoice view")
 	finalised.requireContains(t, "رقم الفاتورة: 1", "invoice number issued").
 		requireContains(t, "الحالة: مقفولة", "finalised status").
-		requireContains(t, "الإجمالي: 114.00 جنيه", "finalised grand").
+		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "finalised grand").
 		requireNotContains(t, "قفل الفاتورة وإصدار الرقم", "no finalise form after finalise")
 
 	// Print view: same number and totals, no forms.
@@ -837,7 +837,7 @@ func TestScenario_Invoice_DraftFinalisePrintCSV(t *testing.T) {
 		requireStatus(t, http.StatusOK, "invoice print view").
 		requireContains(t, "رقم الفاتورة: 1", "print number").
 		requireContains(t, "بند الفاتورة", "print line").
-		requireContains(t, "الإجمالي: 114.00 جنيه", "print grand").
+		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "print grand").
 		requireNotContains(t, "<form", "print view has no forms")
 
 	// CSV export carries the finalised row with its totals.

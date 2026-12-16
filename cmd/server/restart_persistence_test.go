@@ -205,7 +205,7 @@ func TestDataDirRestartPersistence(t *testing.T) {
 	scenarioFinalise(t, owner, invoiceID)
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "finalised invoice").
 		requireContains(t, "رقم الفاتورة: 1", "finalised invoice").
-		requireContains(t, "الإجمالي: 114.00 جنيه", "finalised invoice")
+		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "finalised invoice")
 	owner.post("/invoices/"+invoiceID+"/payments", url.Values{
 		"amount": {"50.00"}, "method": {"cash"}, "wallet": {wallet[1]},
 	}).requireStatus(t, http.StatusSeeOther, "part payment into wallet")
@@ -213,7 +213,7 @@ func TestDataDirRestartPersistence(t *testing.T) {
 		requireContains(t, "المدفوع: 50.00 جنيه", "invoice after payment").
 		requireContains(t, "المتبقي: <strong>64.00 جنيه</strong>", "invoice after payment")
 	owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury before restart").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>1300.50 جنيه</strong>", "treasury before restart").
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">1300.50</span> جنيه</strong>`, "treasury before restart").
 		requireContains(t, moveLabel, "treasury before restart")
 
 	for _, f := range []string{"system.db", filepath.Join("tenants", tenantSlug, "app.db")} {
@@ -255,12 +255,12 @@ func TestDataDirRestartPersistence(t *testing.T) {
 	owner2.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "invoice after restart").
 		requireContains(t, "رقم الفاتورة: 1", "invoice after restart").
 		requireContains(t, "الحالة: مقفولة", "invoice after restart").
-		requireContains(t, "الإجمالي: 114.00 جنيه", "invoice after restart").
+		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "invoice after restart").
 		requireContains(t, "المدفوع: 50.00 جنيه", "invoice after restart").
 		requireContains(t, "المتبقي: <strong>64.00 جنيه</strong>", "invoice after restart")
 	owner2.get("/treasury").requireStatus(t, http.StatusOK, "treasury after restart").
 		requireContains(t, walletName, "treasury after restart").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>1300.50 جنيه</strong>", "treasury after restart").
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">1300.50</span> جنيه</strong>`, "treasury after restart").
 		requireContains(t, moveLabel, "treasury movement after restart")
 	second.stop(t)
 
