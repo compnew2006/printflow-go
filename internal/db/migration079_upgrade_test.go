@@ -175,7 +175,7 @@ func TestMigration079UpgradeOnCopyOfPopulatedDB(t *testing.T) {
 	}
 
 	// Related records: second branch, wallet + movements in it, an
-	// issued invoice with two lines and a payment into the wallet,
+	// finalised invoice with two lines and a payment into the wallet,
 	// and a draft invoice with one line in the main branch.
 	exec := func(query string, args ...any) int64 {
 		t.Helper()
@@ -198,7 +198,7 @@ func TestMigration079UpgradeOnCopyOfPopulatedDB(t *testing.T) {
 	exec(`INSERT INTO movements (wallet_id, kind, amount, label, branch_id)
 		VALUES (?, 'out', 3000, 'مصروف قبل الترقية', ?)`, walletID, branch2)
 	invoice1 := exec(`INSERT INTO invoices (public_id, number, customer_id, status, created_by, branch_id)
-		VALUES ('copyinvoice0000000000001', '079-1', ?, 'issued', 7, ?)`,
+		VALUES ('copyinvoice0000000000001', '079-1', ?, 'finalised', 7, ?)`,
 		customerIDs["copy00000000000000000001"], branch2)
 	exec(`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
 		VALUES (?, 'كروت', 100, 150, 15000, ?)`, invoice1, branch2)
