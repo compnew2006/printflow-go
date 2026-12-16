@@ -534,3 +534,7 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 
 ## POS concurrent shift-open race test (Instinct #248 caveat, 2026-12-16)
 - Two concurrent POST /pos/shifts/open on the same terminal (barrier start, distinct management sessions, provisioning observable via renamed terminal + deleted card method): exactly one 303 + one Arabic 422 occupied refusal, exactly one open shift, provisioning exactly once (snapshot terminals 2/methods 3/wallets 1/shifts 1/cashLinked 1), loser creates nothing extra. Test-only. Evidence: race test -count=10 PASS.
+
+## NULL phone + auto-terminal docs + export fixture (Instinct, 2026-12-16)
+- Migration 080 NULL case: legacy nullable phone/whatsapp rows upgrade with norms '' (coalesce), stored NULLs preserved, valid whatsapp still normalised. Auto terminal choice clarified in code/HANDOFF: empty pick auto-picks ONLY a single active+free terminal in the branch; one free among busy requires explicit choice. Export test invoice status 'issued' -> 'finalised' (app's real status).
+- Template-failure 422 re-render case added (empty-cart checkout refusal): baseline 422, failing template -> styled 500 no partial, restore -> 422 again.

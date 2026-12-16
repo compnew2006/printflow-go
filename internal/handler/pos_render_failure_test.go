@@ -118,3 +118,62 @@ func TestPOSTemplateRenderFailureIsStyled500NoPartialHTML(t *testing.T) {
 		})
 	}
 }
+
+// 422 re-render path (Instinct #250/#251): a validation refusal
+// re-renders the POS page at 422 through the same buffered
+// template; if THAT render fails it must become the styled 500,
+// never partial HTML under a 422 (headers already decided).
+func TestPOSTemplateRenderFailureOn422Rerender(t *testing.T) {
+	sqldb := openTestDB(t)
+	seedRoleUser(t, sqldb, "0123456789abcdef01234585", "employee", "employee")
+	ts := newPOSServer(t, sqldb)
+	emp := loginAs(t, ts, "employee")
+	_, body := getPage(t, ts, "/pos", emp)
+	csrf := extractCSRFToken(t, body)
+	status, loc := posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
+	}, emp)
+	if status != http.StatusSeeOther {
+		t.Fatalf("open shift = %d loc %q", status, loc)
+	}
+	shiftID := strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
+	_, body = getPage(t, ts, "/pos?shift="+shiftID, emp)
+	csrf = extractCSRFToken(t, body)
+
+	// Baseline: empty-cart checkout is a 422 re-render.
+	status, _, body = posPostBody(t, ts, "/pos/shifts/"+shiftID+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, emp)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("baseline empty checkout = %d, want 422; body: %s", status, body)
+	}
+
+	restore := handler.SwapPOSTemplateForTest(failingPOSTemplate("pos 422"))
+	t.Cleanup(restore)
+	status, _, body = posPostBody(t, ts, "/pos/shifts/"+shiftID+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, emp)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("422 re-render with failing template = %d, want 500; body: %s", status, body)
+	}
+	for _, want := range []string{`class="error-card"`, "حصلت مشكلة"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("500 body missing %q; body: %s", want, body)
+		}
+	}
+	for _, banned := range []string{
+		"PARTIAL-POS-MARKER-247", "pos-cart", "pos-checkout", "pos-panel", shiftID,
+		"NoSuchField247", "can't evaluate field", "template:",
+	} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("500 body leaks %q; body: %s", banned, body)
+		}
+	}
+	restore()
+	status, _, _ = posPostBody(t, ts, "/pos/shifts/"+shiftID+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, emp)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("after restore empty checkout = %d, want 422 again", status)
+	}
+}

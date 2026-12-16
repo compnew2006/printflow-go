@@ -897,7 +897,10 @@ func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case len(terminals) == 1 && !busy[terminals[0].ID]:
-			// Empty pick auto-picks ONLY the sole free terminal.
+			// Empty pick auto-picks ONLY when the branch has a
+			// single active terminal and it is free. One free
+			// terminal among busy ones still requires an
+			// explicit choice (default refusal below).
 			terminalID = terminals[0].PublicID
 		case len(terminals) == 0:
 			// Fresh-branch form posts no terminal (none existed

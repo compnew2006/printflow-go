@@ -46,13 +46,13 @@ func seedExportDB(t *testing.T) *sql.DB {
 		`INSERT INTO portal_tokens (public_id, customer_id, token_hash, branch_id, expires_at)
 		 VALUES ('portalexport000000000001', 1, '` + secretPortal + `', 1, '2999-01-01T00:00:00Z')`,
 		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, branch_id)
-		 VALUES (1, 'invoiceexport00000000001', 'INV-1', 1, 'issued', 1, 1)`,
+		 VALUES (1, 'invoiceexport00000000001', 'INV-1', 1, 'finalised', 1, 1)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
 		 VALUES (1, 'فلايرز', 2, 5000, 999999, 1)`,
 		`INSERT INTO payments (public_id, invoice_id, branch_id, amount, method)
 		 VALUES ('paymentexport00000000001', 1, 1, 4000, 'cash')`,
 		`INSERT INTO invoices (id, public_id, number, customer_id, status, created_by, branch_id)
-		 VALUES (2, 'invoiceexport00000000002', 'INV-FOREIGN-BRANCH', 1, 'issued', 1, 2)`,
+		 VALUES (2, 'invoiceexport00000000002', 'INV-FOREIGN-BRANCH', 1, 'finalised', 1, 2)`,
 		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, branch_id)
 		 VALUES (2, 'شغل فرع تاني', 1, 77700, 77700, 2)`,
 	}
