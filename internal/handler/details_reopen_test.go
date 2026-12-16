@@ -179,3 +179,91 @@ func TestSupplierPaymentWalletErrorFocusesWallet(t *testing.T) {
 		t.Fatalf("amount field focused on wallet error; %s", body)
 	}
 }
+
+// Insufficient wallet balance (ErrInsufficientWalletBalance from
+// PaySupplier, not the unknown-wallet lookup) for a supplier who is
+// NOT in the first row: 422, that supplier's payment form reopens
+// (only it), entered values kept, wallet picker focused and
+// aria-linked to the alert, amount not focused, and nothing written
+// (wallet + supplier balances unchanged, no transaction recorded).
+func TestSupplierPaymentInsufficientBalanceFocusesWalletNonFirstRow(t *testing.T) {
+	ctx := context.Background()
+	sqldb := openTestDB(t)
+	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3})
+	first, err := st.AddSupplier(ctx, store.Supplier{Name: "مورد أول", Balance: 100000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := st.AddSupplier(ctx, store.Supplier{Name: "مورد تاني", Balance: 100000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wallet holds 100.00 EGP; the payment below is 500 EGP.
+	wallet, err := st.AddWallet(ctx, store.Wallet{
+		Name: "خزنة صغيرة", Kind: "cash", OpeningBalance: 10000, BranchID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newInventoryTreasuryServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+	_, body, _ := getCustomers(t, ts, "/suppliers", cookie)
+	csrf := extractCSRFToken(t, body)
+	status, body, _ := postCustomerForm(t, ts, "/suppliers/"+second.PublicID+"/payment", url.Values{
+		"csrf_token": {csrf}, "amount": {"500"}, "wallet": {wallet.PublicID},
+		"note": {"دفعة أكبر من الرصيد"},
+	}, cookie)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("insufficient balance = %d, want 422; %s", status, body)
+	}
+	if n := strings.Count(body, " open>"); n != 1 {
+		t.Fatalf("open details count = %d, want exactly 1; %s", n, body)
+	}
+	if !strings.Contains(body, `id="supplier-payment-`+second.PublicID+`" open>`) {
+		t.Fatalf("second supplier's payment details did not reopen; %s", body)
+	}
+	if strings.Contains(body, `id="supplier-payment-`+first.PublicID+`" open>`) {
+		t.Fatalf("first supplier's payment details opened instead; %s", body)
+	}
+	errID := "supplier-payment-" + second.PublicID + "-error"
+	for _, want := range []string{
+		"رصيد المحفظة مش كافي", // error visible
+		`<p class="error" id="` + errID + `" role="alert">`,
+		`<select name="wallet" autofocus aria-invalid="true" aria-describedby="` + errID + `">`,
+		`<option value="` + wallet.PublicID + `" selected>`, // chosen wallet kept
+		`value="500"`, // entered amount preserved
+		`value="دفعة أكبر من الرصيد"`, // entered note preserved
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("insufficient-balance re-render missing %q; %s", want, body)
+		}
+	}
+	if strings.Contains(body, `value="500" required autofocus`) {
+		t.Fatalf("amount field focused on insufficient-balance error; %s", body)
+	}
+	// Exactly one autofocus in the page (an earlier row's would win
+	// in the browser), and preserved values inside the second
+	// supplier's reopened form, not just somewhere in the page.
+	if n := strings.Count(body, "autofocus"); n != 1 {
+		t.Fatalf("autofocus count = %d, want exactly 1; %s", n, body)
+	}
+	row := body[strings.Index(body, `id="supplier-payment-`+second.PublicID+`" open>`):]
+	for _, want := range []string{`value="500"`, `value="دفعة أكبر من الرصيد"`,
+		`<option value="` + wallet.PublicID + `" selected>`} {
+		if !strings.Contains(row, want) {
+			t.Fatalf("second supplier's form missing preserved %q; %s", want, body)
+		}
+	}
+	// Refused atomically: no money moved, no transaction recorded.
+	if bal, err := st.WalletBalance(ctx, wallet.ID); err != nil || bal != 10000 {
+		t.Fatalf("wallet balance = %d err=%v, want 10000 unchanged", bal, err)
+	}
+	got, err := st.SupplierByPublicID(ctx, second.PublicID)
+	if err != nil || got.Balance != 100000 {
+		t.Fatalf("supplier balance = %d err=%v, want 100000 unchanged", got.Balance, err)
+	}
+	txns, err := st.ListSupplierTransactions(ctx, 50)
+	if err != nil || len(txns) != 0 {
+		t.Fatalf("transactions = %d err=%v, want 0 after refused payment", len(txns), err)
+	}
+}
