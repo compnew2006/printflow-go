@@ -59,6 +59,9 @@ type shipmentRow struct {
 type shipmentsPage struct {
 	Error         string
 	OrderPublicID string
+	// OrderShortID is the display-shortened order code (polish D):
+	// the full hex public id stays in the title attribute.
+	OrderShortID  string
 	InvoiceNumber string
 	CustomerName  string
 	Stage         string
@@ -206,6 +209,15 @@ func trackingOrDash(trackingNo string) string {
 	return trackingNo
 }
 
+// shortPublicID shortens a long hex public id for display
+// (first 8 + ellipsis); short ids pass through unchanged.
+func shortPublicID(id string) string {
+	if len(id) <= 12 {
+		return id
+	}
+	return id[:8] + "…"
+}
+
 func (s *Server) renderShipments(w http.ResponseWriter, r *http.Request, order store.ShipmentOrder, shipments []store.Shipment, status int, errMsg string) {
 	token, err := s.sessionCSRFToken(r)
 	if err != nil {
@@ -215,6 +227,7 @@ func (s *Server) renderShipments(w http.ResponseWriter, r *http.Request, order s
 	page := shipmentsPage{
 		Error:         errMsg,
 		OrderPublicID: order.PublicID,
+		OrderShortID:  shortPublicID(order.PublicID),
 		InvoiceNumber: order.InvoiceNumber,
 		CustomerName:  order.CustomerName,
 		Stage:         order.Stage,

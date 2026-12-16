@@ -621,7 +621,7 @@ func shellWrap(body []byte, open, closeMarkup string) ([]byte, bool) {
 }
 
 func shellApps(groups []shellNavGroup, path string) ([]shellApp, string, []shellNavItem) {
-	icons := map[string]string{"الرئيسية": "⌂", "مبيعات": "▦", "إنتاج": "⚙", "مخزون": "▤", "مالية": "◈", "إدارة": "☰", "المنصة": "⬢"}
+	icons := map[string]string{"الرئيسية": "⌂", "مبيعات": "◉", "إنتاج": "⚙", "مخزون": "▦", "مالية": "◈", "إدارة": "☰", "المنصة": "⬢"}
 	var apps []shellApp
 	current := ""
 	var sub []shellNavItem

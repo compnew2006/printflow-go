@@ -19,17 +19,19 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-{{if .Finalised}}<p class="meta-line">رقم الفاتورة: {{.Number}}</p>{{else}}<p class="warning">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
+<div class="meta-grid">
+{{if .Finalised}}<p class="meta-line">رقم الفاتورة: <bdi>{{.Number}}</bdi></p>{{else}}<p class="warning">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
 <p class="meta-line">الحالة: {{.Status}}</p>
 <p class="meta-line">تاريخ الإنشاء: <bdi>{{.CreatedAt}}</bdi></p>
 <p class="meta-line">العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
+</div>
 {{if .CustomerAction}}<form class="inline-form" method="post" action="{{.CustomerAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>العميل <select name="customer_id">
 <option value=""{{if not .CustomerID}} selected{{end}}>— من غير عميل (زبون عابر) —</option>
 {{range .Customers}}<option value="{{.ID}}"{{if eq .ID $.CustomerID}} selected{{end}}>{{.Name}}</option>
 {{end}}</select></label>
-<button class="btn-secondary" type="submit">سجل العميل</button>
+<button class="btn-secondary" type="submit">احفظ</button>
 </form>
 {{end}}
 
@@ -53,7 +55,7 @@
 {{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</div>
 {{end}}<div class="total-row total-row--grand"><strong>الإجمالي: <span class="money">{{.Grand}}</span> {{.CurrencySymbol}}</strong></div>
 {{if .BaseGrand}}<div class="total-row">ما يعادل: {{.BaseGrand}} {{.BaseSymbol}}</div>{{end}}</div>
-{{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
+{{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <bdi class="pay-code-value" dir="ltr">{{.PayCode}}</bdi></p>{{end}}
 
 {{if .Finalised}}<h2>الدفعات</h2>
 <p class="summary">حالة الدفع: {{.PayStatus}} — المدفوع: {{.Paid}} {{.PaidSymbol}} — المتبقي: <strong>{{.Balance}} {{.PaidSymbol}}</strong></p>
@@ -96,12 +98,12 @@
 <option value=""{{if not .CurrencyCode}} selected{{end}}>{{.BaseSymbol}} (الأساسية)</option>
 {{range .Currencies}}<option value="{{.Code}}"{{if eq .Code $.CurrencyCode}} selected{{end}}>{{.Label}}</option>
 {{end}}</select></label>
-<button class="btn-secondary" type="submit">سجل العملة</button>
+<button class="btn-secondary" type="submit">احفظ العملة</button>
 </form>
 {{end}}{{if .DiscountAction}}<form class="inline-form" method="post" action="{{.DiscountAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>نسبة الخصم % <input type="number" name="discount_pct" min="0" max="100" step="1" value="{{.DiscountPct}}"></label>
-<button class="btn-secondary" type="submit">سجل الخصم</button>
+<button class="btn-secondary" type="submit">احفظ الخصم</button>
 </form>
 {{end}}{{if .FinaliseAction}}<form class="finalise-form" method="post" action="{{.FinaliseAction}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

@@ -46,7 +46,7 @@
 {{end}}
 
 {{if .Categories}}<nav class="filter-bar categories-bar" aria-label="تصنيفات المتجر">
-<a class="btn btn-secondary" href="/shop/{{.Slug}}">الكل</a>
+<a class="btn btn-secondary{{if not .SelectedCategory}} badge--info{{end}}" href="/shop/{{.Slug}}">الكل</a>
 {{range .Categories}}<a class="btn btn-secondary{{if eq . $.SelectedCategory}} badge--info{{end}}" href="/shop/{{$.Slug}}?category={{.}}">{{.}}</a>
 {{end}}</nav>
 {{end}}
@@ -108,7 +108,7 @@
 {{end}}
 
 <nav class="filter-bar work-types-bar" aria-label="أنواع الشغل">
-{{range .WorkTypes}}<a class="btn btn-secondary" href="/shop/{{$.Slug}}?work_type={{.}}#request">{{.}}</a>
+{{range .WorkTypes}}<a class="btn btn-secondary{{if eq . $.FormWorkType}} badge--info{{end}}" href="/shop/{{$.Slug}}?work_type={{.}}#request">{{.}}</a>
 {{end}}</nav>
 
 <form class="shop-form form-grid" id="request" method="post" action="/shop/{{.Slug}}/request" enctype="multipart/form-data">

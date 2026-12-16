@@ -20,9 +20,10 @@ import (
 // GET /invoices/{publicID}/print is the customer print copy of the
 // Task 17 invoice view: same access rule (loadAccessibleInvoice),
 // same lines (real qty from pricing_json) and recomputed totals, but
-// a dedicated template with no nav, anchor, form, script or image —
-// the only <link> is the same-origin stylesheet carrying the scoped
-// print CSS (body.invoice-print-page in /static/style.css, CSP-clean).
+// a dedicated template with no nav or form — polish D adds one
+// screen-only print/back toolbar (hidden by the print CSS) wired
+// by the same-origin live.js; the only <link>s are the stylesheet
+// carrying the scoped print CSS + the tenant primary colour.
 // invoiceLine has no cost/profit fields, so internal numbers cannot
 // reach the printed page.
 //

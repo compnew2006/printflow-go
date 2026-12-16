@@ -62,6 +62,14 @@
   }
   window.__printflowLive = true;
 
+  // Print toolbar (invoice print copy, work ticket): CSP forbids
+  // inline handlers, so the button carries data-print-button and
+  // this same-origin script wires it. The toolbar itself is
+  // hidden by the print stylesheet.
+  document.querySelectorAll('[data-print-button]').forEach(function (btn) {
+    btn.addEventListener('click', function () { window.print(); });
+  });
+
   var menus = document.querySelectorAll(
     '.shell-apps, .shell-notifications, .shell-user-menu, .shell-prefs'
   );

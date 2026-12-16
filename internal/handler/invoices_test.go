@@ -235,7 +235,7 @@ func TestInvoiceFinaliseAssignsNumberLogsAndLocks(t *testing.T) {
 
 	// The printed view shows the assigned number.
 	status, body = getInvoice(t, ts, inv.PublicID, cookie)
-	if status != http.StatusOK || !strings.Contains(body, "رقم الفاتورة: 1") {
+	if status != http.StatusOK || !strings.Contains(body, "رقم الفاتورة: <bdi>1</bdi>") {
 		t.Fatalf("finalised GET status = %d, want 200 showing رقم الفاتورة: 1; body: %s", status, body)
 	}
 

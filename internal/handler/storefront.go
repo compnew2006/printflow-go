@@ -241,6 +241,15 @@ func (s *Server) renderShop(w http.ResponseWriter, r *http.Request, uc uploadCon
 		log.Printf("shop products: %v", err)
 	}
 	page.WorkTypes = store.StorefrontWorkTypes
+	if page.FormWorkType == "" {
+		// A work-type chip link (?work_type=…#request) preselects
+		// that type so the chip reads active and the form agrees.
+		for _, wt := range page.WorkTypes {
+			if wt == r.URL.Query().Get("work_type") {
+				page.FormWorkType = wt
+			}
+		}
+	}
 	s.loadShopContent(r, uc, &page)
 	page.CSRFToken = s.portalCSRFToken(w, r)
 	if page.FormQty == "" {
