@@ -953,7 +953,8 @@ func TestScenarioBatch3_Activity_LogRecordedAndExportHonesty(t *testing.T) {
 	for _, action := range []string{"auth.login", "customer.create", "invoice.finalise"} {
 		owner.get("/activity?action="+action).
 			requireStatus(t, http.StatusOK, "activity filter "+action).
-			requireContains(t, "("+action+")", "activity entry "+action).
+			// Group A polish: Arabic label only, stored code in title.
+			requireContains(t, `title="`+action+`"`, "activity entry "+action).
 			requireNotContains(t, "مفيش نشاط مطابق", "activity entry "+action+" exists")
 	}
 

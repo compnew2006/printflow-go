@@ -22,13 +22,15 @@
 </form>
 
 <div class="table-wrap" tabindex="0">
-<table>
+<table class="suppliers-table">
 <thead>
 <tr><th>الاسم</th><th>الموبايل</th><th>الرصيد (جنيه)</th><th>دفعة / إشعار</th></tr>
 </thead>
 <tbody>
 {{range .Suppliers}}<tr><td>{{.Name}}</td><td>{{.Phone}}</td><td>{{.Balance}}</td>
 <td>
+<details class="supplier-actions">
+<summary>تسجيل دفعة</summary>
 <form class="inline-form" method="post" action="/suppliers/{{.PublicID}}/payment">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>دفعة بالجنيه
@@ -56,6 +58,9 @@
 </label>
 <button class="btn-secondary" type="submit">سجّل الدفعة</button>
 </form>
+</details>
+<details class="supplier-actions">
+<summary>تسجيل إشعار</summary>
 <form class="inline-form" method="post" action="/suppliers/{{.PublicID}}/adjustment">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>إشعار
@@ -72,6 +77,7 @@
 </label>
 <button class="btn-secondary" type="submit">سجّل الإشعار</button>
 </form>
+</details>
 </td></tr>
 {{else}}<tr class="empty-row"><td colspan="4">{{if .Query}}مفيش موردين مطابقين للبحث ده{{else}}مفيش موردين لسه{{end}}</td></tr>
 {{end}}</tbody>

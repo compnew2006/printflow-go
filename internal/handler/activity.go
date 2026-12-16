@@ -73,6 +73,26 @@ var activityActionLabels = map[string]string{
 	"bom.delete":               "حذف خامة منتج (BOM)",
 	"settings.appearance":      "غيّر المظهر الافتراضي",
 	"settings.primary_color":   "غيّر اللون الأساسي",
+	// Group A polish: codes that showed raw English beside (and
+	// duplicated as) the label now have Arabic display labels;
+	// the stored code stays in the cell's title attribute.
+	"storefront.create":                 "وصل طلب متجر",
+	"storefront.token_issue":            "أصدر رابط متابعة طلب متجر",
+	"storefront.price_approve":          "العميل اعتمد سعر طلب متجر",
+	"customer.price_level":              "غيّر مستوى أسعار عميل",
+	"currency.upsert":                   "عدّل عملة",
+	"org_settings.logo":                 "غيّر شعار المؤسسة",
+	"org_settings.update":               "عدّل إعدادات المؤسسة",
+	"settings.branch.create":            "أضاف فرع",
+	"settings.branch.update":            "عدّل فرع",
+	"settings.branch.delete":            "مسح فرع",
+	"settings.numbering":                "عدّل ترقيم المستندات",
+	"settings.whatsapp_template.create": "أضاف قالب واتساب",
+	"settings.whatsapp_template.update": "عدّل قالب واتساب",
+	"settings.whatsapp_template.delete": "مسح قالب واتساب",
+	"upload.create":                     "رفع ملف",
+	"upload.delete":                     "مسح ملف",
+	"seed.demo":                         "زرع بيانات تجريبية",
 }
 
 var activityEntityLabels = map[string]string{
@@ -90,6 +110,15 @@ var activityEntityLabels = map[string]string{
 	"proof":                "بروفة",
 	"product_bom_line":     "خامة منتج",
 	"org_settings":         "إعدادات المنظمة",
+	"storefront_request":   "طلب متجر",
+	"pos_payment_method":   "وسيلة دفع كاشير",
+	"pos_product":          "منتج كاشير",
+	"pos_shift":            "وردية كاشير",
+	"pos_terminal":         "نقطة بيع",
+	"branch":               "فرع",
+	"currencies":           "عملات",
+	"uploads":              "ملفات مرفوعة",
+	"whatsapp_template":    "قالب واتساب",
 }
 
 func activityLabel(labels map[string]string, code string) string {

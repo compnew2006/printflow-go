@@ -3857,24 +3857,9 @@ body.invoices-page .tabs a {
   padding-inline: var(--space-2);
 }
 
-/* Suppliers: the payment/adjustment forms live in a table cell
-   and sized the whole table to max-content (~1798px), so the
-   forms were clipped inside an endless internal scroll. Cap
-   the form cell; its fields wrap into two usable columns
-   (one on phones) and the table scrolls a short way instead. */
-body.suppliers-page td:has(> form.inline-form) {
-  width: min(34rem, 85vw);
-  min-width: min(34rem, 85vw);
-  vertical-align: top;
-}
-body.suppliers-page td:has(> form.inline-form) form.inline-form {
-  margin-bottom: var(--space-3);
-}
-body.suppliers-page td:has(> form.inline-form) form.inline-form + form.inline-form {
-  border-top: 1px dashed var(--color-border-strong);
-  padding-top: var(--space-3);
-  margin-bottom: 0;
-}
+/* Suppliers form cell: superseded by the Group A polish at the
+   end of this file — the payment/adjustment forms now collapse
+   behind <details> instead of sizing the table. */
 body.suppliers-page .table-wrap td:nth-child(2),
 body.suppliers-page .table-wrap td:nth-child(3) { white-space: nowrap; }
 
@@ -4580,3 +4565,165 @@ body.pos-page .pos-cart-table td.amount { white-space: normal; overflow-wrap: an
   body.pos-page .pos-cart-table th,
   body.pos-page .pos-cart-table td { padding-inline: var(--space-2); }
 }
+
+/* ---- UI polish Group A: tables + in-cell forms (2026-12-16) ----
+   Activity / suppliers / POS settings / storefront requests.
+   Rows were clipped or bloated by forms living open in table
+   cells; forms now collapse behind <details>, tables fit their
+   card (fixed layout + wrapping, internal scroll only where a
+   minimum measure is unavoidable), and no page-level horizontal
+   overflow at 390/768/1280. Presentation only. */
+
+/* Disclosure summaries in table cells read as quiet secondary
+   buttons, full cell width, with a rotating marker. */
+body.suppliers-page .supplier-actions summary,
+body.storefront-requests-page .request-actions-details summary {
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  white-space: normal;
+}
+body.suppliers-page .supplier-actions summary::after,
+body.storefront-requests-page .request-actions-details summary::after {
+  content: "\25BE";
+  flex: none;
+  color: var(--color-text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+body.suppliers-page .supplier-actions[open] summary::after,
+body.storefront-requests-page .request-actions-details[open] summary::after {
+  transform: rotate(180deg);
+}
+body.suppliers-page .supplier-actions summary:hover,
+body.storefront-requests-page .request-actions-details summary:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+/* 1. Activity: fit the card at every width. Fixed shares, values
+   wrap (datetime at its space, record id anywhere) instead of
+   pushing columns behind an internal scroll. */
+body.activity-page .activity-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+body.activity-page .activity-table th:nth-child(1) { width: 17%; }
+body.activity-page .activity-table th:nth-child(2) { width: 15%; }
+body.activity-page .activity-table th:nth-child(3) { width: 21%; }
+body.activity-page .activity-table th:nth-child(4) { width: 17%; }
+body.activity-page .activity-table th:nth-child(5) { width: 20%; }
+body.activity-page .activity-table th:nth-child(6) { width: 10%; }
+body.activity-page .activity-table th,
+body.activity-page .activity-table td {
+  padding-inline: var(--space-2);
+  overflow-wrap: break-word;
+}
+body.activity-page .activity-table thead th { white-space: normal; }
+body.activity-page .activity-table td.activity-record { overflow-wrap: anywhere; }
+body.activity-page .activity-table td.activity-time {
+  font-variant-numeric: tabular-nums;
+}
+body.activity-page .activity-table tr.empty-row td { min-width: 0; }
+
+/* 2. Suppliers: collapsed payment/note forms, compact rows.
+   The table fits its card; phone/balance wrap instead of the
+   old nowrap pushing the actions cell off-card. */
+body.suppliers-page .suppliers-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+/* Phone shares give the actions cell room for its expanded
+   form; desktop shares restore the calmer balance. */
+body.suppliers-page .suppliers-table th:nth-child(1) { width: 22%; }
+body.suppliers-page .suppliers-table th:nth-child(2) { width: 18%; }
+body.suppliers-page .suppliers-table th:nth-child(3) { width: 15%; }
+body.suppliers-page .suppliers-table th:nth-child(4) { width: 45%; }
+@media (min-width: 48rem) {
+  body.suppliers-page .suppliers-table th:nth-child(1) { width: 28%; }
+  body.suppliers-page .suppliers-table th:nth-child(2) { width: 22%; }
+  body.suppliers-page .suppliers-table th:nth-child(3) { width: 18%; }
+  body.suppliers-page .suppliers-table th:nth-child(4) { width: 32%; }
+}
+body.suppliers-page .suppliers-table td { vertical-align: top; }
+body.suppliers-page .suppliers-table td:nth-child(2),
+body.suppliers-page .suppliers-table td:nth-child(3) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+body.suppliers-page .suppliers-table tr.empty-row td { min-width: 0; }
+body.suppliers-page .supplier-actions + .supplier-actions { margin-top: var(--space-2); }
+body.suppliers-page .supplier-actions form.inline-form {
+  margin: var(--space-3) 0 0;
+  text-align: start;
+}
+body.suppliers-page .supplier-actions label { text-align: start; }
+body.suppliers-page .supplier-actions select { width: 100%; min-width: 0; }
+body.suppliers-page .supplier-actions input { width: 100%; min-width: 0; }
+body.suppliers-page .supplier-actions button { width: 100%; }
+
+/* 3. POS settings payment methods: one ruled row per method —
+   name + kind/status badges on their own wrapping head line
+   (no badge crowding the select), wallet select + link button
+   paired below, stacked on phones by the pos-form-grid rule. */
+body.pos-page .pos-method-form {
+  align-items: end;
+  padding-block: var(--space-4);
+  border-top: 1px dashed var(--color-border-strong);
+}
+body.pos-page .pos-method-head {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+body.pos-page .pos-method-head strong { overflow-wrap: anywhere; }
+body.pos-page .pos-method-head .badge { flex: none; max-width: 100%; }
+body.pos-page .pos-method-form label { text-align: start; }
+body.pos-page .pos-method-form select { width: 100%; min-width: 0; }
+body.pos-page .pos-method-form button { justify-self: start; }
+
+/* 4. Storefront requests: actions collapse; the table fits the
+   card on desktop (fixed shares) and scrolls inside its card
+   below a 42rem measure instead of breaking badge/date/branch
+   mid-token. Date is one token (nowrap + bdi); branch wraps at
+   spaces only; badges wrap at word boundaries, start-aligned. */
+body.storefront-requests-page .requests-table {
+  width: 100%;
+  min-width: 42rem;
+  table-layout: fixed;
+}
+body.storefront-requests-page .requests-table th:nth-child(1) { width: 13%; }
+body.storefront-requests-page .requests-table th:nth-child(2) { width: 20%; }
+body.storefront-requests-page .requests-table th:nth-child(3) { width: 7%; }
+body.storefront-requests-page .requests-table th:nth-child(4) { width: 12%; }
+body.storefront-requests-page .requests-table th:nth-child(5) { width: 11%; }
+body.storefront-requests-page .requests-table th:nth-child(6) { width: 18%; }
+body.storefront-requests-page .requests-table th:nth-child(7) { width: 19%; }
+body.storefront-requests-page .requests-table th,
+body.storefront-requests-page .requests-table td {
+  padding-inline: var(--space-2);
+  overflow-wrap: break-word;
+}
+body.storefront-requests-page .requests-table thead th { white-space: normal; }
+body.storefront-requests-page .requests-table tr.empty-row td { min-width: 0; }
+body.storefront-requests-page .request-date { white-space: nowrap; }
+body.storefront-requests-page .request-date bdi { font-variant-numeric: tabular-nums; }
+body.storefront-requests-page .request-branch { overflow-wrap: break-word; }
+body.storefront-requests-page .request-status .badge { overflow-wrap: break-word; text-align: start; justify-content: flex-start; }
+body.storefront-requests-page .request-status .badge + br + .badge { margin-top: var(--space-1); }
+body.storefront-requests-page .request-quote { overflow-wrap: break-word; }
+body.storefront-requests-page .request-actions { min-width: 0; }
+body.storefront-requests-page .request-actions-details .price-form { margin-top: var(--space-3); }
+body.storefront-requests-page .request-actions-details label { text-align: start; }
+body.storefront-requests-page .request-actions-details select,
+body.storefront-requests-page .request-actions-details input { width: 100%; min-width: 0; }
