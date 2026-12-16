@@ -230,7 +230,7 @@ func NormalizeEgyptianMobile(raw string) (string, bool) {
 }
 
 // phoneNormValue is the searchable normalised form stored in
-// customers.phone_norm/whatsapp_norm (migration 079): the
+// customers.phone_norm/whatsapp_norm (migrations 079/080): the
 // normalised Egyptian mobile, or "" when raw is not one. Dedupe
 // matches on this column, so separators and mixed Arabic/Latin
 // digits in the stored number cannot hide an existing customer.
@@ -572,7 +572,7 @@ func (s *Store) CreateStorefrontRequest(ctx context.Context, in StorefrontInput)
 // typed +20…, spaces/dashes inside the number, Arabic-Indic
 // digits, or put the mobile in the whatsapp field — so the match
 // runs on the maintained phone_norm/whatsapp_norm columns
-// (migration 079), with a last-4 legacy scan only for rows written
+// (migrations 079/080), with a last-4 legacy scan only for rows written
 // outside the maintained paths. Never a substring identity match.
 func customerByPhoneTx(ctx context.Context, tx *sql.Tx, phone string) (Customer, bool, error) {
 	// Fast path: exact match on the normalised columns.

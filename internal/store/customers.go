@@ -219,7 +219,7 @@ func (s *Store) SearchCustomers(ctx context.Context, sc BranchScope, q string, l
 	pattern := "%" + escapeLike(strings.TrimSpace(q)) + "%"
 	// A phone-shaped query also matches the normalised columns, so
 	// searching 01001234567 finds a number stored spaced or in
-	// Arabic digits (migration 079).
+	// Arabic digits (migrations 079/080).
 	norm := phoneNormValue(q)
 
 	var total int
