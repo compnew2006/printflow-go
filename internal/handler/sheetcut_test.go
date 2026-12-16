@@ -85,7 +85,7 @@ func TestSheetCutCalculatorExactExample(t *testing.T) {
 		// in RTL; the label names columns/rows explicitly.
 		"4 أعمدة × 12 صف",
 		"عدد الأفرخ المطلوبة: 1",
-		"الهالك: 3.3%",
+		`الهالك: <span class="pct">3.3%</span>`, // bidi-isolated percent (polish Group C)
 		"تكلفة القطعة: 15.00 جنيه",
 		"<svg",
 	} {

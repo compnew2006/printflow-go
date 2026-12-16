@@ -57,7 +57,7 @@
 </label>
 <label>الورق
 <select name="paper_id" required>
-{{range .Papers}}<option value="{{.ID}}">{{.Kind}} {{.GSM}} جرام — {{.WidthMM}}×{{.HeightMM}} مم — {{.PricePerSheet}} جنيه/فرخ</option>
+{{range .Papers}}<option value="{{.ID}}" title="{{.Kind}} {{.GSM}} جرام — {{.WidthMM}}×{{.HeightMM}} مم — {{.PricePerSheet}} جنيه/فرخ">{{.Kind}} {{.GSM}} جرام — {{.WidthMM}}×{{.HeightMM}} مم — {{.PricePerSheet}} جنيه/فرخ</option>
 {{end}}</select>
 </label>
 <label>الماكينة
@@ -75,10 +75,10 @@
 <input type="number" name="waste_sheets" min="0" value="0" required>
 </label>
 <label>عرض الشغلانة (سم)
-<input type="text" name="item_w_cm" inputmode="decimal" placeholder="21">
+<input type="text" name="item_w_cm" inputmode="decimal" placeholder="مثال: 21">
 </label>
 <label>طول الشغلانة (سم)
-<input type="text" name="item_h_cm" inputmode="decimal" placeholder="29.7">
+<input type="text" name="item_h_cm" inputmode="decimal" placeholder="مثال: 29.7">
 </label>
 <label>نسبة الربح %
 <input type="number" name="profit_pct" min="0" value="20" required>
@@ -431,12 +431,12 @@
 </table>
 </div>
 <div class="totals">
-{{if .DiscountPct}}<div class="total-row">الإجمالي قبل الخصم: {{.Gross}} جنيه</div>
-<div class="total-row">خصم {{.DiscountPct}}%: -{{.Discount}} جنيه</div>
-{{end}}<div class="total-row">الإجمالي قبل الضريبة: {{.Subtotal}} جنيه</div>
-<div class="total-row">ضريبة القيمة المضافة 14%: {{.VAT}} جنيه</div>
+{{if .DiscountPct}}<div class="total-row">الإجمالي قبل الخصم: <span class="money">{{.Gross}}</span> جنيه</div>
+<div class="total-row">خصم <span class="pct">{{.DiscountPct}}%</span>: <span class="money">-{{.Discount}}</span> جنيه</div>
+{{end}}<div class="total-row">الإجمالي قبل الضريبة: <span class="money">{{.Subtotal}}</span> جنيه</div>
+<div class="total-row">ضريبة القيمة المضافة <span class="pct">14%</span>: <span class="money">{{.VAT}}</span> جنيه</div>
 {{if .Fee}}<div class="total-row">رسوم دفع: {{.Fee}} جنيه</div>
-{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: {{.Grand}} جنيه</strong></div>
+{{end}}<div class="total-row total-row--grand"><strong>الإجمالي: <span class="money">{{.Grand}}</span> جنيه</strong></div>
 </div>
 {{else}}
 <p class="empty">المسودة فاضية لسه — ضيف شغلانة من فوق.</p>

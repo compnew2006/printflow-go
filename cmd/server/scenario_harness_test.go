@@ -379,7 +379,7 @@ func TestScenario_Auth_SuperAdminCreatesTenantOwnerForcedChange(t *testing.T) {
 	super.get("/admin/tenants").requireStatus(t, http.StatusOK, "tenant list after create").
 		requireContains(t, "مطبعة النور", "tenant list after create").
 		requireContains(t, "noor-print", "tenant list after create").
-		requireContains(t, "الحالة: <span class=\"badge\">شغالة</span>", "tenant list after create")
+		requireContains(t, `الحالة: <span class="badge">شغالة</span>`, "tenant list after create")
 
 	owner := newScenarioClient(t, base)
 	owner.mustLogin("noor-print", "boss", scenarioTenantInitPassword)
@@ -662,7 +662,7 @@ func TestScenario_Treasury_WalletAndMovements(t *testing.T) {
 
 	page := owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury after wallet create")
 	page.requireContains(t, "خزنة المحل", "treasury after wallet create").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>1000.00 جنيه</strong>", "treasury after wallet create")
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">1000.00</span> جنيه</strong>`, "treasury after wallet create")
 	wallet := regexp.MustCompile(`<option value="([0-9a-f]+)"[^>]*>خزنة المحل`).
 		FindStringSubmatch(page.body)
 	if wallet == nil {
@@ -674,7 +674,7 @@ func TestScenario_Treasury_WalletAndMovements(t *testing.T) {
 		"amount": {"250.50"}, "label": {"دفعة عميل"},
 	}).requireStatus(t, http.StatusSeeOther, "POST movement in")
 	owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury after movement in").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>1250.50 جنيه</strong>", "treasury after movement in").
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">1250.50</span> جنيه</strong>`, "treasury after movement in").
 		requireContains(t, "دفعة عميل", "treasury after movement in")
 
 	owner.post("/treasury/movements", url.Values{
@@ -682,7 +682,7 @@ func TestScenario_Treasury_WalletAndMovements(t *testing.T) {
 		"amount": {"250.50"}, "label": {"شراء ورق"},
 	}).requireStatus(t, http.StatusSeeOther, "POST movement out")
 	owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury after movement out").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>1000.00 جنيه</strong>", "treasury after movement out").
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">1000.00</span> جنيه</strong>`, "treasury after movement out").
 		requireContains(t, "شراء ورق", "treasury after movement out")
 
 	// Manual overdraft is allowed by design (corrections/overdrafts
@@ -692,7 +692,7 @@ func TestScenario_Treasury_WalletAndMovements(t *testing.T) {
 		"amount": {"1400"}, "label": {"تسوية يدوية"},
 	}).requireStatus(t, http.StatusSeeOther, "POST manual overdraft movement")
 	owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury after manual overdraft").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>-400.00 جنيه</strong>", "manual overdraft recorded")
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">-400.00</span> جنيه</strong>`, "manual overdraft recorded")
 }
 
 // Suppliers + expenses basics: add a supplier, pay an expense from a
@@ -740,7 +740,7 @@ func TestScenario_ExpensesSuppliers_BasicFlow(t *testing.T) {
 	owner.get("/expenses").requireStatus(t, http.StatusOK, "expenses after refused over-balance").
 		requireNotContains(t, "ماكينة جديدة", "refused expense not recorded")
 	owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury after refused expense").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>500.00 جنيه</strong>", "wallet untouched by refused expense")
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">500.00</span> جنيه</strong>`, "wallet untouched by refused expense")
 
 	owner.get("/expenses").requireStatus(t, http.StatusOK, "expenses before valid create")
 	owner.post("/expenses", url.Values{
@@ -750,7 +750,7 @@ func TestScenario_ExpensesSuppliers_BasicFlow(t *testing.T) {
 		requireContains(t, "حبر ماكينة", "expenses after create").
 		requireContains(t, "إجمالي المصروفات: <strong>120.25 جنيه</strong>", "expenses after create")
 	owner.get("/treasury").requireStatus(t, http.StatusOK, "treasury after expense").
-		requireContains(t, "إجمالي أرصدة المحافظ: <strong>379.75 جنيه</strong>", "wallet debited by expense")
+		requireContains(t, `إجمالي أرصدة المحافظ: <strong><span class="money">379.75</span> جنيه</strong>`, "wallet debited by expense")
 }
 
 // Reports: the page loads for the owner and states the equal-length
@@ -768,7 +768,7 @@ func TestScenario_Reports_EqualPeriodWording(t *testing.T) {
 	// 2026-11-24..2026-11-30.
 	owner.get("/reports?from=2026-12-01&to=2026-12-07").
 		requireStatus(t, http.StatusOK, "GET /reports explicit period").
-		requireContains(t, "الفترة: 2026-12-01 لحد 2026-12-07", "explicit period wording").
+		requireContains(t, "الفترة: <bdi>2026-12-01</bdi> لحد <bdi>2026-12-07</bdi>", "explicit period wording").
 		requireContains(t, "فترة المقارنة نفس عدد الأيام بالظبط: 2026-11-24 لحد 2026-11-30", "equal previous period").
 		requireContains(t, "الملخص والمقارنة", "reports summary section").
 		requireContains(t, "التحصيلات بمكوناتها", "reports collections section")

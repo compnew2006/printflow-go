@@ -14,7 +14,7 @@
 
 {{if eq .Section "hub"}}
 <p class="lede">كل إعدادات المطبعة في مكان واحد.</p>
-<p class="summary">إعداد المطبعة: {{.SetupDone}} من {{.SetupTotal}} خطوة ({{.SetupPercent}}%) — <a href="/settings/setup">كمّل معالج الإعداد</a></p>
+<p class="summary">إعداد المطبعة: {{.SetupDone}} من {{.SetupTotal}} خطوة (<span class="pct">{{.SetupPercent}}%</span>) — <a href="/settings/setup">كمّل معالج الإعداد</a></p>
 <progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
 <div class="table-wrap" tabindex="0">
 <table>
@@ -36,7 +36,7 @@
 
 {{if eq .Section "setup"}}
 <p class="lede">الخطوات دي بتتحسب من بيانات مطبعتك الفعلية — كل ما تكمّل خطوة هتتعلم لوحدها.</p>
-<p class="summary">التقدم: {{.SetupDone}} من {{.SetupTotal}} ({{.SetupPercent}}%)</p>
+<p class="summary">التقدم: {{.SetupDone}} من {{.SetupTotal}} (<span class="pct">{{.SetupPercent}}%</span>)</p>
 <progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
 <div class="table-wrap" tabindex="0">
 <table>
@@ -54,11 +54,11 @@
 {{end}}
 
 {{if eq .Section "numbering"}}
-<p class="lede">الترقيم بيُطبق فعلًا: الفاتورة الجاية هتاخد <strong>{{.InvoicePreview}}</strong> وعرض السعر الجاي <strong>{{.QuotePreview}}</strong>. سيب البادئة فاضية لو عايز أرقام صافية، والأصفار هي عدد خانات الرقم (5 يعني 00100).</p>
+<p class="lede">الترقيم بيُطبق فعلًا: الفاتورة الجاية هتاخد <strong class="bidi-ltr">{{.InvoicePreview}}</strong> وعرض السعر الجاي <strong class="bidi-ltr">{{.QuotePreview}}</strong>. سيب البادئة فاضية لو عايز أرقام صافية، والأصفار هي عدد خانات الرقم (5 يعني 00100).</p>
 <form class="form-grid" method="post" action="/settings/numbering">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>بادئة الفاتورة
-<input type="text" name="invoice_prefix" value="{{.Numbering.InvoicePrefix}}" maxlength="12" placeholder="INV-">
+<input type="text" name="invoice_prefix" value="{{.Numbering.InvoicePrefix}}" maxlength="12" placeholder="مثال: INV-" dir="ltr">
 </label>
 <label>رقم الفاتورة الجاي
 <input type="number" name="invoice_next" value="{{.Numbering.InvoiceNext}}" min="1" required>
@@ -67,7 +67,7 @@
 <input type="number" name="invoice_padding" value="{{.Numbering.InvoicePadding}}" min="0" max="10">
 </label>
 <label>بادئة عرض السعر
-<input type="text" name="quote_prefix" value="{{.Numbering.QuotePrefix}}" maxlength="12" placeholder="Q-">
+<input type="text" name="quote_prefix" value="{{.Numbering.QuotePrefix}}" maxlength="12" placeholder="مثال: Q-" dir="ltr">
 </label>
 <label>رقم عرض السعر الجاي
 <input type="number" name="quote_next" value="{{.Numbering.QuoteNext}}" min="1" required>
@@ -99,7 +99,7 @@
 <input type="color" name="primary_picker" value="{{.PrimaryColor}}" data-primary-picker>
 </label>
 <label>أو اكتبه بصيغة hex
-<input type="text" name="primary_custom" value="{{.PrimaryColor}}" dir="ltr" maxlength="7" pattern="#?[0-9a-fA-F]{3}([0-9a-fA-F]{3})?" placeholder="#1d4ed8" data-primary-hex>
+<input type="text" name="primary_custom" value="{{.PrimaryColor}}" dir="ltr" maxlength="7" pattern="#?[0-9a-fA-F]{3}([0-9a-fA-F]{3})?" placeholder="مثال: #1d4ed8" data-primary-hex>
 </label>
 <p class="lede">لو اخترت لون فاتح زي الأصفر، الكتابة على الزراير هتبقى غامقة لوحدها عشان تفضل مقروءة — ولو اللون غامق الكتابة هتبقى بيضا. النظام بيحسب التباين وبيختار لون الكتابة المناسب تلقائيًا.</p>
 <div class="primary-preview" data-primary-preview>
@@ -137,20 +137,20 @@
 </form>
 <form method="post" action="/settings/branches/{{.PublicID}}/delete">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit">حذف {{.Name}}</button>
+<button class="btn-danger" type="submit">حذف {{.Name}}</button>
 </form>
 {{end}}
 <h2>فرع جديد</h2>
 <form class="form-grid" method="post" action="/settings/branches">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم الفرع
-<input type="text" name="name" maxlength="100" required>
+<input type="text" name="name" maxlength="100" placeholder="مثال: فرع مدينة نصر" required>
 </label>
 <label>العنوان
-<input type="text" name="address" maxlength="500">
+<input type="text" name="address" maxlength="500" placeholder="مثال: 12 شارع مصطفى النحاس">
 </label>
 <label>التليفون
-<input type="tel" name="phone" maxlength="30">
+<input type="tel" name="phone" maxlength="30" placeholder="مثال: 01012345678" dir="ltr">
 </label>
 <button type="submit">إضافة الفرع</button>
 </form>
@@ -177,14 +177,14 @@
 </form>
 <form method="post" action="/settings/whatsapp-templates/{{.PublicID}}/delete">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<button type="submit">حذف {{.Name}}</button>
+<button class="btn-danger" type="submit">حذف {{.Name}}</button>
 </form>
 {{end}}
 <h2>قالب جديد</h2>
 <form class="form-grid" method="post" action="/settings/whatsapp-templates">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>الكود
-<input type="text" name="code" maxlength="50" placeholder="welcome" required>
+<input type="text" name="code" maxlength="50" placeholder="مثال: welcome" dir="ltr" required>
 </label>
 <label>الاسم
 <input type="text" name="name" maxlength="100" required>

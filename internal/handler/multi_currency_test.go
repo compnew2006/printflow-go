@@ -53,7 +53,7 @@ func TestMultiCurrencySettingsAndInvoiceUI(t *testing.T) {
 	}
 	_, body, _ = getCustomers(t, ts, "/invoices/"+inv.PublicID, mgr)
 	// 120.00 + 14% = 136.80 $; base 136.80*50.25 = 6,874.20 جنيه.
-	for _, want := range []string{"136.80 $", "6874.20 جنيه"} {
+	for _, want := range []string{`<span class="money">136.80</span> $`, "6874.20 جنيه"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("invoice missing %q; body: %s", want, body)
 		}

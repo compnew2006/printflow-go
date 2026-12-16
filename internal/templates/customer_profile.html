@@ -50,7 +50,7 @@
 <tr><th>رقم الفاتورة</th><th>الحالة</th><th>تاريخ الإنشاء</th></tr>
 </thead>
 <tbody>
-{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td><span class="badge">{{.Status}}</span></td><td>{{.CreatedAt}}</td></tr>
+{{range .Invoices}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td><span class="badge">{{.Status}}</span></td><td class="num"><bdi>{{.CreatedAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="3">مفيش فواتير للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
@@ -72,7 +72,7 @@
 <table>
 <thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المبلغ (جنيه)</th><th>الطريقة</th></tr></thead>
 <tbody>
-{{range .Payments}}<tr><td>{{.PaidAt}}</td><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td>{{.Amount}}</td><td>{{.Method}}</td></tr>
+{{range .Payments}}<tr><td class="num"><bdi>{{.PaidAt}}</bdi></td><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td>{{.Amount}}</td><td>{{.Method}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="4">مفيش دفعات للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
@@ -104,7 +104,7 @@
 <table>
 <thead><tr><th>الفاتورة</th><th>المرحلة</th><th>تاريخ التسليم</th><th>تاريخ الإنشاء</th></tr></thead>
 <tbody>
-{{range .Jobs}}<tr><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td><span class="badge">{{.Stage}}</span></td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td><td>{{.CreatedAt}}</td></tr>
+{{range .Jobs}}<tr><td><a href="{{.InvoiceURL}}">فاتورة رقم {{.InvoiceNumber}}</a></td><td><span class="badge">{{.Stage}}</span></td><td>{{if .DueDate}}{{.DueDate}}{{else}}—{{end}}</td><td class="num"><bdi>{{.CreatedAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="4">مفيش كروت شغل للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>
@@ -117,7 +117,7 @@
 <tr><th>التاريخ</th><th>البيان</th><th>مدين (جنيه)</th><th>دائن (جنيه)</th><th>الرصيد المتبقي (جنيه)</th></tr>
 </thead>
 <tbody>
-{{range .Statement}}<tr><td>{{.At}}</td><td>{{.Label}}</td><td>{{if .Debit}}{{.Debit}}{{else}}—{{end}}</td><td>{{if .Credit}}{{.Credit}}{{else}}—{{end}}</td><td>{{.RunningBalance}}</td></tr>
+{{range .Statement}}<tr><td class="num"><bdi>{{.At}}</bdi></td><td>{{.Label}}</td><td>{{if .Debit}}{{.Debit}}{{else}}—{{end}}</td><td>{{if .Credit}}{{.Credit}}{{else}}—{{end}}</td><td>{{.RunningBalance}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="5">مفيش فواتير مقفولة ولا دفعات للعميل ده لحد دلوقتي</td></tr>
 {{end}}</tbody>
 </table>

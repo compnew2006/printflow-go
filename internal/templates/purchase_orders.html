@@ -18,7 +18,7 @@
 <tr><th>المورد</th><th>مرجع تأكيد المورد</th><th>الحالة</th><th>الإجمالي (جنيه)</th><th>التاريخ</th><th></th></tr>
 </thead>
 <tbody>
-{{range .Orders}}<tr><td>{{.SupplierName}}</td><td>{{.ConfirmationRef}}</td><td><span class="badge">{{.StatusLabel}}</span></td><td>{{.Total}}</td><td>{{.CreatedAt}}</td><td><a class="btn btn-secondary btn-sm" href="{{.URL}}">التفاصيل والاستلام</a></td></tr>
+{{range .Orders}}<tr><td>{{.SupplierName}}</td><td>{{.ConfirmationRef}}</td><td><span class="badge">{{.StatusLabel}}</span></td><td>{{.Total}}</td><td class="num"><bdi>{{.CreatedAt}}</bdi></td><td><a class="btn btn-secondary btn-sm" href="{{.URL}}">التفاصيل والاستلام</a></td></tr>
 {{else}}<tr class="empty-row"><td colspan="6">مفيش أوامر شراء لسه</td></tr>
 {{end}}</tbody>
 </table>
@@ -49,7 +49,7 @@
 <input type="number" name="qty" min="1" step="1">
 </label>
 <label>سعر الورقة (جنيه)
-<input type="text" name="price" inputmode="decimal" placeholder="8.00">
+<input type="text" name="price" inputmode="decimal" placeholder="مثال: 8.00">
 </label>
 </fieldset>
 {{end}}

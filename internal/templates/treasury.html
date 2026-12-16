@@ -12,7 +12,7 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p class="summary">إجمالي أرصدة المحافظ: <strong>{{.TotalBalance}} جنيه</strong></p>
+<p class="summary">إجمالي أرصدة المحافظ: <strong><span class="money">{{.TotalBalance}}</span> جنيه</strong></p>
 
 <div class="table-wrap" tabindex="0">
 <table>
@@ -20,17 +20,17 @@
 <tr><th>المحفظة</th><th>النوع</th><th>الرصيد (جنيه)</th></tr>
 </thead>
 <tbody>
-{{range .Wallets}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Balance}}</td></tr>
+{{range .Wallets}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td class="num">{{.Balance}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="3">مفيش محافظ لسه</td></tr>
 {{end}}</tbody>
 </table>
 </div>
 
 <h2>محفظة جديدة</h2>
-<form method="post" action="/treasury/wallets">
+<form class="form-grid" method="post" action="/treasury/wallets">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم المحفظة
-<input type="text" name="name" value="{{.FormWalletName}}" required>
+<input type="text" name="name" value="{{.FormWalletName}}" placeholder="مثال: خزينة الفرع الرئيسي" required>
 </label>
 <label>النوع
 <select name="kind">
@@ -40,13 +40,13 @@
 </select>
 </label>
 <label>الرصيد الافتتاحي بالجنيه
-<input type="text" name="opening_balance" value="{{.FormOpeningBalance}}" inputmode="decimal">
+<input type="text" name="opening_balance" value="{{.FormOpeningBalance}}" inputmode="decimal" placeholder="مثال: 1000.00">
 </label>
 <button type="submit">ضيف المحفظة</button>
 </form>
 
 <h2>حركة جديدة</h2>
-<form method="post" action="/treasury/movements">
+<form class="form-grid" method="post" action="/treasury/movements">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>المحفظة
 <select name="wallet">
@@ -70,7 +70,7 @@
 
 <h2>تحويل بين المحافظ</h2>
 <p class="note">اختار محفظتين مختلفتين — ما ينفعش التحويل لنفس المحفظة.</p>
-<form method="post" action="/treasury/transfer">
+<form class="form-grid" method="post" action="/treasury/transfer">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>من محفظة
 <select name="from_wallet">
@@ -104,7 +104,7 @@
 <tr><th>المحفظة</th><th>النوع</th><th>المبلغ (جنيه)</th><th>الوصف</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Movements}}<tr><td>{{.WalletName}}</td><td>{{.Kind}}</td><td>{{.Amount}}</td><td>{{.Label}}</td><td>{{.CreatedAt}}</td></tr>
+{{range .Movements}}<tr><td>{{.WalletName}}</td><td>{{.Kind}}</td><td class="num">{{.Amount}}</td><td>{{.Label}}</td><td class="num"><bdi>{{.CreatedAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="5">{{if .Query}}مفيش حركات مطابقة للبحث ده{{else}}مفيش حركات لسه{{end}}</td></tr>
 {{end}}</tbody>
 </table>

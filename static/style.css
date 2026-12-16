@@ -183,9 +183,9 @@
   --color-text: #edf4ef;
   --color-text-muted: #b9c8be; /* 9.2:1 on surface */
   --color-placeholder: #9db3a4; /* 6.9:1 on surface */
-  --color-border: #33413a;
-  --color-border-strong: #4c5f52;
-  --color-control-border: #5f7566;
+  --color-border: #46584c; /* visible card edge on bg/surface */
+  --color-border-strong: #6b8271;
+  --color-control-border: #7d9684; /* >=3:1 on surface (1.4.11) */
 
   --color-accent: #35c26e;
   --color-accent-hover: #4ade80;
@@ -4936,3 +4936,122 @@ body.storefront-requests-page .request-actions-details label { text-align: start
 body.storefront-requests-page .request-actions-details select,
 body.storefront-requests-page .request-actions-details input { width: 100%; min-width: 0; }
 
+
+/* ---- UI polish Group C: nav/bidi/forms/dark (2026-12-16) -------
+   Findings 7, 9-15 (7 is the shell nav mapping in shell.go).
+   Presentation only: logic, permissions and pricing untouched,
+   one CSS file, CSP-safe, no external fonts. */
+
+/* 10. Bidi isolation: dates, percents, money, codes and hex read
+   left-to-right as one token inside Arabic RTL text instead of
+   reversing ("14%" never renders "%14", "-100" keeps its sign,
+   INV-00100 never renders "00100-INV"). Numbers in table cells
+   align on the decimal via tabular figures + end alignment. */
+.bidi-ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+.money { direction: ltr; unicode-bidi: isolate; display: inline-block; font-variant-numeric: tabular-nums; }
+.pct { direction: ltr; unicode-bidi: isolate; display: inline-block; font-variant-numeric: tabular-nums; }
+td.num, th.num { text-align: end; direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+td.num { white-space: nowrap; }
+input[dir="ltr"] { text-align: end; font-variant-numeric: tabular-nums; }
+.primary-hex, .colour-hex { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+
+/* 11. Native date/month/time/file inputs: the picker chrome
+   follows the browser language and cannot be localized from the
+   page, so the value reads LTR tabular, the file button is a
+   styled Arabic-context control, and templates carry an Arabic
+   .native-input-hint beside the field. */
+input[type="date"], input[type="month"], input[type="time"] { direction: ltr; text-align: end; font-variant-numeric: tabular-nums; }
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="month"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .75; }
+input[type="file"] { direction: rtl; }
+input[type="file"]::file-selector-button {
+  min-height: var(--control-height-sm);
+  margin-inline-end: var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { background: var(--color-surface-hover); }
+.native-input-hint {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--color-text-muted);
+}
+
+/* 12. Paper picker: kind + gsm + size + price clipped at one
+   grid column; span two like machine_id, smaller type as a
+   second guard, title= carries the full label (live.js also
+   mirrors the chosen option into the select title). */
+@media (min-width: 40rem) {
+  body.workorder-page .row label:has(> select[name="paper_id"]) { grid-column: span 2; }
+}
+body.workorder-page select[name="paper_id"] { font-size: var(--text-sm); min-width: min(100%, 16rem); }
+
+/* 13. Placeholders are examples, never values: muted + italic
+   already; keep them visibly lighter than entered text in both
+   themes (placeholder token clears 4.5:1, see token comments). */
+input::placeholder, textarea::placeholder { color: var(--color-placeholder); }
+
+/* 14. Form measure: a stacked single-column form never stretches
+   a field across the whole card (treasury field was ~1000px);
+   paired grids cap at a readable measure; a .row of fields is a
+   real auto-fit grid everywhere (catalog/products used it with
+   no grid rules outside workorder) and spans its form-grid. */
+main form:not(.form-grid):not(.inline-form):not(.filter-bar):not(.row-form):not(.upload-form):not(.delete-form) { max-width: 56rem; }
+body.treasury-page form:not(.filter-bar) { max-width: 56rem; }
+.form-grid { max-width: 64rem; }
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.row label { margin-bottom: 0; min-width: 0; }
+.form-grid > .row { grid-column: 1 / -1; }
+body.store-admin-page .card { max-width: 64rem; }
+body.settings-page .primary-presets { grid-column: 1 / -1; }
+@media (min-width: 40rem) {
+  body.settings-page .primary-presets {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  }
+  body.settings-page .primary-presets legend,
+  body.settings-page .primary-presets .lede,
+  body.settings-page .primary-preview { grid-column: 1 / -1; }
+}
+
+/* 15. Dark mode: sidebar links pinned to the text token (visited
+   accent-text read low against the dark sidebar), card/table
+   borders use the strong border, the page scrollbar themes with
+   the shell (html kept light tokens), and a checked checkbox in
+   the display menu is unmistakable (bright fill, dark tick,
+   stronger box border when unchecked). Text pairs: nav text
+   #edf4ef on surface #1b231e = 14.4:1, muted 9.2:1, accent-text
+   on hover surface 7.1:1 — all >= 4.5:1. */
+html:has(.app-shell.theme-dark) { scrollbar-color: #5f7566 #121713; }
+html:has(.app-shell.theme-dark) ::-webkit-scrollbar-track { background: #121713; }
+html:has(.app-shell.theme-dark) ::-webkit-scrollbar-thumb {
+  background: #5f7566;
+  border-color: #121713;
+}
+.app-shell.theme-dark .shell-nav-link { color: var(--color-text); }
+.app-shell.theme-dark .shell-nav-link:visited { color: var(--color-text); }
+.app-shell.theme-dark .shell-nav-link:hover,
+.app-shell.theme-dark .shell-nav-link.is-active { color: var(--color-accent-text); }
+.app-shell.theme-dark .card, .app-shell.theme-dark .table-wrap { border-color: var(--color-border-strong); }
+.app-shell.theme-dark .shell-side,
+.app-shell.theme-dark .shell-topbar,
+.app-shell.theme-dark .shell-subbar { border-color: var(--color-border-strong); }
+.app-shell.theme-dark input[type="checkbox"],
+.app-shell.theme-dark input[type="radio"] { border-color: var(--color-control-border); background: var(--color-surface-raised); }
+.app-shell.theme-dark input[type="checkbox"]:checked { background: var(--color-accent); border-color: var(--color-accent); }
+.app-shell.theme-dark input[type="radio"]:checked { background: var(--color-accent); border-color: var(--color-accent); }
+.app-shell.theme-dark input[type="checkbox"]:checked::after { border-color: var(--color-on-accent); border-width: 0 3px 3px 0; }
+.app-shell.theme-dark .shell-prefs label.check:has(> input:checked) { color: var(--color-accent-text); font-weight: 700; }

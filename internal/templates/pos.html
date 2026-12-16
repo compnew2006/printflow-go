@@ -41,7 +41,7 @@
 <p class="note">لسه مفيش نقطة بيع في الفرع ده — نقطة البيع ووسائل الدفع وخزنة الكاشير والحساب البنكي هتتعمل وتتربط تلقائيًا أول ما تفتح الوردية.</p>
 {{end}}
 <label>العهدة الافتتاحية بالجنيه
-<input type="text" name="opening_float" inputmode="decimal" placeholder="0">
+<input type="text" name="opening_float" inputmode="decimal" placeholder="مثال: 0">
 </label>
 <button type="submit" class="pos-big-btn">افتح الوردية</button>
 </form>
@@ -292,7 +292,7 @@
 </thead>
 <tbody>
 {{range .Refundable}}<tr>
-<td>{{.InvoiceNumber}}</td><td>{{.Date}}</td><td>{{.ShiftLabel}}</td><td>{{.MethodName}}</td>
+<td>{{.InvoiceNumber}}</td><td class="num"><bdi>{{.Date}}</bdi></td><td>{{.ShiftLabel}}</td><td>{{.MethodName}}</td>
 <td>{{.Amount}}</td><td>{{.Refunded}}</td><td>{{.Remaining}}</td>
 <td>
 <form method="post" action="/pos/shifts/{{$.ShiftID}}/refund" class="pos-refund-form">
@@ -345,7 +345,7 @@
 </thead>
 <tbody>
 {{range .Closed}}<tr>
-<td><a href="/pos/shifts/{{.PublicID}}">{{.TerminalName}}</a></td><td>{{.ClosedAt}}</td>
+<td><a href="/pos/shifts/{{.PublicID}}">{{.TerminalName}}</a></td><td class="num"><bdi>{{.ClosedAt}}</bdi></td>
 <td>{{.ExpectedCash}} / {{.ActualCash}} / {{.VarianceCash}}</td>
 <td>{{.ExpectedCard}} / {{.ActualCard}} / {{.VarianceCard}}</td>
 <td>{{.ExpectedTr}} / {{.ActualTr}} / {{.VarianceTr}}</td>
@@ -497,7 +497,7 @@
 </form>
 <form method="post" action="/pos/bom/{{.PublicID}}/delete">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-<button type="submit">احذف</button>
+<button class="btn-danger" type="submit">احذف</button>
 </form>
 </td>
 </tr>

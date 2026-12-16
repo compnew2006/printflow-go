@@ -16,6 +16,7 @@
 </label>
 <label>لحد تاريخ
 <input type="date" name="to" value="{{.To}}">
+<span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span>
 </label>
 <button type="submit">اعرض الفترة</button>
 </form>
@@ -32,7 +33,7 @@
 <tr><th>البند</th><th>الكمية</th><th>التكلفة (جنيه)</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Costs}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Amount}}</td><td>{{.Date}}</td></tr>
+{{range .Costs}}<tr><td>{{.Label}}</td><td>{{.Qty}}</td><td>{{.Amount}}</td><td class="num"><bdi>{{.Date}}</bdi></td></tr>
 {{end}}</tbody>
 </table>
 </div>

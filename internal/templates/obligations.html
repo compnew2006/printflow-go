@@ -24,7 +24,8 @@
 <option value="quarterly">ربع سنوي</option>
 <option value="yearly">سنوي</option>
 </select></label>
-<label>أقرب استحقاق <input type="date" name="next_due" value="{{.FormNextDue}}" required></label>
+<label>أقرب استحقاق <input type="date" name="next_due" value="{{.FormNextDue}}" required>
+<span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span></label>
 <label>نبّهني قبلها بكام يوم <input type="number" name="remind_days" min="0" max="90" value="7"></label>
 <button type="submit">ضيف الالتزام</button>
 </form>{{end}}

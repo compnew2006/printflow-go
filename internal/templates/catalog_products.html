@@ -20,7 +20,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="row">
 <label>اسم المنتج
-<input type="text" name="name" placeholder="بانر" required>
+<input type="text" name="name" placeholder="مثال: بانر" required>
 </label>
 <label>طريقة التسعير
 <select name="kind">
@@ -30,7 +30,7 @@
 </select>
 </label>
 <label>السعر (جنيه)
-<input type="text" name="price" inputmode="decimal" placeholder="50.00" required>
+<input type="text" name="price" inputmode="decimal" placeholder="مثال: 50.00" required>
 </label>
 </div>
 <button type="submit">ضيف المنتج</button>
@@ -46,7 +46,7 @@
 {{range .Products}}<tr>
 <td>{{.Name}}</td>
 <td>{{.KindLabel}}</td>
-<td>{{.Price}}</td>
+<td class="num">{{.Price}}</td>
 <td>{{if .Active}}متاح{{else}}غير متاح{{end}}</td>
 <td class="row-links"><a href="/catalog/products/{{.PublicID}}">افتح المنتج</a></td>
 </tr>

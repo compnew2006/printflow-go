@@ -21,7 +21,7 @@
 <tr><th>الأصل</th><th>القيمة (جنيه)</th><th>تاريخ الشراء</th></tr>
 </thead>
 <tbody>
-{{range .Assets}}<tr><td>{{.Name}}</td><td>{{.Value}}</td><td>{{.AcquiredAt}}</td></tr>
+{{range .Assets}}<tr><td>{{.Name}}</td><td>{{.Value}}</td><td class="num"><bdi>{{.AcquiredAt}}</bdi></td></tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -40,6 +40,7 @@
 </label>
 <label>تاريخ الشراء (اختياري)
 <input type="date" name="acquired_at" value="{{.FormAcquiredAt}}">
+<span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span>
 </label>
 <button type="submit">سجّل الأصل</button>
 </form>

@@ -109,7 +109,7 @@
 <tr><th>المورد</th><th>النوع</th><th>رقم الإشعار</th><th>المبلغ (جنيه)</th><th>السبب/الملحوظة</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .Transactions}}<tr><td>{{.SupplierName}}</td><td>{{.KindLabel}}</td><td>{{.NoteNumber}}</td><td>{{.Amount}}</td><td>{{.Note}}</td><td>{{.CreatedAt}}</td></tr>
+{{range .Transactions}}<tr><td>{{.SupplierName}}</td><td>{{.KindLabel}}</td><td>{{.NoteNumber}}</td><td>{{.Amount}}</td><td>{{.Note}}</td><td class="num"><bdi>{{.CreatedAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="6">مفيش دفعات أو إشعارات لسه</td></tr>
 {{end}}</tbody>
 </table>

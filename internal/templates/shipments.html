@@ -27,7 +27,7 @@
 <td>{{if .TrackingNo}}{{.TrackingNo}}{{else}}—{{end}}</td>
 <td><span class="badge">{{.StatusLabel}}</span></td>
 <td>{{if .HandedTo}}{{.HandedTo}}{{else}}—{{end}}</td>
-<td>{{.CreatedAt}}</td>
+<td class="num"><bdi>{{.CreatedAt}}</bdi></td>
 <td>
 <form method="post" action="{{.CorrectURL}}">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">

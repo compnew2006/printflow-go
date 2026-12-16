@@ -19,19 +19,19 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="row">
 <label>نوع الورق
-<input type="text" name="kind" placeholder="كوشيه" required>
+<input type="text" name="kind" placeholder="مثال: كوشيه" required>
 </label>
 <label>الجرام
-<input type="number" name="gsm" min="1" placeholder="150" required>
+<input type="number" name="gsm" min="1" placeholder="مثال: 150" required>
 </label>
 <label>عرض الفرخ (سم)
-<input type="text" name="width_cm" inputmode="decimal" placeholder="70" required>
+<input type="text" name="width_cm" inputmode="decimal" placeholder="مثال: 70" required>
 </label>
 <label>طول الفرخ (سم)
-<input type="text" name="height_cm" inputmode="decimal" placeholder="100" required>
+<input type="text" name="height_cm" inputmode="decimal" placeholder="مثال: 100" required>
 </label>
 <label>سعر الفرخ (جنيه)
-<input type="text" name="price_per_sheet" inputmode="decimal" placeholder="6.00" required>
+<input type="text" name="price_per_sheet" inputmode="decimal" placeholder="مثال: 6.00" required>
 </label>
 <label>المخزون في فرعك
 <input type="number" name="stock_sheets" min="0" value="0">
@@ -91,6 +91,7 @@
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <label>صورة الصنف (JPG أو PNG بس — لحد 10 ميجا)
 <input type="file" name="file" accept=".jpg,.jpeg,.png" required>
+<span class="native-input-hint">دوس «اختيار ملف» واختار الملف من جهازك — اسم الزر حسب لغة متصفحك.</span>
 </label>
 <button type="submit">ارفع الصورة</button>
 </form>
@@ -104,7 +105,7 @@
 {{range .Photos}}<tr>
 <td>{{.OriginalName}}</td>
 <td>{{.SizeLabel}}</td>
-<td>{{.CreatedAt}}</td>
+<td class="num"><bdi>{{.CreatedAt}}</bdi></td>
 <td><a class="btn btn-secondary btn-sm" href="/uploads/{{.PublicID}}">نزّل</a></td>
 <td>
 <form class="delete-form" method="post" action="/uploads/{{.PublicID}}/delete">
@@ -131,7 +132,7 @@
 <tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>الرصيد بعدها</th><th>السبب</th><th>التاريخ</th></tr>
 </thead>
 <tbody>
-{{range .StockMovements}}<tr><td>{{.PaperLabel}}</td><td>{{.KindLabel}}</td><td>{{.Delta}} {{.UnitLabel}}</td><td>{{.BalanceAfter}} {{.UnitLabel}}</td><td>{{.Reason}}</td><td>{{.CreatedAt}}</td></tr>
+{{range .StockMovements}}<tr><td>{{.PaperLabel}}</td><td>{{.KindLabel}}</td><td>{{.Delta}} {{.UnitLabel}}</td><td>{{.BalanceAfter}} {{.UnitLabel}}</td><td>{{.Reason}}</td><td class="num"><bdi>{{.CreatedAt}}</bdi></td></tr>
 {{else}}<tr class="empty-row"><td colspan="6">مفيش حركات مخزون لسه</td></tr>
 {{end}}</tbody>
 </table>
