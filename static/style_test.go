@@ -398,16 +398,16 @@ func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
 // payment/adjustment forms sized to max-content (~1413px),
 // clipping the forms inside an endless internal scroll. The
 // KPI row is now an equal grid, invoice tabs share width
-// equally, and the supplier form cell is capped so its fields
-// wrap into a usable form.
+// equally, and (Group A polish) the supplier payment/note forms
+// collapse behind <details> instead of a capped open form cell.
 func TestStyleInvoicesKPIAndSuppliersFormCell(t *testing.T) {
 	for _, want := range []string{
 		".kpi-row {",
 		"grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));",
 		"body.invoices-page .tabs a {",
 		"flex: 1 1 0;",
-		"body.suppliers-page td:has(> form.inline-form) {",
-		"width: min(34rem, 85vw);",
+		"body.suppliers-page .supplier-actions label { text-align: start; }",
+		"body.suppliers-page .supplier-actions select { width: 100%; min-width: 0; }",
 	} {
 		if !strings.Contains(StyleCSS, want) {
 			t.Errorf("style.css missing %q", want)

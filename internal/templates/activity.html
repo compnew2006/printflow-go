@@ -26,13 +26,13 @@
 <label>الحركة
 <select name="action">
 <option value="">كل الحركات</option>
-{{range .Actions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Value}})</option>
+{{range .Actions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
 {{end}}</select>
 </label>
 <label>الجدول
 <select name="table">
 <option value="">كل الجداول</option>
-{{range .Tables}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Value}})</option>
+{{range .Tables}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
 {{end}}</select>
 </label>
 <label>بحث
@@ -46,17 +46,17 @@
 <p class="summary">إجمالي النتائج: {{.Total}} — صفحة {{.Page}} من {{.Pages}} ({{.PageSize}} في الصفحة)</p>
 
 <div class="table-wrap" tabindex="0">
-<table>
+<table class="activity-table">
 <thead>
 <tr><th>الوقت</th><th>المستخدم</th><th>الحركة</th><th>الجدول</th><th>السجل</th><th>الفرع</th></tr>
 </thead>
 <tbody>
 {{range .Rows}}<tr>
-<td>{{.CreatedAt}}</td>
+<td class="activity-time"><bdi>{{.CreatedAt}}</bdi></td>
 <td>{{.UserName}}</td>
-<td>{{.ActionLabel}} <span class="note">({{.Action}})</span></td>
-<td>{{.EntityLabel}} <span class="note">({{.Entity}})</span></td>
-<td>{{.EntityPublicID}}</td>
+<td title="{{.Action}}">{{.ActionLabel}}</td>
+<td title="{{.Entity}}">{{.EntityLabel}}</td>
+<td class="activity-record"><bdi>{{.EntityPublicID}}</bdi></td>
 <td>{{.BranchID}}</td>
 </tr>
 {{else}}<tr class="empty-row"><td colspan="6">مفيش نشاط مطابق للفلاتر دي</td></tr>
