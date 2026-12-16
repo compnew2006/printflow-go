@@ -839,49 +839,105 @@ func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
 			}
 			float = parsed
 		}
+		// Validate the terminal choice BEFORE provisioning: a
+		// refused pick (unknown/inactive/foreign/occupied, or an
+		// ambiguous or occupied empty pick) must create nothing —
+		// no default terminal/method/wallet and no cash wallet
+		// link as a side effect of the refused POST. Picks are
+		// session-branch only, matching the form's dropdown (even
+		// for a branches.cross user) and the branch provisioning
+		// below. OpenPOSShift's one-open-per-terminal UNIQUE
+		// guard remains the race backstop.
+		sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
+		terminals, err := st.ListPOSTerminals(r.Context(), sessionScope)
+		if err != nil {
+			posLoadError(w, "terminals", err)
+			return
+		}
+		openShifts, err := st.ListOpenPOSShifts(r.Context(), sessionScope)
+		if err != nil {
+			posLoadError(w, "open shifts", err)
+			return
+		}
+		busy := map[int64]bool{}
+		for _, open := range openShifts {
+			busy[open.TerminalID] = true
+		}
 		// The ONLY provisioning point: defaults (terminal,
 		// methods, the cash method's treasury wallet link) are
 		// created here, on the explicit shift-open POST — never
 		// by rendering the page. They must exist before any sale,
 		// even if the shift is opened without rendering first.
-		if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
-			posLoadError(w, "defaults", err)
-			return
+		provisioned := false
+		provision := func() bool {
+			if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
+				posLoadError(w, "defaults", err)
+				return false
+			}
+			provisioned = true
+			return true
 		}
 		terminalID := strings.TrimSpace(r.FormValue("terminal"))
-		if terminalID == "" {
+		switch {
+		case terminalID != "":
+			var picked *store.POSTerminal
+			for i := range terminals {
+				if terminals[i].PublicID == terminalID {
+					picked = &terminals[i]
+					break
+				}
+			}
+			if picked == nil {
+				s.posError(w, r, st, sqldb, sc, store.ErrPOSNotFound)
+				return
+			}
+			if busy[picked.ID] {
+				s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+					"نقطة البيع دي عليها وردية مفتوحة أصلًا — اقفلها الأول")
+				return
+			}
+		case len(terminals) == 1 && !busy[terminals[0].ID]:
+			// Empty pick auto-picks ONLY the sole free terminal.
+			terminalID = terminals[0].PublicID
+		case len(terminals) == 0:
 			// Fresh-branch form posts no terminal (none existed
-			// at render). Auto-pick ONLY when the session branch
-			// has exactly one terminal total and it is free;
-			// anything else is an Arabic refusal — never
-			// silently open a second shift or guess a terminal.
-			sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
-			terminals, err := st.ListPOSTerminals(r.Context(), sessionScope)
+			// at render). Provisioning must happen first ONLY
+			// when the branch has no terminals at all, to create
+			// the default to open on; terminals that are all
+			// inactive are a refusal that provisions nothing.
+			total, err := st.CountPOSTerminals(r.Context(), sessionBranchID(user))
 			if err != nil {
 				posLoadError(w, "terminals", err)
 				return
 			}
-			openShifts, err := st.ListOpenPOSShifts(r.Context(), sessionScope)
-			if err != nil {
-				posLoadError(w, "open shifts", err)
-				return
-			}
-			if len(terminals) == 1 {
-				busy := false
-				for _, open := range openShifts {
-					if open.TerminalID == terminals[0].ID {
-						busy = true
-					}
-				}
-				if !busy {
-					terminalID = terminals[0].PublicID
-				}
-			}
-			if terminalID == "" {
+			if total > 0 {
 				s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
 					"اختار نقطة البيع اللي هتفتح عليها الوردية")
 				return
 			}
+			if !provision() {
+				return
+			}
+			terminals, err = st.ListPOSTerminals(r.Context(), sessionScope)
+			if err != nil {
+				posLoadError(w, "terminals", err)
+				return
+			}
+			if len(terminals) != 1 {
+				posLoadError(w, "terminals", fmt.Errorf("fresh branch has %d terminals after provisioning, want 1", len(terminals)))
+				return
+			}
+			terminalID = terminals[0].PublicID
+		default:
+			// Ambiguous (multiple terminals) or sole occupied:
+			// Arabic refusal — never silently open a second
+			// shift or guess a terminal, and provision nothing.
+			s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity,
+				"اختار نقطة البيع اللي هتفتح عليها الوردية")
+			return
+		}
+		if !provisioned && !provision() {
+			return
 		}
 		shift, err := st.OpenPOSShift(r.Context(), terminalID, sc, float, user.ID)
 		if err != nil {

@@ -361,6 +361,21 @@ func (s *Store) ListPOSTerminals(ctx context.Context, sc BranchScope) ([]POSTerm
 	return out, rows.Err()
 }
 
+// CountPOSTerminals counts every terminal in a branch, active or
+// not. Shift-open uses it to tell a truly fresh branch (no
+// terminals at all — provisioning must create the default) from a
+// branch whose terminals are all inactive (an empty pick there is
+// a refusal that must provision nothing).
+func (s *Store) CountPOSTerminals(ctx context.Context, branchID int64) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pos_terminals WHERE branch_id = ?`,
+		posBranch(branchID)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count pos terminals: %w", err)
+	}
+	return n, nil
+}
+
 // CreatePOSPaymentMethod adds a tender type. Kind must be
 // cash/card/transfer, fee 0..10000 bps, and a named wallet must sit
 // in the method's branch (the payment rule, checked up front).
