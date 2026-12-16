@@ -168,8 +168,12 @@ func TestSupplierPaymentWalletErrorFocusesWallet(t *testing.T) {
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("bad wallet = %d, want 422; %s", status, body)
 	}
-	if !strings.Contains(body, `<select name="wallet" autofocus>`) {
-		t.Fatalf("wallet picker not focused on wallet error; %s", body)
+	errID := "supplier-payment-" + sup.PublicID + "-error"
+	if !strings.Contains(body, `<select name="wallet" autofocus aria-invalid="true" aria-describedby="`+errID+`">`) {
+		t.Fatalf("wallet picker not focused/described-by error on wallet error; %s", body)
+	}
+	if !strings.Contains(body, `<p class="error" id="`+errID+`" role="alert">`) {
+		t.Fatalf("wallet error not an alert with id %q; %s", errID, body)
 	}
 	if strings.Contains(body, `value="500" required autofocus`) {
 		t.Fatalf("amount field focused on wallet error; %s", body)
