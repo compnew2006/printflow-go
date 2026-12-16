@@ -149,6 +149,131 @@
     select.addEventListener('change', syncTitle);
   });
 
+  // Scroll affordance (UI polish Group B): the production board
+  // and the pricing tab bar scroll sideways inside their box;
+  // CSS fades the inline-end edge so off-screen columns/tabs
+  // read as reachable. Track the position so the fade drops at
+  // the scroll end (the last column/tab is never washed out),
+  // shows on both edges mid-scroll, and disappears when nothing
+  // is off-screen. RTL scrollLeft runs 0 to negative in the
+  // standard model, so position is its absolute value.
+  document.querySelectorAll('[data-scroll-fade]').forEach(function (el) {
+    function syncScrollFade() {
+      var max = el.scrollWidth - el.clientWidth;
+      var pos = Math.abs(el.scrollLeft);
+      el.classList.toggle('scroll-none', max <= 4);
+      el.classList.toggle('scroll-at-end', max > 4 && pos >= max - 4);
+      el.classList.toggle('scroll-mid', max > 4 && pos > 4 && pos < max - 4);
+    }
+    syncScrollFade();
+    el.addEventListener('scroll', syncScrollFade, { passive: true });
+    window.addEventListener('resize', syncScrollFade);
+    if (window.ResizeObserver) {
+      new ResizeObserver(syncScrollFade).observe(el);
+    }
+  });
+
+  // Pricing-tabs scrollspy (UI polish Group B): the active tab
+  // follows the section in view, not only the :target hash. The
+  // pure-CSS :target state stays the no-JS fallback; adding
+  // .has-scrollspy hands the active styling to this script (see
+  // style.css). Sticky behaviour is untouched — this only marks
+  // the link and, when the newly active tab sits off-screen in
+  // the bar, scrolls the bar (never the page) to reveal it, so
+  // the last tabs are reachable by scrolling the page too.
+  var pricingTabs = document.querySelector('[data-pricing-tabs]');
+  if (pricingTabs) {
+    var spySections = [];
+    pricingTabs.querySelectorAll('a[href^="#tab-"]').forEach(function (link) {
+      var section = document.getElementById(link.getAttribute('href').slice(1));
+      if (section) {
+        spySections.push({ id: section.id, link: link, section: section });
+      }
+    });
+    if (spySections.length > 0) {
+      document.documentElement.classList.add('has-scrollspy');
+      var spyCurrent = null;
+      var spyReduced = !!(window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      function setSpyActive(id) {
+        if (id === spyCurrent) {
+          return;
+        }
+        spyCurrent = id;
+        spySections.forEach(function (item) {
+          var on = item.id === id;
+          item.link.classList.toggle('active', on);
+          if (on) {
+            item.link.setAttribute('aria-current', 'true');
+            var bar = pricingTabs.getBoundingClientRect();
+            var tab = item.link.getBoundingClientRect();
+            if (tab.left < bar.left || tab.right > bar.right) {
+              var delta = tab.left - bar.left - (bar.width - tab.width) / 2;
+              if (pricingTabs.scrollTo) {
+                pricingTabs.scrollTo({
+                  left: pricingTabs.scrollLeft + delta,
+                  behavior: spyReduced ? 'auto' : 'smooth'
+                });
+              } else {
+                pricingTabs.scrollLeft += delta;
+              }
+            }
+          } else {
+            item.link.removeAttribute('aria-current');
+          }
+        });
+      }
+      function spy() {
+        // The reading line sits just below the (possibly sticky)
+        // tab bar; the active section is the last heading to
+        // cross it. Before any heading crosses (top of page)
+        // the first tab stays active, matching the CSS default.
+        var line = pricingTabs.getBoundingClientRect().bottom + 24;
+        var active = spySections[0];
+        var activeTop = -Infinity;
+        spySections.forEach(function (item) {
+          var top = item.section.getBoundingClientRect().top;
+          if (top <= line && top > activeTop) {
+            active = item;
+            activeTop = top;
+          }
+        });
+        setSpyActive(active.id);
+      }
+      var spyQueued = false;
+      function queueSpy() {
+        if (spyQueued) {
+          return;
+        }
+        spyQueued = true;
+        var run = function () { spyQueued = false; spy(); };
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(run);
+        } else {
+          run();
+        }
+      }
+      spy();
+      window.addEventListener('scroll', queueSpy, { passive: true });
+      window.addEventListener('resize', queueSpy);
+      window.addEventListener('hashchange', queueSpy);
+    }
+  }
+
+  // Stage-settings colour hex (UI polish Group B): the hex code
+  // printed beside each colour block follows the picker live;
+  // the saved value still posts with the form as before.
+  document.querySelectorAll('input[type="color"][data-colour-hex]').forEach(function (input) {
+    var out = input.parentElement &&
+      input.parentElement.querySelector('.colour-hex');
+    if (!out) {
+      return;
+    }
+    input.addEventListener('input', function () {
+      out.textContent = input.value;
+    });
+  });
+
   // Primary-colour live preview (/settings/appearance): choosing
   // a preset or a custom hex repaints the accent tokens through
   // CSSOM (CSP blocks inline style attributes in HTML, not
