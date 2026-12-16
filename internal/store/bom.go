@@ -688,17 +688,30 @@ func consumeBOMTx(ctx context.Context, tx *sql.Tx, invoiceID int64, freeze bool)
 	return nil
 }
 
-// JobProfit is one finalised job's profitability: Revenue (net after
-// discount + stored POS fee, ex-VAT — the reports definition) minus
-// MaterialCost (stock_consumptions snapshot) minus OtherCost
-// (pricing_json TRUE cost via pricingJSONCost, less only the
-// paper_cost_piasters part
-// that stock_consumptions actually replaced: same line first, then
-// the invoice's remaining consumed material as the cap. An offset
-// job consumes no BOM stock, so its paper cost stays in full —
-// paper is neither counted twice nor made to vanish; lines with no
-// usable cost are counted in OtherUnknownLines and contribute 0,
-// never invented).
+// JobProfit is one finalised job's profitability on the SAME
+// cost-known basis as MonthlySummary's gross profit: a line is
+// cost-known when pricing_json carries a usable TRUE cost
+// (pricingJSONCost) or BOM material was actually deducted for it
+// (stock_consumptions); a line with neither is cost-unknown —
+// counted in OtherUnknownLines with its gross subtotal in
+// UnknownSubtotal and EXCLUDED from Revenue, Refunds and Profit,
+// never counted at zero cost (an unknown-cost POS sale is not
+// 100% margin). Revenue is the cost-known lines' gross (base
+// currency, converted per line like MonthlySummary) minus their
+// knownGrossShare of the invoice discount plus their share of
+// the stored POS fee; Refunds is their share of POS refunds at
+// the ex-VAT refundExVAT basis. MaterialCost is the BOM material
+// deducted on cost-known lines and OtherCost the pricing_json
+// TRUE cost less only the paper_cost_piasters part that deducted
+// material actually replaced (same line first, then the invoice's
+// remaining consumed material as the cap — an offset job consumes
+// no BOM stock, so its paper cost stays in full; paper is neither
+// counted twice nor made to vanish). Profit = Revenue - Refunds
+// - MaterialCost - OtherCost, so job totals for a period equal
+// MonthlySummary GrossProfit for the same invoices. A job with
+// CostKnownLines 0 and unknown lines has no known profit at all:
+// Profit 0 there means "excluded/unknown", and the page shows it
+// as unknown, not as a zero-cost result.
 type JobProfit struct {
 	InvoiceID       int64
 	InvoicePublicID string
@@ -706,16 +719,23 @@ type JobProfit struct {
 	CustomerName    string
 	BranchID        int64
 	Revenue         money.Piaster
-	// Refunds is POS refunds against this invoice at their ex-VAT
-	// share (refund paid back incl. VAT+fee, scaled by
-	// Revenue/Grand), deducted from profit. Material/other costs
-	// stay: a refund returns money, not consumed stock.
+	// Refunds is the cost-known share of POS refunds against this
+	// invoice at their ex-VAT share (refund paid back incl.
+	// VAT+fee, scaled by full Revenue/Grand, then allocated to
+	// cost-known lines by knownGrossShare), deducted from profit.
+	// Material/other costs stay: a refund returns money, not
+	// consumed stock.
 	Refunds           money.Piaster
 	MaterialCost      money.Piaster
 	OtherCost         money.Piaster
 	Profit            money.Piaster
 	ConsumedSheets    int64
+	CostKnownLines    int
 	OtherUnknownLines int
+	// UnknownSubtotal is the unknown-cost lines' GROSS subtotal
+	// (qty x unit_price, base currency, before discount/VAT) —
+	// MonthlySummary's CostUnknownSubtotal basis.
+	UnknownSubtotal money.Piaster
 }
 
 // JobProfitTotals aggregates JobProfit rows.
@@ -727,7 +747,9 @@ type JobProfitTotals struct {
 	OtherCost         money.Piaster
 	Profit            money.Piaster
 	ConsumedSheets    int64
+	CostKnownLines    int
 	OtherUnknownLines int
+	UnknownSubtotal   money.Piaster
 }
 
 // JobProfitability lists finalised jobs in the inclusive period
@@ -747,7 +769,6 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		`SELECT i.id, i.public_id, COALESCE(i.number, ''), COALESCE(c.name, ''),
 		        i.branch_id, i.discount_pct, i.fee_amount, i.vat_bps, i.exchange_rate_micro,
 		        COALESCE((SELECT SUM(qty * unit_price) FROM invoice_lines WHERE invoice_id = i.id), 0),
-		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_id = i.id), 0),
 		        COALESCE((SELECT SUM(qty_sheets) FROM stock_consumptions WHERE invoice_id = i.id), 0),
 		        COALESCE((SELECT SUM(amount) FROM pos_sales WHERE invoice_id = i.id AND kind = 'refund'), 0)
 		 FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
@@ -757,23 +778,30 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	if err != nil {
 		return nil, JobProfitTotals{}, fmt.Errorf("job profitability invoices: %w", err)
 	}
+	// Per-invoice inputs the line pass and the known-share
+	// allocation need after the rows are scanned.
+	type invoiceInput struct {
+		discountPct int
+		vatBps      int
+		rateMicro   int64
+		fee         int64
+		gross       int64 // invoice currency, before discount
+		refunded    int64 // POS refunds incl. VAT+fee
+	}
+	inputs := map[int64]*invoiceInput{}
 	var jobs []JobProfit
 	byID := map[int64]*JobProfit{}
 	for rows.Next() {
 		var j JobProfit
-		var discountPct, vatBps int
-		var rateMicro int64
-		var fee, gross, material, sheets, refunded int64
+		in := &invoiceInput{}
+		var sheets int64
 		if err := rows.Scan(&j.InvoiceID, &j.InvoicePublicID, &j.Number, &j.CustomerName,
-			&j.BranchID, &discountPct, &fee, &vatBps, &rateMicro, &gross, &material, &sheets, &refunded); err != nil {
+			&j.BranchID, &in.discountPct, &in.fee, &in.vatBps, &in.rateMicro, &in.gross, &sheets, &in.refunded); err != nil {
 			rows.Close()
 			return nil, JobProfitTotals{}, fmt.Errorf("scan job profit: %w", err)
 		}
-		totals := TotalsWithFeeVAT(money.Piaster(gross), discountPct, money.Piaster(fee), vatBps)
-		j.Revenue = money.ConvertMinor(totals.Net+totals.Fee, rateMicro)
-		j.Refunds = refundExVAT(money.Piaster(refunded), j.Revenue, money.ConvertMinor(totals.Grand, rateMicro))
-		j.MaterialCost = money.Piaster(material)
 		j.ConsumedSheets = sheets
+		inputs[j.InvoiceID] = in
 		jobs = append(jobs, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -785,22 +813,29 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		byID[jobs[i].InvoiceID] = &jobs[i]
 	}
 
-	// Other job costs from pricing_json, same lines/period/scope.
-	// paper_cost_piasters is removed only where stock_consumptions
-	// actually replaced that paper: material consumed on the SAME
-	// line first, then any remaining consumed material on the
-	// invoice caps further removal. No consumption (offset-only
-	// job) removes nothing — its paper is a real cost, and removing
-	// it unconditionally overstated profit by the paper amount.
+	// Line pass, mirroring MonthlySummary's summarySales: classify
+	// each line cost-known (pricing cost or a BOM deduction) or
+	// unknown/excluded, accumulate the known/gross subtotals behind
+	// the allocation, and the effective-cost parts. paper_cost is
+	// removed only where stock_consumptions actually replaced that
+	// paper: material consumed on the SAME line first, then any
+	// remaining consumed material on the invoice caps further
+	// removal. No consumption (offset-only job) removes nothing —
+	// its paper is a real cost, and removing it unconditionally
+	// overstated profit by the paper amount.
 	type otherCostAcc struct {
 		cost           int64 // sum of true line costs (pricingJSONCost)
 		replaced       int64 // paper replaced by same-line consumption
 		remainingPaper int64 // paper not yet replaced, awaiting the invoice cap
+		material       int64 // BOM material deducted on cost-known lines
+		knownGross     int64 // cost-known lines' gross, base currency
+		grossBase      int64 // all lines' gross, base currency
 	}
 	accByInvoice := map[int64]*otherCostAcc{}
 	lineRows, err := s.db.QueryContext(ctx,
-		`SELECT l.invoice_id, l.pricing_json,
-		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_line_id = l.id), 0)
+		`SELECT l.invoice_id, l.qty, l.unit_price, l.pricing_json,
+		        COALESCE((SELECT SUM(total_cost) FROM stock_consumptions WHERE invoice_line_id = l.id), 0),
+		        (SELECT COUNT(*) FROM stock_consumptions WHERE invoice_line_id = l.id)
 		 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
 		 WHERE i.status = ? AND date(i.created_at, 'localtime') BETWEEN ? AND ?`+scopeClause+`
 		 ORDER BY l.invoice_id, l.id`,
@@ -810,24 +845,40 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 	}
 	defer lineRows.Close()
 	for lineRows.Next() {
-		var invoiceID, lineMaterial int64
+		var invoiceID, unitPrice, lineMaterial int64
+		var qty, consumptions int
 		var pricingJSON string
-		if err := lineRows.Scan(&invoiceID, &pricingJSON, &lineMaterial); err != nil {
+		if err := lineRows.Scan(&invoiceID, &qty, &unitPrice, &pricingJSON, &lineMaterial, &consumptions); err != nil {
 			return nil, JobProfitTotals{}, fmt.Errorf("scan job profit line: %w", err)
 		}
 		j := byID[invoiceID]
 		if j == nil {
 			continue
 		}
-		cost, ok := pricingJSONCost(pricingJSON)
-		if !ok {
-			j.OtherUnknownLines++
-			continue
-		}
 		acc := accByInvoice[invoiceID]
 		if acc == nil {
 			acc = &otherCostAcc{}
 			accByInvoice[invoiceID] = acc
+		}
+		// Base currency per line at the invoice snapshot rate,
+		// exactly like MonthlySummary; pricing_json cost is
+		// already base, never converted.
+		lineBase := money.ConvertMinor(money.Piaster(int64(qty)*unitPrice), inputs[invoiceID].rateMicro)
+		acc.grossBase += int64(lineBase)
+		cost, costOK := pricingJSONCost(pricingJSON)
+		if !costOK && consumptions == 0 {
+			// No pricing cost and no BOM deduction: honestly
+			// unknown, excluded from revenue/profit with its
+			// subtotal reported — never counted at zero cost.
+			j.OtherUnknownLines++
+			j.UnknownSubtotal += lineBase
+			continue
+		}
+		j.CostKnownLines++
+		acc.knownGross += int64(lineBase)
+		acc.material += lineMaterial
+		if !costOK {
+			continue // BOM material is this line's whole known cost
 		}
 		acc.cost += cost
 		var record struct {
@@ -854,15 +905,17 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		return nil, JobProfitTotals{}, fmt.Errorf("job profitability lines: %w", err)
 	}
 	for i := range jobs {
+		in := inputs[jobs[i].InvoiceID]
 		acc := accByInvoice[jobs[i].InvoiceID]
 		if acc == nil {
-			continue
+			acc = &otherCostAcc{}
 		}
 		// Invoice cap: material consumed on lines with no paper
 		// record (e.g. the BOM product line itself) can replace
 		// paper recorded on another line of the same job, but
-		// total removal never exceeds material actually consumed.
-		pool := int64(jobs[i].MaterialCost) - acc.replaced
+		// total removal never exceeds material actually consumed
+		// on cost-known lines (MonthlySummary's pool).
+		pool := acc.material - acc.replaced
 		if pool < 0 {
 			pool = 0
 		}
@@ -870,7 +923,20 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		if pool < extra {
 			extra = pool
 		}
+		jobs[i].MaterialCost = money.Piaster(acc.material)
 		jobs[i].OtherCost = money.Piaster(acc.cost - acc.replaced - extra)
+		// Cost-known revenue/refunds: the same allocation
+		// MonthlySummary applies to discount, fee and refunds, so
+		// an unknown-only job contributes 0 — excluded, with its
+		// unknown subtotal shown — not zero-cost profit.
+		invTotals := TotalsWithFeeVAT(money.Piaster(in.gross), in.discountPct, money.Piaster(in.fee), in.vatBps)
+		jobs[i].Revenue = money.Piaster(acc.knownGross) -
+			knownGrossShare(money.ConvertMinor(invTotals.Discount, in.rateMicro), acc.knownGross, acc.grossBase) +
+			knownGrossShare(money.ConvertMinor(invTotals.Fee, in.rateMicro), acc.knownGross, acc.grossBase)
+		fullRevenue := money.ConvertMinor(invTotals.Net+invTotals.Fee, in.rateMicro)
+		jobs[i].Refunds = knownGrossShare(
+			refundExVAT(money.Piaster(in.refunded), fullRevenue, money.ConvertMinor(invTotals.Grand, in.rateMicro)),
+			acc.knownGross, acc.grossBase)
 	}
 
 	var totals JobProfitTotals
@@ -883,7 +949,9 @@ func (s *Store) JobProfitability(ctx context.Context, sc BranchScope, from, to s
 		totals.OtherCost += jobs[i].OtherCost
 		totals.Profit += jobs[i].Profit
 		totals.ConsumedSheets += jobs[i].ConsumedSheets
+		totals.CostKnownLines += jobs[i].CostKnownLines
 		totals.OtherUnknownLines += jobs[i].OtherUnknownLines
+		totals.UnknownSubtotal += jobs[i].UnknownSubtotal
 	}
 	return jobs, totals, nil
 }

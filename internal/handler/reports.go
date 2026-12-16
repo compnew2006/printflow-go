@@ -100,6 +100,9 @@ type reportJobRow struct {
 	OtherCost      string
 	Profit         string
 	ConsumedSheets int64
+	// Unknown is the excluded unknown-cost lines of this job
+	// ("1 بند — 50.00"), or — when every line's cost is known.
+	Unknown string
 }
 
 type reportsPage struct {
@@ -135,15 +138,18 @@ type reportsPage struct {
 	ExpensesNoWalletTotal string
 	ShowNoWalletNote      bool
 	// Job profitability (EgyPrint item 4): per finalised job in the
-	// same period/scope, revenue ex-VAT - material - other costs.
-	Jobs             []reportJobRow
-	JobsRevenue      string
-	JobsRefunds      string
-	JobsMaterial     string
-	JobsOther        string
-	JobsProfit       string
-	JobsUnknownLines int
-	JobsUnknownLabel string
+	// same period/scope, on MonthlySummary's cost-known basis —
+	// unknown-cost lines are excluded from revenue/refunds/profit
+	// and shown in the unknown column, never at zero cost.
+	Jobs                []reportJobRow
+	JobsRevenue         string
+	JobsRefunds         string
+	JobsMaterial        string
+	JobsOther           string
+	JobsProfit          string
+	JobsUnknownLines    int
+	JobsUnknownLabel    string
+	JobsUnknownSubtotal string
 }
 
 func (s *Server) reportsStore(w http.ResponseWriter, r *http.Request) (*store.Store, *sql.DB, bool) {
@@ -218,11 +224,21 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, j := range jobs {
+			profit := j.Profit.String()
+			if j.CostKnownLines == 0 && j.OtherUnknownLines > 0 {
+				// No cost-known line: the job's profit is unknown
+				// and excluded — never a zero-cost 0.00/100% margin.
+				profit = "غير معروف — بره الحساب"
+			}
+			unknown := "—"
+			if j.OtherUnknownLines > 0 {
+				unknown = arabicCountLabel(j.OtherUnknownLines, "بند", "بندان", "بنود") + " — " + j.UnknownSubtotal.String()
+			}
 			page.Jobs = append(page.Jobs, reportJobRow{
 				Number: j.Number, Customer: j.CustomerName,
 				Revenue: j.Revenue.String(), Refunds: j.Refunds.String(), MaterialCost: j.MaterialCost.String(),
-				OtherCost: j.OtherCost.String(), Profit: j.Profit.String(),
-				ConsumedSheets: j.ConsumedSheets,
+				OtherCost: j.OtherCost.String(), Profit: profit,
+				ConsumedSheets: j.ConsumedSheets, Unknown: unknown,
 			})
 		}
 		page.JobsRevenue = jobTotals.Revenue.String()
@@ -232,6 +248,7 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 		page.JobsProfit = jobTotals.Profit.String()
 		page.JobsUnknownLines = jobTotals.OtherUnknownLines
 		page.JobsUnknownLabel = arabicCountLabel(jobTotals.OtherUnknownLines, "بند", "بندان", "بنود")
+		page.JobsUnknownSubtotal = jobTotals.UnknownSubtotal.String()
 		// Export link visibility only — fail closed (hide) on error;
 		// the export endpoint enforces reports.export itself.
 		if canExport, err := auth.HasPermission(sqldb, user, "reports", "export"); err == nil && canExport {

@@ -180,12 +180,20 @@ func TestReportsTopServicesHeaderGrossLabel(t *testing.T) {
 		t.Fatalf("reports status = %d; body: %s", status, body)
 	}
 	for _, want := range []string{
-		"<th class=\"num\">المبيعات قبل الخصم والضريبة</th>",  // TopServices header: gross
-		"<td>المبيعات قبل الضريبة</td>",         // summary row: net, unchanged
+		"<th class=\"num\">المبيعات قبل الخصم والضريبة</th>", // TopServices header: gross
+		"<td>المبيعات قبل الضريبة</td>",                      // summary row: net, unchanged
 		"فيه 1 بند — تكلفة غير معروفة: لا مسجلة في التسعير ولا خامة مخصومة من المخزون (المبيعات قبل الخصم والضريبة 50.00 جنيه) — وبره حساب الربح خالص من غير تخمين", // cost-unknown note: gross + count form
+		// Job profitability, same basis: the unknown-only job shows
+		// unknown/excluded (count + gross), never zero-cost profit.
+		"<th class=\"num\">تكلفة غير معروفة (بره الحساب)</th>",
+		"<td class=\"num\">غير معروف — بره الحساب</td><td class=\"num\">1 بند — 50.00</td>",
+		"وبره إيراد وربح الشغلانات خالص من غير تخمين، زي مجمل الربح فوق بالظبط",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("reports page missing %q; body: %s", want, body)
 		}
+	}
+	if strings.Contains(body, "بتتحسب بصفر") {
+		t.Fatalf("reports page still counts unknown cost at zero; body: %s", body)
 	}
 }
