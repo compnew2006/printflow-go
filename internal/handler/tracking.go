@@ -106,7 +106,6 @@ type trackingPage struct {
 	ShowPricing     bool
 	CanManageStages bool
 	CanShipments    bool // shipments.view (Task F8): show the per-order link
-	CanScan         bool // workshop.scan (Task F9): show the floor-scan link
 	Orders          []trackingRow
 	Columns         []kanbanColumn
 	StageOptions    []stageOption
@@ -199,7 +198,6 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 	pricingKey, pricingErr := auth.HasPermission(sqldb, user, "management", "pricing.view")
 	showPricing := workshop.CanSeePricing(user.Role) && pricingErr == nil && pricingKey
 	shipmentsKey, shipmentsErr := auth.HasPermission(sqldb, user, "shipments", "view")
-	scanKey, scanErr := auth.HasPermission(sqldb, user, "workshop", "scan")
 	page := trackingPage{
 		Error:           errMsg,
 		LateOnly:        lateOnly,
@@ -207,7 +205,6 @@ func (s *Server) renderTracking(w http.ResponseWriter, r *http.Request, st *stor
 		ShowPricing:     showPricing,
 		CanManageStages: canManageStages(sqldb, user),
 		CanShipments:    shipmentsErr == nil && shipmentsKey,
-		CanScan:         scanErr == nil && scanKey,
 		Stages:          stages,
 		CSRFToken:       token,
 	}

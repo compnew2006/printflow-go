@@ -2031,13 +2031,7 @@ body.workorder-page fieldset label.check:has(> input:checked) {
    reads as a control; row links stack with full touch height. */
 body.tracking-page .filters a { border: 1px solid var(--color-border-strong); }
 body.tracking-page .filters a.active { border-color: var(--color-accent); }
-body.tracking-page td.row-links { min-width: 9rem; }
-body.tracking-page td.row-links a {
-  display: flex;
-  align-items: center;
-  min-height: var(--touch-min);
-  padding-block: var(--space-1);
-}
+body.tracking-page td.row-links { min-width: 8.5rem; }
 body.tracking-page form.stage-form { align-items: center; min-width: 13rem; }
 body.tracking-page form.stage-form select { min-width: 0; }
 body.tracking-page form.settings label:nth-of-type(1) { flex: 2 1 12rem; }
@@ -4517,6 +4511,220 @@ body.settings-page .primary-preview-chip {
   font-weight: var(--weight-semibold);
 }
 
+/* ---- UI polish Group B: board / pricing tabs / tracking ----
+   (2026-12-16) Findings 5, 6, 8. Presentation only: logic,
+   permissions and pricing untouched, one CSS file, CSP-safe.
+   Placed before the POS cart panel-fit block below: its guard
+   bans any later max-width cap, and this block carries a phone
+   breakpoint for stage settings. */
+
+/* Shared scroll affordance for the two sideways scrollers (the
+   production board and the pricing tab bar): a thin themed
+   scrollbar in every engine (the default WebKit bar was thick
+   and unthemed) plus a fade at the inline-end edge — the left
+   edge in RTL, where the off-screen columns/tabs hide — so it
+   reads as scrollable before anyone tries. live.js tracks the
+   scroll position: .scroll-mid fades both edges, .scroll-at-end
+   and .scroll-none (nothing off-screen) drop the fade so the
+   last column/tab is never left washed out. Without JS the
+   end-edge fade + thin scrollbar still show. */
+[data-scroll-fade] {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--space-8));
+  mask-image: linear-gradient(to right, transparent 0, black var(--space-8));
+}
+[data-scroll-fade]::-webkit-scrollbar { height: .375rem; }
+[data-scroll-fade]::-webkit-scrollbar-track { background: transparent; }
+[data-scroll-fade]::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: var(--radius-pill);
+}
+[data-scroll-fade].scroll-mid {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--space-8), black calc(100% - var(--space-8)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, black var(--space-8), black calc(100% - var(--space-8)), transparent 100%);
+}
+[data-scroll-fade].scroll-at-end,
+[data-scroll-fade].scroll-none {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+[data-scroll-fade]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* 5. Production board: columns size to their own content —
+   empty columns no longer stretch to the tallest column — and
+   the empty note is a compact line, not a tall dashed box. */
+[data-kanban-board] { align-items: start; padding-inline: var(--space-1); }
+[data-kanban-column] h3 { margin-bottom: var(--space-3); }
+[data-kanban-column] .empty {
+  margin: 0;
+  padding: var(--space-3);
+  line-height: 1.5;
+}
+/* Card links: tidy nowrap pills that wrap as whole units
+   between rows, never mid-label. */
+body.tracking-page [data-kanban-column] .row-links {
+  gap: var(--space-2);
+  margin-bottom: 0;
+}
+body.tracking-page [data-kanban-column] .row-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+body.tracking-page [data-kanban-column] .row-links a:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+/* 6. Pricing tabs scrollspy: with JS, live.js marks the section
+   in view .active and adds .has-scrollspy to <html>. The
+   pure-CSS :target rules above stay the no-JS fallback; the
+   reset below needs !important because the :target selectors
+   carry an ID inside :has(), which no class chain outranks —
+   without it a stale :target tab would stay lit next to the
+   scrollspy tab. Sticky behaviour is unchanged. */
+html.has-scrollspy body.workorder-page .tabs a.active {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+html.has-scrollspy body.workorder-page .tabs a:not(.active) {
+  background: var(--color-surface) !important;
+  border-color: var(--color-border-strong) !important;
+  color: var(--color-accent-text) !important;
+}
+html.has-scrollspy body.workorder-page .tabs a:not(.active):hover {
+  background: var(--color-accent-soft) !important;
+  border-color: var(--color-accent) !important;
+}
+
+/* 8. Tracking list: row links collapse behind a disclosure
+   (same quiet-button summary as Group A), so a row is one
+   control tall instead of four stacked 44px links. */
+body.tracking-page .tracking-actions summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+}
+body.tracking-page .tracking-actions summary::-webkit-details-marker { display: none; }
+body.tracking-page .tracking-actions summary::after {
+  content: "\25BE";
+  flex: none;
+  color: var(--color-text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+body.tracking-page .tracking-actions[open] summary::after { transform: rotate(180deg); }
+body.tracking-page .tracking-actions summary:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+body.tracking-page .tracking-action-links {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-2);
+}
+body.tracking-page .tracking-action-links a {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding-block: var(--space-1);
+  white-space: nowrap;
+}
+/* Stage picker: select and button on one nowrap line, same
+   control height, tops aligned with the rest of the row. */
+body.tracking-page form.stage-form { flex-wrap: nowrap; align-items: stretch; margin: 0; }
+body.tracking-page form.stage-form select {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  min-height: var(--control-height);
+  margin-top: 0;
+}
+body.tracking-page form.stage-form button {
+  flex: none;
+  min-height: var(--control-height);
+  margin-top: 0;
+}
+body.tracking-page td { vertical-align: middle; }
+
+/* Stage settings: one header row for all stages (the inputs
+   keep per-stage aria-labels), rows on the same grid, and the
+   hex code printed beside each colour block. */
+body.tracking-page .stage-settings-head,
+body.tracking-page form.settings.stage-settings-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) 11rem 6rem auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  max-width: 56rem;
+}
+body.tracking-page .stage-settings-head {
+  margin-bottom: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+body.tracking-page form.settings.stage-settings-row { margin-bottom: var(--space-2); }
+body.tracking-page form.settings.stage-settings-row input { margin-top: 0; min-width: 0; }
+body.tracking-page form.settings.stage-settings-row button {
+  min-height: var(--control-height);
+  margin-top: 0;
+}
+body.tracking-page .stage-colour {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+body.tracking-page form.settings .stage-colour input[type="color"] {
+  flex: none;
+  width: 3.5rem;
+  min-height: var(--control-height);
+  padding: var(--space-1);
+}
+body.tracking-page .colour-hex {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+@media (max-width: 40rem) {
+  /* Phone: the name takes its own line; colour, order and save
+     share the second. The header row goes — aria-labels carry
+     the names. */
+  body.tracking-page .stage-settings-head { display: none; }
+  body.tracking-page form.settings.stage-settings-row {
+    grid-template-columns: minmax(0, 1fr) 5.5rem auto;
+  }
+  body.tracking-page form.settings.stage-settings-row input[name="name"] {
+    grid-column: 1 / -1;
+  }
+}
+
 /* POS cart panel fit: the cart is where the money is, so the
    line total must be fully visible without scrolling inside the
    table (Instinct v0.4.3 note; PR #219 phone, PR #220 side
@@ -4727,3 +4935,4 @@ body.storefront-requests-page .request-actions-details .price-form { margin-top:
 body.storefront-requests-page .request-actions-details label { text-align: start; }
 body.storefront-requests-page .request-actions-details select,
 body.storefront-requests-page .request-actions-details input { width: 100%; min-width: 0; }
+
