@@ -25,6 +25,7 @@
 package handler
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -36,6 +37,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
+	"printflow-go/internal/middleware"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -246,6 +248,15 @@ func posNotice(code, invoice, change string) string {
 	}
 }
 
+// posLoadError is the one failure shape for POS data loads: the
+// storage detail goes to the server log only and the cashier gets
+// the styled Arabic 500 page — never a partial POS page with
+// silently empty cart/shift panels, and never the raw error.
+func posLoadError(w http.ResponseWriter, what string, err error) {
+	log.Printf("pos %s: %v", what, err)
+	middleware.WriteErrorPage(w, http.StatusInternalServerError)
+}
+
 func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, sc store.BranchScope, status int, errMsg string) {
 	user := UserFromContext(r)
 	// Rendering NEVER provisions: no terminal/method/wallet is
@@ -253,11 +264,17 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	// 422 refusal re-render — otherwise a checkout refusal for an
 	// unlinked cash method would silently fix itself and defeat
 	// the refusal/retry flow. Provisioning happens only on the
-	// explicit shift-open POST (POSShiftOpen). Load failures
-	// below surface as 500, never a silently half-empty page.
+	// explicit shift-open POST (POSShiftOpen). EVERY load failure
+	// below (permission checks, terminals, wallets, methods,
+	// open/closed shifts, cart customer, customer picker,
+	// products, cart, sales, refundable sales, shift totals, BOM
+	// lists) surfaces as the styled Arabic 500 via posLoadError,
+	// never a silently half-empty page. Legitimately empty data
+	// (walk-in cart, no sales yet, no closed shifts) is a nil
+	// error from the store and renders normally.
 	csrf, err := s.sessionCSRFToken(r)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		posLoadError(w, "session csrf", err)
 		return
 	}
 	page := posPage{
@@ -301,9 +318,12 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		{"sell", &page.CanSell}, {"shift", &page.CanShift},
 		{"refund", &page.CanRefund}, {"manage", &page.CanManage},
 	} {
-		if ok, err := auth.HasPermission(sqldb, user, "pos", gate.op); err == nil && ok {
-			*gate.dst = true
+		ok, err := auth.HasPermission(sqldb, user, "pos", gate.op)
+		if err != nil {
+			posLoadError(w, "permission "+gate.op, err)
+			return
 		}
+		*gate.dst = ok
 	}
 	// Dropdown options stay in the session branch even for a
 	// branches.cross user: terminal/method/wallet picks feed
@@ -313,17 +333,19 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
 	var loadErr error
 	if page.Terminals, loadErr = st.ListPOSTerminals(r.Context(), sessionScope); loadErr != nil {
-		log.Printf("pos terminals: %v", loadErr)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		posLoadError(w, "terminals", loadErr)
 		return
 	}
 	walletByID := map[int64]invoiceWalletOption{}
-	if wallets, _, err := st.ListWallets(r.Context(), sessionScope); err == nil {
-		for _, wallet := range wallets {
-			opt := invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name}
-			page.Wallets = append(page.Wallets, opt)
-			walletByID[wallet.ID] = opt
-		}
+	wallets, _, err := st.ListWallets(r.Context(), sessionScope)
+	if err != nil {
+		posLoadError(w, "wallets", err)
+		return
+	}
+	for _, wallet := range wallets {
+		opt := invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name}
+		page.Wallets = append(page.Wallets, opt)
+		walletByID[wallet.ID] = opt
 	}
 	methodRows := func(methods []store.POSPaymentMethod) []posMethodRow {
 		rows := make([]posMethodRow, 0, len(methods))
@@ -341,15 +363,13 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	}
 	methods, err := st.ListPOSPaymentMethods(r.Context(), sessionScope)
 	if err != nil {
-		log.Printf("pos methods: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		posLoadError(w, "methods", err)
 		return
 	}
 	page.Methods = methodRows(methods)
 	page.SettingsMethods = page.Methods
 	if page.OpenShifts, err = st.ListOpenPOSShifts(r.Context(), sc); err != nil {
-		log.Printf("pos open shifts: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		posLoadError(w, "open shifts", err)
 		return
 	}
 	busyTerminals := map[int64]bool{}
@@ -361,16 +381,19 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			page.FreeTerminals = append(page.FreeTerminals, terminal)
 		}
 	}
-	if closed, err := st.ListClosedPOSShifts(r.Context(), sc, 10); err == nil {
-		for _, sh := range closed {
-			page.Closed = append(page.Closed, posClosedRow{
-				PublicID:     sh.PublicID,
-				TerminalName: sh.TerminalName, ClosedAt: formatInvoiceDate(sh.ClosedAt),
-				ExpectedCash: sh.ExpectedCash.String(), ActualCash: sh.ActualCash.String(), VarianceCash: sh.VarianceCash().String(),
-				ExpectedCard: sh.ExpectedCard.String(), ActualCard: sh.ActualCard.String(), VarianceCard: sh.VarianceCard().String(),
-				ExpectedTr: sh.ExpectedTransfer.String(), ActualTr: sh.ActualTransfer.String(), VarianceTr: sh.VarianceTransfer().String(),
-			})
-		}
+	closed, err := st.ListClosedPOSShifts(r.Context(), sc, 10)
+	if err != nil {
+		posLoadError(w, "closed shifts", err)
+		return
+	}
+	for _, sh := range closed {
+		page.Closed = append(page.Closed, posClosedRow{
+			PublicID:     sh.PublicID,
+			TerminalName: sh.TerminalName, ClosedAt: formatInvoiceDate(sh.ClosedAt),
+			ExpectedCash: sh.ExpectedCash.String(), ActualCash: sh.ActualCash.String(), VarianceCash: sh.VarianceCash().String(),
+			ExpectedCard: sh.ExpectedCard.String(), ActualCard: sh.ActualCard.String(), VarianceCard: sh.VarianceCard().String(),
+			ExpectedTr: sh.ExpectedTransfer.String(), ActualTr: sh.ActualTransfer.String(), VarianceTr: sh.VarianceTransfer().String(),
+		})
 	}
 
 	// Current shift: the acted-on shift first (POST error
@@ -394,37 +417,45 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		page.OpeningFloat = current.OpeningFloat.String()
 		// Methods of the shift's own branch only at checkout.
 		if current.BranchID != sessionBranchID(user) {
-			if branchMethods, err := st.ListPOSPaymentMethods(r.Context(), store.BranchScope{BranchID: current.BranchID}); err == nil {
-				page.Methods = methodRows(branchMethods)
+			branchMethods, err := st.ListPOSPaymentMethods(r.Context(), store.BranchScope{BranchID: current.BranchID})
+			if err != nil {
+				posLoadError(w, "shift branch methods", err)
+				return
 			}
+			page.Methods = methodRows(branchMethods)
 		}
 		// Linked cart customer wins over the ?level= preview pick,
-		// exactly like line pricing (posResolveLine).
-		if cartCustomer, err := st.POSCartCustomer(r.Context(), current.PublicID, sc); err == nil && cartCustomer.ID > 0 {
+		// exactly like line pricing (posResolveLine). A walk-in
+		// cart is a zero ID with a nil error, not a failure.
+		cartCustomer, err := st.POSCartCustomer(r.Context(), current.PublicID, sc)
+		if err != nil {
+			posLoadError(w, "cart customer", err)
+			return
+		}
+		if cartCustomer.ID > 0 {
 			page.CartCustomerID = cartCustomer.ID
 			page.CartCustomerName = cartCustomer.Name
 			page.Level = cartCustomer.PriceLevel
-		} else if err != nil {
-			log.Printf("pos cart customer: %v", err)
 		}
 		// Customer picker (pos.sell only — customer names stay
 		// behind the same gate as the POST): customers search,
 		// current customer always offered even past the search page.
 		if page.CanSell {
 			found := page.CartCustomerID == 0
-			if customers, _, err := st.SearchCustomers(r.Context(), sc, page.CustomerQuery, 20, 0); err == nil {
-				for _, c := range customers {
-					if c.ID == page.CartCustomerID {
-						found = true
-					}
-					page.Customers = append(page.Customers, posCustomerOption{
-						ID: c.ID, Name: c.Name,
-						LevelLabel: store.PriceLevelLabel(c.PriceLevel),
-						Selected:   c.ID == page.CartCustomerID,
-					})
+			customers, _, err := st.SearchCustomers(r.Context(), sc, page.CustomerQuery, 20, 0)
+			if err != nil {
+				posLoadError(w, "customer search", err)
+				return
+			}
+			for _, c := range customers {
+				if c.ID == page.CartCustomerID {
+					found = true
 				}
-			} else {
-				log.Printf("pos customer search: %v", err)
+				page.Customers = append(page.Customers, posCustomerOption{
+					ID: c.ID, Name: c.Name,
+					LevelLabel: store.PriceLevelLabel(c.PriceLevel),
+					Selected:   c.ID == page.CartCustomerID,
+				})
 			}
 			if !found {
 				page.Customers = append([]posCustomerOption{{
@@ -435,7 +466,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		}
 		products, err := st.ListPOSProducts(r.Context(), store.BranchScope{BranchID: current.BranchID}, page.Query)
 		if err != nil {
-			log.Printf("pos products: %v", err)
+			posLoadError(w, "products", err)
+			return
 		}
 		for _, p := range products {
 			if !posInCategory(page.Category, p) {
@@ -459,25 +491,29 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		}
 		cart, totals, err := st.POSCart(r.Context(), current.PublicID, sc)
 		if err != nil {
-			log.Printf("pos cart: %v", err)
+			posLoadError(w, "cart", err)
+			return
 		}
 		page.Cart = cart
 		page.CartGross, page.CartVAT, page.CartGrand = totals.Gross.String(), totals.VAT.String(), totals.Grand.String()
-		if sales, err := st.ListPOSSales(r.Context(), current.PublicID, sc); err == nil {
-			for _, sale := range sales {
-				row := posSaleRow{
-					PublicID: sale.PublicID, InvoiceNumber: sale.InvoiceNumber,
-					MethodName: sale.MethodName, Amount: sale.Amount.String(),
-					FeeAmount: sale.FeeAmount.String(), Refunded: sale.Refunded.String(),
-				}
-				if sale.Kind == store.POSSaleRefund {
-					row.KindLabel = "استرداد"
-				} else {
-					row.KindLabel = "بيع"
-					row.Remaining = (sale.Amount - sale.Refunded).String()
-				}
-				page.Sales = append(page.Sales, row)
+		sales, err := st.ListPOSSales(r.Context(), current.PublicID, sc)
+		if err != nil {
+			posLoadError(w, "sales", err)
+			return
+		}
+		for _, sale := range sales {
+			row := posSaleRow{
+				PublicID: sale.PublicID, InvoiceNumber: sale.InvoiceNumber,
+				MethodName: sale.MethodName, Amount: sale.Amount.String(),
+				FeeAmount: sale.FeeAmount.String(), Refunded: sale.Refunded.String(),
 			}
+			if sale.Kind == store.POSSaleRefund {
+				row.KindLabel = "استرداد"
+			} else {
+				row.KindLabel = "بيع"
+				row.Remaining = (sale.Amount - sale.Refunded).String()
+			}
+			page.Sales = append(page.Sales, row)
 		}
 		// Refundable sales across shifts (this branch only, prior
 		// shifts included) — pos.refund holders only; the refund
@@ -485,7 +521,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		if page.CanRefund {
 			refundable, err := st.ListPOSRefundableSales(r.Context(), current.PublicID, sc, page.RefundQuery, 50)
 			if err != nil {
-				log.Printf("pos refundable sales: %v", err)
+				posLoadError(w, "refundable sales", err)
+				return
 			}
 			for _, sale := range refundable {
 				shiftLabel := "وردية سابقة"
@@ -501,11 +538,14 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 				})
 			}
 		}
-		if totals, err := st.POSShiftTotals(r.Context(), current.PublicID, sc); err == nil {
-			page.ExpectedCash = totals.ExpectedCash.String()
-			page.ExpectedCard = totals.ExpectedCard.String()
-			page.ExpectedTr = totals.ExpectedTransfer.String()
+		shiftTotals, err := st.POSShiftTotals(r.Context(), current.PublicID, sc)
+		if err != nil {
+			posLoadError(w, "shift totals", err)
+			return
 		}
+		page.ExpectedCash = shiftTotals.ExpectedCash.String()
+		page.ExpectedCard = shiftTotals.ExpectedCard.String()
+		page.ExpectedTr = shiftTotals.ExpectedTransfer.String()
 	}
 
 	var unlinked []string
@@ -517,44 +557,52 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	page.UnlinkedMethods = strings.Join(unlinked, "، ")
 	page.LevelLabel = store.PriceLevelLabel(page.Level)
 	if page.CanManage {
-		if products, err := st.ListPOSProducts(r.Context(), sessionScope, ""); err == nil {
-			for _, prod := range products {
-				if prod.Source == store.POSSourceProduct {
-					page.BOMProducts = append(page.BOMProducts, posProductRow{PublicID: prod.PublicID, Name: prod.Name})
-				}
-			}
-		} else {
-			log.Printf("pos bom products: %v", err)
+		products, err := st.ListPOSProducts(r.Context(), sessionScope, "")
+		if err != nil {
+			posLoadError(w, "bom products", err)
+			return
 		}
-		if papers, err := st.ListPapers(r.Context()); err == nil {
-			for _, paper := range papers {
-				page.BOMPapers = append(page.BOMPapers, posProductRow{
-					PublicID: paper.PublicID,
-					Name:     fmt.Sprintf("%s %d جرام (%d×%d مم)", paper.Kind, paper.GSM, paper.WidthMM, paper.HeightMM),
-				})
+		for _, prod := range products {
+			if prod.Source == store.POSSourceProduct {
+				page.BOMProducts = append(page.BOMProducts, posProductRow{PublicID: prod.PublicID, Name: prod.Name})
 			}
-		} else {
-			log.Printf("pos bom papers: %v", err)
 		}
-		if lines, err := st.ListBOMLines(r.Context(), sessionScope); err == nil {
-			for _, line := range lines {
-				page.BOMLines = append(page.BOMLines, posBOMRow{
-					PublicID: line.PublicID, ProductName: line.ProductName,
-					PaperLabel: line.PaperLabel, PaperPublicID: line.PaperPublicID,
-					Basis: line.Basis, BasisLabel: store.BOMBasisLabel(line.Basis), Active: line.Active,
-					Qty:      strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.4f", line.Qty()), "0"), "."),
-					WastePct: line.WastePct,
-				})
-			}
-		} else {
-			log.Printf("pos bom lines: %v", err)
+		papers, err := st.ListPapers(r.Context())
+		if err != nil {
+			posLoadError(w, "bom papers", err)
+			return
 		}
+		for _, paper := range papers {
+			page.BOMPapers = append(page.BOMPapers, posProductRow{
+				PublicID: paper.PublicID,
+				Name:     fmt.Sprintf("%s %d جرام (%d×%d مم)", paper.Kind, paper.GSM, paper.WidthMM, paper.HeightMM),
+			})
+		}
+		lines, err := st.ListBOMLines(r.Context(), sessionScope)
+		if err != nil {
+			posLoadError(w, "bom lines", err)
+			return
+		}
+		for _, line := range lines {
+			page.BOMLines = append(page.BOMLines, posBOMRow{
+				PublicID: line.PublicID, ProductName: line.ProductName,
+				PaperLabel: line.PaperLabel, PaperPublicID: line.PaperPublicID,
+				Basis: line.Basis, BasisLabel: store.BOMBasisLabel(line.Basis), Active: line.Active,
+				Qty:      strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.4f", line.Qty()), "0"), "."),
+				WastePct: line.WastePct,
+			})
+		}
+	}
+	// Render into a buffer first: a template failure must not
+	// leave a half-written POS page under a 200/422 status.
+	var buf bytes.Buffer
+	if err := posTemplate.Execute(&buf, page); err != nil {
+		posLoadError(w, "render", err)
+		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := posTemplate.Execute(w, page); err != nil {
-		log.Printf("render pos: %v", err)
-	}
+	_, _ = w.Write(buf.Bytes())
 }
 
 // posError re-renders the page at 422 for a user-facing refusal
@@ -566,8 +614,7 @@ func (s *Server) posError(w http.ResponseWriter, r *http.Request, st *store.Stor
 		s.renderPOS(w, r, st, sqldb, sc, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	log.Printf("pos: %v", err)
-	http.Error(w, "internal error", http.StatusInternalServerError)
+	posLoadError(w, "action", err)
 }
 
 func posRedirect(w http.ResponseWriter, r *http.Request, shiftID, msg string) {
@@ -798,8 +845,7 @@ func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
 		// by rendering the page. They must exist before any sale,
 		// even if the shift is opened without rendering first.
 		if err := st.EnsurePOSDefaults(r.Context(), sessionBranchID(user)); err != nil {
-			log.Printf("pos defaults: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			posLoadError(w, "defaults", err)
 			return
 		}
 		terminalID := strings.TrimSpace(r.FormValue("terminal"))
@@ -812,14 +858,12 @@ func (s *Server) POSShiftOpen(w http.ResponseWriter, r *http.Request) {
 			sessionScope := store.BranchScope{BranchID: sessionBranchID(user)}
 			terminals, err := st.ListPOSTerminals(r.Context(), sessionScope)
 			if err != nil {
-				log.Printf("pos terminals: %v", err)
-				http.Error(w, "internal error", http.StatusInternalServerError)
+				posLoadError(w, "terminals", err)
 				return
 			}
 			openShifts, err := st.ListOpenPOSShifts(r.Context(), sessionScope)
 			if err != nil {
-				log.Printf("pos open shifts: %v", err)
-				http.Error(w, "internal error", http.StatusInternalServerError)
+				posLoadError(w, "open shifts", err)
 				return
 			}
 			if len(terminals) == 1 {
