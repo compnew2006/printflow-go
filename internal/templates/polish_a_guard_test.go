@@ -59,7 +59,7 @@ func TestUIPolishGroupATables(t *testing.T) {
 		t.Error("style.css still caps the suppliers form cell at 34rem (forms must collapse, not widen the table)")
 	}
 	for _, want := range []string{
-		`<details class="supplier-actions">`,
+		`<details class="supplier-actions" id="supplier-payment-`,
 		"<summary>تسجيل دفعة</summary>",
 		"<summary>تسجيل إشعار</summary>",
 	} {
@@ -69,7 +69,7 @@ func TestUIPolishGroupATables(t *testing.T) {
 	}
 	// The payment form must sit inside its disclosure, not bare
 	// in the cell.
-	detailsAt := strings.Index(SuppliersHTML, `<details class="supplier-actions">`)
+	detailsAt := strings.Index(SuppliersHTML, `<details class="supplier-actions" id="supplier-payment-`)
 	paymentAt := strings.Index(SuppliersHTML, `/payment">`)
 	if detailsAt < 0 || paymentAt < 0 || paymentAt < detailsAt {
 		t.Error("suppliers payment form is not inside the <details> disclosure")
@@ -102,7 +102,7 @@ func TestUIPolishGroupATables(t *testing.T) {
 	// badge/date/branch no broken wrap, table in its card.
 	for _, want := range []string{
 		`<div class="table-wrap" tabindex="0">`,
-		`<details class="request-actions-details">`,
+		`<details class="request-actions-details" id="request-actions-`,
 		"<summary>إجراءات الطلب</summary>",
 		`<td class="request-date"><bdi>{{.NeededBy}}</bdi></td>`,
 		`<td class="request-branch">{{.BranchName}}</td>`,

@@ -38,13 +38,14 @@
 <td class="request-branch">{{.BranchName}}</td>
 <td class="request-status"><span class="badge badge--info">{{.StatusLabel}}</span>{{if .QuotationTotal}}<br><span class="request-quote">عرض <bdi>{{.QuotationNumber}}</bdi>: {{.QuotationTotal}} جنيه شامل الضريبة (صالح لحد <bdi>{{.QuotationValidUntil}}</bdi>)</span>{{end}}{{if .PriceApproved}}<br><span class="badge badge--success">العميل اعتمد السعر</span>{{end}}{{if .ProofLabel}}<br>البروفة: {{.ProofLabel}}{{end}}{{if .InvoiceNumber}}<br>فاتورة {{.InvoiceNumber}}{{end}}</td>
 <td class="request-actions">
-{{if or .CanPrice .ProofsURL .CanConvert}}<details class="request-actions-details">
+{{if or .CanPrice .ProofsURL .CanConvert}}<details class="request-actions-details" id="request-actions-{{.PublicID}}"{{if .ActionsOpen}} open{{end}}>
 <summary>إجراءات الطلب</summary>
+{{if .ActionsOpen}}{{if $.Error}}<p class="error">{{$.Error}}</p>{{end}}{{end}}
 {{end}}{{if .CanPrice}}
 <form class="price-form" method="post" action="/storefront-requests/{{.PublicID}}/price">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-<label>الإجمالي قبل الضريبة (جنيه) <input type="text" name="total" inputmode="decimal" required></label>
-<label>العرض صالح لحد <input type="date" name="valid_until" value="{{$.DefaultValidUntil}}" required>
+<label>الإجمالي قبل الضريبة (جنيه) <input type="text" name="total" inputmode="decimal" value="{{.PriceTotal}}" required{{if .ActionsOpen}} autofocus{{end}}></label>
+<label>العرض صالح لحد <input type="date" name="valid_until" value="{{if .PriceValidUntil}}{{.PriceValidUntil}}{{else}}{{$.DefaultValidUntil}}{{end}}" required>
 <span class="native-input-hint">اختار التاريخ من التقويم اللي هيفتح — ترتيب اليوم والشهر حسب لغة متصفحك.</span></label>
 <label>فرع التنفيذ
 <select name="branch_id">

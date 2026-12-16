@@ -29,6 +29,36 @@ type supplierRow struct {
 	Name     string
 	Phone    string
 	Balance  string
+	// PaymentOpen/AdjustmentOpen reopen this supplier's form
+	// after a validation error (Instinct #258/#259), with the
+	// entered values preserved and Focus naming the field to fix
+	// ("payment-amount", "adjustment-amount", "adjustment-note").
+	PaymentOpen      bool
+	AdjustmentOpen   bool
+	Focus            string
+	PaymentAmount    string
+	PaymentWallet    string
+	PaymentMethod    string
+	PaymentReference string
+	PaymentNote      string
+	AdjustmentKind   string
+	AdjustmentAmount string
+	AdjustmentNote   string
+}
+
+// supplierOpenAction carries a failed payment/adjustment POST back
+// into the re-render so the same supplier's same <details> form
+// reopens with its entered values instead of collapsing shut.
+type supplierOpenAction struct {
+	SupplierID string
+	Action     string // "payment" or "adjustment"
+	Focus      string
+	Amount     string
+	Wallet     string
+	Method     string
+	Reference  string
+	Note       string
+	Kind       string
 }
 
 type supplierTxnRow struct {
@@ -88,7 +118,7 @@ func (s *Server) SuppliersList(w http.ResponseWriter, r *http.Request) {
 		if !requirePermission(w, r, sqldb, "suppliers", "view", "مش مسموح لك تشوف الموردين") {
 			return
 		}
-		s.renderSuppliers(w, r, st, sqldb, http.StatusOK, "", "", "")
+		s.renderSuppliers(w, r, st, sqldb, http.StatusOK, "", "", "", nil)
 	})(w, r)
 }
 
@@ -110,12 +140,12 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 		phone := r.FormValue("phone")
 		if _, err := st.AddSupplier(r.Context(), store.Supplier{Name: name, Phone: phone}); err != nil {
 			if errors.Is(err, store.ErrValidation) {
-				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), name, phone)
+				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), name, phone, nil)
 				return
 			}
 			log.Printf("create supplier: %v", err)
 			s.renderSuppliers(w, r, st, sqldb, http.StatusInternalServerError,
-				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone)
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone, nil)
 			return
 		}
 		http.Redirect(w, r, "/suppliers", http.StatusSeeOther)
@@ -123,7 +153,7 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderSuppliers renders the list at status with pagination.
-func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string) {
+func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string, open *supplierOpenAction) {
 	page := 1
 	if n, err := strconv.Atoi(r.FormValue("page")); err == nil && n > 0 {
 		page = n
@@ -157,6 +187,28 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 			Phone:    sup.Phone,
 			Balance:  sup.Balance.String(),
 		})
+	}
+	if open != nil {
+		found := false
+		for i := range data.Suppliers {
+			if data.Suppliers[i].PublicID == open.SupplierID {
+				applySupplierOpen(&data.Suppliers[i], open)
+				found = true
+			}
+		}
+		if !found {
+			// The failed supplier is not on this page/search
+			// slice (the POST carries no page/q): append its row
+			// so the reopened form is actually on the page.
+			if sup, err := st.SupplierByPublicID(r.Context(), open.SupplierID); err == nil {
+				row := supplierRow{
+					PublicID: sup.PublicID, Name: sup.Name,
+					Phone: sup.Phone, Balance: sup.Balance.String(),
+				}
+				applySupplierOpen(&row, open)
+				data.Suppliers = append(data.Suppliers, row)
+			}
+		}
 	}
 	if hasTreasuryMovementPermission(r, sqldb) {
 		if sc, ok := quietBranchScope(r, sqldb); ok {
@@ -199,4 +251,21 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = suppliersTemplate.Execute(w, data)
+}
+
+func applySupplierOpen(row *supplierRow, open *supplierOpenAction) {
+	row.Focus = open.Focus
+	if open.Action == "adjustment" {
+		row.AdjustmentOpen = true
+		row.AdjustmentKind = open.Kind
+		row.AdjustmentAmount = open.Amount
+		row.AdjustmentNote = open.Note
+		return
+	}
+	row.PaymentOpen = true
+	row.PaymentAmount = open.Amount
+	row.PaymentWallet = open.Wallet
+	row.PaymentMethod = open.Method
+	row.PaymentReference = open.Reference
+	row.PaymentNote = open.Note
 }

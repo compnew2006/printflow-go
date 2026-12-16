@@ -27,53 +27,55 @@
 <tr><th>الاسم</th><th>الموبايل</th><th>الرصيد (جنيه)</th><th>دفعة / إشعار</th></tr>
 </thead>
 <tbody>
-{{range .Suppliers}}<tr><td>{{.Name}}</td><td>{{.Phone}}</td><td>{{.Balance}}</td>
+{{range .Suppliers}}{{$row := .}}<tr><td>{{.Name}}</td><td>{{.Phone}}</td><td>{{.Balance}}</td>
 <td>
-<details class="supplier-actions">
+<details class="supplier-actions" id="supplier-payment-{{.PublicID}}"{{if .PaymentOpen}} open{{end}}>
 <summary>تسجيل دفعة</summary>
 <form class="inline-form" method="post" action="/suppliers/{{.PublicID}}/payment">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+{{if .PaymentOpen}}{{if $.Error}}<p class="error">{{$.Error}}</p>{{end}}{{end}}
 <label>دفعة بالجنيه
-<input type="text" name="amount" inputmode="decimal" required>
+<input type="text" name="amount" inputmode="decimal" value="{{.PaymentAmount}}" required{{if eq .Focus "payment-amount"}} autofocus{{end}}>
 </label>
 {{if $.Wallets}}<label>من محفظة
 <select name="wallet">
 <option value="">من غير محفظة</option>
-{{range $.Wallets}}<option value="{{.PublicID}}">{{.Name}} ({{.Balance}} جنيه)</option>
+{{range $.Wallets}}<option value="{{.PublicID}}"{{if eq .PublicID $row.PaymentWallet}} selected{{end}}>{{.Name}} ({{.Balance}} جنيه)</option>
 {{end}}</select>
 </label>{{end}}
 <label>طريقة الدفع
 <select name="payment_method">
 <option value="">—</option>
-<option value="cash">نقدي</option>
-<option value="card">بطاقة</option>
-<option value="bank_transfer">تحويل بنكي</option>
+<option value="cash"{{if eq .PaymentMethod "cash"}} selected{{end}}>نقدي</option>
+<option value="card"{{if eq .PaymentMethod "card"}} selected{{end}}>بطاقة</option>
+<option value="bank_transfer"{{if eq .PaymentMethod "bank_transfer"}} selected{{end}}>تحويل بنكي</option>
 </select>
 </label>
 <label>مرجع
-<input type="text" name="reference">
+<input type="text" name="reference" value="{{.PaymentReference}}">
 </label>
 <label>ملحوظة
-<input type="text" name="note">
+<input type="text" name="note" value="{{.PaymentNote}}">
 </label>
 <button class="btn-secondary" type="submit">سجّل الدفعة</button>
 </form>
 </details>
-<details class="supplier-actions">
+<details class="supplier-actions" id="supplier-adjustment-{{.PublicID}}"{{if .AdjustmentOpen}} open{{end}}>
 <summary>تسجيل إشعار</summary>
 <form class="inline-form" method="post" action="/suppliers/{{.PublicID}}/adjustment">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+{{if .AdjustmentOpen}}{{if $.Error}}<p class="error">{{$.Error}}</p>{{end}}{{end}}
 <label>إشعار
 <select name="kind">
-<option value="credit_note">دائن (خصم/مرتجع)</option>
-<option value="debit_note">مدين (إضافة)</option>
+<option value="credit_note"{{if eq .AdjustmentKind "credit_note"}} selected{{end}}>دائن (خصم/مرتجع)</option>
+<option value="debit_note"{{if eq .AdjustmentKind "debit_note"}} selected{{end}}>مدين (إضافة)</option>
 </select>
 </label>
 <label>المبلغ بالجنيه
-<input type="text" name="amount" inputmode="decimal" required>
+<input type="text" name="amount" inputmode="decimal" value="{{.AdjustmentAmount}}" required{{if eq .Focus "adjustment-amount"}} autofocus{{end}}>
 </label>
 <label>السبب
-<input type="text" name="note" required>
+<input type="text" name="note" value="{{.AdjustmentNote}}" required{{if eq .Focus "adjustment-note"}} autofocus{{end}}>
 </label>
 <button class="btn-secondary" type="submit">سجّل الإشعار</button>
 </form>
