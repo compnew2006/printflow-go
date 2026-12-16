@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"database/sql"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -225,4 +226,91 @@ func TestPOSShiftOpenValidChoiceProvisions(t *testing.T) {
 			t.Fatalf("sole free empty open snapshot = %+v, want %+v", snap, want)
 		}
 	})
+}
+
+// Concurrent double shift-open on the same terminal (Instinct #248
+// caveat): exactly one racer opens the shift, the loser gets the
+// Arabic occupied refusal, and provisioning happens exactly once —
+// the loser creates no extra terminal/method/wallet/shift.
+func TestPOSShiftOpenConcurrentSameTerminal(t *testing.T) {
+	sqldb, ts, mgmt, csrf := posShiftOpenFixture(t, func(t *testing.T, sqldb *sql.DB) {
+		stripPOSDefaults(t, sqldb)
+		seedRoleUser(t, sqldb, "0123456789abcdef01234584", "management2", "management")
+	})
+	mgmt2 := loginAs(t, ts, "management2")
+	_, body2 := getPage(t, ts, "/pos", mgmt2)
+	csrf2 := extractCSRFToken(t, body2)
+
+	before := posSnapshot(t, sqldb)
+	if want := (posProvisionSnapshot{terminals: 1, methods: 2, wallets: 0, shifts: 0, cashLinked: 0}); before != want {
+		t.Fatalf("before race snapshot = %+v, want %+v", before, want)
+	}
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	racers := []struct {
+		cookie *http.Cookie
+		csrf   string
+	}{{mgmt, csrf}, {mgmt2, csrf2}}
+	start := make(chan struct{})
+	results := make(chan result, len(racers))
+	for _, racer := range racers {
+		go func(cookie *http.Cookie, token string) {
+			<-start
+			form := url.Values{
+				"csrf_token": {token}, "terminal": {"000000000000000000000301"}, "opening_float": {"0"},
+			}
+			req, err := http.NewRequest(http.MethodPost, ts.URL+"/pos/shifts/open", strings.NewReader(form.Encode()))
+			if err != nil {
+				results <- result{err: err}
+				return
+			}
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(cookie)
+			resp, err := noRedirectClient().Do(req)
+			if err != nil {
+				results <- result{err: err}
+				return
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			results <- result{status: resp.StatusCode, body: string(body), err: err}
+		}(racer.cookie, racer.csrf)
+	}
+	close(start)
+
+	var opened, refused int
+	for range racers {
+		res := <-results
+		if res.err != nil {
+			t.Fatalf("racer error: %v", res.err)
+		}
+		switch res.status {
+		case http.StatusSeeOther:
+			opened++
+		case http.StatusUnprocessableEntity:
+			refused++
+			if !strings.Contains(res.body, "وردية مفتوحة أصلًا") {
+				t.Fatalf("loser body lacks Arabic occupied refusal: %s", res.body)
+			}
+		default:
+			t.Fatalf("racer status = %d, want 303 or 422; body: %s", res.status, res.body)
+		}
+	}
+	if opened != 1 || refused != 1 {
+		t.Fatalf("race outcome opened=%d refused=%d, want exactly 1 each", opened, refused)
+	}
+	// Single provisioning: renamed terminal + reseeded default,
+	// card method reseeded, one wallet, cash linked, one shift.
+	want := posProvisionSnapshot{terminals: 2, methods: 3, wallets: 1, shifts: 1, cashLinked: 1}
+	if snap := posSnapshot(t, sqldb); snap != want {
+		t.Fatalf("after race snapshot = %+v, want %+v (provisioning exactly once)", snap, want)
+	}
+	var openShifts int
+	if err := sqldb.QueryRow(`SELECT COUNT(*) FROM pos_shifts WHERE status = 'open'`).Scan(&openShifts); err != nil || openShifts != 1 {
+		t.Fatalf("open shifts = %d err %v, want exactly 1", openShifts, err)
+	}
 }
