@@ -560,6 +560,21 @@ type storefrontRow struct {
 	// 074) staff see before pricing: pricing applies the discount
 	// and fee server-side to the gross total they enter.
 	CartSummary string
+	// ActionsOpen reopens this request's actions <details> after
+	// a failed staff action (same pattern as suppliers,
+	// Instinct #258/#259), preserving the entered price fields.
+	ActionsOpen     bool
+	PriceTotal      string
+	PriceValidUntil string
+}
+
+// storefrontOpenAction carries a failed price/reject/convert POST
+// back into the inbox re-render.
+type storefrontOpenAction struct {
+	RequestID  string
+	Total      string
+	ValidUntil string
+	BranchID   int64
 }
 
 type storefrontInboxPage struct {
@@ -643,7 +658,7 @@ func (s *Server) shopPath(r *http.Request) string {
 	return "/shop/" + slug
 }
 
-func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, notice string) {
+func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, st *store.Store, sc store.BranchScope, status int, errMsg, notice string, open *storefrontOpenAction) {
 	pageNum, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if pageNum < 1 {
 		pageNum = 1
@@ -682,7 +697,7 @@ func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, s
 	if pageNum < totalPages {
 		page.NextPage = pageNum + 1
 	}
-	for _, req := range requests {
+	buildRow := func(req store.StorefrontRequest) storefrontRow {
 		row := storefrontRow{
 			PublicID: req.PublicID, CustomerName: req.CustomerName,
 			CustomerPhone: req.CustomerPhone, WorkType: req.WorkType,
@@ -729,7 +744,35 @@ func (s *Server) renderStorefrontInbox(w http.ResponseWriter, r *http.Request, s
 				ID: b.ID, Name: b.Name, Selected: b.ID == req.BranchID,
 			})
 		}
-		page.Requests = append(page.Requests, row)
+		if open != nil && req.PublicID == open.RequestID {
+			row.ActionsOpen = true
+			row.PriceTotal = open.Total
+			row.PriceValidUntil = open.ValidUntil
+			if open.BranchID > 0 {
+				for i := range row.Branches {
+					row.Branches[i].Selected = row.Branches[i].ID == open.BranchID
+				}
+			}
+		}
+		return row
+	}
+	for _, req := range requests {
+		page.Requests = append(page.Requests, buildRow(req))
+	}
+	if open != nil {
+		found := false
+		for _, row := range page.Requests {
+			if row.PublicID == open.RequestID {
+				found = true
+			}
+		}
+		if !found {
+			// The failed request is beyond this inbox page: prepend
+			// its row so the reopened actions are actually visible.
+			if req, err := st.StorefrontRequestByPublicID(r.Context(), open.RequestID, sc); err == nil {
+				page.Requests = append([]storefrontRow{buildRow(req)}, page.Requests...)
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -743,7 +786,7 @@ func (s *Server) StorefrontInbox(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		s.renderStorefrontInbox(w, r, st, sc, http.StatusOK, "", "")
+		s.renderStorefrontInbox(w, r, st, sc, http.StatusOK, "", "", nil)
 	})(w, r)
 }
 
@@ -761,6 +804,11 @@ func (s *Server) storefrontAction(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		err := run(st, sc, user.ID)
+		branchID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("branch_id")), 10, 64)
+		open := &storefrontOpenAction{
+			RequestID: r.PathValue("publicID"), Total: r.FormValue("total"),
+			ValidUntil: r.FormValue("valid_until"), BranchID: branchID,
+		}
 		switch {
 		case err == nil:
 			http.Redirect(w, r, "/storefront-requests", http.StatusSeeOther)
@@ -768,9 +816,9 @@ func (s *Server) storefrontAction(w http.ResponseWriter, r *http.Request,
 			http.Error(w, err.Error(), http.StatusNotFound)
 		case errors.Is(err, store.ErrStorefrontState):
 			s.renderStorefrontInbox(w, r, st, sc, http.StatusUnprocessableEntity,
-				"الخطوة دي مش متاحة لحالة الطلب دلوقتي — التحويل محتاج اعتماد العميل للسعر واعتماد آخر بروفة الأول", "")
+				"الخطوة دي مش متاحة لحالة الطلب دلوقتي — التحويل محتاج اعتماد العميل للسعر واعتماد آخر بروفة الأول", "", open)
 		case errors.Is(err, store.ErrValidation) || limits.IsLimitError(err):
-			s.renderStorefrontInbox(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), "")
+			s.renderStorefrontInbox(w, r, st, sc, http.StatusUnprocessableEntity, err.Error(), "", open)
 		default:
 			log.Printf("storefront action: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)

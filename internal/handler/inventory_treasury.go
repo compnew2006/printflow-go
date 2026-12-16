@@ -132,10 +132,16 @@ func (s *Server) SupplierPaymentCreate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		open := &supplierOpenAction{
+			SupplierID: sup.PublicID, Action: "payment", Focus: "payment-amount",
+			Amount: r.FormValue("amount"), Wallet: strings.TrimSpace(r.FormValue("wallet")),
+			Method:    strings.TrimSpace(r.FormValue("payment_method")),
+			Reference: r.FormValue("reference"), Note: r.FormValue("note"),
+		}
 		amount, parsed := parseMoneyEGP(r.FormValue("amount"))
 		if !parsed {
 			s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity,
-				"اكتب مبلغ الدفعة بالجنيه صح — أرقام بس، زي 500 أو 500.50", "", "")
+				"اكتب مبلغ الدفعة بالجنيه صح — أرقام بس، زي 500 أو 500.50", "", "", open)
 			return
 		}
 		var walletID int64
@@ -151,12 +157,12 @@ func (s *Server) SupplierPaymentCreate(w http.ResponseWriter, r *http.Request) {
 			wallet, err := scopedWallet(r, st, sc, walletPublicID)
 			if err != nil {
 				if isTreasuryUserError(err) {
-					s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
+					s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "", open)
 					return
 				}
 				log.Printf("supplier payment wallet lookup: %v", err)
 				s.renderSuppliers(w, r, st, sqldb, http.StatusInternalServerError,
-					"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "")
+					"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "", open)
 				return
 			}
 			walletID = wallet.ID
@@ -168,12 +174,12 @@ func (s *Server) SupplierPaymentCreate(w http.ResponseWriter, r *http.Request) {
 			Reference: r.FormValue("reference"), BranchID: branchID, CreatedBy: user.ID,
 		}); err != nil {
 			if isTreasuryUserError(err) || errors.Is(err, store.ErrSupplierNotFound) {
-				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
+				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "", open)
 				return
 			}
 			log.Printf("pay supplier: %v", err)
 			s.renderSuppliers(w, r, st, sqldb, http.StatusInternalServerError,
-				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "")
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "", open)
 			return
 		}
 		http.Redirect(w, r, "/suppliers", http.StatusSeeOther)
@@ -199,10 +205,19 @@ func (s *Server) SupplierAdjustmentCreate(w http.ResponseWriter, r *http.Request
 		if !ok {
 			return
 		}
+		open := &supplierOpenAction{
+			SupplierID: sup.PublicID, Action: "adjustment", Focus: "adjustment-amount",
+			Amount: r.FormValue("amount"), Note: r.FormValue("note"),
+			Kind: strings.TrimSpace(r.FormValue("kind")),
+		}
+		if strings.TrimSpace(open.Note) == "" {
+			open.Focus = "adjustment-note"
+		}
 		amount, parsed := parseMoneyEGP(r.FormValue("amount"))
 		if !parsed {
+			open.Focus = "adjustment-amount"
 			s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity,
-				"اكتب مبلغ الإشعار بالجنيه صح — أرقام بس، زي 500 أو 500.50", "", "")
+				"اكتب مبلغ الإشعار بالجنيه صح — أرقام بس، زي 500 أو 500.50", "", "", open)
 			return
 		}
 		if _, err := st.AddSupplierAdjustment(r.Context(), store.SupplierAdjustment{
@@ -211,12 +226,12 @@ func (s *Server) SupplierAdjustmentCreate(w http.ResponseWriter, r *http.Request
 			BranchID: sessionBranchID(user), CreatedBy: user.ID,
 		}); err != nil {
 			if errors.Is(err, store.ErrValidation) || errors.Is(err, store.ErrSupplierNotFound) {
-				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "")
+				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "", open)
 				return
 			}
 			log.Printf("supplier adjustment: %v", err)
 			s.renderSuppliers(w, r, st, sqldb, http.StatusInternalServerError,
-				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "")
+				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", "", "", open)
 			return
 		}
 		http.Redirect(w, r, "/suppliers", http.StatusSeeOther)
