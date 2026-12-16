@@ -39,11 +39,11 @@
 <p class="summary">التقدم: {{.SetupDone}} من {{.SetupTotal}} (<span class="pct">{{.SetupPercent}}%</span>)</p>
 <progress value="{{.SetupDone}}" max="{{.SetupTotal}}"></progress>
 <div class="table-wrap" tabindex="0">
-<table>
+<table class="setup-table">
 <thead><tr><th>الحالة</th><th>الخطوة</th><th>توضيح</th><th></th></tr></thead>
 <tbody>
-{{range .Steps}}<tr>
-<td>{{if .Done}}✅ تمت{{else}}⏳ لسه{{end}}</td>
+{{range .Steps}}<tr{{if .Done}} class="is-done"{{end}}>
+<td>{{if .Done}}<span class="badge badge--success">✓ تمت</span>{{else}}<span class="badge">لسه</span>{{end}}</td>
 <td>{{.Label}}</td>
 <td>{{.Hint}}</td>
 <td><a href="{{.Href}}">{{if .Done}}مراجعة{{else}}ابدأ{{end}}</a></td>
@@ -199,7 +199,7 @@
 </form>
 {{end}}
 
-<p class="back-row"><a class="btn btn-secondary" href="/settings/center">رجوع لمركز الإعدادات</a> <a class="btn btn-secondary" href="/">رجوع للوحة التحكم</a></p>
+{{if ne .Section "hub"}}<p class="back-row"><a class="btn btn-secondary" href="/settings/center">رجوع لمركز الإعدادات</a></p>{{end}}
 </main>
 </body>
 </html>

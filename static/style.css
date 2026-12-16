@@ -5055,3 +5055,170 @@ html:has(.app-shell.theme-dark) ::-webkit-scrollbar-thumb {
 .app-shell.theme-dark input[type="radio"]:checked { background: var(--color-accent); border-color: var(--color-accent); }
 .app-shell.theme-dark input[type="checkbox"]:checked::after { border-color: var(--color-on-accent); border-width: 0 3px 3px 0; }
 .app-shell.theme-dark .shell-prefs label.check:has(> input:checked) { color: var(--color-accent-text); font-weight: 700; }
+
+/* ---- 28. Final polish (Group D, 2026-12-16) ---------------------
+   Invoice print identity/toolbar/meta, duplicate-back removal
+   companions, dashboard balance, density, form tidy, progress in
+   the primary colour, reports index cards, store grid/chips,
+   auto-width buttons. Presentation only. */
+
+/* Invoice print toolbar + meta grid + pay code. */
+.print-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  margin-bottom: var(--space-5);
+}
+.print-toolbar .btn, .print-toolbar button { min-height: var(--touch-min); }
+@media print { .print-toolbar { display: none; } }
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-1) var(--space-5);
+  margin-bottom: var(--space-4);
+}
+.meta-grid .meta-line, .meta-grid .warning { margin-bottom: 0; }
+.pay-code-value {
+  font-weight: 700;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+body.invoice-print-page .totals { max-width: 34rem; }
+body.invoice-page .totals { max-width: 34rem; }
+body.invoice-page .inline-form label { flex: 1 1 min(100%, 16rem); max-width: 24rem; }
+body.invoice-page .inline-form button { min-width: 9rem; }
+
+/* Work ticket: wider card, fact labels keep a steady column. */
+body.work-ticket-page main { max-width: 56rem; }
+.ticket-table th { width: 12rem; }
+.order-code { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Dashboard KPI: centred, balanced cards instead of content
+   parked at the inline start with empty space opposite. */
+.kpi-card { align-items: center; text-align: center; justify-content: center; }
+.kpi-value { overflow-wrap: anywhere; }
+
+/* Setup checklist (dashboard + wizard): compact rows, done
+   muted with a clear mark, pending keeps full weight. */
+.checklist li { padding-block: 0; }
+.checklist a { min-height: 2.5rem; }
+.checklist-mark { flex: none; width: 1.25rem; text-align: center; font-weight: 700; }
+.checklist li.is-done { color: var(--color-text-muted); }
+.checklist li.is-done .checklist-mark { color: var(--color-accent-text); }
+.checklist li.is-done a { font-weight: 500; color: var(--color-text-muted); }
+.setup-table td { padding-block: var(--space-2); }
+.setup-table tr.is-done { color: var(--color-text-muted); }
+
+/* Checkbox cards share a row instead of spanning it half-empty. */
+.form-grid label.check { grid-column: auto; }
+.form-grid label.check {
+  align-self: end;
+  min-height: var(--control-height);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+/* Sidebar density: tighter groups/rows (glyphs live in the apps
+   launcher; nav items stay text-only, no emoji). */
+.shell-nav-group { margin: var(--space-4) 0 var(--space-1); }
+.shell-nav-link { min-height: 2.5rem; }
+.shell-nav-link { padding-block: var(--space-1); }
+.shell-org { margin-bottom: var(--space-3); }
+/* Single-pill sub-bar: no wide empty strip behind one chip. */
+.shell-subbar:has(> :only-child) { background: transparent; border-bottom: none; }
+.shell-chip { width: auto; }
+/* Apps launcher: distinct glyph tile + label per app. */
+.shell-app > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: var(--text-xl);
+  line-height: 1;
+}
+.shell-app.is-active > span:first-child {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* Form grids: fields bottom-align so a wrapped label never
+   misaligns its input against the row. */
+.form-grid label { display: flex; flex-direction: column; }
+.form-grid label { gap: var(--space-1); }
+.form-grid label > input, .form-grid label > select,
+.form-grid label > textarea { margin-top: auto; }
+.form-grid label.check > input { margin-top: 0; }
+
+/* Quotations: labelled line rows, legend sits in flow instead
+   of floating as a pill on the fieldset border. */
+.quote-line-title {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-accent-text);
+}
+body.quotations-page .quote-lines legend {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding-inline: 0;
+}
+
+/* Settings progress: primary colour, never browser blue. */
+progress { accent-color: var(--color-accent); width: 100%; height: .75rem; display: block; margin-bottom: var(--space-5); }
+progress::-webkit-progress-bar { background: var(--color-surface-muted); border-radius: var(--radius-pill); }
+progress::-webkit-progress-value { background: var(--color-accent); }
+progress::-webkit-progress-value { border-radius: var(--radius-pill); }
+progress::-moz-progress-bar { background: var(--color-accent); }
+
+/* Reports index: cards in a grid, not a plain list. */
+.report-index-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+}
+.report-index-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-decoration: none;
+  min-width: 0;
+}
+.report-index-card:hover { border-color: var(--color-accent); background: var(--color-surface-hover); }
+.report-index-title { font-weight: 700; color: var(--color-accent-text); overflow-wrap: anywhere; }
+.report-index-desc { color: var(--color-text-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+
+/* Store: wider product cards; chip active state already fills
+   via .badge--info (الكل + work types now carry it too). */
+body.shop-page .products-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+body.shop-page .works-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+body.shop-page .work-types-bar a.badge--info {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* Auto-width primary buttons where full/half width was empty
+   chrome: scan submit, POS open/close/save big buttons. */
+body.scan-page .scan-form button { width: auto; min-width: 12rem; }
+body.pos-page .pos-big-btn { width: auto; }
+body.pos-page .pos-big-btn { min-width: 0; }
+@media (width <= 40rem) {
+  body.pos-page .pos-form-grid .pos-big-btn { justify-self: start; width: auto; }
+  .meta-grid { grid-template-columns: minmax(0, 1fr); }
+  .ticket-table th { width: auto; }
+}

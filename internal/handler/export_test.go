@@ -407,9 +407,11 @@ func TestExportCSVInvalidRanges(t *testing.T) {
 }
 
 // Print view regression: GET /invoices/{publicID}/print is the
-// customer copy — RTL, real qty, recomputed totals, zero
-// script/nav/img/form/anchor, no cost or profit anywhere. The only
-// <link> is the same-origin stylesheet carrying the scoped print CSS.
+// customer copy — RTL, real qty, recomputed totals, no
+// nav/form, no cost or profit anywhere. Polish D adds exactly
+// one screen-only toolbar (back anchor + print button, hidden
+// by the print CSS) wired by the one same-origin live.js script;
+// the only <link>s are the stylesheet + primary colour.
 func TestInvoicePrintView(t *testing.T) {
 	sqldb := openTestDB(t)
 	seedRoleUser(t, sqldb, "0123456789abcdef01234511", "owner-p", "employee")
@@ -436,8 +438,23 @@ func TestInvoicePrintView(t *testing.T) {
 			t.Fatalf("print view missing %q; body: %s", want, body)
 		}
 	}
+	for _, want := range []string{
+		`class="print-toolbar"`, `data-print-button`,
+		`href="/invoices/` + inv.PublicID + `"`,
+		`<script src="/static/live.js" defer></script>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("print view missing toolbar %q; body: %s", want, body)
+		}
+	}
+	if n := strings.Count(body, "<script"); n != 1 {
+		t.Fatalf("print view has %d <script> tags, want exactly 1 (live.js print wiring)", n)
+	}
+	if n := strings.Count(body, "<a "); n != 1 {
+		t.Fatalf("print view has %d anchors, want exactly 1 (toolbar back link)", n)
+	}
 	for _, banned := range []string{
-		"<script", "<nav", "<img", "<form", "<a ", "<style", "style=",
+		"<nav", "<form", "<style", "style=",
 		"التكلفة", "بعد الربح", "100.00", "csrf",
 	} {
 		if strings.Contains(body, banned) {

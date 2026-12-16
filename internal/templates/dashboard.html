@@ -17,7 +17,7 @@
 {{if .Checklist}}<section class="checklist" aria-label="قائمة تجهيز المطبعة">
 <h2>قائمة تجهيز المطبعة ({{.ChecklistDone}}/{{len .Checklist}})</h2>
 <ul>
-{{range .Checklist}}<li>{{if .Done}}✓{{else}}○{{end}} <a href="{{.Href}}">{{.Label}}</a></li>
+{{range .Checklist}}<li{{if .Done}} class="is-done"{{end}}><span class="checklist-mark" aria-hidden="true">{{if .Done}}✓{{else}}○{{end}}</span> <a href="{{.Href}}">{{.Label}}</a></li>
 {{end}}</ul>
 </section>{{end}}
 <nav class="tile-grid" aria-label="أقسام النظام">

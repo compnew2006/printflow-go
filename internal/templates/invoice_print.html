@@ -8,6 +8,7 @@
 </head>
 <body class="invoice-print-page">
 <main>
+<p class="print-toolbar"><a class="btn btn-secondary" href="/invoices/{{.PublicID}}">رجوع للفاتورة</a> <button type="button" data-print-button>اطبع الفاتورة</button></p>
 {{if or .OrgName .OrgLogoURL}}<header class="org-header">
 {{if .OrgLogoURL}}<img class="org-logo" src="{{.OrgLogoURL}}" alt="شعار المنظمة">{{end}}
 {{if .OrgName}}<p class="org-name">{{.OrgName}}</p>{{end}}
@@ -17,10 +18,12 @@
 </header>
 {{end}}<h1>فاتورة</h1>
 
-{{if .Finalised}}<p class="meta-line">رقم الفاتورة: {{.Number}}</p>{{else}}<p class="meta-line">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
+<div class="meta-grid">
+{{if .Finalised}}<p class="meta-line">رقم الفاتورة: <bdi>{{.Number}}</bdi></p>{{else}}<p class="meta-line">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}
 <p class="meta-line">الحالة: {{.Status}}</p>
-<p class="meta-line">تاريخ الإنشاء: {{.CreatedAt}}</p>
+<p class="meta-line">تاريخ الإنشاء: <bdi>{{.CreatedAt}}</bdi></p>
 <p class="meta-line">العميل: {{if .CustomerName}}{{.CustomerName}}{{else}}من غير عميل{{end}}</p>
+</div>
 
 <table class="report-table print-table">
 <thead>
@@ -40,7 +43,8 @@
 {{if .Fee}}<p class="total-row">رسوم دفع: {{.Fee}} {{.CurrencySymbol}}</p>
 {{end}}<p class="total-row total-row--grand"><strong>الإجمالي: <span class="money">{{.Grand}}</span> {{.CurrencySymbol}}</strong></p>
 {{if .BaseGrand}}<p class="total-row">ما يعادل: {{.BaseGrand}} {{.BaseSymbol}}</p>{{end}}</div>
-{{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <strong dir="ltr">{{.PayCode}}</strong></p>{{end}}
+{{if .PayCode}}<p class="pay-code">كود الدفع بالمسح: <bdi class="pay-code-value" dir="ltr">{{.PayCode}}</bdi></p>{{end}}
 </main>
+<script src="/static/live.js" defer></script>
 </body>
 </html>

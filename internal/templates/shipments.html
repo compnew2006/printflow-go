@@ -12,8 +12,8 @@
 
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 
-<p>أمر الشغل: {{.OrderPublicID}}{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}{{if .CustomerName}} — {{.CustomerName}}{{end}}</p>
-<p>مرحلة الشغل دلوقتي: <strong>{{.Stage}}</strong> (تغيير الشحنة ما بيحرّكش المرحلة ولا بيبعت رسالة لوحده)</p>
+<p class="meta-line">أمر الشغل: <bdi class="order-code" title="{{.OrderPublicID}}">{{.OrderShortID}}</bdi>{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}{{if .CustomerName}} — {{.CustomerName}}{{end}}</p>
+<p class="meta-line">مرحلة الشغل دلوقتي: <strong>{{.Stage}}</strong> (تغيير الشحنة ما بيحرّكش المرحلة ولا بيبعت رسالة لوحده)</p>
 
 <h2>الطرود</h2>
 <div class="table-wrap" tabindex="0">
@@ -69,7 +69,6 @@
 <button type="submit">أضف الطرد</button>
 </form>
 
-<p class="back-row"><a class="back-link" href="/work-orders">رجوع لتتبع أوامر الشغل</a></p>
 </main>
 </body>
 </html>

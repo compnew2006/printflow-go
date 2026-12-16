@@ -40,13 +40,14 @@
 </nav>
 
 <h2>عميل جديد</h2>
+<p class="note">الاسم بس اللي لازم — باقي الخانات اختيارية.</p>
 <form class="form-grid form-grid--3 form-section" method="post" action="/customers">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="q" value="{{.Query}}">
 <label>الاسم
 <input type="text" name="name" value="{{.FormName}}" required>
 </label>
-<label>الموبايل (اختياري)
+<label>الموبايل
 <input type="tel" name="phone" value="{{.FormPhone}}">
 </label>
 <label>مستوى السعر
@@ -56,22 +57,22 @@
 <option value="wholesale">جملة</option>
 </select>
 </label>
-<label>واتساب (اختياري)
+<label>واتساب
 <input type="tel" name="whatsapp">
 </label>
-<label>البريد الإلكتروني (اختياري)
+<label>البريد الإلكتروني
 <input type="email" name="email">
 </label>
-<label>الرقم الضريبي (اختياري)
+<label>الرقم الضريبي
 <input type="text" name="tax_number" maxlength="50">
 </label>
-<label>السجل التجاري (اختياري)
+<label>السجل التجاري
 <input type="text" name="commercial_reg" maxlength="50">
 </label>
-<label>العنوان (اختياري)
+<label>العنوان
 <input type="text" name="address" maxlength="500">
 </label>
-<label>حد الائتمان بالجنيه (اختياري، فاضي = من غير حد)
+<label>حد الائتمان بالجنيه (فاضي = من غير حد)
 <input type="text" name="credit_limit" inputmode="decimal">
 </label>
 <button type="submit">ضيف العميل</button>

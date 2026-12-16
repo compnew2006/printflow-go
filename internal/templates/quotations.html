@@ -32,14 +32,16 @@
 <label>اسم العميل (لو مش مسجل)
 <input type="text" name="customer_name" value="{{.FormCustomerName}}">
 </label>
-<label class="span-2">الإجمالي (جنيه) — سيبه فاضي لو هتكتب بنود تحت، الإجمالي هيتحسب من البنود
+<label class="span-2">الإجمالي (جنيه)
+<span class="field-help">سيبه فاضي لو هتكتب بنود تحت — الإجمالي هيتحسب من البنود.</span>
 <input type="text" name="total" inputmode="decimal" value="{{.FormTotal}}">
 </label>
 <fieldset class="span-2 quote-lines">
 <legend>بنود بالمقاس (اختياري — لحد 3 بنود، الإجمالي من البنود)</legend>
 {{range $i := .LineRows}}
 <div class="row quote-line">
-<label>اسم البند {{$i}} <input type="text" name="label_{{$i}}"></label>
+<p class="quote-line-title">بند {{$i}}</p>
+<label>اسم البند <input type="text" name="label_{{$i}}"></label>
 <label>التسعير
 <select name="mode_{{$i}}">
 <option value="unit">بالقطعة</option>

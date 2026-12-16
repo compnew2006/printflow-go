@@ -363,6 +363,12 @@ func (s *Server) renderInvoice(w http.ResponseWriter, r *http.Request, st *store
 		CustomerID:   customerID.Int64,
 		CustomerName: customerName.String,
 	}
+	if page.OrgName == "" {
+		// Print identity fallback (polish D): org settings may not
+		// carry a name yet — the tenant's own name still belongs
+		// on the invoice header. Display only.
+		page.OrgName = s.shellOrgName(r)
+	}
 	page.CurrencyCode = inv.CurrencyCode
 	page.BaseSymbol = page.CurrencySymbol
 	page.PaidSymbol = page.CurrencySymbol

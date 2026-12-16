@@ -25,9 +25,9 @@
 
 <h2>فهرس التقارير</h2>
 {{range .Index}}<h3>{{.Title}}</h3>
-<ul>
-{{range .Links}}<li><a href="{{.Href}}">{{.Title}}</a> — {{.Desc}}</li>
-{{end}}</ul>
+<div class="report-index-grid">
+{{range .Links}}<a class="report-index-card" href="{{.Href}}"><span class="report-index-title">{{.Title}}</span><span class="report-index-desc">{{.Desc}}</span></a>
+{{end}}</div>
 {{end}}
 
 {{if .HasSummary}}
