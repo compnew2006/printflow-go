@@ -13,6 +13,7 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
 {{if .UnlinkedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.UnlinkedMethods}}» مش مربوطة بمحفظة خزينة — البيع بيها هيترفض ومش هيتسجل. اربطها بمحفظة من «إعدادات نقطة البيع» تحت.</p>{{end}}
+{{if .MismatchedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.MismatchedMethods}}» مربوطة بمحفظة بنكية مش خزنة كاش — البيع الكاش بيها هيترفض ومش هيتسجل لحد ما تربطها بخزنة كاش من «إعدادات نقطة البيع» تحت. الحركات القديمة زي ما هي ومش هتتنقل.</p>{{end}}
 {{if .AutoLinkMethods}}<p class="notice">وسائل الدفع «{{.AutoLinkMethods}}» هتتربط تلقائيًا بمحافظ الخزينة (خزنة الكاشير والحساب البنكي) أول ما تفتح الوردية — مش محتاج تربط حاجة يدويًا.</p>{{end}}
 
 <p class="filters pos-nav"><a href="/">لوحة التحكم</a> · <a href="/treasury">الخزينة</a> · <a href="/pos/reports">تقارير نقطة البيع</a></p>
@@ -223,7 +224,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>وسيلة الدفع
 <select name="method">
-{{range .Methods}}<option value="{{.PublicID}}">{{.Name}} ({{.Kind}}{{if ne .FeeLabel "0%"}} — رسوم {{.FeeLabel}}{{end}}{{if .Unlinked}} — مش مربوطة بمحفظة{{end}})</option>{{end}}
+{{range .Methods}}<option value="{{.PublicID}}">{{.Name}} ({{.Kind}}{{if ne .FeeLabel "0%"}} — رسوم {{.FeeLabel}}{{end}}{{if .Unlinked}} — مش مربوطة بمحفظة{{end}}{{if .CashBankMismatch}} — مربوطة بمحفظة بنكية{{end}})</option>{{end}}
 </select>
 </label>
 <label>المبلغ المستلم بالجنيه (سيبه فاضي لو بالظبط)
@@ -374,7 +375,7 @@
 {{$linked := .WalletPublicID}}
 <form method="post" action="/pos/methods/{{.PublicID}}/wallet" class="pos-form-grid pos-method-form">
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-<p class="pos-method-head"><strong>{{.Name}}</strong>{{if ne .Name .Kind}} <span class="badge badge--info">{{.Kind}}</span>{{end}}{{if .WalletName}} <span class="badge badge--success">مربوطة بمحفظة «{{.WalletName}}»</span>{{else if .AutoLinkPending}} <span class="badge badge--warning">هتتربط تلقائيًا عند فتح الوردية</span>{{else}} <span class="badge badge--danger">مش مربوطة بمحفظة</span>{{end}}</p>
+<p class="pos-method-head"><strong>{{.Name}}</strong>{{if ne .Name .Kind}} <span class="badge badge--info">{{.Kind}}</span>{{end}}{{if .CashBankMismatch}} <span class="badge badge--danger">مربوطة بمحفظة بنكية «{{.WalletName}}» — اربطها بخزنة كاش</span>{{else if .WalletName}} <span class="badge badge--success">مربوطة بمحفظة «{{.WalletName}}»</span>{{else if .AutoLinkPending}} <span class="badge badge--warning">هتتربط تلقائيًا عند فتح الوردية</span>{{else}} <span class="badge badge--danger">مش مربوطة بمحفظة</span>{{end}}</p>
 <label>محفظة الخزينة
 <select name="wallet" required>
 <option value="">اختار محفظة</option>

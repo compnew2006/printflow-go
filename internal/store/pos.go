@@ -263,6 +263,17 @@ func IsPOSDefaultMethod(name, kind string) bool {
 	return false
 }
 
+// checkCashWalletKind refuses linking a cash-kind method to a
+// non-cash wallet: cash taken at the till must land in a cash
+// drawer, never silently in a bank account (Instinct v0.6.3).
+// Card/transfer methods keep the owner's choice of wallet.
+func checkCashWalletKind(methodKind, walletKind string) error {
+	if methodKind == POSMethodCash && walletKind != "cash" {
+		return validationErrorf("وسيلة الدفع الكاش لازم تتربط بخزنة كاش مش بمحفظة بنكية — اختار خزنة كاش من إعدادات نقطة البيع")
+	}
+	return nil
+}
+
 // EnsurePOSDefaults seeds a branch's default terminal + cash/card/
 // transfer methods when missing (branch 1 is seeded by migration 039;
 // a branch created later gets them on its first explicit shift-open
@@ -270,9 +281,15 @@ func IsPOSDefaultMethod(name, kind string) bool {
 // the UNIQUE(branch_id, name) constraints. It also guarantees all
 // three seeded defaults are wallet-linked, so a fresh tenant sells
 // with no manual linking step (owner walkthrough, fix 2): a branch
-// with no wallet gets the default «خزنة الكاشير» and unlinked
-// cash-kind methods link to the branch's earliest wallet
-// (migration 078 does the same for existing tenants); the seeded
+// with no wallet gets the default «خزنة الكاشير», and unlinked
+// cash-kind methods link ONLY to a cash-type wallet and only when
+// the branch has exactly one — the oldest wallet regardless of
+// type could be a bank account, landing cash sales in the bank
+// (Instinct v0.6.3 on #256; migration 078 had the same flaw for
+// existing tenants, whose wrong links are flagged, never silently
+// re-linked or redistributed). Only bank wallets, or several cash
+// wallets, leave cash unlinked for an explicit owner choice in POS
+// settings (warning + checkout refusal meanwhile). The seeded
 // «كارت»/«تحويل» defaults link to the branch's earliest bank
 // wallet, creating «حساب بنكي» when the branch has none — card and
 // transfer money must not land in the cash drawer. Custom methods
@@ -316,9 +333,12 @@ func (s *Store) EnsurePOSDefaults(ctx context.Context, branchID int64) error {
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`UPDATE pos_payment_methods
-		 SET wallet_id = (SELECT MIN(id) FROM wallets WHERE branch_id = ?)
-		 WHERE branch_id = ? AND kind = 'cash' AND wallet_id IS NULL`,
-		branchID, branchID); err != nil {
+		 SET wallet_id = (SELECT id FROM wallets
+		                  WHERE branch_id = ? AND kind = 'cash')
+		 WHERE branch_id = ? AND kind = 'cash' AND wallet_id IS NULL
+		   AND (SELECT COUNT(*) FROM wallets
+		        WHERE branch_id = ? AND kind = 'cash') = 1`,
+		branchID, branchID, branchID); err != nil {
 		return fmt.Errorf("link pos cash method wallet: %w", err)
 	}
 	// Seeded card/transfer defaults: bank wallet, created only
@@ -453,7 +473,8 @@ func (s *Store) CreatePOSPaymentMethod(ctx context.Context, m POSPaymentMethod, 
 	var walletArg any
 	if m.WalletID > 0 {
 		var walletBranch int64
-		err := tx.QueryRowContext(ctx, "SELECT branch_id FROM wallets WHERE id = ?", m.WalletID).Scan(&walletBranch)
+		var walletKind string
+		err := tx.QueryRowContext(ctx, "SELECT branch_id, kind FROM wallets WHERE id = ?", m.WalletID).Scan(&walletBranch, &walletKind)
 		if errors.Is(err, sql.ErrNoRows) {
 			return POSPaymentMethod{}, ErrWalletNotFound
 		}
@@ -462,6 +483,9 @@ func (s *Store) CreatePOSPaymentMethod(ctx context.Context, m POSPaymentMethod, 
 		}
 		if walletBranch != m.BranchID {
 			return POSPaymentMethod{}, validationErrorf("المحفظة دي من فرع تاني غير فرع وسيلة الدفع")
+		}
+		if err := checkCashWalletKind(m.Kind, walletKind); err != nil {
+			return POSPaymentMethod{}, err
 		}
 		walletArg = m.WalletID
 	}
@@ -514,7 +538,8 @@ func (s *Store) SetPOSPaymentMethodWallet(ctx context.Context, methodPublicID st
 		return POSPaymentMethod{}, ErrPOSNotFound
 	}
 	var walletBranch int64
-	err = tx.QueryRowContext(ctx, "SELECT branch_id FROM wallets WHERE id = ?", walletID).Scan(&walletBranch)
+	var walletKind string
+	err = tx.QueryRowContext(ctx, "SELECT branch_id, kind FROM wallets WHERE id = ?", walletID).Scan(&walletBranch, &walletKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return POSPaymentMethod{}, ErrWalletNotFound
 	}
@@ -523,6 +548,9 @@ func (s *Store) SetPOSPaymentMethodWallet(ctx context.Context, methodPublicID st
 	}
 	if walletBranch != m.BranchID {
 		return POSPaymentMethod{}, validationErrorf("المحفظة دي من فرع تاني غير فرع وسيلة الدفع")
+	}
+	if err := checkCashWalletKind(m.Kind, walletKind); err != nil {
+		return POSPaymentMethod{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE pos_payment_methods SET wallet_id = ? WHERE id = ?`, walletID, m.ID); err != nil {
@@ -1464,10 +1492,12 @@ func (s *Store) posCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	var walletBranch sql.NullInt64
 	var freshWalletID sql.NullInt64
 	var freshActive int
+	var freshMethodKind string
+	var walletKind sql.NullString
 	err = tx.QueryRowContext(ctx,
-		`SELECT m.wallet_id, m.active, w.branch_id FROM pos_payment_methods m
+		`SELECT m.wallet_id, m.active, m.kind, w.branch_id, w.kind FROM pos_payment_methods m
 		 LEFT JOIN wallets w ON w.id = m.wallet_id WHERE m.id = ?`,
-		method.ID).Scan(&freshWalletID, &freshActive, &walletBranch)
+		method.ID).Scan(&freshWalletID, &freshActive, &freshMethodKind, &walletBranch, &walletKind)
 	if err != nil {
 		return POSSale{}, 0, fmt.Errorf("pos method wallet check: %w", err)
 	}
@@ -1478,6 +1508,14 @@ func (s *Store) posCheckout(ctx context.Context, shiftPublicID string, sc Branch
 	if freshActive != 1 || !walletBranch.Valid || walletBranch.Int64 != sh.BranchID {
 		return POSSale{}, 0, validationErrorf(
 			"وسيلة الدفع «%s» مش مربوطة بخزنة في الفرع ده — اربطها بخزنة من إعدادات نقطة البيع الأول، والبيع ما اتسجلش", method.Name)
+	}
+	// A cash method pointing at a bank wallet (pre-fix auto-link,
+	// migration 078) must not silently keep selling into the bank:
+	// refuse until the owner explicitly re-links it to a cash
+	// drawer in POS settings. Old movements stay where they are.
+	if freshMethodKind == POSMethodCash && walletKind.String != "cash" {
+		return POSSale{}, 0, validationErrorf(
+			"وسيلة الدفع «%s» مربوطة بمحفظة بنكية مش خزنة كاش — اربطها بخزنة كاش من إعدادات نقطة البيع الأول، والبيع ما اتسجلش", method.Name)
 	}
 
 	var gross int64

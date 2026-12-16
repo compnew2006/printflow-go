@@ -78,6 +78,14 @@ type posMethodRow struct {
 	WalletName     string
 	WalletPublicID string
 	Unlinked       bool
+	// CashBankMismatch flags a cash-kind method linked to a
+	// non-cash (bank) wallet — a pre-fix auto-link. Settings show
+	// it as a danger badge, the page banners it, and checkout
+	// refuses cash sales until it is re-linked to a cash drawer.
+	CashBankMismatch bool
+	// kindCode is the raw method kind (Kind is the Arabic label),
+	// for the auto-link-pending decision below.
+	kindCode string
 	// Default marks a seeded كاش/كارت/تحويل method, which the
 	// shift-open POST auto-links; AutoLinkPending is set at
 	// render time while no shift is open, so the page shows an
@@ -166,6 +174,9 @@ type posPage struct {
 	// no treasury wallet, for the warning banner.
 	SettingsMethods []posMethodRow
 	UnlinkedMethods string
+	// MismatchedMethods names cash methods linked to a bank
+	// wallet, for the warning banner.
+	MismatchedMethods string
 	// AutoLinkMethods names seeded default methods still
 	// unlinked only because no shift has been opened yet — the
 	// shift-open POST links them, so this is a note, not the
@@ -348,6 +359,8 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		return
 	}
 	walletByID := map[int64]invoiceWalletOption{}
+	walletKindByID := map[int64]string{}
+	cashWallets := 0
 	wallets, _, err := st.ListWallets(r.Context(), sessionScope)
 	if err != nil {
 		posLoadError(w, "wallets", err)
@@ -357,14 +370,20 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		opt := invoiceWalletOption{PublicID: wallet.PublicID, Name: wallet.Name}
 		page.Wallets = append(page.Wallets, opt)
 		walletByID[wallet.ID] = opt
+		walletKindByID[wallet.ID] = wallet.Kind
+		if wallet.Kind == "cash" {
+			cashWallets++
+		}
 	}
 	methodRows := func(methods []store.POSPaymentMethod) []posMethodRow {
 		rows := make([]posMethodRow, 0, len(methods))
 		for _, m := range methods {
 			row := posMethodRow{
 				PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
-				Unlinked: m.WalletID == 0,
-				Default:  store.IsPOSDefaultMethod(m.Name, m.Kind),
+				Unlinked:         m.WalletID == 0,
+				CashBankMismatch: m.Kind == store.POSMethodCash && m.WalletID != 0 && walletKindByID[m.WalletID] != "cash",
+				Default:          store.IsPOSDefaultMethod(m.Name, m.Kind),
+				kindCode:         m.Kind,
 			}
 			if opt, ok := walletByID[m.WalletID]; ok {
 				row.WalletName, row.WalletPublicID = opt.Name, opt.PublicID
@@ -565,14 +584,31 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	// links them (rendering never does — #242), so they get an
 	// informational note. The manual-link error is only for
 	// custom methods, or a default unlinked mid-shift (its sale
-	// would be refused right now).
-	var unlinked, autoLink []string
+	// would be refused right now). Cash is the exception: it
+	// auto-links only to an unambiguous cash drawer (exactly one
+	// cash wallet, or none at all yet — shift-open seeds it), so
+	// with only bank wallets or several cash wallets the owner
+	// must choose explicitly and the warning shows instead of a
+	// false auto-link promise (Instinct v0.6.3).
+	autoLinkable := func(m *posMethodRow) bool {
+		if !m.Unlinked || !m.Default || page.ShiftID != "" {
+			return false
+		}
+		if m.kindCode == store.POSMethodCash {
+			return len(wallets) == 0 || cashWallets == 1
+		}
+		return true
+	}
+	var unlinked, autoLink, mismatched []string
 	for i := range page.Methods {
 		m := &page.Methods[i]
+		if m.CashBankMismatch {
+			mismatched = append(mismatched, m.Name)
+		}
 		if !m.Unlinked {
 			continue
 		}
-		if m.Default && page.ShiftID == "" {
+		if autoLinkable(m) {
 			m.AutoLinkPending = true
 			autoLink = append(autoLink, m.Name)
 		} else {
@@ -581,10 +617,11 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 	}
 	for i := range page.SettingsMethods {
 		m := &page.SettingsMethods[i]
-		m.AutoLinkPending = m.Unlinked && m.Default && page.ShiftID == ""
+		m.AutoLinkPending = autoLinkable(m)
 	}
 	page.UnlinkedMethods = strings.Join(unlinked, "، ")
 	page.AutoLinkMethods = strings.Join(autoLink, "، ")
+	page.MismatchedMethods = strings.Join(mismatched, "، ")
 	page.LevelLabel = store.PriceLevelLabel(page.Level)
 	if page.CanManage {
 		products, err := st.ListPOSProducts(r.Context(), sessionScope, "")
