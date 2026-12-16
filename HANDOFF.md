@@ -599,3 +599,6 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 
 ## Supplier wallet-error aria association (2026-12-16)
 - Wallet-choice error on supplier payment: in-form error now carries `id="supplier-payment-<id>-error" role="alert"` and the autofocused wallet picker carries `aria-invalid="true" aria-describedby` pointing at it, so screen readers announce/link the error to the field to fix. Other supplier errors unchanged. Test (red first): `TestSupplierPaymentWalletErrorFocusesWallet` extended. No release.
+
+## Supplier insufficient-balance test coverage (2026-12-16)
+- Instinct #265 caveat closed in tests: `TestSupplierPaymentInsufficientBalanceFocusesWalletNonFirstRow` covers the `ErrInsufficientWalletBalance` path end-to-end (previously only unknown-wallet was tested) for a supplier not in the first row — 422, only that supplier's payment details reopen, amount/note/chosen wallet preserved, wallet picker autofocus + `aria-invalid`/`aria-describedby` to the `role="alert"` error, amount not focused, and the refusal is atomic (wallet/supplier balances unchanged, zero transactions). Mutation-checked: dropping `ErrInsufficientWalletBalance` from the focus condition fails the test. Test-only, no behaviour change. No release.
