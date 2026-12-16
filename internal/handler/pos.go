@@ -78,6 +78,12 @@ type posMethodRow struct {
 	WalletName     string
 	WalletPublicID string
 	Unlinked       bool
+	// Default marks a seeded كاش/كارت/تحويل method, which the
+	// shift-open POST auto-links; AutoLinkPending is set at
+	// render time while no shift is open, so the page shows an
+	// informational note instead of the manual-link error.
+	Default         bool
+	AutoLinkPending bool
 }
 
 type posSaleRow struct {
@@ -160,6 +166,11 @@ type posPage struct {
 	// no treasury wallet, for the warning banner.
 	SettingsMethods []posMethodRow
 	UnlinkedMethods string
+	// AutoLinkMethods names seeded default methods still
+	// unlinked only because no shift has been opened yet — the
+	// shift-open POST links them, so this is a note, not the
+	// manual-link error above.
+	AutoLinkMethods string
 
 	// Current shift ("" = none open / none picked).
 	ShiftID      string
@@ -353,6 +364,7 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 			row := posMethodRow{
 				PublicID: m.PublicID, Name: m.Name, Kind: m.KindLabel(), FeeLabel: m.FeeLabel(),
 				Unlinked: m.WalletID == 0,
+				Default:  store.IsPOSDefaultMethod(m.Name, m.Kind),
 			}
 			if opt, ok := walletByID[m.WalletID]; ok {
 				row.WalletName, row.WalletPublicID = opt.Name, opt.PublicID
@@ -548,13 +560,31 @@ func (s *Server) renderPOS(w http.ResponseWriter, r *http.Request, st *store.Sto
 		page.ExpectedTr = shiftTotals.ExpectedTransfer.String()
 	}
 
-	var unlinked []string
-	for _, m := range page.Methods {
-		if m.Unlinked {
+	// Seeded defaults unlinked while no shift is open are not an
+	// owner action: the explicit shift-open POST provisions and
+	// links them (rendering never does — #242), so they get an
+	// informational note. The manual-link error is only for
+	// custom methods, or a default unlinked mid-shift (its sale
+	// would be refused right now).
+	var unlinked, autoLink []string
+	for i := range page.Methods {
+		m := &page.Methods[i]
+		if !m.Unlinked {
+			continue
+		}
+		if m.Default && page.ShiftID == "" {
+			m.AutoLinkPending = true
+			autoLink = append(autoLink, m.Name)
+		} else {
 			unlinked = append(unlinked, m.Name)
 		}
 	}
+	for i := range page.SettingsMethods {
+		m := &page.SettingsMethods[i]
+		m.AutoLinkPending = m.Unlinked && m.Default && page.ShiftID == ""
+	}
 	page.UnlinkedMethods = strings.Join(unlinked, "، ")
+	page.AutoLinkMethods = strings.Join(autoLink, "، ")
 	page.LevelLabel = store.PriceLevelLabel(page.Level)
 	if page.CanManage {
 		products, err := st.ListPOSProducts(r.Context(), sessionScope, "")
