@@ -596,3 +596,6 @@ PRs #198-#207 merged: gap audit doc; shell v2 (apps launcher, global search /sea
 
 ## Supplier wallet-error focus (2026-12-16)
 - #263 follow-up: supplier payment wallet-choice errors (unknown/out-of-scope wallet, insufficient wallet balance) now set Focus `payment-wallet` so autofocus lands on the wallet picker, not the amount; picker renders on that re-render even when the wallet list is empty so focus has a target. Test (red first): `TestSupplierPaymentWalletErrorFocusesWallet`. No release.
+
+## Supplier wallet-error aria association (2026-12-16)
+- Wallet-choice error on supplier payment: in-form error now carries `id="supplier-payment-<id>-error" role="alert"` and the autofocused wallet picker carries `aria-invalid="true" aria-describedby` pointing at it, so screen readers announce/link the error to the field to fix. Other supplier errors unchanged. Test (red first): `TestSupplierPaymentWalletErrorFocusesWallet` extended. No release.

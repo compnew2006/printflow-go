@@ -33,12 +33,12 @@
 <summary>تسجيل دفعة</summary>
 <form class="inline-form" method="post" action="/suppliers/{{.PublicID}}/payment">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-{{if .PaymentOpen}}{{if $.Error}}<p class="error">{{$.Error}}</p>{{end}}{{end}}
+{{if .PaymentOpen}}{{if $.Error}}<p class="error"{{if eq .Focus "payment-wallet"}} id="supplier-payment-{{.PublicID}}-error" role="alert"{{end}}>{{$.Error}}</p>{{end}}{{end}}
 <label>دفعة بالجنيه
 <input type="text" name="amount" inputmode="decimal" value="{{.PaymentAmount}}" required{{if eq .Focus "payment-amount"}} autofocus{{end}}>
 </label>
 {{if or $.Wallets (eq .Focus "payment-wallet")}}<label>من محفظة
-<select name="wallet"{{if eq .Focus "payment-wallet"}} autofocus{{end}}>
+<select name="wallet"{{if eq .Focus "payment-wallet"}} autofocus aria-invalid="true" aria-describedby="supplier-payment-{{.PublicID}}-error"{{end}}>
 <option value="">من غير محفظة</option>
 {{range $.Wallets}}<option value="{{.PublicID}}"{{if eq .PublicID $row.PaymentWallet}} selected{{end}}>{{.Name}} ({{.Balance}} جنيه)</option>
 {{end}}</select>
