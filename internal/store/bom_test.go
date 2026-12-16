@@ -465,7 +465,8 @@ func TestBOMFixedBasisPerInvoiceLine(t *testing.T) {
 // POS refunds deduct from job profitability at their ex-VAT share:
 // gross 20000, VAT 14% -> paid 22800, revenue ex-VAT 20000. A half
 // refund (11400 paid back) deducts 10000; profit = 20000-10000 = 10000
-// (no material/other cost recorded). Refunding the rest deducts the
+// (recorded cost 0, so the line is cost-known; an unknown-cost
+// line would be excluded from profit entirely). Refunding the rest deducts the
 // full revenue exactly, never more.
 func TestJobProfitabilityDeductsPOSRefunds(t *testing.T) {
 	ctx := context.Background()
@@ -475,7 +476,7 @@ func TestJobProfitabilityDeductsPOSRefunds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddLine(ctx, draft.ID, store.LineInput{Label: "شغلانة", Qty: 1, UnitPrice: 20000}); err != nil {
+	if err := s.AddLine(ctx, draft.ID, store.LineInput{Label: "شغلانة", Qty: 1, UnitPrice: 20000, PricingJSON: `{"cost_piasters":0}`}); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := s.Finalise(ctx, draft.ID, 1)

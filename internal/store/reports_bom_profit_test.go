@@ -185,3 +185,83 @@ func TestMonthlySummaryRefundBelongsToInvoiceMonth(t *testing.T) {
 			jan.InvoiceCount, jan.POSRefunds, jan.GrossProfit)
 	}
 }
+
+// Regression: a POS sale whose product cost is unknown (100.00, no
+// pricing cost, no BOM deduction) is excluded from monthly gross
+// profit (0.00), but job profitability used to count its full
+// revenue at zero cost: cost 0, profit 100.00, margin 100%. Both
+// reports must use the same basis: unknown-cost lines are shown as
+// unknown/excluded, never as zero-cost profit. A mixed invoice
+// (known 60.00/cost 30.00 + unknown 40.00, 10% discount, half
+// refunded) must agree too: job profit totals == monthly gross.
+func TestJobProfitabilityExcludesUnknownCostLikeMonthly(t *testing.T) {
+	ctx := context.Background()
+	db := openTenantDB(t)
+	stmts := []string{
+		// Invoice 1: POS product, unknown cost. Gross 10000.
+		`INSERT INTO invoices (id, public_id, number, status, created_by, created_at, branch_id)
+		 VALUES (1, 'inv000000000000000000001', '1', 'finalised', 1, '2026-12-10T12:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (1, 1, 'منتج كاشير', 1, 10000, 10000, '{}', 1)`,
+		// Invoice 2: known 6000 (cost 3000) + unknown 4000, 10%
+		// discount, half refunded (5130 incl VAT = 4500 ex-VAT,
+		// known share 2700).
+		`INSERT INTO invoices (id, public_id, number, status, discount_pct, created_by, created_at, branch_id)
+		 VALUES (2, 'inv000000000000000000002', '2', 'finalised', 10, 1, '2026-12-10T13:00:00.000Z', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (2, 2, 'معروف', 1, 6000, 6000, '{"cost_piasters":3000}', 1)`,
+		`INSERT INTO invoice_lines (id, invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (3, 2, 'مجهول', 1, 4000, 4000, '{}', 1)`,
+		`INSERT INTO pos_terminals (id, public_id, name, branch_id) VALUES (99, 'trm000000000000000000001', 'كاشير', 1)`,
+		`INSERT INTO pos_shifts (id, public_id, terminal_id, branch_id, status) VALUES (99, 'shf000000000000000000001', 99, 1, 'closed')`,
+		`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+		 VALUES ('ref000000000000000000001', 99, 2, 'cash', 'refund', 5130, 1)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+	s := store.NewStore(db, limits.Limits{MaxBranches: 3})
+
+	sum, err := s.MonthlySummary(ctx, store.BranchScope{BranchID: 1}, "2026-12-01", "2026-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Monthly basis: inv1 excluded (0); inv2 6000-3000-600-2700.
+	if sum.GrossProfit != -300 || sum.CostUnknownLines != 2 || sum.CostUnknownSubtotal != 14000 {
+		t.Fatalf("monthly gross %d unknown %d/%d, want -300 and 2/14000",
+			sum.GrossProfit, sum.CostUnknownLines, sum.CostUnknownSubtotal)
+	}
+
+	jobs, totals, err := s.JobProfitability(ctx, store.BranchScope{BranchID: 1}, "2026-12-01", "2026-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %+v, want 2", jobs)
+	}
+	byNumber := map[string]store.JobProfit{}
+	for _, j := range jobs {
+		byNumber[j.Number] = j
+	}
+	// Unknown-only job: excluded, not revenue 10000 / profit 10000.
+	if j := byNumber["1"]; j.Revenue != 0 || j.Refunds != 0 || j.MaterialCost != 0 ||
+		j.OtherCost != 0 || j.Profit != 0 || j.CostKnownLines != 0 ||
+		j.OtherUnknownLines != 1 || j.UnknownSubtotal != 10000 {
+		t.Fatalf("unknown-only job = %+v, want revenue/refunds/material/other/profit 0, 0 known lines, 1 unknown line / 10000 excluded", j)
+	}
+	// Mixed job: cost-known share only — revenue 6000-600 discount
+	// share, refunds 2700 known share, other cost 3000.
+	if j := byNumber["2"]; j.Revenue != 5400 || j.Refunds != 2700 || j.OtherCost != 3000 ||
+		j.Profit != -300 || j.CostKnownLines != 1 ||
+		j.OtherUnknownLines != 1 || j.UnknownSubtotal != 4000 {
+		t.Fatalf("mixed job = %+v, want revenue 5400 refunds 2700 other 3000 profit -300 known 1 unknown 1/4000", j)
+	}
+	if totals.Profit != sum.GrossProfit || totals.OtherUnknownLines != sum.CostUnknownLines ||
+		totals.UnknownSubtotal != sum.CostUnknownSubtotal || totals.Revenue != 5400 {
+		t.Fatalf("job totals profit %d unknown %d/%d revenue %d != monthly gross %d unknown %d/%d, want agreement",
+			totals.Profit, totals.OtherUnknownLines, totals.UnknownSubtotal, totals.Revenue,
+			sum.GrossProfit, sum.CostUnknownLines, sum.CostUnknownSubtotal)
+	}
+}

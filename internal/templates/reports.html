@@ -137,21 +137,21 @@
 <p class="note">العدد ده بحساب المستخدم اللي الأوامر اتسندت له على الإطلاق في النطاق ده، مش فترة التقرير بس — ده رقم حساب مستخدم، مش رقم أداء موظفين.</p>
 
 <h2>ربحية الشغلانات</h2>
-<p class="note">كل شغلانة (فاتورة مقفولة) في الفترة: الإيراد بعد الخصم ومن غير ضريبة القيمة المضافة، ناقص استردادات نقطة البيع بحصتها من غير ضريبة (الاسترداد بيرجع فلوس مش مخزون، فتكلفة الخامة بتفضل)، ناقص تكلفة الخامة المخصومة من المخزون فعلًا (BOM)، ناقص تكاليف الشغلانة التانية المسجلة في التسعير (وجزء الورق بيتلغي منها بس على قد الخامة المخصومة فعلًا — شغلانة أوفست من غير خصم مخزون ورقها بيبقى محسوب كامل).</p>
+<p class="note">كل شغلانة (فاتورة مقفولة) في الفترة، بنفس أساس مجمل الربح فوق بالظبط: الإيراد والربح محسوبين على البنود اللي تكلفتها معروفة بس — من التسعير أو من خامة BOM المخصومة من المخزون فعلًا — بعد الخصم ومن غير ضريبة القيمة المضافة، والخصم ورسوم الدفع واستردادات نقطة البيع (بحصتها من غير ضريبة؛ الاسترداد بيرجع فلوس مش مخزون، فتكلفة الخامة بتفضل) بيتوزعوا على البنود معروفة التكلفة بحصتها من إجمالي الفاتورة. تكلفة الخامة هي المخصومة من المخزون فعلًا (BOM)، والتكاليف التانية هي المسجلة في التسعير (وجزء الورق بيتلغي منها بس على قد الخامة المخصومة فعلًا — شغلانة أوفست من غير خصم مخزون ورقها بيبقى محسوب كامل). البند اللي تكلفته مش معروفة بره الإيراد والربح خالص وبيظهر في عمود «تكلفة غير معروفة» بمبيعاته قبل الخصم والضريبة — مش بيتحسب بتكلفة صفر، وشغلانة كل بنودها مجهولة التكلفة ربحها «غير معروف — بره الحساب».</p>
 <div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
-<tr><th>فاتورة</th><th>العميل</th><th class="num">الإيراد</th><th class="num">استردادات POS</th><th class="num">تكلفة الخامة</th><th class="num">أفرخ مخصومة</th><th class="num">تكاليف تانية</th><th class="num">الربح</th></tr>
+<tr><th>فاتورة</th><th>العميل</th><th class="num">الإيراد (بنود معروفة التكلفة)</th><th class="num">استردادات POS</th><th class="num">تكلفة الخامة</th><th class="num">أفرخ مخصومة</th><th class="num">تكاليف تانية</th><th class="num">الربح (بنود معروفة التكلفة)</th><th class="num">تكلفة غير معروفة (بره الحساب)</th></tr>
 </thead>
 <tbody>
-{{range .Jobs}}<tr><td class="num">{{.Number}}</td><td>{{.Customer}}</td><td class="num">{{.Revenue}}</td><td class="num">{{.Refunds}}</td><td class="num">{{.MaterialCost}}</td><td class="num">{{.ConsumedSheets}}</td><td class="num">{{.OtherCost}}</td><td class="num">{{.Profit}}</td></tr>
-{{else}}<tr class="empty-row"><td colspan="8">مفيش شغلانات مقفولة في الفترة دي</td></tr>
-{{end}}<tr class="total-tr"><td colspan="2"><strong>الإجمالي</strong></td><td class="num"><strong>{{.JobsRevenue}}</strong></td><td class="num"><strong>{{.JobsRefunds}}</strong></td><td class="num"><strong>{{.JobsMaterial}}</strong></td><td></td><td class="num"><strong>{{.JobsOther}}</strong></td><td class="num"><strong>{{.JobsProfit}}</strong></td></tr>
+{{range .Jobs}}<tr><td class="num">{{.Number}}</td><td>{{.Customer}}</td><td class="num">{{.Revenue}}</td><td class="num">{{.Refunds}}</td><td class="num">{{.MaterialCost}}</td><td class="num">{{.ConsumedSheets}}</td><td class="num">{{.OtherCost}}</td><td class="num">{{.Profit}}</td><td class="num">{{.Unknown}}</td></tr>
+{{else}}<tr class="empty-row"><td colspan="9">مفيش شغلانات مقفولة في الفترة دي</td></tr>
+{{end}}<tr class="total-tr"><td colspan="2"><strong>الإجمالي</strong></td><td class="num"><strong>{{.JobsRevenue}}</strong></td><td class="num"><strong>{{.JobsRefunds}}</strong></td><td class="num"><strong>{{.JobsMaterial}}</strong></td><td></td><td class="num"><strong>{{.JobsOther}}</strong></td><td class="num"><strong>{{.JobsProfit}}</strong></td><td class="num"><strong>{{if .JobsUnknownLines}}{{.JobsUnknownLabel}} — {{.JobsUnknownSubtotal}}{{else}}—{{end}}</strong></td></tr>
 </tbody>
 </table>
 </div>
 <p class="note">حدود معروفة: لو شغلانة فيها أكتر من خامة/ورق، طرح جزء الورق من التكاليف التانية سقفه إجمالي تكلفة الخامة المخصومة على الفاتورة كلها — مش بيفرق بين نوع ورق والتاني، فممكن خامة تغطي ورق مسجل لخامة تانية في نفس الشغلانة. وبنود كاشير اتعملت قبل ربط المنتج بالفاتورة (قبل تحديث BOM) مالها ربط منتج، فبتعدي من غير خصم مخزون ومش بتتخمن — الخصم بيبدأ من البنود اللي اتسجلت بعد التحديث.</p>
-{{if .JobsUnknownLines}}<p class="note">فيه {{.JobsUnknownLabel}} — التكلفة التانية مش مسجلة في التسعير وبتتحسب بصفر في التكاليف التانية من غير تخمين، فربح الشغلانات ممكن يكون أعلى من الحقيقي.</p>{{end}}
+{{if .JobsUnknownLines}}<p class="note">فيه {{.JobsUnknownLabel}} — تكلفة غير معروفة: لا مسجلة في التسعير ولا خامة مخصومة من المخزون (المبيعات قبل الخصم والضريبة {{.JobsUnknownSubtotal}} {{.CurrencySymbol}}) — وبره إيراد وربح الشغلانات خالص من غير تخمين، زي مجمل الربح فوق بالظبط، فإجمالي ربح الشغلانات بيساوي مجمل الربح لنفس الفترة.</p>{{end}}
 {{end}}
 </main>
 </body>

@@ -473,29 +473,10 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		discountBase := money.ConvertMinor(totals.Discount, ref.rateMicro)
 		sum.SalesDiscount += discountBase
 		// Allocate discount + refunds to cost-known lines by their
-		// share of the invoice gross (half-up, capped at the whole).
-		knownShare := func(amount money.Piaster) money.Piaster {
-			if amount <= 0 || ref.knownGross <= 0 || ref.grossBase <= 0 {
-				return 0
-			}
-			if ref.knownGross >= ref.grossBase {
-				return amount
-			}
-			// big.Int: amount x knownGross overflows int64 on
-			// large invoices (same care as refundExVAT).
-			num := big.NewInt(int64(amount))
-			num.Mul(num, big.NewInt(ref.knownGross))
-			den := big.NewInt(ref.grossBase)
-			num.Add(num, new(big.Int).Div(den, big.NewInt(2))) // half-up
-			share := money.Piaster(new(big.Int).Div(num, den).Int64())
-			if share > amount {
-				return amount
-			}
-			return share
-		}
-		sum.GrossProfit -= knownShare(discountBase)
+		// share of the invoice gross (knownGrossShare).
+		sum.GrossProfit -= knownGrossShare(discountBase, ref.knownGross, ref.grossBase)
 		revenue := money.ConvertMinor(totals.Net+totals.Fee, ref.rateMicro)
-		refundShare := knownShare(refundExVAT(money.Piaster(ref.refunded), revenue, grandBase))
+		refundShare := knownGrossShare(refundExVAT(money.Piaster(ref.refunded), revenue, grandBase), ref.knownGross, ref.grossBase)
 		sum.POSRefunds += refundShare
 		sum.GrossProfit -= refundShare
 		// The POS fee is revenue before VAT (never in the VAT base),
@@ -507,7 +488,7 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		sum.SalesSubtotal += grandBase - vatBase
 		sum.VAT += vatBase
 		sum.SalesGrand += grandBase
-		sum.GrossProfit += knownShare(money.ConvertMinor(totals.Fee, ref.rateMicro))
+		sum.GrossProfit += knownGrossShare(money.ConvertMinor(totals.Fee, ref.rateMicro), ref.knownGross, ref.grossBase)
 		if ref.customerID > 0 {
 			top := customers[ref.customerID]
 			if top == nil {
@@ -543,6 +524,32 @@ func (s *Store) summarySales(ctx context.Context, sc BranchScope, from, to strin
 		sum.TopServices = sum.TopServices[:5]
 	}
 	return nil
+}
+
+// knownGrossShare allocates an invoice-level amount (discount,
+// ex-VAT refunds, POS fee) to the invoice's cost-known lines by
+// their share of the invoice gross, half-up and capped at the
+// whole amount. MonthlySummary and JobProfitability share it so
+// both reports exclude unknown-cost lines on exactly the same
+// basis: no known lines (knownGross 0) means no share at all.
+func knownGrossShare(amount money.Piaster, knownGross, grossBase int64) money.Piaster {
+	if amount <= 0 || knownGross <= 0 || grossBase <= 0 {
+		return 0
+	}
+	if knownGross >= grossBase {
+		return amount
+	}
+	// big.Int: amount x knownGross overflows int64 on large
+	// invoices (same care as refundExVAT).
+	num := big.NewInt(int64(amount))
+	num.Mul(num, big.NewInt(knownGross))
+	den := big.NewInt(grossBase)
+	num.Add(num, new(big.Int).Div(den, big.NewInt(2))) // half-up
+	share := money.Piaster(new(big.Int).Div(num, den).Int64())
+	if share > amount {
+		return amount
+	}
+	return share
 }
 
 // pricingJSONCost extracts the line's TRUE total cost from
