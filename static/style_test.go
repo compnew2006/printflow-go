@@ -330,11 +330,50 @@ func TestStylePricingTabsStickyAndMachineSelect(t *testing.T) {
 	for _, want := range []string{
 		"body.workorder-page .tabs {\n  position: static;",
 		"html.has-measured-sticky body.workorder-page .tabs {\n  position: sticky;\n  top: var(--sticky-offset);",
-		"scroll-margin-top: 14.5rem;",
+		"scroll-margin-top: 16rem;",
 		"html.has-measured-sticky body.workorder-page main > h2 {\n  scroll-margin-top: calc(var(--sticky-offset) + 5rem);",
 	} {
 		if !strings.Contains(StyleCSS, want) {
 			t.Errorf("style.css missing no-JS sticky fallback %q", want)
+		}
+	}
+	// Narrow-width tier (Instinct #245 caveat, headless-measured
+	// 2026-12-16 on the real work-order page, JS disabled,
+	// 320/360/390/768/1280px x root font 16/20/24): a flat rem
+	// margin scales with the font, but chrome wrapping grows
+	// faster as width/font shrinks — at 320px/24px the sticky
+	// chrome + tab bar need 406px = 16.9rem, so #245's 14.5rem
+	// (348px) landed the heading under the tab bar once JS
+	// stuck it, and only 34px below the chrome itself. The
+	// breakpoint is in rem on purpose: media-query rem tracks
+	// the browser's initial font size, so max-width: 15rem
+	// selects exactly the narrow width/font ratios that wrap
+	// tallest (<=360px at 24px root, <=300px at 20px), and
+	// 18rem clears the worst measured need with headroom.
+	// The 16rem base clears every wider measured combo (worst
+	// 13.95rem at 320-390px/20px) with headroom for longer
+	// shop/user names wrapping one more chrome row.
+	const narrowTier = "@media (max-width: 15rem) {\n" +
+		"  body.workorder-page main > h2 {\n" +
+		"    scroll-margin-top: 18rem;\n" +
+		"  }\n" +
+		"}"
+	if !strings.Contains(StyleCSS, narrowTier) {
+		t.Errorf("style.css missing narrow-width no-JS scroll-margin tier %q", narrowTier)
+	}
+	// The tier must come after the base heading rule or the
+	// base 16rem would win at narrow widths.
+	if i, j := strings.Index(StyleCSS, "scroll-margin-top: 16rem;"),
+		strings.Index(StyleCSS, narrowTier); i < 0 || j < i {
+		t.Errorf("narrow-width scroll-margin tier does not follow the base heading rule")
+	}
+	// No fixed rem scroll-margin may shrink below the measured
+	// safe floor (the JS calc() rule is the only other one and
+	// is exact by measurement, so it is not matched here).
+	for _, m := range regexp.MustCompile(`scroll-margin-top: ([0-9.]+)rem;`).
+		FindAllStringSubmatch(StyleCSS, -1) {
+		if v, err := strconv.ParseFloat(m[1], 64); err != nil || v < 16 {
+			t.Errorf("fixed scroll-margin-top %srem shrinks below the 16rem safe floor", m[1])
 		}
 	}
 	if strings.Contains(StyleCSS, "\nbody.workorder-page .tabs {\n  position: sticky;") {

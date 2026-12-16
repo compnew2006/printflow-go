@@ -1964,14 +1964,30 @@ body.workorder-page main > h2 {
   margin-top: var(--space-10);
   padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
-  /* No-JS: generous fixed margin. Tallest measured chrome +
-     tab bar is 14.45rem (390px/20px: 202px + 87px), so an
-     anchor jump always lands the heading below the sticky
-     chrome — and below the tab bar too if JS enables sticky
-     tabs just after a pre-script jump. The gap is the price
-     of never hiding the heading; with JS the exact measured
-     margin below replaces it. */
-  scroll-margin-top: 14.5rem;
+  /* No-JS: generous fixed margin, so an anchor jump always
+     lands the heading below the sticky chrome — and below
+     the tab bar too if JS enables sticky tabs just after a
+     pre-script jump. Measured headless on the real page
+     (JS disabled, 320/360/390/768/1280px x root font
+     16/20/24): worst chrome + tab bar outside the narrow
+     tier below is 13.95rem (320-390px/20px: 202px + 77px),
+     so 16rem clears it with headroom for longer shop/user
+     names wrapping one more chrome row. The gap is the
+     price of never hiding the heading; with JS the exact
+     measured margin below replaces it. */
+  scroll-margin-top: 16rem;
+}
+/* Narrow width/font ratios wrap the chrome taller than a
+   flat rem margin tracks (320px/24px root: chrome + tab bar
+   406px = 16.9rem, past the old 14.5rem). The breakpoint is
+   in rem because media-query rem follows the browser's
+   initial font size: 15rem is <=360px at a 24px root,
+   <=300px at 20px — exactly the ratios that wrap tallest.
+   18rem clears the worst measured need with headroom. */
+@media (max-width: 15rem) {
+  body.workorder-page main > h2 {
+    scroll-margin-top: 18rem;
+  }
 }
 /* With JS: clear measured chrome + the sticky tab bar itself. */
 html.has-measured-sticky body.workorder-page main > h2 {
