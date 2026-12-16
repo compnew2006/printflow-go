@@ -11,9 +11,9 @@
 package handler
 
 import (
+	"bytes"
 	"errors"
 	"html/template"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -85,8 +85,7 @@ func (s *Server) POSShiftDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			log.Printf("pos shift detail: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			posLoadError(w, "shift detail", err)
 			return
 		}
 		page := posShiftDetailPage{
@@ -108,17 +107,19 @@ func (s *Server) POSShiftDetail(w http.ResponseWriter, r *http.Request) {
 			page.ActualCash, page.VarianceCash = "—", "—"
 			page.ActualCard, page.VarianceCard = "—", "—"
 			page.ActualTr, page.VarianceTr = "—", "—"
-			if totals, err := st.POSShiftTotals(r.Context(), shift.PublicID, sc); err == nil {
-				page.ExpectedCash = totals.ExpectedCash.String()
-				page.ExpectedCard = totals.ExpectedCard.String()
-				page.ExpectedTr = totals.ExpectedTransfer.String()
-			} else {
-				log.Printf("pos shift detail totals: %v", err)
+			totals, err := st.POSShiftTotals(r.Context(), shift.PublicID, sc)
+			if err != nil {
+				posLoadError(w, "shift detail totals", err)
+				return
 			}
+			page.ExpectedCash = totals.ExpectedCash.String()
+			page.ExpectedCard = totals.ExpectedCard.String()
+			page.ExpectedTr = totals.ExpectedTransfer.String()
 		}
 		sales, err := st.ListPOSSales(r.Context(), shift.PublicID, sc)
 		if err != nil {
-			log.Printf("pos shift detail sales: %v", err)
+			posLoadError(w, "shift detail sales", err)
+			return
 		}
 		byMethod := map[string]*store.POSReportRow{}
 		for _, sale := range sales {
@@ -156,10 +157,13 @@ func (s *Server) POSShiftDetail(w http.ResponseWriter, r *http.Request) {
 			return methodRows[i].Label < methodRows[j].Label
 		})
 		page.ByMethod = posReportRows(methodRows)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := posShiftTemplate.Execute(w, page); err != nil {
-			log.Printf("render pos shift detail: %v", err)
+		var buf bytes.Buffer
+		if err := posShiftTemplate.Execute(&buf, page); err != nil {
+			posLoadError(w, "render shift detail", err)
+			return
 		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(buf.Bytes())
 	})(w, r)
 }
 
@@ -193,8 +197,7 @@ func (s *Server) POSReportsPage(w http.ResponseWriter, r *http.Request) {
 				page.Error = err.Error()
 				status = http.StatusUnprocessableEntity
 			} else {
-				log.Printf("pos reports: %v", err)
-				http.Error(w, "internal error", http.StatusInternalServerError)
+				posLoadError(w, "reports", err)
 				return
 			}
 		} else {
@@ -202,10 +205,13 @@ func (s *Server) POSReportsPage(w http.ResponseWriter, r *http.Request) {
 			page.ByTerminal = posReportRows(report.ByTerminal)
 			page.ByDay = posReportRows(report.ByDay)
 		}
+		var buf bytes.Buffer
+		if err := posReportsTemplate.Execute(&buf, page); err != nil {
+			posLoadError(w, "render reports", err)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(status)
-		if err := posReportsTemplate.Execute(w, page); err != nil {
-			log.Printf("render pos reports: %v", err)
-		}
+		_, _ = w.Write(buf.Bytes())
 	})(w, r)
 }

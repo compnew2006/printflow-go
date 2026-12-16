@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"printflow-go/internal/auth"
+	"printflow-go/internal/middleware"
 	"printflow-go/internal/money"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
@@ -99,7 +100,7 @@ func sessionBranchScope(w http.ResponseWriter, r *http.Request, sqldb *sql.DB) (
 	cross, err := auth.HasPermission(sqldb, user, "branches", "cross")
 	if err != nil {
 		log.Printf("branches.cross check: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		middleware.WriteErrorPage(w, http.StatusInternalServerError)
 		return store.BranchScope{}, false
 	}
 	return store.BranchScope{BranchID: sessionBranchID(user), CrossBranch: cross}, true

@@ -31,6 +31,7 @@ import (
 
 	"printflow-go/internal/auth"
 	"printflow-go/internal/limits"
+	"printflow-go/internal/middleware"
 	"printflow-go/internal/store"
 	"printflow-go/internal/templates"
 )
@@ -45,7 +46,7 @@ func requirePermission(w http.ResponseWriter, r *http.Request, sqldb *sql.DB, sc
 	ok, err := auth.HasPermission(sqldb, UserFromContext(r), screen, op)
 	if err != nil {
 		log.Printf("permission check %s.%s: %v", screen, op, err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		middleware.WriteErrorPage(w, http.StatusInternalServerError)
 		return false
 	}
 	if !ok {

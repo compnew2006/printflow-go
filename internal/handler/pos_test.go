@@ -24,6 +24,8 @@ func newPOSServer(t *testing.T, sqldb *sql.DB) *httptest.Server {
 	mux.HandleFunc("/login", srv.Login)
 	mux.HandleFunc("/logout", srv.Logout)
 	mux.HandleFunc("GET /pos", srv.POSPage)
+	mux.HandleFunc("GET /pos/reports", srv.POSReportsPage)
+	mux.HandleFunc("GET /pos/shifts/{shiftID}", srv.POSShiftDetail)
 	mux.HandleFunc("POST /pos/terminals", srv.POSTerminalCreate)
 	mux.HandleFunc("POST /pos/methods", srv.POSMethodCreate)
 	mux.HandleFunc("POST /pos/methods/{methodID}/wallet", srv.POSMethodWallet)
@@ -212,21 +214,201 @@ func TestPOSCrossBranchDropdownsStayInBranch(t *testing.T) {
 	}
 }
 
-// TestPOSLoadFailureSurfaces: rendering provisions nothing, but if
-// loading the branch terminals/methods/open shifts fails, the page
-// is a 500 — not a silently half-empty 200.
-func TestPOSLoadFailureSurfaces(t *testing.T) {
+// setupPOSLoadFailure builds a management session with an open
+// shift (100 EGP float), one completed cash sale (10 + VAT = 11.40,
+// expected cash 111.40) and a fresh cart line (another 11.40), so
+// every POS panel has real content a partial render could leak.
+func setupPOSLoadFailure(t *testing.T) (*sql.DB, *httptest.Server, *http.Cookie, string, string) {
+	t.Helper()
 	sqldb := openTestDB(t)
 	seedRoleUser(t, sqldb, "0123456789abcdef01234551", "management", "management")
 	ts := newPOSServer(t, sqldb)
 	mgmt := loginAs(t, ts, "management")
-	if _, err := sqldb.Exec(`DROP TABLE pos_terminals`); err != nil {
-		t.Fatal(err)
+	_, body := getPage(t, ts, "/pos", mgmt)
+	csrf := extractCSRFToken(t, body)
+	status, loc := posPost(t, ts, "/pos/shifts/open", url.Values{
+		"csrf_token": {csrf}, "terminal": {"000000000000000000000301"}, "opening_float": {"100"},
+	}, mgmt)
+	if status != http.StatusSeeOther || !strings.Contains(loc, "shift=") {
+		t.Fatalf("open shift = %d loc %q, want 303 with shift", status, loc)
 	}
-	status, _ := getPage(t, ts, "/pos", mgmt)
+	shiftID := strings.Split(strings.Split(loc, "shift=")[1], "&")[0]
+	if status, _ := posPost(t, ts, "/pos/shifts/"+shiftID+"/lines", url.Values{
+		"csrf_token": {csrf}, "custom_label": {"بند بيع التحميل"}, "custom_price": {"10"}, "qty": {"1"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("add sale line = %d, want 303", status)
+	}
+	if status, _ := posPost(t, ts, "/pos/shifts/"+shiftID+"/checkout", url.Values{
+		"csrf_token": {csrf}, "method": {"000000000000000000000311"}, "tendered": {""},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("checkout = %d, want 303", status)
+	}
+	if status, _ := posPost(t, ts, "/pos/shifts/"+shiftID+"/lines", url.Values{
+		"csrf_token": {csrf}, "custom_label": {"بند سلة التحميل"}, "custom_price": {"10"}, "qty": {"1"},
+	}, mgmt); status != http.StatusSeeOther {
+		t.Fatalf("add cart line = %d, want 303", status)
+	}
+	status, body = getPage(t, ts, "/pos?shift="+shiftID, mgmt)
+	if status != http.StatusOK || !strings.Contains(body, "بند سلة التحميل") ||
+		!strings.Contains(body, "11.40") || !strings.Contains(body, "111.40") {
+		t.Fatalf("baseline GET /pos = %d, want cart 11.40 + expected 111.40; body: %s", status, body)
+	}
+	return sqldb, ts, mgmt, shiftID, csrf
+}
+
+// assertPOSStyled500 pins the load-failure contract: status 500,
+// the styled Arabic error card, no POS cart/shift content, and no
+// leaked storage error detail.
+func assertPOSStyled500(t *testing.T, what string, status int, body string, shiftID string) {
+	t.Helper()
 	if status != http.StatusInternalServerError {
-		t.Fatalf("GET /pos with broken terminals load = %d, want 500", status)
+		t.Fatalf("%s = %d, want 500; body: %s", what, status, body)
 	}
+	if !strings.Contains(body, "حصلت مشكلة") || !strings.Contains(body, `class="error-card"`) {
+		t.Fatalf("%s is not the styled Arabic error page; body: %s", what, body)
+	}
+	for _, leaked := range []string{
+		"بند سلة التحميل", "بند بيع التحميل", "11.40", "111.40",
+		`action="/pos/shifts/` + shiftID + `/checkout"`,
+		"internal error", "no such table", "no such column",
+		"integer overflow", "converting driver.Value",
+	} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("%s leaked %q in the 500 body; body: %s", what, leaked, body)
+		}
+	}
+}
+
+// TestPOSLoadFailureSurfaces: rendering provisions nothing, and ANY
+// data load failure behind the POS page (terminals, wallets,
+// methods, open/closed shifts, cart customer, customer picker,
+// products, cart, sales, shift totals, BOM lines, permission
+// checks) is the styled Arabic 500 — never a silently half-empty
+// 200 with partial cart/shift panels. Tables are renamed (FK-safe)
+// after login + setup, so auth/session stay intact and only the
+// named load breaks; shift totals are broken by a SUM overflow the
+// sales/refundable loads survive, closed shifts by an unscannable
+// stored value only the closed list reads.
+func TestPOSLoadFailureSurfaces(t *testing.T) {
+	rename := func(table string) func(t *testing.T, sqldb *sql.DB, shiftID string) {
+		return func(t *testing.T, sqldb *sql.DB, shiftID string) {
+			t.Helper()
+			if _, err := sqldb.Exec(`ALTER TABLE ` + table + ` RENAME TO ` + table + `_broken_load`); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cases := []struct {
+		name      string
+		breakLoad func(t *testing.T, sqldb *sql.DB, shiftID string)
+	}{
+		{"terminals", rename("pos_terminals")},
+		{"wallets", rename("wallets")},
+		{"methods", rename("pos_payment_methods")},
+		{"open shifts", rename("pos_shifts")},
+		{"closed shifts", func(t *testing.T, sqldb *sql.DB, shiftID string) {
+			var terminalID int64
+			if err := sqldb.QueryRow(
+				`SELECT id FROM pos_terminals WHERE public_id = '000000000000000000000301'`).Scan(&terminalID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sqldb.Exec(
+				`INSERT INTO pos_shifts (public_id, terminal_id, branch_id, status, opening_float)
+				 VALUES ('posloadclosed00000000001', ?, 1, 'closed', 'not-a-number')`, terminalID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"cart customer", rename("customers")},
+		{"customer search", func(t *testing.T, sqldb *sql.DB, shiftID string) {
+			if _, err := sqldb.Exec(`ALTER TABLE customers RENAME COLUMN phone_norm TO phone_norm_broken_load`); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"products", rename("pos_products")},
+		{"cart", rename("invoice_lines")},
+		{"sales", rename("pos_sales")},
+		{"shift totals", func(t *testing.T, sqldb *sql.DB, shiftID string) {
+			var shiftNumID, invoiceID int64
+			if err := sqldb.QueryRow(
+				`SELECT id FROM pos_shifts WHERE public_id = ?`, shiftID).Scan(&shiftNumID); err != nil {
+				t.Fatal(err)
+			}
+			if err := sqldb.QueryRow(`SELECT invoice_id FROM pos_sales LIMIT 1`).Scan(&invoiceID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sqldb.Exec(
+				`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+				 VALUES ('posloadoverflow000000001', ?, ?, 'cash', 'sale', 9223372036854775807, 1)`,
+				shiftNumID, invoiceID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"bom lines", rename("product_bom_lines")},
+		{"permission checks", rename("permissions")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sqldb, ts, mgmt, shiftID, _ := setupPOSLoadFailure(t)
+			tc.breakLoad(t, sqldb, shiftID)
+			status, body := getPage(t, ts, "/pos?shift="+shiftID, mgmt)
+			assertPOSStyled500(t, "GET /pos with broken "+tc.name+" load", status, body, shiftID)
+		})
+	}
+}
+
+// TestPOSDetailReportsLoadFailureSurfaces: the shift detail and POS
+// reports renders follow the same contract — a totals/sales/report
+// load failure is the styled Arabic 500 with no partial shift or
+// report content, not a page with blank expected money or an empty
+// sales table.
+func TestPOSDetailReportsLoadFailureSurfaces(t *testing.T) {
+	t.Run("shift detail totals", func(t *testing.T) {
+		sqldb, ts, mgmt, shiftID, _ := setupPOSLoadFailure(t)
+		var shiftNumID, invoiceID int64
+		if err := sqldb.QueryRow(
+			`SELECT id FROM pos_shifts WHERE public_id = ?`, shiftID).Scan(&shiftNumID); err != nil {
+			t.Fatal(err)
+		}
+		if err := sqldb.QueryRow(`SELECT invoice_id FROM pos_sales LIMIT 1`).Scan(&invoiceID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sqldb.Exec(
+			`INSERT INTO pos_sales (public_id, shift_id, invoice_id, method_kind, kind, amount, branch_id)
+			 VALUES ('posloadoverflow000000001', ?, ?, 'cash', 'sale', 9223372036854775807, 1)`,
+			shiftNumID, invoiceID); err != nil {
+			t.Fatal(err)
+		}
+		status, body := getPage(t, ts, "/pos/shifts/"+shiftID, mgmt)
+		assertPOSStyled500(t, "GET shift detail with broken totals load", status, body, shiftID)
+	})
+	t.Run("shift detail sales", func(t *testing.T) {
+		sqldb, ts, mgmt, shiftID, csrf := setupPOSLoadFailure(t)
+		// Close first (cart line cleared) so the detail page reads
+		// stored expected money and only the sales load can break.
+		if status, _ := posPost(t, ts, "/pos/shifts/"+shiftID+"/clear", url.Values{
+			"csrf_token": {csrf},
+		}, mgmt); status != http.StatusSeeOther {
+			t.Fatalf("clear cart = %d, want 303", status)
+		}
+		if status, _ := posPost(t, ts, "/pos/shifts/"+shiftID+"/close", url.Values{
+			"csrf_token": {csrf}, "actual_cash": {"111.40"}, "actual_card": {"0"}, "actual_transfer": {"0"},
+		}, mgmt); status != http.StatusSeeOther {
+			t.Fatalf("close shift = %d, want 303", status)
+		}
+		if _, err := sqldb.Exec(`ALTER TABLE pos_sales RENAME TO pos_sales_broken_load`); err != nil {
+			t.Fatal(err)
+		}
+		status, body := getPage(t, ts, "/pos/shifts/"+shiftID, mgmt)
+		assertPOSStyled500(t, "GET shift detail with broken sales load", status, body, shiftID)
+	})
+	t.Run("reports", func(t *testing.T) {
+		sqldb, ts, mgmt, shiftID, _ := setupPOSLoadFailure(t)
+		if _, err := sqldb.Exec(`ALTER TABLE pos_sales RENAME TO pos_sales_broken_load`); err != nil {
+			t.Fatal(err)
+		}
+		status, body := getPage(t, ts, "/pos/reports", mgmt)
+		assertPOSStyled500(t, "GET /pos/reports with broken report load", status, body, shiftID)
+	})
 }
 
 // TestPOSPriorShiftRefundVisibleInUI: a sale from a closed prior
