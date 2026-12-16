@@ -157,6 +157,7 @@ func (s *Server) SupplierPaymentCreate(w http.ResponseWriter, r *http.Request) {
 			wallet, err := scopedWallet(r, st, sc, walletPublicID)
 			if err != nil {
 				if isTreasuryUserError(err) {
+					open.Focus = "payment-wallet"
 					s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "", open)
 					return
 				}
@@ -173,6 +174,9 @@ func (s *Server) SupplierPaymentCreate(w http.ResponseWriter, r *http.Request) {
 			Note: r.FormValue("note"), PaymentMethod: strings.TrimSpace(r.FormValue("payment_method")),
 			Reference: r.FormValue("reference"), BranchID: branchID, CreatedBy: user.ID,
 		}); err != nil {
+			if errors.Is(err, store.ErrWalletNotFound) || errors.Is(err, store.ErrInsufficientWalletBalance) {
+				open.Focus = "payment-wallet"
+			}
 			if isTreasuryUserError(err) || errors.Is(err, store.ErrSupplierNotFound) {
 				s.renderSuppliers(w, r, st, sqldb, http.StatusUnprocessableEntity, err.Error(), "", "", open)
 				return

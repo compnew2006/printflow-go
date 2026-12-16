@@ -147,3 +147,31 @@ func TestStorefrontRequestDetailsReopenAfterValidationError(t *testing.T) {
 		}
 	}
 }
+
+// Wallet-choice error (unknown/out-of-scope wallet) must focus the
+// wallet picker, not the amount field.
+func TestSupplierPaymentWalletErrorFocusesWallet(t *testing.T) {
+	ctx := context.Background()
+	sqldb := openTestDB(t)
+	st := store.NewStore(sqldb, limits.Limits{MaxBranches: 3})
+	sup, err := st.AddSupplier(ctx, store.Supplier{Name: "مورد محفظة"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newInventoryTreasuryServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+	_, body, _ := getCustomers(t, ts, "/suppliers", cookie)
+	csrf := extractCSRFToken(t, body)
+	status, body, _ := postCustomerForm(t, ts, "/suppliers/"+sup.PublicID+"/payment", url.Values{
+		"csrf_token": {csrf}, "amount": {"500"}, "wallet": {"nonexistent-wallet-id"},
+	}, cookie)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("bad wallet = %d, want 422; %s", status, body)
+	}
+	if !strings.Contains(body, `<select name="wallet" autofocus>`) {
+		t.Fatalf("wallet picker not focused on wallet error; %s", body)
+	}
+	if strings.Contains(body, `value="500" required autofocus`) {
+		t.Fatalf("amount field focused on wallet error; %s", body)
+	}
+}

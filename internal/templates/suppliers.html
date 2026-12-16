@@ -37,8 +37,8 @@
 <label>دفعة بالجنيه
 <input type="text" name="amount" inputmode="decimal" value="{{.PaymentAmount}}" required{{if eq .Focus "payment-amount"}} autofocus{{end}}>
 </label>
-{{if $.Wallets}}<label>من محفظة
-<select name="wallet">
+{{if or $.Wallets (eq .Focus "payment-wallet")}}<label>من محفظة
+<select name="wallet"{{if eq .Focus "payment-wallet"}} autofocus{{end}}>
 <option value="">من غير محفظة</option>
 {{range $.Wallets}}<option value="{{.PublicID}}"{{if eq .PublicID $row.PaymentWallet}} selected{{end}}>{{.Name}} ({{.Balance}} جنيه)</option>
 {{end}}</select>

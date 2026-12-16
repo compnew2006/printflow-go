@@ -32,7 +32,8 @@ type supplierRow struct {
 	// PaymentOpen/AdjustmentOpen reopen this supplier's form
 	// after a validation error (Instinct #258/#259), with the
 	// entered values preserved and Focus naming the field to fix
-	// ("payment-amount", "adjustment-amount", "adjustment-note").
+	// ("payment-amount", "payment-wallet", "adjustment-amount",
+	// "adjustment-note").
 	PaymentOpen      bool
 	AdjustmentOpen   bool
 	Focus            string
