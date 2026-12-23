@@ -34,6 +34,15 @@ func TestPOSCartFitsNarrowPanelWithoutTableScroll(t *testing.T) {
 var (
 	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll|hidden)|overflow-wrap\s*:\s*normal|table-layout\s*:\s*auto|(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre))([\s;!}]|$)`)
 	cartImportantRe = regexp.MustCompile(`(?i)!\s*important`)
+	// Any @media prelude, and the spellings that cap width:
+	// max-width with any spacing/prefix (@media(max-width:…),
+	// @media screen and (max-width: …)), range syntax
+	// (width <= …, … >= width), and the device-width forms of
+	// both (max-device-width: …, device-width <= …,
+	// … >= device-width). A literal "@media (max-width"
+	// scan let all of those past (PR #268 review).
+	cartMediaRe    = regexp.MustCompile(`(?i)@media[^{]*\{`)
+	cartMaxWidthRe = regexp.MustCompile(`(?i)(\bmax-(?:device-)?width\s*:|\b(?:device-)?width\s*<=?|>=?\s*(?:device-)?width\b)`)
 )
 
 // cartFitViolations walks the cascade in the style of the #217
@@ -63,8 +72,39 @@ func cartFitViolations(css string) []string {
 	// No part of the fit may be capped either: wrapping just the
 	// sub-rules (column shares, amount wrap) in a max-width query
 	// would re-clip desktop while the first rule stays bare.
-	if strings.Contains(block, "@media (max-width") {
-		violations = append(violations, "part of the cart fit is capped by a max-width media query (must apply at all widths incl. 1280/1440 desktop)")
+	// Scoped to media blocks that actually contain cart rules
+	// (PR-B, 2026-12-23): the unscoped check banned every later
+	// max-width query in the sheet, including the shell-popover
+	// settle origin, which cannot cap the cart.
+	for rest := block; ; {
+		loc := cartMediaRe.FindStringIndex(rest)
+		if loc == nil {
+			break
+		}
+		prelude := rest[loc[0]:loc[1]]
+		rest = rest[loc[0]:]
+		open := len(prelude) - 1 // the '{' ending the prelude
+		depth, end := 0, len(rest)
+		for j := open; j < len(rest); j++ {
+			switch rest[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = j + 1
+				}
+			}
+			if end != len(rest) {
+				break
+			}
+		}
+		if cartMaxWidthRe.MatchString(prelude) && strings.Contains(rest[:end], ".pos-cart-table") {
+			violations = append(violations, "part of the cart fit is capped by a max-width media query (must apply at all widths incl. 1280/1440 desktop)")
+		}
+		// Advance past the prelude only, so a max-width query
+		// nested inside another media block is scanned too.
+		rest = rest[open+1:]
 	}
 	for _, want := range []string{
 		"body.pos-page .pos-cart-table {",
@@ -115,6 +155,14 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"combined selector scroll": static.StyleCSS + "\n.pos-cart-table, .other{overflow-x:auto}",
 		"descendant amount nowrap": static.StyleCSS + "\n.pos-cart .pos-cart-table .amount{white-space:nowrap}",
 		"text-wrap nowrap":         static.StyleCSS + "\n.pos-cart-table td.amount{text-wrap:nowrap}",
+		// Alternate max-width spellings capping a cart rule
+		// (PR #268 review): no space after @media, a media-type
+		// prefix, range syntax, and max-device-width must all
+		// be caught, not just the literal "@media (max-width".
+		"capped no-space":         static.StyleCSS + "\n@media(max-width:79.99rem){.pos-cart-table{padding:0}}",
+		"capped screen prefix":    static.StyleCSS + "\n@media screen and (max-width: 79.99rem){.pos-cart-table{padding:0}}",
+		"capped range syntax":     static.StyleCSS + "\n@media (width <= 79.99rem){.pos-cart-table{padding:0}}",
+		"capped max-device-width": static.StyleCSS + "\n@media (max-device-width:79.99rem){.pos-cart-table{padding:0}}",
 	}
 	for name, css := range bad {
 		if got := cartFitViolations(css); len(got) == 0 {
@@ -125,6 +173,12 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"padding tweak": static.StyleCSS + "\nbody.pos-page .pos-cart-table td{padding-inline:var(--space-2)}",
 		"amount normal": static.StyleCSS + "\n.pos-cart-table td.amount{white-space:normal}",
 		"variant class": static.StyleCSS + "\n.pos-cart-table-wide{display:block;overflow-x:auto}",
+		// Unrelated max-width query after the fit (shell popover
+		// settle origin, PR-B) cannot cap the cart.
+		"unrelated max-width media": static.StyleCSS + "\n@media (max-width: 56rem){.shell-apps-grid{transform-origin:top center}}",
+		// Same scoping for the alternate spellings: an unrelated
+		// range-syntax query cannot cap the cart either.
+		"unrelated range media": static.StyleCSS + "\n@media (width <= 56rem){.shell-apps-grid{transform-origin:top center}}",
 	}
 	for name, css := range good {
 		if got := cartFitViolations(css); len(got) != 0 {
