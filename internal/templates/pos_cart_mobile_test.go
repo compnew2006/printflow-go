@@ -63,8 +63,39 @@ func cartFitViolations(css string) []string {
 	// No part of the fit may be capped either: wrapping just the
 	// sub-rules (column shares, amount wrap) in a max-width query
 	// would re-clip desktop while the first rule stays bare.
-	if strings.Contains(block, "@media (max-width") {
-		violations = append(violations, "part of the cart fit is capped by a max-width media query (must apply at all widths incl. 1280/1440 desktop)")
+	// Scoped to media blocks that actually contain cart rules
+	// (PR-B, 2026-12-23): the unscoped check banned every later
+	// max-width query in the sheet, including the shell-popover
+	// settle origin, which cannot cap the cart.
+	for rest := block; ; {
+		i := strings.Index(rest, "@media (max-width")
+		if i < 0 {
+			break
+		}
+		rest = rest[i:]
+		open := strings.Index(rest, "{")
+		if open < 0 {
+			break
+		}
+		depth, end := 0, len(rest)
+		for j := open; j < len(rest); j++ {
+			switch rest[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = j + 1
+				}
+			}
+			if end != len(rest) {
+				break
+			}
+		}
+		if strings.Contains(rest[:end], ".pos-cart-table") {
+			violations = append(violations, "part of the cart fit is capped by a max-width media query (must apply at all widths incl. 1280/1440 desktop)")
+		}
+		rest = rest[end:]
 	}
 	for _, want := range []string{
 		"body.pos-page .pos-cart-table {",
@@ -125,6 +156,9 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"padding tweak": static.StyleCSS + "\nbody.pos-page .pos-cart-table td{padding-inline:var(--space-2)}",
 		"amount normal": static.StyleCSS + "\n.pos-cart-table td.amount{white-space:normal}",
 		"variant class": static.StyleCSS + "\n.pos-cart-table-wide{display:block;overflow-x:auto}",
+		// Unrelated max-width query after the fit (shell popover
+		// settle origin, PR-B) cannot cap the cart.
+		"unrelated max-width media": static.StyleCSS + "\n@media (max-width: 56rem){.shell-apps-grid{transform-origin:top center}}",
 	}
 	for name, css := range good {
 		if got := cartFitViolations(css); len(got) != 0 {

@@ -442,8 +442,15 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	if n := strings.Count(StyleCSS, "cubic-bezier("); n != 1 {
 		t.Errorf("style.css has %d cubic-bezier curves, want exactly 1 (--ease-out, no bounce)", n)
 	}
-	if strings.Contains(StyleCSS, "@keyframes") {
-		t.Errorf("style.css gained @keyframes; motion stays transition-only")
+	// Keyframes: PR-A banned them (transition-only); PR-B
+	// relaxed that narrowly for the two named settle keyframes
+	// (details[open] panels must animate on every open with no
+	// JS — a transition has no from-state when display flips
+	// from none, and @starting-style would leave non-Chromium
+	// engines abrupt). Bodies/selectors are pinned in
+	// TestStylePopoverSettle; any third keyframes fails here.
+	if n := strings.Count(StyleCSS, "@keyframes"); n != 2 {
+		t.Errorf("style.css has %d @keyframes, want exactly 2 (pf-settle, pf-backdrop-fade)", n)
 	}
 
 	// Press feedback on every tappable surface. Buttons keep
@@ -753,6 +760,117 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 				t.Errorf("transition animates unsafe property in %q", strings.TrimSpace(part))
 			}
 		}
+	}
+}
+
+// Open-UI polish PR-B (2026-12-23): shell popovers (apps grid,
+// notifications/user drawers, prefs form) and POS modal dialogs
+// settle in — fade + 4px drop + scale .98->1, 180ms, the one
+// ease-out, origin at the summary anchor corner. Pattern only
+// (picker/cart sheet slides in and settles at a stable resting
+// position); no upstream code/text/assets/colours. Keyframes are
+// from-only so the resting state is the natural identity:
+// reduced motion (duration collapsed to .01ms) and animation end
+// leave no transform/opacity applied. Closing stays instant —
+// details/dialog close has no CSS exit hook without JS, and
+// live.js Esc/focus-restore behaviour is untouched.
+func TestStylePopoverSettle(t *testing.T) {
+	// Exactly the two named keyframes, exact from-only bodies:
+	// transform/opacity only, no overshoot values, no to/100%
+	// frame that could pin a non-identity rest state.
+	for _, want := range []string{
+		"@keyframes pf-settle {\n  from { opacity: 0; transform: translateY(-4px) scale(.98); }\n}",
+		"@keyframes pf-backdrop-fade {\n  from { opacity: 0; }\n}",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing settle keyframes %q", want)
+		}
+	}
+	if strings.Contains(StyleCSS, "animation-fill-mode") {
+		t.Errorf("style.css gained animation-fill-mode; settle rest state must stay natural identity")
+	}
+
+	// The only animation shorthands in the sheet: token duration
+	// + the one ease-out, no fill/direction/iteration extras.
+	anim := regexp.MustCompile(`animation:\s*([^;]+);`).FindAllStringSubmatch(StyleCSS, -1)
+	if len(anim) != 2 {
+		t.Errorf("style.css has %d animation declarations, want 2 (settle + backdrop fade)", len(anim))
+	}
+	for _, m := range anim {
+		switch strings.TrimSpace(m[1]) {
+		case "pf-settle var(--duration-base) var(--ease-out)",
+			"pf-backdrop-fade var(--duration-base) var(--ease-out)":
+		default:
+			t.Errorf("animation %q is not a pinned settle shorthand", m[1])
+		}
+	}
+
+	// Every panel animates only while open: shell panels via
+	// details[open] (replays each open, closed panels never
+	// animate or flash), POS dialogs via :modal (the no-JS
+	// server-rendered open fallback sits in flow and must not
+	// animate on page load; pos.js showModal() triggers it).
+	for _, want := range []string{
+		".shell-apps[open] .shell-apps-grid,\n.shell-notifications[open] .shell-drawer,\n.shell-user-menu[open] .shell-drawer,\n.shell-prefs[open] form,\nbody.pos-page dialog.dim-dialog:modal,\nbody.pos-page dialog.pos-returns-dialog:modal {\n  animation: pf-settle var(--duration-base) var(--ease-out);\n}",
+		"body.pos-page dialog.dim-dialog::backdrop,\nbody.pos-page dialog.pos-returns-dialog::backdrop {\n  animation: pf-backdrop-fade var(--duration-base) var(--ease-out);\n}",
+		// Origins at the anchor corner. Apps grid anchors
+		// inset-inline-start (right in RTL); drawers/prefs anchor
+		// inset-inline-end (left in RTL). transform-origin has no
+		// logical keywords, so physical corners mirror by [dir].
+		"[dir=\"rtl\"] .shell-apps[open] .shell-apps-grid { transform-origin: top right; }",
+		"[dir=\"ltr\"] .shell-apps[open] .shell-apps-grid { transform-origin: top left; }",
+		"[dir=\"rtl\"] .shell-notifications[open] .shell-drawer,\n[dir=\"rtl\"] .shell-user-menu[open] .shell-drawer,\n[dir=\"rtl\"] .shell-prefs[open] form { transform-origin: top left; }",
+		"[dir=\"ltr\"] .shell-notifications[open] .shell-drawer,\n[dir=\"ltr\"] .shell-user-menu[open] .shell-drawer,\n[dir=\"ltr\"] .shell-prefs[open] form { transform-origin: top right; }",
+		"body.pos-page dialog.dim-dialog:modal,\nbody.pos-page dialog.pos-returns-dialog:modal { transform-origin: center; }",
+		// Narrow screens pin panels to the viewport (existing
+		// <=56rem rule), so the anchor corner no longer applies.
+		"[dir] .shell-apps[open] .shell-apps-grid,\n  [dir] .shell-notifications[open] .shell-drawer,\n  [dir] .shell-user-menu[open] .shell-drawer,\n  [dir] .shell-prefs[open] form { transform-origin: top center; }",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing settle rule %q", want)
+		}
+	}
+	// General form: no animated rule may target a panel that is
+	// not open/modal/backdrop, whatever selector a later edit uses.
+	for _, r := range cssRules(t, StyleCSS) {
+		if !strings.Contains(r.body, "animation:") {
+			continue
+		}
+		if !strings.Contains(r.selector, "[open]") &&
+			!strings.Contains(r.selector, ":modal") &&
+			!strings.Contains(r.selector, "::backdrop") {
+			t.Errorf("animated rule %q is not scoped to [open]/:modal/::backdrop", r.selector)
+		}
+		if strings.Contains(r.body, "transform:") || strings.Contains(r.body, "opacity:") {
+			t.Errorf("settle rule %q pins transform/opacity at rest; from-only keyframes must end at identity", r.selector)
+		}
+	}
+
+	// Closed details stay closed (regression pin): the author
+	// display on panels overrides the UA hiding rule, so this
+	// :not([open]) rule is what keeps closed panels unlaid-out;
+	// the settle animation must never resurrect them.
+	if !strings.Contains(StyleCSS, ".shell-apps:not([open]) .shell-apps-grid,\n.shell-notifications:not([open]) .shell-drawer,\n.shell-user-menu:not([open]) .shell-drawer,\n.shell-prefs:not([open]) form { display: none; }") {
+		t.Errorf("closed-details display:none rule changed; closed panels could flash or lay out")
+	}
+
+	// Reduced motion: the kill switch collapses animation
+	// duration too, and must name dialog::backdrop explicitly —
+	// * / *::before / *::after do not match ::backdrop, so the
+	// backdrop fade would otherwise run at full duration.
+	if !strings.Contains(StyleCSS, "*, *::before, *::after, dialog::backdrop {") {
+		t.Errorf("reduced-motion kill switch does not cover dialog::backdrop")
+	}
+	reduced := ""
+	for _, r := range cssRules(t, StyleCSS) {
+		for _, m := range r.media {
+			if strings.Contains(m, "prefers-reduced-motion: reduce") {
+				reduced += r.selector + " {" + r.body + "}\n"
+			}
+		}
+	}
+	if !strings.Contains(reduced, "animation-duration: .01ms !important;") {
+		t.Errorf("reduced-motion block no longer collapses animation-duration")
 	}
 }
 

@@ -321,7 +321,9 @@ td, .kpi-value, .totals, .price, input[type="number"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  /* dialog::backdrop named explicitly: * does not match it, so
+     the PR-B backdrop fade would otherwise run full duration. */
+  *, *::before, *::after, dialog::backdrop {
     transition-duration: .01ms !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
@@ -5317,4 +5319,72 @@ body.pos-page .pos-category-chips a:active,
   .tile:hover:active, .report-index-card:hover:active {
     transform: translateY(0) scale(var(--press-scale-lg));
   }
+}
+
+/* ---- Popover/dialog settle (open-UI polish PR-B, 2026-12-23)
+   Pattern adapted, nothing copied (gallery has no licence): a
+   picker/cart sheet slides in and settles at a stable resting
+   position with no layout jump. Here: shell popovers and POS
+   modal dialogs fade + drop 4px + scale .98->1 over
+   --duration-base with the one --ease-out; the POS backdrop
+   fades (opacity only). Transform/opacity only, panels are
+   already absolutely positioned, so no layout shift/overflow.
+   Keyframes, not @starting-style transitions: a details[open]
+   panel flips display none->grid, so a transition has no
+   from-state without @starting-style, whose fallback is abrupt
+   outside Chromium; animation on the [open] selector replays
+   on every open in every engine, no JS. PR-A's no-keyframes
+   guard is relaxed narrowly to these two named keyframes
+   (pinned in TestStylePopoverSettle). From-only keyframes: the
+   resting state is the natural identity, so animation end and
+   reduced motion (duration collapsed to .01ms, backdrop named
+   in the kill switch) leave nothing applied. Closing is
+   instant — details/dialog close has no CSS exit hook without
+   JS; live.js Esc-closes + focus-returns-to-summary and pos.js
+   showModal/focus behaviour are untouched.
+   Origins sit at the summary anchor corner: the apps grid is
+   inset-inline-start anchored (right in RTL), the drawers and
+   prefs form inset-inline-end anchored (left in RTL).
+   transform-origin has no logical keywords, so physical
+   corners are scoped by [dir] and mirror if the shell flips.
+   POS dialogs are centred, origin centre, and scoped :modal
+   so the no-JS server-rendered open fallback (in flow) does
+   not animate on page load. */
+@keyframes pf-settle {
+  from { opacity: 0; transform: translateY(-4px) scale(.98); }
+}
+@keyframes pf-backdrop-fade {
+  from { opacity: 0; }
+}
+.shell-apps[open] .shell-apps-grid,
+.shell-notifications[open] .shell-drawer,
+.shell-user-menu[open] .shell-drawer,
+.shell-prefs[open] form,
+body.pos-page dialog.dim-dialog:modal,
+body.pos-page dialog.pos-returns-dialog:modal {
+  animation: pf-settle var(--duration-base) var(--ease-out);
+}
+[dir="rtl"] .shell-apps[open] .shell-apps-grid { transform-origin: top right; }
+[dir="ltr"] .shell-apps[open] .shell-apps-grid { transform-origin: top left; }
+[dir="rtl"] .shell-notifications[open] .shell-drawer,
+[dir="rtl"] .shell-user-menu[open] .shell-drawer,
+[dir="rtl"] .shell-prefs[open] form { transform-origin: top left; }
+[dir="ltr"] .shell-notifications[open] .shell-drawer,
+[dir="ltr"] .shell-user-menu[open] .shell-drawer,
+[dir="ltr"] .shell-prefs[open] form { transform-origin: top right; }
+body.pos-page dialog.dim-dialog:modal,
+body.pos-page dialog.pos-returns-dialog:modal { transform-origin: center; }
+body.pos-page dialog.dim-dialog::backdrop,
+body.pos-page dialog.pos-returns-dialog::backdrop {
+  animation: pf-backdrop-fade var(--duration-base) var(--ease-out);
+}
+/* Narrow screens pin open panels to the viewport (the <=56rem
+   rule above), so no summary corner anchors them; settle from
+   top centre instead. [dir] keeps specificity above the
+   corner rules. */
+@media (max-width: 56rem) {
+  [dir] .shell-apps[open] .shell-apps-grid,
+  [dir] .shell-notifications[open] .shell-drawer,
+  [dir] .shell-user-menu[open] .shell-drawer,
+  [dir] .shell-prefs[open] form { transform-origin: top center; }
 }
