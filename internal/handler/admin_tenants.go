@@ -282,6 +282,10 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 	plan := strings.TrimSpace(r.FormValue("plan"))
 	adminLogin := strings.TrimSpace(r.FormValue("admin_login"))
 	adminPassword := r.FormValue("admin_password")
+	if adminPassword != "" && r.FormValue("admin_password_confirm") != adminPassword {
+		s.renderAdminTenants(w, r, "كلمتا المرور مش متطابقة — اكتبهما زي بعض بالظبط", http.StatusBadRequest)
+		return
+	}
 	if name == "" || slug == "" || plan == "" || adminLogin == "" || adminPassword == "" {
 		s.renderAdminTenants(w, r, "كل الحقول مطلوبة — املأ الاسم ومعرّف المطبعة والخطة وبيانات الأدمن", http.StatusBadRequest)
 		return
@@ -306,7 +310,7 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tenant.Provision(s.Reg.SystemDB(), s.Reg.DataDir(), name, slug, plan, adminLogin, adminPassword); err != nil {
-		s.renderAdminTenants(w, r, "تعذّر إنشاء المستأجر — "+provisionErrorMessage(err), http.StatusBadRequest)
+		s.renderAdminTenants(w, r, "تعذّر إنشاء المطبعة — "+provisionErrorMessage(err), http.StatusBadRequest)
 		return
 	}
 	http.Redirect(w, r, "/admin/tenants", http.StatusFound)

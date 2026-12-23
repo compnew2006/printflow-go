@@ -273,18 +273,19 @@ func scenarioCreateTenant(t *testing.T, super *scenarioClient, name, slug, admin
 	t.Helper()
 	page := super.get("/admin/tenants").
 		requireStatus(t, http.StatusOK, "GET /admin/tenants").
-		requireContains(t, "إدارة المستأجرين", "GET /admin/tenants")
+		requireContains(t, "إدارة المطابع", "GET /admin/tenants")
 	plan := regexp.MustCompile(`<select name="plan">\s*<option value="([^"]+)"`).
 		FindStringSubmatch(page.body)
 	if plan == nil {
 		t.Fatalf("GET /admin/tenants: no plan option in the create form:\n%s", page.body)
 	}
 	super.post("/admin/tenants", url.Values{
-		"name":           {name},
-		"slug":           {slug},
-		"plan":           {plan[1]},
-		"admin_login":    {adminLogin},
-		"admin_password": {adminPassword},
+		"name":                   {name},
+		"slug":                   {slug},
+		"plan":                   {plan[1]},
+		"admin_login":            {adminLogin},
+		"admin_password":         {adminPassword},
+		"admin_password_confirm": {adminPassword},
 	}).requireStatus(t, http.StatusFound, "POST /admin/tenants").
 		requireLocation(t, "/admin/tenants", "POST /admin/tenants")
 }
@@ -355,7 +356,7 @@ func TestScenario_Auth_BootstrapForcedChange(t *testing.T) {
 	// Success: redirect home, tenants page now reachable.
 	admin.mustChangePassword(scenarioBootPassword, scenarioSuperPassword)
 	admin.get("/admin/tenants").requireStatus(t, http.StatusOK, "GET /admin/tenants after change").
-		requireContains(t, "إدارة المستأجرين", "GET /admin/tenants after change")
+		requireContains(t, "إدارة المطابع", "GET /admin/tenants after change")
 
 	// Old password is dead, new password logs in.
 	admin.logout().requireStatus(t, http.StatusFound, "POST /logout").
