@@ -5634,3 +5634,86 @@ label:has(input[required]) > .password-field { margin-top: var(--space-1); }
   .shell-user-menu .shell-drawer { width: min(14rem, calc(100vw - 3rem)); }
   .shell-notifications .shell-drawer { width: min(20rem, calc(100vw - 3rem)); }
 }
+
+/* ---- Invoices table fits its card (owner round 2026-12-23) ------
+   The generic .table-wrap table rule (width: max-content;
+   min-width: 100%) let this 8-column table outgrow its card with
+   realistic long data (long customer name, million-scale amounts:
+   1168px in a 990px card at 1280, measured headless), clipping the
+   inline-end المتبقي column behind a thin internal scrollbar even
+   on a wide desktop. This table instead always fits the card:
+   fixed layout at the card width, pinned column shares, and
+   headers/cells wrap; at phone width each row becomes a labelled
+   card (below). RTL order is the
+   markup order, unchanged. Guard:
+   TestInvoicesTableFitsItsCard (+ mutations). */
+body.invoices-page .table-wrap table.invoices-table {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  table-layout: fixed;
+}
+body.invoices-page .invoices-table thead th,
+body.invoices-page .invoices-table tbody td {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+/* Numbers/dates may break mid-token rather than force the table
+   wide; Arabic words wrap whole first. */
+body.invoices-page .invoices-table td.num { overflow-wrap: anywhere; }
+/* Column shares (fixed layout reads the first row): number,
+   customer, status, payment, date, grand, paid, balance. */
+body.invoices-page .invoices-table th:nth-child(1) { width: 9%; }
+body.invoices-page .invoices-table th:nth-child(2) { width: 19%; }
+body.invoices-page .invoices-table th:nth-child(3) { width: 11%; }
+body.invoices-page .invoices-table th:nth-child(4) { width: 11%; }
+body.invoices-page .invoices-table th:nth-child(5) { width: 14%; }
+body.invoices-page .invoices-table th:nth-child(6) { width: 12%; }
+body.invoices-page .invoices-table th:nth-child(7) { width: 12%; }
+body.invoices-page .invoices-table th:nth-child(8) { width: 12%; }
+@media (max-width: 40rem) {
+  /* Phone: eight columns cannot stay readable side by side at
+     390px, so each invoice becomes a labelled card row — every
+     field reachable with its header as the row label, nothing
+     clipped or hidden behind a sideways scroll. The thead stays
+     in the accessibility tree (clipped, not display:none). */
+  body.invoices-page .invoices-table,
+  body.invoices-page .invoices-table tbody,
+  body.invoices-page .invoices-table tr,
+  body.invoices-page .invoices-table td { display: block; }
+  body.invoices-page .invoices-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  body.invoices-page .invoices-table tbody tr {
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+  }
+  body.invoices-page .invoices-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-4);
+    padding-block: var(--space-1);
+    padding-inline: 0;
+    border-bottom: none;
+    text-align: end;
+  }
+  body.invoices-page .invoices-table tbody td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--color-text-muted);
+    text-align: start;
+  }
+  /* .num cells are direction:ltr for decimal alignment in the
+     table; in a card row the label must stay at the inline start. */
+  body.invoices-page .invoices-table tbody td.num { direction: rtl; }
+  body.invoices-page .invoices-table tbody tr.empty-row td {
+    display: block;
+    text-align: center;
+  }
+  body.invoices-page .invoices-table tbody tr.empty-row td::before { content: none; }
+}

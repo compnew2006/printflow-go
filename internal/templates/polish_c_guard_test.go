@@ -52,7 +52,7 @@ func TestUIPolishGroupC(t *testing.T) {
 		"treasury date":     {TreasuryHTML, `<td class="num"><bdi>{{.CreatedAt}}</bdi></td>`},
 		"treasury balance":  {TreasuryHTML, `<td class="num">{{.Balance}}</td>`},
 		"expenses date":     {ExpensesHTML, `<td class="num"><bdi>{{.SpentAt}}</bdi></td>`},
-		"invoices date":     {InvoicesHTML, `<td class="num"><bdi>{{.IssuedAt}}</bdi></td>`},
+		"invoices date":     {InvoicesHTML, `<td class="num" data-label="التاريخ"><bdi>{{.IssuedAt}}</bdi></td>`},
 		"settings percent":  {SettingsCenterHTML, `<span class="pct">{{.SetupPercent}}%</span>`},
 		"numbering preview": {SettingsCenterHTML, `<strong class="bidi-ltr">{{.InvoicePreview}}</strong>`},
 		"workorder vat":     {WorkOrderHTML, `<span class="pct">14%</span>`},

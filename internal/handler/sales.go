@@ -271,6 +271,10 @@ type invoicesListPage struct {
 	// CollectionRate is collected / (collected + receivable) as a
 	// whole percent, "" when both are zero.
 	CollectionRate string
+	// CurrencySymbol is the tenant's configured symbol, shown
+	// beside the KPI amounts and in the money column headers
+	// (never a hardcoded جنيه).
+	CurrencySymbol string
 }
 
 const invoicesPageSize = 20
@@ -328,7 +332,8 @@ func (s *Server) InvoicesList(w http.ResponseWriter, r *http.Request) {
 			Tab: tab, Query: q, Total: total, Page: page,
 			Receivable: kpi.Receivable.String(), Collected: kpi.Collected.String(),
 			OpenCount: kpi.OpenCount, Overdue: kpi.Overdue.String(),
-			OverdueCount: kpi.OverdueCount,
+			OverdueCount:   kpi.OverdueCount,
+			CurrencySymbol: currencySymbolFor(r, st),
 		}
 		if denom := kpi.Collected + kpi.Receivable; denom > 0 {
 			data.CollectionRate = strconv.FormatInt(int64(kpi.Collected)*100/int64(denom), 10) + "%"

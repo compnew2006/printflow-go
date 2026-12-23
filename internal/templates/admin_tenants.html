@@ -66,11 +66,12 @@
 <label>أقصى عدد موظفين
 <input type="number" name="max_employees" min="0" step="1" value="{{.Limits.MaxEmployees}}" required>
 </label>
-<label>أقصى مساحة رفع (بايت)
-<input type="number" name="max_storage_bytes" min="0" step="1" value="{{.Limits.MaxStorageBytes}}" required>
+<label>أقصى مساحة رفع (ميجا) — حاليًا {{.StorageLabel}}
+<input type="number" name="max_storage_mb" min="0" step="any" value="{{.StorageMB}}" required>
+<small>1024 ميجا = 1 جيجا</small>
 </label>
-<label>أقصى حجم ملف (بايت)
-<input type="number" name="max_file_bytes" min="0" step="1" value="{{.Limits.MaxFileBytes}}" required>
+<label>أقصى حجم ملف (ميجا) — حاليًا {{.FileLabel}}
+<input type="number" name="max_file_mb" min="0" step="any" value="{{.FileMB}}" required>
 </label>
 </div>
 <button type="submit">حفظ الحدود</button>

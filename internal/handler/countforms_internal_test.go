@@ -11,7 +11,7 @@ import (
 func TestBuildReportsPageCountLabels(t *testing.T) {
 	page := buildReportsPage(
 		store.MonthlySummary{CostUnknownLines: 4, ExpensesNoWalletCount: 2},
-		store.MonthlySummary{}, "", "", store.BranchScope{},
+		store.MonthlySummary{}, "", "", store.BranchScope{}, "جنيه",
 	)
 	if page.CostUnknownLabel != "4 بنود" {
 		t.Errorf("CostUnknownLabel = %q, want %q", page.CostUnknownLabel, "4 بنود")
