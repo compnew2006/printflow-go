@@ -254,8 +254,8 @@ func TestScenarioBatch3_Employees_AttendanceStubHonesty(t *testing.T) {
 	}).requireStatus(t, http.StatusSeeOther, "POST /employees")
 	owner.get("/employees").requireStatus(t, http.StatusOK, "employees after create").
 		requireContains(t, "عامل المطبعة", "employee listed").
-		requireContains(t, "<td>8000.00</td>", "employee salary").
-		requireContains(t, "<td>33.33</td>", "hourly rate 8000/30/8")
+		requireContains(t, "<td class=\"num\">8000.00</td>", "employee salary").
+		requireContains(t, "<td class=\"num\">33.33</td>", "hourly rate 8000/30/8")
 
 	// Attendance stub: no file → Arabic refusal.
 	owner.get("/employees").requireStatus(t, http.StatusOK, "GET /employees before attendance")

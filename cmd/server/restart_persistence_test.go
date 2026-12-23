@@ -204,7 +204,7 @@ func TestDataDirRestartPersistence(t *testing.T) {
 	}).requireStatus(t, http.StatusSeeOther, "link invoice customer")
 	scenarioFinalise(t, owner, invoiceID)
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "finalised invoice").
-		requireContains(t, "رقم الفاتورة: 1", "finalised invoice").
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "finalised invoice").
 		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "finalised invoice")
 	owner.post("/invoices/"+invoiceID+"/payments", url.Values{
 		"amount": {"50.00"}, "method": {"cash"}, "wallet": {wallet[1]},
@@ -253,7 +253,7 @@ func TestDataDirRestartPersistence(t *testing.T) {
 		requireContains(t, customerTel, "customer profile after restart").
 		requireContains(t, "الرصيد: <strong>64.00 جنيه</strong>", "customer balance after restart")
 	owner2.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "invoice after restart").
-		requireContains(t, "رقم الفاتورة: 1", "invoice after restart").
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "invoice after restart").
 		requireContains(t, "الحالة: مقفولة", "invoice after restart").
 		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "invoice after restart").
 		requireContains(t, "المدفوع: 50.00 جنيه", "invoice after restart").
