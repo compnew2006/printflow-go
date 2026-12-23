@@ -325,6 +325,7 @@ td, .kpi-value, .totals, .price, input[type="number"] {
      the PR-B backdrop fade would otherwise run full duration. */
   *, *::before, *::after, dialog::backdrop {
     transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
     animation-duration: .01ms !important;
     /* Zero delay too: a delay defeats reduced motion (wait,
        then animate) even with the duration collapsed. */
@@ -3626,6 +3627,16 @@ dialog {
    of controls plus the search row, nothing wraps mid-control. */
 @media (max-width: 40rem) {
   .shell-apps-label, .shell-current-app { display: none; }
+  /* Icon-only launcher is still a touch target: with the label
+     hidden it measured ~31x40 at 390px, under the 44px floor.
+     --touch-min (2.75rem) on both axes, icon centred; the bar
+     wraps between controls, so the wider summary cannot push
+     the page sideways (measured 390 font16/18, PR-E). */
+  .shell-apps summary {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    justify-content: center;
+  }
   .shell-topbar { gap: var(--space-2); padding-inline: var(--space-3); }
   .shell-menu-btn, .shell-prefs summary,
   .shell-apps summary, .shell-notifications summary,

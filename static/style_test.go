@@ -500,12 +500,7 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 			continue
 		}
 		lifts++
-		hoverGated := false
-		for _, m := range r.media {
-			if strings.Contains(m, "(hover: hover)") && strings.Contains(m, "(pointer: fine)") {
-				hoverGated = true
-			}
-		}
+		hoverGated := ruleFinePointerGated(r)
 		if !hoverGated {
 			t.Errorf("hover lift %q is not inside @media (hover: hover) and (pointer: fine) (media: %v)",
 				r.selector, r.media)
@@ -545,12 +540,7 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	const hoverBtnClass = ".btn:not(.btn-ghost):not(:disabled):not([aria-disabled=\"true\"]):hover"
 	hoverShadowPinned, pressShadowPinned := false, false
 	for _, r := range rules {
-		hoverGated := false
-		for _, m := range r.media {
-			if strings.Contains(m, "(hover: hover)") && strings.Contains(m, "(pointer: fine)") {
-				hoverGated = true
-			}
-		}
+		hoverGated := ruleFinePointerGated(r)
 		if hoverGated && !strings.Contains(r.selector, ":active") &&
 			strings.Contains(r.selector, hoverBtn) &&
 			strings.Contains(r.selector, hoverBtnClass) &&
@@ -652,12 +642,7 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 		if !realShadow {
 			continue
 		}
-		hoverGated := false
-		for _, m := range r.media {
-			if strings.Contains(m, "(hover: hover)") && strings.Contains(m, "(pointer: fine)") {
-				hoverGated = true
-			}
-		}
+		hoverGated := ruleFinePointerGated(r)
 		for _, part := range splitSelectors(r.selector) {
 			positive := stripNot(part)
 			if !strings.Contains(part, ":hover") || !buttonish.MatchString(positive) {
@@ -747,22 +732,14 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 		}
 	}
 
-	// Motion is transform/opacity/paint only: no transition in
-	// the whole sheet animates a layout property. (Existing
-	// transitions already fit this list, so pin it globally.)
-	safe := map[string]bool{
-		"color": true, "background": true, "background-color": true,
-		"border-color": true, "box-shadow": true,
-		"transform": true, "opacity": true,
-	}
-	decl := regexp.MustCompile(`(?m)^\s*transition:\s*([^;]+);`)
-	for _, m := range decl.FindAllStringSubmatch(StyleCSS, -1) {
-		for _, part := range strings.Split(m[1], ",") {
-			prop := strings.Fields(strings.TrimSpace(part))
-			if len(prop) == 0 || !safe[prop[0]] {
-				t.Errorf("transition animates unsafe property in %q", strings.TrimSpace(part))
-			}
-		}
+	// Motion is transform/opacity/paint only, hover lift/shadow
+	// is fine-pointer gated, and the reduced-motion kill switch
+	// covers ::backdrop — general form in motionGuardViolations
+	// (PR-E: the shorthand-only transition scan, the substring
+	// hover-media check, and the selector-blind kill-switch
+	// check each let a mutation through; see the mutation test).
+	for _, v := range motionGuardViolations(t, StyleCSS) {
+		t.Error(v)
 	}
 }
 
@@ -1168,7 +1145,15 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 					violations = append(violations, "reduced-motion rule "+r.selector+" has unpinned animation declaration "+p[1]+prop+": "+value)
 					continue
 				}
-				killSeen[prop] = true
+				// Coverage, not just presence (PR-E): the pin
+				// only counts on the full kill-switch selector.
+				// Moving animation-duration to a
+				// *,*::before,*::after rule without
+				// dialog::backdrop left the backdrop fade at
+				// full duration while this check still passed.
+				if killSwitchSelector(r.selector) {
+					killSeen[prop] = true
+				}
 			}
 			continue
 		}
@@ -1257,4 +1242,415 @@ func cssRules(t *testing.T, css string) []cssRule {
 		t.Fatalf("unbalanced { in stylesheet: %v", stack)
 	}
 	return rules
+}
+
+// ---- Open-UI polish PR-E: motion guard hardening (2026-12-23) ----
+// Instinct's partial evaluation of #267+#268 failed the guard
+// criterion (P2): five mutations passed every guard undetected.
+// Each was reproduced against the pre-PR-E sheet first (all five
+// green), then closed here and in the POS cart guard:
+//  1. hover media AND -> comma/or: the gate check was two
+//     substring Contains, so "@media (hover: hover),
+//     (pointer: fine)" — hover lift on coarse pointers, shadow
+//     on no-hover devices — passed. The prelude must now be the
+//     exact conjunction, either order, nothing else.
+//  2. animation-duration split into a reduced-motion rule
+//     without dialog::backdrop: presence was checked, coverage
+//     was not, so the backdrop fade kept full duration. Every
+//     kill-switch pin must now sit on the full selector
+//     *,*::before,*::after,dialog::backdrop.
+//  3. .report-index-card:hover shadow outside any media query:
+//     only buttons and the base .tile:hover were checked. Any
+//     :hover rule carrying a real box-shadow or a lift transform
+//     must now be fine-pointer gated; colour-only hovers stay
+//     unconditional (they cannot stick lifted on touch).
+//  4. transition-property: width via longhand: only the
+//     shorthand was scanned, and only at line start. Longhands
+//     (and vendor prefixes) are now banned outside the kill
+//     switch, like animation longhands in PR-B, and the
+//     shorthand property list is validated from parsed rules.
+//  5. overflow-x: clip on the POS cart: closed in
+//     internal/templates (pos_cart_mobile_test.go).
+// Plus the phone apps launcher: icon-only at <=40rem it measured
+// ~31x40 at 390px, under the 44px touch floor; it now carries
+// --touch-min on both axes in that breakpoint (pinned below,
+// measured headless at 390 font16/18).
+
+// finePointerHoverMediaRe is the exact conjunction — both
+// features required, either order, no comma list, no `or`, no
+// extra feature. A substring check cannot tell AND from OR.
+var finePointerHoverMediaRe = regexp.MustCompile(
+	`(?i)^@media\s*\(\s*(?:hover\s*:\s*hover\s*\)\s+and\s+\(\s*pointer\s*:\s*fine|pointer\s*:\s*fine\s*\)\s+and\s+\(\s*hover\s*:\s*hover)\s*\)$`)
+
+func ruleFinePointerGated(r cssRule) bool {
+	for _, m := range r.media {
+		if finePointerHoverMediaRe.MatchString(strings.Join(strings.Fields(m), " ")) {
+			return true
+		}
+	}
+	return false
+}
+
+// splitTopLevel splits on sep outside parentheses, so
+// cubic-bezier(.22, 1, .36, 1) and :not(.a, .b) stay whole.
+func splitTopLevel(s string, sep byte) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		default:
+			if s[i] == sep && depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
+}
+
+type cssDecl struct{ prop, value string }
+
+func cssDecls(body string) []cssDecl {
+	var decls []cssDecl
+	for _, part := range splitTopLevel(body, ';') {
+		prop, value, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		decls = append(decls, cssDecl{
+			prop:  strings.ToLower(strings.TrimSpace(prop)),
+			value: strings.Join(strings.Fields(value), " "),
+		})
+	}
+	return decls
+}
+
+var (
+	// A hover lift: upward translate or scale above 1. Press
+	// scale (.98/.99) and translateY(0/+1px) are not lifts —
+	// press feedback is meant for touch.
+	hoverLiftRe = regexp.MustCompile(`(?i)translateY\(\s*-|translate\(\s*[^,)]*,\s*-|scale[xy]?\(\s*(?:[2-9]|1\.\d*[1-9])`)
+	reducedRe   = regexp.MustCompile(`(?i)prefers-reduced-motion\s*:\s*reduce`)
+)
+
+func ruleReducedMotion(r cssRule) bool {
+	for _, m := range r.media {
+		if reducedRe.MatchString(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// hoverLiftShadowViolations: every :hover rule with a real
+// box-shadow or a lift transform must sit inside the exact
+// fine-pointer conjunction. Colour/background/border hovers are
+// unrestricted. A shadow/transform the element already carries
+// at rest (same selector without :hover, same value, applying
+// at every width or in the same media) is not hover-introduced
+// — the active tab pill pins its resting shadow in :hover too
+// so a:hover cannot strip it — but deepening it on hover
+// (different value) is gated like any other hover shadow. At
+// least one gated lift/shadow must exist, so deleting the
+// block is caught too.
+func hoverLiftShadowViolations(t *testing.T, css string) []string {
+	t.Helper()
+	rules := cssRules(t, css)
+	liftShadowDecl := func(d cssDecl) bool {
+		switch d.prop {
+		case "box-shadow":
+			return strings.TrimSuffix(d.value, " !important") != "none"
+		case "transform":
+			return hoverLiftRe.MatchString(d.value)
+		}
+		return false
+	}
+	// Resting lift/shadow declarations by selector + media.
+	resting := map[string]bool{}
+	for _, r := range rules {
+		for _, part := range splitTopLevel(r.selector, ',') {
+			part = strings.TrimSpace(part)
+			if strings.Contains(part, ":hover") {
+				continue
+			}
+			for _, d := range cssDecls(r.body) {
+				if liftShadowDecl(d) {
+					resting[part+"\x00"+strings.Join(r.media, "|")+"\x00"+d.prop+":"+d.value] = true
+				}
+			}
+		}
+	}
+	var violations []string
+	gated := 0
+	for _, r := range rules {
+		if !strings.Contains(r.selector, ":hover") {
+			continue
+		}
+		var decls []cssDecl
+		for _, d := range cssDecls(r.body) {
+			if liftShadowDecl(d) {
+				decls = append(decls, d)
+			}
+		}
+		if len(decls) == 0 {
+			continue
+		}
+		if ruleFinePointerGated(r) {
+			gated++
+			continue
+		}
+		for _, part := range splitTopLevel(r.selector, ',') {
+			part = strings.TrimSpace(part)
+			if !strings.Contains(part, ":hover") {
+				continue
+			}
+			base := strings.ReplaceAll(part, ":hover", "")
+			for _, d := range decls {
+				if resting[base+"\x00\x00"+d.prop+":"+d.value] ||
+					resting[base+"\x00"+strings.Join(r.media, "|")+"\x00"+d.prop+":"+d.value] {
+					continue // already the resting state
+				}
+				violations = append(violations, "hover lift/shadow "+part+" ("+d.prop+": "+d.value+
+					") is not inside the exact @media (hover: hover) and (pointer: fine) conjunction (media: "+
+					strings.Join(r.media, " | ")+"); on touch it would stick after a tap")
+			}
+		}
+	}
+	if gated == 0 {
+		violations = append(violations, "no fine-pointer-gated hover lift/shadow rule found; tile/report-card lift was lost")
+	}
+	return violations
+}
+
+// killSwitchPins are the reduced-motion declarations that must
+// cover every animated surface, ::backdrop included. Delay is
+// zeroed for transitions as well as animations: a delay defeats
+// reduced motion (wait, then animate) even collapsed.
+var killSwitchPins = map[string]string{
+	"transition-duration":       ".01ms !important",
+	"transition-delay":          "0ms !important",
+	"animation-duration":        ".01ms !important",
+	"animation-delay":           "0ms !important",
+	"animation-iteration-count": "1 !important",
+	"scroll-behavior":           "auto !important",
+}
+
+// killSwitchSelector reports whether sel is exactly the full
+// kill-switch selector set — * alone does not match
+// dialog::backdrop, and a split rule that drops it leaves the
+// backdrop fade running (mutation 2).
+func killSwitchSelector(sel string) bool {
+	want := map[string]bool{
+		"*": true, "*::before": true, "*::after": true,
+		"dialog::backdrop": true,
+	}
+	parts := splitTopLevel(sel, ',')
+	if len(parts) != len(want) {
+		return false
+	}
+	for _, p := range parts {
+		if !want[strings.TrimSpace(p)] {
+			return false
+		}
+	}
+	return true
+}
+
+func reducedMotionKillSwitchViolations(t *testing.T, css string) []string {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, r := range cssRules(t, css) {
+		if !ruleReducedMotion(r) || !killSwitchSelector(r.selector) {
+			continue
+		}
+		for _, d := range cssDecls(r.body) {
+			if killSwitchPins[d.prop] == d.value {
+				seen[d.prop] = true
+			}
+		}
+	}
+	var violations []string
+	for prop, value := range killSwitchPins {
+		if !seen[prop] {
+			violations = append(violations, "reduced-motion kill switch missing "+prop+": "+value+
+				" on *, *::before, *::after, dialog::backdrop (a split rule without ::backdrop does not cover the backdrop fade)")
+		}
+	}
+	return violations
+}
+
+var transitionPropRe = regexp.MustCompile(`^(-(?:webkit|moz|ms|o)-)?transition(-[a-z-]+)?$`)
+
+// transitionGuardViolations: motion is transform/opacity/paint
+// only. The shorthand's property list is validated from parsed
+// rules (the old line-anchored scan missed inline rules), and
+// longhands/vendor prefixes are banned outside the kill switch
+// — transition-property: width would otherwise animate layout
+// while the shorthand scan stayed green (mutation 4).
+func transitionGuardViolations(t *testing.T, css string) []string {
+	t.Helper()
+	safe := map[string]bool{
+		"color": true, "background": true, "background-color": true,
+		"border-color": true, "box-shadow": true,
+		"transform": true, "opacity": true, "none": true,
+	}
+	var violations []string
+	for _, r := range cssRules(t, css) {
+		for _, d := range cssDecls(r.body) {
+			m := transitionPropRe.FindStringSubmatch(d.prop)
+			if m == nil {
+				continue
+			}
+			if m[1] != "" {
+				violations = append(violations, "rule "+r.selector+" uses vendor-prefixed "+d.prop)
+				continue
+			}
+			if m[2] != "" { // longhand
+				if ruleReducedMotion(r) && killSwitchSelector(r.selector) &&
+					killSwitchPins[d.prop] == d.value {
+					continue
+				}
+				violations = append(violations, "rule "+r.selector+" uses transition longhand "+d.prop+
+					" outside the reduced-motion kill switch (only the validated shorthand may transition)")
+				continue
+			}
+			for _, part := range splitTopLevel(d.value, ',') {
+				fields := strings.Fields(part)
+				if len(fields) == 0 || !safe[strings.ToLower(fields[0])] {
+					violations = append(violations, "rule "+r.selector+
+						" transition animates unsafe property in "+strings.TrimSpace(part))
+				}
+			}
+		}
+	}
+	return violations
+}
+
+func motionGuardViolations(t *testing.T, css string) []string {
+	t.Helper()
+	violations := hoverLiftShadowViolations(t, css)
+	violations = append(violations, reducedMotionKillSwitchViolations(t, css)...)
+	violations = append(violations, transitionGuardViolations(t, css)...)
+	return violations
+}
+
+// The phone apps launcher is icon-only at <=40rem (label
+// hidden); without an explicit floor it measured ~31x40 at
+// 390px. Pin --touch-min (2.75rem = 44px at font16) on both
+// axes in that breakpoint.
+func TestStyleAppsLauncherTouchTarget(t *testing.T) {
+	if !strings.Contains(StyleCSS, ".shell-apps-label, .shell-current-app { display: none; }") {
+		t.Errorf("phone breakpoint no longer hides the apps label; re-measure the launcher target")
+	}
+	found := false
+	for _, r := range cssRules(t, StyleCSS) {
+		if r.selector != ".shell-apps summary" {
+			continue
+		}
+		for _, m := range r.media {
+			if strings.Join(strings.Fields(m), " ") != "@media (max-width: 40rem)" {
+				continue
+			}
+			found = true
+			for _, want := range []string{
+				"min-width: var(--touch-min);",
+				"min-height: var(--touch-min);",
+				"justify-content: center;",
+			} {
+				if !strings.Contains(r.body, want) {
+					t.Errorf("phone .shell-apps summary missing %q (icon-only target under 44px): %s", want, r.body)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no .shell-apps summary rule in @media (max-width: 40rem); icon-only launcher has no 44px floor")
+	}
+}
+
+// The hardened guard itself is mutation-tested with the five
+// Instinct mutations (1-4 here, 5 in the cart guard) plus their
+// spelling variants. Every bad sheet must fail; colour-only
+// hovers, press scale, and the reversed conjunction order must
+// not false-positive.
+func TestStyleMotionGuardHardeningMutations(t *testing.T) {
+	rep := func(old, new string) string {
+		if !strings.Contains(StyleCSS, old) {
+			t.Fatalf("mutation anchor %q not in style.css", old)
+		}
+		return strings.Replace(StyleCSS, old, new, 1)
+	}
+	// Move one kill-switch declaration into a split rule that
+	// drops dialog::backdrop (mutation 2's shape).
+	splitKill := func(decl string) string {
+		css := rep("    "+decl+"\n", "")
+		anchor := "  /* Press/hover transforms off entirely"
+		if !strings.Contains(css, anchor) {
+			t.Fatalf("kill-switch anchor not in style.css")
+		}
+		return strings.Replace(css, anchor,
+			"  *, *::before, *::after {\n    "+decl+"\n  }\n"+anchor, 1)
+	}
+	bad := map[string]string{
+		// 1. AND -> OR/comma/partial conjunction.
+		"hover media comma":         rep("@media (hover: hover) and (pointer: fine) {", "@media (hover: hover), (pointer: fine) {"),
+		"hover media or":            rep("@media (hover: hover) and (pointer: fine) {", "@media (hover: hover) or (pointer: fine) {"),
+		"hover media hover only":    rep("@media (hover: hover) and (pointer: fine) {", "@media (hover: hover) {"),
+		"hover media pointer only":  rep("@media (hover: hover) and (pointer: fine) {", "@media (pointer: fine) {"),
+		"hover media extra feature": rep("@media (hover: hover) and (pointer: fine) {", "@media (hover: hover) and (pointer: fine) and (min-width: 40rem) {"),
+		"hover media screen prefix": rep("@media (hover: hover) and (pointer: fine) {", "@media screen and (hover: hover) and (pointer: fine) {"),
+		// 2. Kill-switch pins split off ::backdrop.
+		"animation-duration split":     splitKill("animation-duration: .01ms !important;"),
+		"transition-duration split":    splitKill("transition-duration: .01ms !important;"),
+		"transition-delay split":       splitKill("transition-delay: 0ms !important;"),
+		"animation-delay split":        splitKill("animation-delay: 0ms !important;"),
+		"animation-iteration split":    splitKill("animation-iteration-count: 1 !important;"),
+		"kill switch backdrop only":    rep("*, *::before, *::after, dialog::backdrop {", "dialog::backdrop {"),
+		"kill switch backdrop dropped": rep("*, *::before, *::after, dialog::backdrop {", "*, *::before, *::after {"),
+		// 3. Ungated hover shadow/lift on any surface.
+		"report card hover shadow":    StyleCSS + "\n.report-index-card:hover { box-shadow: var(--shadow-md); }",
+		"report card hover lift":      StyleCSS + "\n.report-index-card:hover { transform: translateY(-1px); }",
+		"tile hover shadow":           StyleCSS + "\n.tile:hover { box-shadow: var(--shadow-md); }",
+		"chip hover lift":             StyleCSS + "\n.shell-chip:hover { transform: translateY(-1px); }",
+		"chip hover scale up":         StyleCSS + "\n.shell-chip:hover { transform: scale(1.05); }",
+		"button hover shadow":         StyleCSS + "\n.btn:hover { box-shadow: var(--shadow-sm); }",
+		"hover shadow in width media": StyleCSS + "\n@media (min-width: 40rem) { .report-index-card:hover { box-shadow: var(--shadow-md); } }",
+		"hover shadow deepened":       StyleCSS + "\n.report-index-card { box-shadow: var(--shadow-sm); }\n.report-index-card:hover { box-shadow: var(--shadow-md); }",
+		// 4. Transition longhands / unsafe shorthand.
+		"transition-property width":          StyleCSS + "\n.tile { transition-property: width; transition-duration: 1s; }",
+		"transition-duration longhand":       StyleCSS + "\n.tile { transition-duration: 1s; }",
+		"transition-delay longhand":          StyleCSS + "\n.tile { transition-delay: 1s; }",
+		"transition-timing longhand":         StyleCSS + "\n.tile { transition-timing-function: linear; }",
+		"transition vendor longhand":         StyleCSS + "\n.tile { -webkit-transition-property: width; }",
+		"transition shorthand width":         StyleCSS + "\n.tile { transition: width 1s; }",
+		"transition shorthand all":           StyleCSS + "\n.tile { transition: all 1s; }",
+		"transition shorthand inline height": StyleCSS + "\n.tile{transition:height 1s}",
+	}
+	for name, css := range bad {
+		got := motionGuardViolations(t, css)
+		got = append(got, settleAnimationViolations(t, css)...)
+		if len(got) == 0 {
+			t.Errorf("%s: mutation not caught", name)
+		}
+	}
+	good := map[string]string{
+		"colour hover":                StyleCSS + "\n.report-index-card:hover { border-color: var(--color-accent); }",
+		"shadow none hover":           StyleCSS + "\n.tile:hover { box-shadow: none; }",
+		"press scale hover":           StyleCSS + "\n.tile:hover:active { transform: scale(.99); }",
+		"transition opacity":          StyleCSS + "\n.tile { transition: opacity var(--duration-base) var(--ease-out); }",
+		"comment only":                StyleCSS + "\n/* .tile:hover{box-shadow:x} transition-property: width; @media (hover:hover), (pointer:fine) {} */",
+		"reversed conjunction":        rep("@media (hover: hover) and (pointer: fine) {", "@media (pointer: fine) and (hover: hover) {"),
+		"redundant partial kill rule": StyleCSS + "\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }",
+	}
+	for name, css := range good {
+		got := motionGuardViolations(t, css)
+		got = append(got, settleAnimationViolations(t, css)...)
+		if len(got) != 0 {
+			t.Errorf("%s: false positive %v", name, got)
+		}
+	}
 }
