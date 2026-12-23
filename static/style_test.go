@@ -414,3 +414,211 @@ func TestStyleInvoicesKPIAndSuppliersFormCell(t *testing.T) {
 		}
 	}
 }
+
+// Open-UI polish PR-A (2026-12-23): motion + press feedback.
+// Interaction patterns adapted to PrintFlow's own tokens (the
+// upstream gallery carries no licence, so no code/text/assets/
+// colours were copied). One ease-out, short durations, no
+// bounce/overshoot; press feedback is a transform on every
+// tappable surface; hover lift exists only where a fine pointer
+// can actually hover; reduced-motion neutralises the press
+// transforms themselves (not just their duration), scoped to
+// the press selectors so positioning transforms (toggle knob,
+// summary chevrons) keep working.
+func TestStyleMotionPressFeedback(t *testing.T) {
+	// Motion tokens pinned; the single cubic-bezier in the file
+	// is the ease-out token (no bounce/overshoot curve anywhere).
+	for _, want := range []string{
+		"--ease-out: cubic-bezier(.22, 1, .36, 1);",
+		"--duration-fast: 120ms;",
+		"--duration-base: 180ms;",
+		"--press-scale: .98;",
+		"--press-scale-lg: .99;",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing motion token %q", want)
+		}
+	}
+	if n := strings.Count(StyleCSS, "cubic-bezier("); n != 1 {
+		t.Errorf("style.css has %d cubic-bezier curves, want exactly 1 (--ease-out, no bounce)", n)
+	}
+	if strings.Contains(StyleCSS, "@keyframes") {
+		t.Errorf("style.css gained @keyframes; motion stays transition-only")
+	}
+
+	// Press feedback on every tappable surface. Buttons keep
+	// their 1px settle and add the scale; large link cards use
+	// the gentler large scale; .kpi-card/.pos-card are not
+	// interactive (the POS card's add button is a <button>), so
+	// they deliberately carry no press transform.
+	for _, want := range []string{
+		"transform: translateY(1px) scale(var(--press-scale));",
+		".tile:active { transform: translateY(0) scale(var(--press-scale-lg)); }",
+		".report-index-card:active { transform: scale(var(--press-scale-lg)); }",
+		".filters a:active, .tabs a:active, .shell-chip:active,",
+		".shell-nav-link:active, .shell-app:active, a.badge:active,",
+		"body.pos-page .pos-nav a:active, body.pos-page .pos-shift-chips a:active,",
+		"body.pos-page .pos-category-chips a:active,",
+		".shell-apps summary:active, .shell-notifications summary:active,",
+		".shell-user-menu summary:active, .shell-prefs summary:active {",
+		"transform: scale(var(--press-scale));",
+		"body.pos-page .pos-numpad button:active {",
+		// Centre origin is direction-neutral, so press scale
+		// needs no RTL mirror.
+		"transform-origin: center;",
+		".tile:hover:active, .report-index-card:hover:active {",
+		// Disabled controls never move.
+		"button:disabled, .btn:disabled, .btn[aria-disabled=\"true\"] {",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing press-feedback rule %q", want)
+		}
+	}
+	if i := strings.Index(StyleCSS, "button:disabled, .btn:disabled"); i < 0 ||
+		!strings.Contains(StyleCSS[i:i+400], "transform: none;") {
+		t.Errorf("disabled buttons no longer pin transform: none")
+	}
+
+	rules := cssRules(t, StyleCSS)
+
+	// Hover lift (upward translate) only inside a fine-pointer
+	// hover media query — on touch it would stick after a tap.
+	lifts := 0
+	for _, r := range rules {
+		if !strings.Contains(r.selector, ":hover") ||
+			!regexp.MustCompile(`transform:[^;]*translateY\(-`).MatchString(r.body) {
+			continue
+		}
+		lifts++
+		hoverGated := false
+		for _, m := range r.media {
+			if strings.Contains(m, "(hover: hover)") && strings.Contains(m, "(pointer: fine)") {
+				hoverGated = true
+			}
+		}
+		if !hoverGated {
+			t.Errorf("hover lift %q is not inside @media (hover: hover) and (pointer: fine) (media: %v)",
+				r.selector, r.media)
+		}
+	}
+	if lifts == 0 {
+		t.Errorf("no hover-lift rule found; tile/report-card lift was lost")
+	}
+	// The base .tile:hover keeps colour only — no transform,
+	// no shadow — so touch taps do not stick lifted.
+	for _, r := range rules {
+		if r.selector == ".tile:hover" && len(r.media) == 0 &&
+			(strings.Contains(r.body, "transform:") || strings.Contains(r.body, "box-shadow:")) {
+			t.Errorf("base .tile:hover still lifts unconditionally: %s", r.body)
+		}
+		if r.selector == "button:hover, .btn:hover, .btn-primary:hover" &&
+			strings.Contains(r.body, "box-shadow:") {
+			t.Errorf("base button hover still shadows unconditionally (sticky on touch): %s", r.body)
+		}
+	}
+
+	// Reduced motion: durations collapse AND the press/hover
+	// transforms themselves are neutralised, scoped to those
+	// selectors — never a blanket transform:none, which would
+	// break positioning transforms (toggle knob translateY).
+	reduced := ""
+	for _, r := range rules {
+		for _, m := range r.media {
+			if strings.Contains(m, "prefers-reduced-motion: reduce") {
+				reduced += r.selector + " {" + r.body + "}\n"
+				if strings.Contains(r.selector, "*") && strings.Contains(r.body, "transform") {
+					t.Errorf("reduced-motion blanket rule %q touches transform; scope it to press selectors", r.selector)
+				}
+			}
+		}
+	}
+	if reduced == "" {
+		t.Fatalf("no prefers-reduced-motion block found")
+	}
+	for _, want := range []string{
+		"transition-duration: .01ms !important;",
+		"button:active", ".btn:active", ".tile:active", ".tile:hover",
+		".report-index-card:active", ".report-index-card:hover",
+		".filters a:active", ".tabs a:active", ".shell-chip:active",
+		".shell-nav-link:active", ".shell-app:active", "a.badge:active",
+		"body.pos-page .pos-category-chips a:active",
+		"body.pos-page .pos-numpad button:active",
+		"transform: none !important;",
+	} {
+		if !strings.Contains(reduced, want) {
+			t.Errorf("reduced-motion block missing %q", want)
+		}
+	}
+
+	// Motion is transform/opacity/paint only: no transition in
+	// the whole sheet animates a layout property. (Existing
+	// transitions already fit this list, so pin it globally.)
+	safe := map[string]bool{
+		"color": true, "background": true, "background-color": true,
+		"border-color": true, "box-shadow": true,
+		"transform": true, "opacity": true,
+	}
+	decl := regexp.MustCompile(`(?m)^\s*transition:\s*([^;]+);`)
+	for _, m := range decl.FindAllStringSubmatch(StyleCSS, -1) {
+		for _, part := range strings.Split(m[1], ",") {
+			prop := strings.Fields(strings.TrimSpace(part))
+			if len(prop) == 0 || !safe[prop[0]] {
+				t.Errorf("transition animates unsafe property in %q", strings.TrimSpace(part))
+			}
+		}
+	}
+}
+
+type cssRule struct {
+	selector string
+	body     string
+	media    []string // enclosing @media preludes, outermost first
+}
+
+// cssRules flattens the stylesheet into leaf rules with their
+// enclosing @media context. Deliberately small: this sheet has
+// no braces inside strings, so comment-stripping + brace
+// tracking is exact enough for guard tests.
+func cssRules(t *testing.T, css string) []cssRule {
+	t.Helper()
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	var rules []cssRule
+	var stack []string // preludes of open blocks
+	start := 0
+	for i := 0; i < len(css); i++ {
+		switch css[i] {
+		case '{':
+			prelude := strings.TrimSpace(css[start:i])
+			stack = append(stack, prelude)
+			start = i + 1
+		case '}':
+			if len(stack) == 0 {
+				t.Fatalf("unbalanced } at byte %d", i)
+			}
+			prelude := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if !strings.HasPrefix(prelude, "@") {
+				var media []string
+				for _, p := range stack {
+					if strings.HasPrefix(p, "@media") {
+						media = append(media, p)
+					}
+				}
+				rules = append(rules, cssRule{
+					selector: strings.Join(strings.Fields(prelude), " "),
+					body:     css[start:i],
+					media:    media,
+				})
+			}
+			start = i + 1
+		case ';':
+			if len(stack) == 0 {
+				start = i + 1
+			}
+		}
+	}
+	if len(stack) != 0 {
+		t.Fatalf("unbalanced { in stylesheet: %v", stack)
+	}
+	return rules
+}
