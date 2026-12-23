@@ -33,6 +33,14 @@ var KanbanJS string
 //go:embed pos.js
 var PosJS string
 
+// WorkorderJS is the work-order pricing page client (Enter guard on
+// the pricing line forms), served embedded at /static/workorder.js
+// like live.js: same-origin, CSP default-src 'self' allows it and
+// no inline script is needed.
+//
+//go:embed workorder.js
+var WorkorderJS string
+
 // RobotsTXT is the default-deny robots.txt (Task 38), served at
 // /robots.txt unless PRINTFLOW_ROBOTS_ALLOW opens crawling.
 //

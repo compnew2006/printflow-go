@@ -38,6 +38,31 @@ func TestPlatformDashboardPolish(t *testing.T) {
 	if !strings.Contains(html, `kpi-grid kpi-grid--platform`) {
 		t.Errorf("platform KPI grid lacks fixed-column class")
 	}
+	if strings.Contains(html, "لسه مفيش مطابع") {
+		t.Errorf("zero-shop empty state shown while shops exist")
+	}
+	// Tenant accounts keep their shell links.
+	tdb, err := env.reg.DB("aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdb.Exec("UPDATE users SET must_change = 0"); err != nil {
+		t.Fatal(err)
+	}
+	tenantCookie := loginSessionSlug(t, env.ts, "aa", "admin-a", "pass-a")
+	req, _ := http.NewRequest(http.MethodGet, env.ts.URL+"/", nil)
+	req.AddCookie(tenantCookie)
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{`href="/settings"`, `href="/follow-ups"`, `class="tile-grid"`} {
+		if !strings.Contains(string(tbody), want) {
+			t.Errorf("tenant dashboard lost %q", want)
+		}
+	}
 	// Zero tenants: guided empty state with a create CTA.
 	if _, err := env.sysdb.Exec("DELETE FROM tenants"); err != nil {
 		t.Fatal(err)

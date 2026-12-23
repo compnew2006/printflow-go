@@ -92,6 +92,7 @@ type woFinishing struct {
 }
 
 type woLine struct {
+	ID          int64
 	Label       string
 	Qty         int
 	Cost        string
@@ -253,6 +254,69 @@ func (s *Server) WorkOrderAddLine(w http.ResponseWriter, r *http.Request) {
 		}
 		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "",
 			"اتضافت الشغلانة للمسودة", priced.suggestion, priced.warning)
+	})(w, r)
+}
+
+// WorkOrderDeleteLine serves POST /work-orders/new/lines/{lineID}/delete:
+// removes one line from the user's CURRENT draft (live tour
+// 2026-12-23: no visible delete/edit on draft lines — correcting a
+// line is delete + re-add, the pricing forms carry 12 tabs of inputs
+// so an in-place edit form is not a small change). Same gates as
+// adding a line (auth, CSRF, invoices.create). The draft is resolved
+// from the session (never from the form), and the store's guarded
+// delete only fires for a line on that draft while it is still a
+// draft — a finalised invoice's line, another draft's line and an
+// unknown id all refuse with the same clear 422 and delete nothing.
+// No draft is created by a delete attempt.
+func (s *Server) WorkOrderDeleteLine(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user := UserFromContext(r)
+		if err := r.ParseForm(); err != nil {
+			renderForbidden403(w)
+			return
+		}
+		storedToken, err := s.sessionCSRFToken(r)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !auth.ValidateCSRF(storedToken, r.FormValue(auth.CSRFFormField)) {
+			renderForbidden403(w)
+			return
+		}
+		st, sqldb, err := s.workOrderStore(r)
+		if errors.Is(err, errSystemSession) {
+			http.Error(w, "صفحة أوامر الشغل للمطبعات بس — حساب الإدارة العامة مالوش مطبعة", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !requirePermission(w, r, sqldb, "invoices", "create", "مش مسموح لك تعدل بنود الفواتير") {
+			return
+		}
+		lineID, ok := parseIntField(r.PathValue("lineID"))
+		draftID, err := s.currentDraft(r.Context(), st, sqldb, user, false)
+		if err != nil {
+			s.renderWorkOrderStoreError(w, r, st, sqldb, 0, err)
+			return
+		}
+		if !ok || lineID <= 0 || draftID == 0 {
+			s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity,
+				store.ErrInvoiceLineNotInDraft.Error(), "", "", "")
+			return
+		}
+		if err := st.DeleteDraftLine(r.Context(), draftID, int64(lineID), user.ID); err != nil {
+			if errors.Is(err, store.ErrInvoiceLineNotInDraft) || errors.Is(err, store.ErrStorefrontState) {
+				s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusUnprocessableEntity, err.Error(), "", "", "")
+				return
+			}
+			s.renderWorkOrderStoreError(w, r, st, sqldb, draftID, err)
+			return
+		}
+		s.renderWorkOrder(w, r, st, sqldb, draftID, http.StatusOK, "",
+			"اتحذف السطر من المسودة", "", "")
 	})(w, r)
 }
 
@@ -510,7 +574,7 @@ func basisLabel(basis string) string {
 // backfill (same rule as store pricingJSONCost / ListExternalCosts).
 func listDraftLines(ctx context.Context, sqldb *sql.DB, draftID int64) ([]woLine, error) {
 	rows, err := sqldb.QueryContext(ctx,
-		`SELECT label, qty, line_total, pricing_json FROM invoice_lines
+		`SELECT id, label, qty, line_total, pricing_json FROM invoice_lines
 		 WHERE invoice_id = ? ORDER BY id`, draftID)
 	if err != nil {
 		return nil, fmt.Errorf("list draft lines: %w", err)
@@ -519,13 +583,14 @@ func listDraftLines(ctx context.Context, sqldb *sql.DB, draftID int64) ([]woLine
 	var lines []woLine
 	for rows.Next() {
 		var label, pricingJSON string
+		var lineID int64
 		var qty int
 		var lineTotal int64
-		if err := rows.Scan(&label, &qty, &lineTotal, &pricingJSON); err != nil {
+		if err := rows.Scan(&lineID, &label, &qty, &lineTotal, &pricingJSON); err != nil {
 			return nil, fmt.Errorf("scan draft line: %w", err)
 		}
 		line := woLine{
-			Label: label, Qty: qty,
+			ID: lineID, Label: label, Qty: qty,
 			Cost: money.Piaster(lineTotal).String(), AfterProfit: money.Piaster(lineTotal).String(),
 		}
 		var record struct {
