@@ -5701,6 +5701,13 @@ body.invoices-page .invoices-table th:nth-child(8) { width: 12%; }
     padding-inline: 0;
     border-bottom: none;
     text-align: end;
+    /* A long customer name with no spaces is one unbreakable
+       token: break-word only breaks it when it alone exceeds
+       the line, but as a flex item its min-content still
+       forces the card wider than a 390px phone. anywhere
+       shrinks min-content too (and inherits to the ::before
+       label), so the name wraps inside the card. */
+    overflow-wrap: anywhere;
   }
   body.invoices-page .invoices-table tbody td::before {
     content: attr(data-label);

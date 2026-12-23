@@ -171,13 +171,34 @@ func TestAdminTenantsLimitsReadableUnits(t *testing.T) {
 		t.Errorf("legacy byte override = %d, want 12345", lim.MaxStorageBytes)
 	}
 
+	// Boundary: float64(math.MaxInt64) rounds up to 2^63, so
+	// 2^43 = 8796093022208 ميجا is exactly the guard bound and
+	// would overflow int64 bytes to a negative limit. One ميجا
+	// below the bound is the largest whole-ميجا value that fits
+	// and must store exactly.
+	form = url.Values{"max_storage_mb": {"8796093022207"}, "csrf_token": {adminCSRFToken(t, env.ts, cookie)}}
+	resp = postForm(t, env.ts.URL+"/admin/tenants/aa/limits", form, []*http.Cookie{cookie})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("POST limits (one ميجا below overflow bound) = %d, want 302", resp.StatusCode)
+	}
+	lim, err = limits.For(env.sysdb, tenantID(t, env, "aa"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lim.MaxStorageBytes != 8796093022207<<20 {
+		t.Errorf("below-bound override = %d bytes, want %d", lim.MaxStorageBytes, int64(8796093022207)<<20)
+	}
+
 	// Ambiguous (mb + bytes for one limit) and invalid ميجا values
 	// are rejected without writing.
 	for name, form := range map[string]url.Values{
-		"both units": {"max_storage_mb": {"5"}, "max_storage_bytes": {"5"}},
-		"negative":   {"max_file_mb": {"-5"}},
-		"not number": {"max_file_mb": {"abc"}},
-		"huge":       {"max_storage_mb": {"99999999999999999999"}},
+		"both units":             {"max_storage_mb": {"5"}, "max_storage_bytes": {"5"}},
+		"negative":               {"max_file_mb": {"-5"}},
+		"not number":             {"max_file_mb": {"abc"}},
+		"huge":                   {"max_storage_mb": {"99999999999999999999"}},
+		"overflow boundary":      {"max_storage_mb": {"8796093022208"}},
+		"overflow boundary file": {"max_file_mb": {"8796093022208"}},
 	} {
 		form.Set("csrf_token", adminCSRFToken(t, env.ts, cookie))
 		resp = postForm(t, env.ts.URL+"/admin/tenants/aa/limits", form, []*http.Cookie{cookie})
@@ -190,7 +211,7 @@ func TestAdminTenantsLimitsReadableUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lim.MaxStorageBytes != 12345 || lim.MaxFileBytes != 11010048 {
+	if lim.MaxStorageBytes != 8796093022207<<20 || lim.MaxFileBytes != 11010048 {
 		t.Errorf("rejected limits POSTs changed stored limits to %d/%d", lim.MaxStorageBytes, lim.MaxFileBytes)
 	}
 }

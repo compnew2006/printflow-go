@@ -424,7 +424,11 @@ func (s *Server) setTenantLimits(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			mb, err := strconv.ParseFloat(strings.TrimSpace(r.FormValue(key)), 64)
-			if err != nil || mb < 0 || math.IsNaN(mb) || math.IsInf(mb, 0) || mb > float64(math.MaxInt64)/(1<<20) {
+			// float64(math.MaxInt64) rounds up to 2^63, so the
+			// bound is exactly 2^43 ميجا and mb at the bound
+			// would convert to 2^63 bytes, overflowing int64
+			// to a negative stored limit — reject >=, not >.
+			if err != nil || mb < 0 || math.IsNaN(mb) || math.IsInf(mb, 0) || mb >= float64(math.MaxInt64)/(1<<20) {
 				s.renderAdminTenants(w, r, "قيمة الحد بالميجا لازم تكون رقم موجب", http.StatusBadRequest)
 				return
 			}
