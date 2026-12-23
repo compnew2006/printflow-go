@@ -4,10 +4,11 @@
 // This same-origin script (CSP default-src 'self', no inline
 // handlers) swaps the native message for an Arabic one via
 // setCustomValidity on the capture-phase `invalid` event, and
-// clears it as soon as the user edits the field so a fixed field
-// never stays blocked. Server-side validation is unchanged and
-// remains the authority; with no JS the browser message is the
-// old behaviour, nothing breaks.
+// clears its own message as soon as the user edits the field so a
+// fixed field never stays blocked — a custom message another
+// script set is never touched. Server-side validation is
+// unchanged and remains the authority; with no JS the browser
+// message is the old behaviour, nothing breaks.
 (function () {
   'use strict';
 
@@ -60,27 +61,44 @@
     return '';
   }
 
+  // The exact message this script put on each field, so edit
+  // clearing below can tell ours from a custom message another
+  // script set (which must survive edits untouched).
+  var ownMessages = new WeakMap();
+
   document.addEventListener('invalid', function (event) {
     var field = event.target;
     if (!field || typeof field.setCustomValidity !== 'function') {
       return;
     }
     // Never stomp a custom message another script set on purpose:
-    // ours is the only one cleared on edit below, and a field
-    // already carrying a custom error keeps it.
+    // a field already carrying a custom error keeps it, and only
+    // messages recorded in ownMessages are cleared on edit below.
     if (field.validity && field.validity.customError) {
       return;
     }
     var msg = messageFor(field);
     if (msg) {
       field.setCustomValidity(msg);
+      ownMessages.set(field, msg);
     }
   }, true);
 
   function clear(event) {
     var field = event.target;
-    if (field && typeof field.setCustomValidity === 'function' &&
-        field.validity && field.validity.customError) {
+    if (!field || typeof field.setCustomValidity !== 'function' ||
+        !ownMessages.has(field)) {
+      return;
+    }
+    var own = ownMessages.get(field);
+    ownMessages.delete(field);
+    // Another script replaced our message after we set it: the
+    // current one is theirs, so leave it alone.
+    if (typeof field.validationMessage === 'string' &&
+        field.validationMessage !== own) {
+      return;
+    }
+    if (field.validity && field.validity.customError) {
       field.setCustomValidity('');
     }
   }

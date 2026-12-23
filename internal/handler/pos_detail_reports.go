@@ -173,7 +173,8 @@ type posReportsPage struct {
 	To    string
 	// PeriodLabel states the period actually shown: empty bounds
 	// mean all time, which the empty filter inputs alone never
-	// said (inner tour 2026-12-23).
+	// said (inner tour 2026-12-23). Empty on a rejected period —
+	// nothing was shown, so no label renders beside the error.
 	PeriodLabel string
 	ByMethod    []posReportRowView
 	ByTerminal  []posReportRowView
@@ -209,11 +210,13 @@ func (s *Server) POSReportsPage(w http.ResponseWriter, r *http.Request) {
 			From: strings.TrimSpace(r.URL.Query().Get("from")),
 			To:   strings.TrimSpace(r.URL.Query().Get("to")),
 		}
-		page.PeriodLabel = posReportPeriodLabel(page.From, page.To)
 		status := http.StatusOK
 		report, err := st.POSSalesReport(r.Context(), sc, page.From, page.To)
 		if err != nil {
 			if errors.Is(err, store.ErrValidation) {
+				// No PeriodLabel: the bounds were rejected, so
+				// echoing them as the shown period beside the
+				// 422 would claim a period that never rendered.
 				page.Error = err.Error()
 				status = http.StatusUnprocessableEntity
 			} else {
@@ -221,6 +224,7 @@ func (s *Server) POSReportsPage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else {
+			page.PeriodLabel = posReportPeriodLabel(page.From, page.To)
 			page.ByMethod = posReportRows(report.ByMethod)
 			page.ByTerminal = posReportRows(report.ByTerminal)
 			page.ByDay = posReportRows(report.ByDay)

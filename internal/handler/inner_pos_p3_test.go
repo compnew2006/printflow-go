@@ -85,6 +85,23 @@ func TestPOSReportsPeriodLabel(t *testing.T) {
 	if !strings.Contains(body, "الفترة المعروضة: من 2026-12-01 لحد 2026-12-23") {
 		t.Fatalf("explicit range not echoed as shown period; body: %s", body)
 	}
+
+	// A rejected period shows no period label at all: nothing was
+	// shown, so echoing the bad/reversed bounds as «الفترة
+	// المعروضة» next to the 422 would claim a period that never
+	// rendered. The form still echoes the typed values for fixing.
+	for _, path := range []string{
+		"/pos/reports?from=garbage",
+		"/pos/reports?from=2026-12-31&to=2026-12-01",
+	} {
+		status, body = getPage(t, ts, path, mgmt)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("GET %s = %d, want 422; body: %s", path, status, body)
+		}
+		if strings.Contains(body, "الفترة المعروضة") {
+			t.Fatalf("GET %s shows a period label beside the error; body: %s", path, body)
+		}
+	}
 }
 
 // P3: org settings prefill the organisation name from the tenant
