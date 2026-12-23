@@ -36,11 +36,13 @@ var (
 	cartImportantRe = regexp.MustCompile(`(?i)!\s*important`)
 	// Any @media prelude, and the spellings that cap width:
 	// max-width with any spacing/prefix (@media(max-width:…),
-	// @media screen and (max-width: …)) and range syntax
-	// (width <= …, … >= width). A literal "@media (max-width"
+	// @media screen and (max-width: …)), range syntax
+	// (width <= …, … >= width), and the device-width forms of
+	// both (max-device-width: …, device-width <= …,
+	// … >= device-width). A literal "@media (max-width"
 	// scan let all of those past (PR #268 review).
 	cartMediaRe    = regexp.MustCompile(`(?i)@media[^{]*\{`)
-	cartMaxWidthRe = regexp.MustCompile(`(?i)(\bmax-width\s*:|\bwidth\s*<=?|>=?\s*width\b)`)
+	cartMaxWidthRe = regexp.MustCompile(`(?i)(\bmax-(?:device-)?width\s*:|\b(?:device-)?width\s*<=?|>=?\s*(?:device-)?width\b)`)
 )
 
 // cartFitViolations walks the cascade in the style of the #217
@@ -155,11 +157,12 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"text-wrap nowrap":         static.StyleCSS + "\n.pos-cart-table td.amount{text-wrap:nowrap}",
 		// Alternate max-width spellings capping a cart rule
 		// (PR #268 review): no space after @media, a media-type
-		// prefix, and range syntax must all be caught, not just
-		// the literal "@media (max-width".
-		"capped no-space":      static.StyleCSS + "\n@media(max-width:79.99rem){.pos-cart-table{padding:0}}",
-		"capped screen prefix": static.StyleCSS + "\n@media screen and (max-width: 79.99rem){.pos-cart-table{padding:0}}",
-		"capped range syntax":  static.StyleCSS + "\n@media (width <= 79.99rem){.pos-cart-table{padding:0}}",
+		// prefix, range syntax, and max-device-width must all
+		// be caught, not just the literal "@media (max-width".
+		"capped no-space":         static.StyleCSS + "\n@media(max-width:79.99rem){.pos-cart-table{padding:0}}",
+		"capped screen prefix":    static.StyleCSS + "\n@media screen and (max-width: 79.99rem){.pos-cart-table{padding:0}}",
+		"capped range syntax":     static.StyleCSS + "\n@media (width <= 79.99rem){.pos-cart-table{padding:0}}",
+		"capped max-device-width": static.StyleCSS + "\n@media (max-device-width:79.99rem){.pos-cart-table{padding:0}}",
 	}
 	for name, css := range bad {
 		if got := cartFitViolations(css); len(got) == 0 {

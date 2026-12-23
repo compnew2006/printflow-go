@@ -871,6 +871,10 @@ func TestStylePopoverSettleGuardMutations(t *testing.T) {
 		"unpinned shorthand":     StyleCSS + "\n.shell-apps-grid{animation:pf-settle 2s linear}",
 		"fill mode":              StyleCSS + "\n.shell-apps[open] .shell-apps-grid{animation-fill-mode:both}",
 		"kill-switch delay gone": strings.Replace(StyleCSS, "    animation-delay: 0ms !important;\n", "", 1),
+		// Prepending a selector to the grouped settle rule
+		// broadens who animates while the substring pin and a
+		// contains-[open] scope check both still pass.
+		"selector broadened": strings.Replace(StyleCSS, ".shell-apps[open] .shell-apps-grid,\n.shell-notifications[open] .shell-drawer,", ".anything,\n.shell-apps[open] .shell-apps-grid,\n.shell-notifications[open] .shell-drawer,", 1),
 	}
 	for name, css := range bad {
 		if got := settleAnimationViolations(t, css); len(got) == 0 {
@@ -897,11 +901,18 @@ var (
 	// (animation-name/-duration/-delay/-fill-mode/…), or
 	// vendor-prefixed (-webkit-animation-*). Longhands slipped
 	// past the shorthand-only pin (PR #268 review).
-	animationPropRe  = regexp.MustCompile(`(?i)(?:^|[;{])\s*(-(?:webkit|moz|ms|o)-)?(animation(?:-[a-z-]+)?)\s*:\s*([^;}]+)`)
-	cssCommentRe     = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	pinnedShorthands = map[string]bool{
-		"pf-settle var(--duration-base) var(--ease-out)":        true,
-		"pf-backdrop-fade var(--duration-base) var(--ease-out)": true,
+	animationPropRe = regexp.MustCompile(`(?i)(?:^|[;{])\s*(-(?:webkit|moz|ms|o)-)?(animation(?:-[a-z-]+)?)\s*:\s*([^;}]+)`)
+	cssCommentRe    = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	// The only animated rules allowed, keyed by their exact
+	// normalized grouped selector (cssRules collapses
+	// whitespace). Exact equality, not a contains-[open]/
+	// :modal/::backdrop scope check: prepending ".anything,"
+	// to the grouped settle rule broadened who animates while
+	// both that check and the substring pin still passed
+	// (PR #268 re-review).
+	pinnedSettleRules = map[string]string{
+		".shell-apps[open] .shell-apps-grid, .shell-notifications[open] .shell-drawer, .shell-user-menu[open] .shell-drawer, .shell-prefs[open] form, body.pos-page dialog.dim-dialog:modal, body.pos-page dialog.pos-returns-dialog:modal": "pf-settle var(--duration-base) var(--ease-out)",
+		"body.pos-page dialog.dim-dialog::backdrop, body.pos-page dialog.pos-returns-dialog::backdrop":                                                                                                                                      "pf-backdrop-fade var(--duration-base) var(--ease-out)",
 	}
 	// The only animation longhands allowed anywhere, and only
 	// inside the reduced-motion kill switch, at these values.
@@ -918,10 +929,10 @@ var (
 
 // settleAnimationViolations is the general form of the settle
 // pin: exactly the two named keyframes, exactly the two pinned
-// animation shorthands on [open]/:modal/::backdrop selectors,
-// no animation longhand or vendor prefix outside the
-// reduced-motion kill switch, and the kill switch itself
-// carrying its three pinned longhands.
+// animation shorthands on exactly the two pinned grouped
+// selectors (normalized exact equality), no animation longhand
+// or vendor prefix outside the reduced-motion kill switch, and
+// the kill switch itself carrying its three pinned longhands.
 func settleAnimationViolations(t *testing.T, css string) []string {
 	t.Helper()
 	var violations []string
@@ -965,14 +976,16 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 				continue
 			}
 			shorthands++
-			if !pinnedShorthands[value] {
-				violations = append(violations, "animation "+value+" is not a pinned settle shorthand")
+			// Normalized exact equality with one of the two
+			// pinned grouped selectors (and its shorthand):
+			// any added, removed, or swapped selector fails,
+			// however well scoped it looks.
+			selector := strings.ReplaceAll(r.selector, " ,", ",")
+			if want, ok := pinnedSettleRules[selector]; !ok {
+				violations = append(violations, "animated rule "+r.selector+" is not exactly one of the two pinned grouped settle selectors")
+			} else if value != want {
+				violations = append(violations, "animation "+value+" is not the pinned settle shorthand for "+r.selector)
 			}
-		}
-		if !strings.Contains(r.selector, "[open]") &&
-			!strings.Contains(r.selector, ":modal") &&
-			!strings.Contains(r.selector, "::backdrop") {
-			violations = append(violations, "animated rule "+r.selector+" is not scoped to [open]/:modal/::backdrop")
 		}
 		if strings.Contains(r.body, "transform:") || strings.Contains(r.body, "opacity:") {
 			violations = append(violations, "settle rule "+r.selector+" pins transform/opacity at rest; from-only keyframes must end at identity")
