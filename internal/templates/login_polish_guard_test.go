@@ -20,9 +20,17 @@ import (
 //
 // Guard: the hint path is its own block, LTR-isolated and safely
 // breakable anywhere (paths have no spaces; a single segment can
-// exceed the card), the auth/error cards may shrink below
-// min-content, and no later rule may reinstate nowrap/pre on the
-// path. Rendering a very long path pins the markup end to end.
+// exceed the card), and the auth/error cards may shrink below
+// min-content. Presence alone is not enough (independent review
+// of PR #274): a later cascade rule reinstating a counter value
+// (overflow-wrap:normal, code{white-space:nowrap} — the path sets
+// no white-space of its own, a non-zero card min-width, or
+// inline/rtl/unisolated/uncapped path) brought the spill back
+// while a presence-only guard stayed green, measured at 390px.
+// So every counter value is banned in ANY block that can style
+// the path, the hint, bare code, or the cards — the winning
+// declaration can never be a counter value. Rendering a very
+// long path pins the markup end to end.
 func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 	longPath := "/Users/airm2/Downloads/some-very-long-folder-name/" +
 		"another-extremely-long-segment-without-any-spaces/data/first-login.txt"
@@ -56,8 +64,34 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 
 	css := static.StyleCSS
 
+	// Counter values that undo the fix, banned in any matching
+	// block (a later one would win the cascade). word-wrap is
+	// the legacy alias of overflow-wrap. The white-space ban
+	// matches nowrap and bare pre only: pre-wrap/pre-line wrap
+	// and stay legal (a plain \b after pre also matched the
+	// hyphen in pre-wrap and banned it by mistake).
+	var (
+		breakNormalRe = regexp.MustCompile(`(?i)(overflow-wrap|word-wrap|word-break)\s*:\s*(normal|keep-all)\b`)
+		inlineRe      = regexp.MustCompile(`(?i)(^|[^a-z-])display\s*:\s*inline`)
+		rtlRe         = regexp.MustCompile(`(?i)(^|[^a-z-])direction\s*:\s*rtl\b`)
+		bidiRe        = regexp.MustCompile(`(?i)unicode-bidi\s*:\s*([a-z-]+)`)
+		maxNoneRe     = regexp.MustCompile(`(?i)max-(width|inline-size)\s*:\s*(none|initial|unset|revert)\b`)
+		noWrapRe      = regexp.MustCompile(`(?i)white-space\s*:\s*(nowrap|pre)(\s|;|}|!|$)`)
+		textNoWrapRe  = regexp.MustCompile(`(?i)text-wrap\s*:\s*nowrap\b`)
+		minWidthRe    = regexp.MustCompile(`(?i)min-(width|inline-size)\s*:\s*([^;}!]+)`)
+		zeroRe        = regexp.MustCompile(`^0(\.0+)?[a-z%]*$`)
+	)
+	banNoWrap := func(selector string, blocks []string) {
+		for _, block := range blocks {
+			if noWrapRe.MatchString(block) || textNoWrapRe.MatchString(block) {
+				t.Errorf("%s rule forbids wrapping (path spills the box):\n%s", selector, block)
+			}
+		}
+	}
+
 	// The path block: isolated LTR, block-level so it owns its
-	// lines, breakable anywhere, capped to the notice box.
+	// lines, breakable anywhere, capped to the notice box — and
+	// no matching rule may reinstate a counter value.
 	pathBlocks := cssBlocksFor(css, ".first-login-path")
 	if len(pathBlocks) == 0 {
 		t.Fatal("style.css has no .first-login-path rule")
@@ -74,24 +108,47 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 			t.Errorf(".first-login-path cascade missing %q:\n%s", decl, joined)
 		}
 	}
-	noWrap := regexp.MustCompile(`(?i)white-space\s*:\s*(nowrap|pre)\b`)
 	for _, block := range pathBlocks {
-		if noWrap.MatchString(block) {
-			t.Errorf(".first-login-path rule forbids wrapping (path spills the box):\n%s", block)
+		if breakNormalRe.MatchString(block) {
+			t.Errorf(".first-login-path rule un-breaks the path (normal/keep-all spills the box):\n%s", block)
+		}
+		if inlineRe.MatchString(block) {
+			t.Errorf(".first-login-path rule is inline-level (path no longer owns its lines):\n%s", block)
+		}
+		if rtlRe.MatchString(block) {
+			t.Errorf(".first-login-path rule forces direction: rtl (path loses LTR isolation):\n%s", block)
+		}
+		for _, m := range bidiRe.FindAllStringSubmatch(block, -1) {
+			if !strings.EqualFold(m[1], "isolate") {
+				t.Errorf(".first-login-path rule sets unicode-bidi: %s (only isolate keeps the path isolated):\n%s", m[1], block)
+			}
+		}
+		if maxNoneRe.MatchString(block) {
+			t.Errorf(".first-login-path rule uncaps the path (max-width none/initial/unset/revert):\n%s", block)
 		}
 	}
+	banNoWrap(".first-login-path", pathBlocks)
 
-	// The hint box itself wraps long tokens instead of spilling.
+	// The hint box itself wraps long tokens instead of spilling,
+	// and neither it nor bare code (the path is a <code> and
+	// sets no white-space of its own, so a generic code rule —
+	// or a universal one — would win) may forbid wrapping.
 	hintBlocks := cssBlocksFor(css, ".first-login-hint")
 	if !strings.Contains(strings.Join(hintBlocks, "\n"), "overflow-wrap: anywhere") {
 		t.Errorf(".first-login-hint cascade missing overflow-wrap: anywhere:\n%s",
 			strings.Join(hintBlocks, "\n"))
 	}
+	banNoWrap(".first-login-hint", hintBlocks)
+	banNoWrap("code", cssBlocksFor(css, "code"))
+	banNoWrap("*", cssBlocksFor(css, "*"))
 
 	// Auth (login + change-password share body.auth-page) and
 	// error cards are flex items: without min-width: 0 their
 	// min-content (a long path/message) forces them wider than
-	// the viewport instead of letting content wrap inside.
+	// the viewport instead of letting content wrap inside. Any
+	// non-zero min-width in any matching block is banned (auto
+	// is the min-content default; a var() is not a literal zero
+	// this guard can verify).
 	for _, selector := range []string{"body.auth-page main", ".error-card"} {
 		blocks := cssBlocksFor(css, selector)
 		if len(blocks) == 0 {
@@ -101,6 +158,14 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 		if !strings.Contains(strings.Join(blocks, "\n"), "min-width: 0") {
 			t.Errorf("%s cascade missing min-width: 0 (flex card cannot shrink below min-content):\n%s",
 				selector, strings.Join(blocks, "\n"))
+		}
+		for _, block := range blocks {
+			for _, m := range minWidthRe.FindAllStringSubmatch(block, -1) {
+				if value := strings.TrimSpace(m[2]); !zeroRe.MatchString(value) {
+					t.Errorf("%s rule sets min-%s: %s (card cannot shrink below it; only 0 keeps content wrapping inside):\n%s",
+						selector, m[1], value, block)
+				}
+			}
 		}
 	}
 	if !strings.Contains(ChangePasswordHTML, `<body class="auth-page">`) {
