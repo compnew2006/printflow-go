@@ -502,8 +502,8 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 		lifts++
 		hoverGated := ruleFinePointerGated(r)
 		if !hoverGated {
-			t.Errorf("hover lift %q is not inside @media (hover: hover) and (pointer: fine) (media: %v)",
-				r.selector, r.media)
+			t.Errorf("hover lift %q is not inside @media (hover: hover) and (pointer: fine) (context: %v)",
+				r.selector, r.context)
 		}
 	}
 	if lifts == 0 {
@@ -512,7 +512,7 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	// The base .tile:hover keeps colour only — no transform,
 	// no shadow — so touch taps do not stick lifted.
 	for _, r := range rules {
-		if r.selector == ".tile:hover" && len(r.media) == 0 &&
+		if r.selector == ".tile:hover" && len(r.context) == 0 &&
 			(strings.Contains(r.body, "transform:") || strings.Contains(r.body, "box-shadow:")) {
 			t.Errorf("base .tile:hover still lifts unconditionally: %s", r.body)
 		}
@@ -649,8 +649,8 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 				continue
 			}
 			if !hoverGated {
-				t.Errorf("button hover shadow %q is not inside @media (hover: hover) and (pointer: fine) (media: %v)",
-					part, r.media)
+				t.Errorf("button hover shadow %q is not inside @media (hover: hover) and (pointer: fine) (context: %v)",
+					part, r.context)
 			}
 			if !strings.Contains(part, ":not(:disabled)") {
 				t.Errorf("button hover shadow %q does not exclude :disabled; disabled buttons would shadow on hover", part)
@@ -672,7 +672,7 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	// active state still lands instantly on the jump.
 	workorderTabs := false
 	for _, r := range rules {
-		if r.selector != "body.workorder-page .tabs a" || len(r.media) != 0 {
+		if r.selector != "body.workorder-page .tabs a" || len(r.context) != 0 {
 			continue
 		}
 		workorderTabs = true
@@ -1163,11 +1163,18 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 type cssRule struct {
 	selector string
 	body     string
-	media    []string // enclosing @media preludes, outermost first
+	// context is every enclosing prelude, outermost first —
+	// @media, @supports, @container, @keyframes, and style-rule
+	// selectors (CSS nesting) alike. Recording only @media
+	// ancestors left the rest invisible: wrapping the
+	// reduced-motion block in @supports (pf-never: pf-never)
+	// disabled the kill switch while guards stayed green
+	// (residual B2).
+	context []string
 }
 
 // cssRules flattens the stylesheet into leaf rules with their
-// enclosing @media context. Deliberately small: this sheet has
+// full enclosing context. Deliberately small: this sheet has
 // no braces inside strings, so comment-stripping + brace
 // tracking is exact enough for guard tests.
 func cssRules(t *testing.T, css string) []cssRule {
@@ -1189,16 +1196,14 @@ func cssRules(t *testing.T, css string) []cssRule {
 			prelude := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			if !strings.HasPrefix(prelude, "@") {
-				var media []string
-				for _, p := range stack {
-					if strings.HasPrefix(p, "@media") {
-						media = append(media, p)
-					}
+				context := make([]string, len(stack))
+				for j, p := range stack {
+					context[j] = strings.Join(strings.Fields(p), " ")
 				}
 				rules = append(rules, cssRule{
 					selector: strings.Join(strings.Fields(prelude), " "),
 					body:     css[start:i],
-					media:    media,
+					context:  context,
 				})
 			}
 			start = i + 1
@@ -1243,7 +1248,13 @@ func cssRules(t *testing.T, css string) []cssRule {
 //     individual properties, which the first spelling list
 //     missed. B2: the reduced-motion block is likewise
 //     recognised only by its exact prelude, never by substring,
-//     at all three sites that look for it.
+//     at all three sites that look for it. Residual B2: only
+//     @media ancestors were recorded, so wrapping that block
+//     in @supports (pf-never: pf-never), @container, or a style
+//     rule (CSS nesting) still left every guard green while the
+//     kill switch never applied; cssRule now records every
+//     enclosing prelude and the exact prelude must be the whole
+//     context stack.
 //  4. transition-property: width via longhand: only the
 //     shorthand was scanned, and only at line start. Longhands
 //     (and vendor prefixes) are now banned outside the kill
@@ -1262,8 +1273,12 @@ func cssRules(t *testing.T, css string) []cssRule {
 var finePointerHoverMediaRe = regexp.MustCompile(
 	`(?i)^@media\s*\(\s*(?:hover\s*:\s*hover\s*\)\s+and\s+\(\s*pointer\s*:\s*fine|pointer\s*:\s*fine\s*\)\s+and\s+\(\s*hover\s*:\s*hover)\s*\)$`)
 
+// ruleFinePointerGated: the exact conjunction anywhere in the
+// enclosing context. Unlike the kill switch, extra enclosing
+// conditions (@supports, a narrower query) only narrow when a
+// gated lift applies, so they cannot un-gate it on touch.
 func ruleFinePointerGated(r cssRule) bool {
-	for _, m := range r.media {
+	for _, m := range r.context {
 		if finePointerHoverMediaRe.MatchString(strings.Join(strings.Fields(m), " ")) {
 			return true
 		}
@@ -1329,11 +1344,15 @@ func isReducedMotionMedia(prelude string) bool {
 }
 
 func ruleReducedMotion(r cssRule) bool {
-	// The exact prelude must be the rule's only media context:
-	// nesting it inside (or inside it) another query narrows
-	// when the kill switch applies just as an extra feature in
-	// the same prelude would.
-	return len(r.media) == 1 && isReducedMotionMedia(r.media[0])
+	// The exact prelude must be the rule's whole enclosing
+	// context — stack exactly [exact reduced prelude]. Any
+	// other ancestor narrows or scopes when the kill switch
+	// applies just as an extra feature in the same prelude
+	// would: another @media, a never-matching @supports or
+	// @container, or a style rule it is nested inside
+	// (residual B2: only @media ancestors used to be recorded,
+	// so those wrappers were invisible).
+	return len(r.context) == 1 && isReducedMotionMedia(r.context[0])
 }
 
 // reducedPressViolations: inside the exact reduced-motion
@@ -1490,7 +1509,7 @@ func hoverTransformExempt(prop, value string) bool {
 // Colour/background/border hovers are unrestricted. A
 // shadow/transform the element already carries at rest (same
 // selector without :hover, same property and value, applying
-// at every width or in the same media) is not hover-introduced
+// unconditionally or in the same context) is not hover-introduced
 // — the active tab pill pins its resting shadow in :hover too
 // so a:hover cannot strip it — but deepening it on hover
 // (different value) is gated like any other hover shadow. At
@@ -1546,8 +1565,11 @@ func hoverLiftShadowViolations(t *testing.T, css string) []string {
 	hovers := func(part string) bool {
 		return strings.Contains(strings.ToLower(stripNot(part)), ":hover")
 	}
-	// Resting shadow/transform declarations by selector + media,
-	// whitelisted or not — resting-identical is exempt either way.
+	// Resting shadow/transform declarations by selector + full
+	// enclosing context, whitelisted or not — resting-identical
+	// is exempt either way. Keying on @media only let a resting
+	// value inside a never-matching @supports exempt the same
+	// value introduced on :hover outside it (residual B2).
 	resting := map[string]bool{}
 	for _, r := range rules {
 		for _, part := range splitTopLevel(r.selector, ',') {
@@ -1557,7 +1579,7 @@ func hoverLiftShadowViolations(t *testing.T, css string) []string {
 			}
 			for _, d := range cssDecls(r.body) {
 				if relevant, _ := classify(d); relevant {
-					resting[part+"\x00"+strings.Join(r.media, "|")+"\x00"+d.prop+":"+d.value] = true
+					resting[part+"\x00"+strings.Join(r.context, "|")+"\x00"+d.prop+":"+d.value] = true
 				}
 			}
 		}
@@ -1591,12 +1613,12 @@ func hoverLiftShadowViolations(t *testing.T, css string) []string {
 			base := hoverPseudoRe.ReplaceAllString(part, "")
 			for _, d := range decls {
 				if resting[base+"\x00\x00"+d.prop+":"+d.value] ||
-					resting[base+"\x00"+strings.Join(r.media, "|")+"\x00"+d.prop+":"+d.value] {
+					resting[base+"\x00"+strings.Join(r.context, "|")+"\x00"+d.prop+":"+d.value] {
 					continue // already the resting state
 				}
 				violations = append(violations, "hover lift/shadow "+part+" ("+d.prop+": "+d.value+
-					") is not inside the exact @media (hover: hover) and (pointer: fine) conjunction (media: "+
-					strings.Join(r.media, " | ")+"); on touch it would stick after a tap")
+					") is not inside the exact @media (hover: hover) and (pointer: fine) conjunction (context: "+
+					strings.Join(r.context, " | ")+"); on touch it would stick after a tap")
 			}
 		}
 	}
@@ -1731,7 +1753,7 @@ func TestStyleAppsLauncherTouchTarget(t *testing.T) {
 		if r.selector != ".shell-apps summary" {
 			continue
 		}
-		for _, m := range r.media {
+		for _, m := range r.context {
 			if strings.Join(strings.Fields(m), " ") != "@media (max-width: 40rem)" {
 				continue
 			}
@@ -1755,7 +1777,8 @@ func TestStyleAppsLauncherTouchTarget(t *testing.T) {
 // The hardened guard itself is mutation-tested with the five
 // Instinct mutations (1-4 here, 5 in the cart guard) plus their
 // spelling variants and the PR #271 review bypasses (B1 hover
-// lift spellings, B2 reduced-motion prelude). Every bad sheet
+// lift spellings, B2 reduced-motion prelude, residual B2
+// @supports/@container/nesting context wraps). Every bad sheet
 // must fail at least one of the motion, settle, or
 // press-neutralisation guards; colour-only hovers, press scale,
 // translateY(0), none, resting-identical values, gated lifts,
@@ -1786,6 +1809,34 @@ func TestStyleMotionGuardHardeningMutations(t *testing.T) {
 	nestedReduced := func() string {
 		css := rep("@media (prefers-reduced-motion: reduce) {",
 			"@media (prefers-reduced-motion: reduce) {\n  @media (min-width: 99999px) {")
+		anchor := "    transform: none !important;\n  }\n}"
+		if !strings.Contains(css, anchor) {
+			t.Fatalf("reduced-motion closing anchor not in style.css")
+		}
+		return strings.Replace(css, anchor,
+			"    transform: none !important;\n  }\n  }\n}", 1)
+	}
+	// Wrap the whole reduced-motion block in a condition that
+	// never matches (or a selector that never matches): the
+	// exact prelude is still present, but the kill switch no
+	// longer applies. cssRules used to record only @media
+	// ancestors, so @supports/@container/style-rule wrappers
+	// were invisible to every guard (residual B2).
+	wrapReduced := func(wrapper string) string {
+		css := rep("@media (prefers-reduced-motion: reduce) {",
+			wrapper+" {\n  @media (prefers-reduced-motion: reduce) {")
+		anchor := "    transform: none !important;\n  }\n}"
+		if !strings.Contains(css, anchor) {
+			t.Fatalf("reduced-motion closing anchor not in style.css")
+		}
+		return strings.Replace(css, anchor,
+			"    transform: none !important;\n  }\n}\n}", 1)
+	}
+	// Same, with the never-matching condition inside the
+	// reduced-motion block around both of its rules.
+	nestInReduced := func(wrapper string) string {
+		css := rep("@media (prefers-reduced-motion: reduce) {",
+			"@media (prefers-reduced-motion: reduce) {\n  "+wrapper+" {")
 		anchor := "    transform: none !important;\n  }\n}"
 		if !strings.Contains(css, anchor) {
 			t.Fatalf("reduced-motion closing anchor not in style.css")
@@ -1852,6 +1903,22 @@ func TestStyleMotionGuardHardeningMutations(t *testing.T) {
 		"reduced media comma list":    rep("@media (prefers-reduced-motion: reduce) {", "@media (prefers-reduced-motion: reduce), (min-width: 99999px) {"),
 		"reduced media screen prefix": rep("@media (prefers-reduced-motion: reduce) {", "@media screen and (prefers-reduced-motion: reduce) {"),
 		"reduced media nested narrow": nestedReduced(),
+		// 2c. Reduced-motion context bypass (residual B2):
+		// only @media ancestors were recorded, so wrapping the
+		// exact-prelude block in a never-matching @supports /
+		// @container, or nesting it inside a style rule that
+		// never matches, disabled the kill switch while every
+		// guard stayed green. The exact prelude must now be
+		// the rule's whole enclosing context.
+		"reduced supports wrap":   wrapReduced("@supports (pf-never: pf-never)"),
+		"reduced supports nested": nestInReduced("@supports (pf-never: pf-never)"),
+		"reduced container wrap":  wrapReduced("@container (min-width: 99999px)"),
+		"reduced nesting wrap":    wrapReduced(".pf-never"),
+		// Resting-identical exemption keyed on @media only: a
+		// resting value inside a never-matching @supports
+		// exempted the same value introduced on :hover
+		// outside it, where it is not the resting state.
+		"resting in never supports": StyleCSS + "\n@supports (pf-never: pf-never) { .shell-chip { transform: rotate(45deg); } }\n.shell-chip:hover { transform: rotate(45deg); }",
 		// 4. Transition longhands / unsafe shorthand.
 		"transition-property width":          StyleCSS + "\n.tile { transition-property: width; transition-duration: 1s; }",
 		"transition-duration longhand":       StyleCSS + "\n.tile { transition-duration: 1s; }",
@@ -1899,6 +1966,13 @@ func TestStyleMotionGuardHardeningMutations(t *testing.T) {
 		// B2 good case: extra whitespace in the exact prelude
 		// still counts (whitespace-normalised comparison).
 		"reduced media whitespace": rep("@media (prefers-reduced-motion: reduce) {", "@media   (prefers-reduced-motion:    reduce) {"),
+		// Context recording must not break the fine-pointer
+		// gate or the resting exemption: extra enclosing
+		// conditions only narrow a gated lift, and a resting
+		// value repeated on :hover in the same context is
+		// still resting-identical.
+		"gated lift in supports":   StyleCSS + "\n@supports (display: block) { @media (hover: hover) and (pointer: fine) { .shell-chip:hover { transform: translate3d(0, -1px, 0); } } }",
+		"resting in same supports": StyleCSS + "\n@supports (display: block) { .shell-chip { transform: rotate(45deg); } .shell-chip:hover { transform: rotate(45deg); } }",
 	}
 	for name, css := range good {
 		got := motionGuardViolations(t, css)
