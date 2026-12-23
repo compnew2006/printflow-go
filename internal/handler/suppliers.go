@@ -72,17 +72,24 @@ type supplierTxnRow struct {
 }
 
 type suppliersPage struct {
-	Error     string
-	Query     string
-	Suppliers []supplierRow
-	Total     int
-	TotalOwed string
-	Page      int
-	PrevURL   string
-	NextURL   string
-	CSRFToken string
-	FormName  string
-	FormPhone string
+	Error string
+	// AnnounceError puts role="alert" on the top error summary.
+	// It is set on every error path EXCEPT the wallet-focus
+	// payment error, whose in-form copy already carries
+	// role="alert" as the wallet picker's aria-describedby
+	// target — exactly one copy announces (and, via the
+	// role-scoped pf-alert-in selector, animates) per path.
+	AnnounceError bool
+	Query         string
+	Suppliers     []supplierRow
+	Total         int
+	TotalOwed     string
+	Page          int
+	PrevURL       string
+	NextURL       string
+	CSRFToken     string
+	FormName      string
+	FormPhone     string
 	// Wallets feeds the payment wallet picker (only for users who
 	// may move treasury money); Transactions is the recent
 	// payments/adjustment-notes ledger (053).
@@ -208,6 +215,15 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 				}
 				applySupplierOpen(&row, open)
 				data.Suppliers = append(data.Suppliers, row)
+			}
+		}
+	}
+	if errMsg != "" {
+		data.AnnounceError = true
+		for _, row := range data.Suppliers {
+			if row.PaymentOpen && row.Focus == "payment-wallet" {
+				// In-form copy announces; top stays bare.
+				data.AnnounceError = false
 			}
 		}
 	}

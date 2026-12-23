@@ -5480,14 +5480,24 @@ button.is-busy::after {
    button pairing, so a tenant primary re-themes it safely.
    The wizard checklist (.setup-table) shares the recede; its
    badge already carries the state as text.
-   Alerts: only the p.error/p.notice summaries enter (fade +
-   2px drop, from-only, --duration-base/--ease-out, reduced
-   motion collapses it via the kill switch). Static .warning
-   pricing/draft notes, .alert--* notes and inline span.warning
-   never animate on load. pf-alert-in is the fourth pinned
-   keyframes (TestStyleCompletionAlertEmpty + the settle
-   guard); announce scope is pinned in templates
-   (role=alert/status on the top summaries only).
+   Alerts: only the announced summaries enter (fade + 2px
+   drop, from-only, --duration-base/--ease-out, reduced
+   motion collapses it via the kill switch), scoped by the
+   live role itself. Bare p.error/p.notice is not summary-only
+   — it also carries static/in-form notes (dashboard due
+   obligations, POS payment-method warnings, login hint, scan
+   result, shop announcement, in-form duplicates) which must
+   never animate on load, so the selector is
+   p.error[role="alert"] / p.notice[role="status"], never the
+   bare classes (PR #270 review B1). The two non-summary role
+   carriers animate on genuine appearance: the JS-filled
+   kanban error box (hidden until filled) and the suppliers
+   wallet-focus in-form error, which is the single announced
+   copy on that path (top summary stays bare there).
+   pf-alert-in is the fourth pinned keyframes
+   (TestStyleCompletionAlertEmpty + the settle guard);
+   announce scope + total role counts are pinned in templates
+   (TestOpenUIAlertAnnounceScope).
    Empty states: the existing .empty/.empty-row/.pos-empty
    dashed panels gain one quiet visual anchor — a dashed ring
    with a centre dot, CSS shapes only (no emoji, asset or
@@ -5531,7 +5541,7 @@ button.is-busy::after {
 @keyframes pf-alert-in {
   from { opacity: 0; transform: translateY(-2px); }
 }
-p.error, p.notice {
+p.error[role="alert"], p.notice[role="status"] {
   animation: pf-alert-in var(--duration-base) var(--ease-out);
 }
 .empty::before,

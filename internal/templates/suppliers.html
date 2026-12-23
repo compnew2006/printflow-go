@@ -10,7 +10,7 @@
 <main>
 <h1>الموردين</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error"{{if .AnnounceError}} role="alert"{{end}}>{{.Error}}</p>{{end}}
 
 <p class="summary">إجمالي اللي علينا للموردين: <strong>{{.TotalOwed}} جنيه</strong></p>
 

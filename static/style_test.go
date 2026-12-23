@@ -886,9 +886,13 @@ func TestStylePopoverSettleGuardMutations(t *testing.T) {
 		"spinner retimed":            strings.Replace(StyleCSS, "animation: pf-spin .7s linear infinite;", "animation: pf-spin 2s linear infinite;", 1),
 		"spinner elsewhere":          StyleCSS + "\n.tile::after{animation:pf-spin .7s linear infinite}",
 		"spinner longhand":           StyleCSS + "\nbutton.is-busy::after{animation-duration:2s}",
-		// PR-D alert enter: pinned to exact p.error/p.notice
-		// (static .warning pricing/draft notes must not animate).
-		"alert selector broadened": strings.Replace(StyleCSS, "p.error, p.notice {", "p.error, p.notice, .warning {", 1),
+		// PR-D alert enter: pinned to the role-scoped summaries
+		// only. Dropping the [role=...] scope (the PR #270 B1
+		// regression) would animate every static/in-form
+		// p.error/p.notice note on load; adding a selector
+		// broadens it the same way.
+		"alert role scope dropped": strings.Replace(StyleCSS, `p.error[role="alert"], p.notice[role="status"] {`, "p.error, p.notice {", 1),
+		"alert selector broadened": strings.Replace(StyleCSS, `p.error[role="alert"], p.notice[role="status"] {`, `p.error[role="alert"], p.notice[role="status"], .warning {`, 1),
 		"alert retimed":            strings.Replace(StyleCSS, "animation: pf-alert-in var(--duration-base) var(--ease-out);", "animation: pf-alert-in 2s linear;", 1),
 		"alert elsewhere":          StyleCSS + "\n.warning{animation:pf-alert-in var(--duration-base) var(--ease-out)}",
 	}
@@ -1032,11 +1036,14 @@ func TestStyleCompletionAlertEmpty(t *testing.T) {
 		// carries ✓ تمت/لسه as text).
 		".setup-table tr.is-done a { color: var(--color-text-muted); font-weight: 400; }",
 		".setup-table tr.is-done a:hover,\n.setup-table tr.is-done a:focus-visible { color: var(--color-accent-text); }",
-		// Alert enter: from-only fade + 2px drop, p-scoped to
-		// the error/notice summaries (static .warning/.alert--*
-		// notes and inline span.warning never animate).
+		// Alert enter: from-only fade + 2px drop, scoped by the
+		// live role so only announced summaries animate. Bare
+		// p.error/p.notice also carries static/in-form notes
+		// (POS payment-method warnings, shop announcement,
+		// login hint, scan result, in-form duplicates) which
+		// must never animate on load (PR #270 review B1).
 		"@keyframes pf-alert-in {\n  from { opacity: 0; transform: translateY(-2px); }\n}",
-		"p.error, p.notice {\n  animation: pf-alert-in var(--duration-base) var(--ease-out);\n}",
+		`p.error[role="alert"], p.notice[role="status"] {` + "\n  animation: pf-alert-in var(--duration-base) var(--ease-out);\n}",
 		// Empty anchor: dashed ring + centre dot, CSS shapes
 		// only (no emoji/asset/data-URI), on the existing
 		// .empty / .empty-row / .pos-empty surfaces — no
@@ -1097,10 +1104,14 @@ var (
 		// animation, linear (a rotation must not ease), scoped
 		// to the busy submitter's pseudo-element.
 		"button.is-busy::after": "pf-spin .7s linear infinite",
-		// PR-D: error/notice summary enter (fade + 2px drop).
-		// p-scoped so inline span.warning and static .warning /
-		// .alert--* notes never animate on load.
-		"p.error, p.notice": "pf-alert-in var(--duration-base) var(--ease-out)",
+		// PR-D: error/notice summary enter (fade + 2px drop),
+		// role-scoped so static/in-form bare p.error/p.notice
+		// notes never animate on load (PR #270 review B1). The
+		// kanban box and the suppliers wallet-focus in-form
+		// error carry role="alert", so they animate when they
+		// genuinely appear — each is the single announced copy
+		// on its path.
+		`p.error[role="alert"], p.notice[role="status"]`: "pf-alert-in var(--duration-base) var(--ease-out)",
 	}
 	// The only animation longhands allowed anywhere, and only
 	// inside the reduced-motion kill switch, at these values.

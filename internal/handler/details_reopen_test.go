@@ -64,6 +64,13 @@ func TestSupplierDetailsReopenAfterValidationError(t *testing.T) {
 		strings.Contains(body, `id="supplier-adjustment-`+second.PublicID+`" open>`) {
 		t.Fatalf("a different supplier/form details opened; %s", body)
 	}
+	// Announce exactly once (PR #270 B2): amount-focus path has
+	// no in-form alert, so the top summary must carry the one
+	// role="alert" (and with it the pf-alert-in enter).
+	if n := strings.Count(body, `role="alert"`); n != 1 ||
+		!strings.Contains(body, `<p class="error" role="alert">اكتب مبلغ الدفعة`) {
+		t.Fatalf("bad-amount re-render role=alert count = %d, want 1 on top summary; %s", n, body)
+	}
 	for _, want := range []string{
 		"اكتب مبلغ الدفعة بالجنيه صح", // error visible
 		`value="abc"`,        // entered amount preserved
@@ -90,6 +97,11 @@ func TestSupplierDetailsReopenAfterValidationError(t *testing.T) {
 	}
 	if !strings.Contains(body, `value="250"`) {
 		t.Fatalf("adjustment amount not preserved; %s", body)
+	}
+	// Adjustment path likewise announces once, on the top summary.
+	if n := strings.Count(body, `role="alert"`); n != 1 ||
+		!strings.Contains(body, `<p class="error" role="alert">`) {
+		t.Fatalf("adjustment re-render role=alert count = %d, want 1 on top summary; %s", n, body)
 	}
 	// Focus on the note field (the missing one), not the amount.
 	noteAt := strings.Index(body, `name="note" value="" required autofocus`)
@@ -178,6 +190,15 @@ func TestSupplierPaymentWalletErrorFocusesWallet(t *testing.T) {
 	if strings.Contains(body, `value="500" required autofocus`) {
 		t.Fatalf("amount field focused on wallet error; %s", body)
 	}
+	// Wallet-focus path: the in-form alert is the single
+	// announced copy — the top summary stays bare so the same
+	// message is not announced (or animated) twice.
+	if n := strings.Count(body, `role="alert"`); n != 1 {
+		t.Fatalf("wallet-error re-render role=alert count = %d, want exactly 1 (in-form); %s", n, body)
+	}
+	if !strings.Contains(body, `<p class="error">`) {
+		t.Fatalf("wallet-error top summary should stay bare; %s", body)
+	}
 }
 
 // Insufficient wallet balance (ErrInsufficientWalletBalance from
@@ -246,6 +267,11 @@ func TestSupplierPaymentInsufficientBalanceFocusesWalletNonFirstRow(t *testing.T
 	// supplier's reopened form, not just somewhere in the page.
 	if n := strings.Count(body, "autofocus"); n != 1 {
 		t.Fatalf("autofocus count = %d, want exactly 1; %s", n, body)
+	}
+	// Insufficient-balance is also wallet-focus: in-form alert
+	// only, top summary bare (exactly one announced copy).
+	if n := strings.Count(body, `role="alert"`); n != 1 || !strings.Contains(body, `<p class="error">`) {
+		t.Fatalf("insufficient-balance role=alert count = %d, want 1 in-form with bare top; %s", n, body)
 	}
 	row := body[strings.Index(body, `id="supplier-payment-`+second.PublicID+`" open>`):]
 	for _, want := range []string{`value="500"`, `value="دفعة أكبر من الرصيد"`,
