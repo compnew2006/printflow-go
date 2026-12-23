@@ -447,10 +447,12 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	// (details[open] panels must animate on every open with no
 	// JS — a transition has no from-state when display flips
 	// from none, and @starting-style would leave non-Chromium
-	// engines abrupt). Bodies/selectors are pinned in
-	// TestStylePopoverSettle; any third keyframes fails here.
-	if n := len(keyframesRe.FindAllString(cssCommentRe.ReplaceAllString(StyleCSS, ""), -1)); n != 2 {
-		t.Errorf("style.css has %d @keyframes, want exactly 2 (pf-settle, pf-backdrop-fade)", n)
+	// engines abrupt), and PR-C added pf-spin for the submit
+	// busy spinner. Bodies/selectors are pinned in
+	// TestStylePopoverSettle / TestStyleSubmitBusy; any fourth
+	// keyframes fails here.
+	if n := len(keyframesRe.FindAllString(cssCommentRe.ReplaceAllString(StyleCSS, ""), -1)); n != 3 {
+		t.Errorf("style.css has %d @keyframes, want exactly 3 (pf-settle, pf-backdrop-fade, pf-spin)", n)
 	}
 
 	// Press feedback on every tappable surface. Buttons keep
@@ -875,6 +877,14 @@ func TestStylePopoverSettleGuardMutations(t *testing.T) {
 		// broadens who animates while the substring pin and a
 		// contains-[open] scope check both still pass.
 		"selector broadened": strings.Replace(StyleCSS, ".shell-apps[open] .shell-apps-grid,\n.shell-notifications[open] .shell-drawer,", ".anything,\n.shell-apps[open] .shell-apps-grid,\n.shell-notifications[open] .shell-drawer,", 1),
+		// PR-C spinner: the pf-spin shorthand is pinned to the
+		// exact .is-busy ::after selector and value; broadening
+		// the selector, retiming it, or spinning anything else
+		// must fail the same guard.
+		"spinner selector broadened": strings.Replace(StyleCSS, "button.is-busy::after {", "button.is-busy::after, .anything::after {", 1),
+		"spinner retimed":            strings.Replace(StyleCSS, "animation: pf-spin .7s linear infinite;", "animation: pf-spin 2s linear infinite;", 1),
+		"spinner elsewhere":          StyleCSS + "\n.tile::after{animation:pf-spin .7s linear infinite}",
+		"spinner longhand":           StyleCSS + "\nbutton.is-busy::after{animation-duration:2s}",
 	}
 	for name, css := range bad {
 		if got := settleAnimationViolations(t, css); len(got) == 0 {
@@ -889,6 +899,94 @@ func TestStylePopoverSettleGuardMutations(t *testing.T) {
 	for name, css := range good {
 		if got := settleAnimationViolations(t, css); len(got) != 0 {
 			t.Errorf("%s: false positive %v", name, got)
+		}
+	}
+}
+
+// Open-UI polish PR-C (2026-12-23): submit busy state. Pattern
+// adapted (primary CTA morphs to an in-button spinner while the
+// request is in flight; checks expose progress and announce
+// completion once) — no upstream code/text/assets/colours. The
+// adaptation is busy-only: NO fake success check, because the
+// server-rendered next page is the success signal. live.js adds
+// .is-busy + aria-busy on submit and disables the submitter on
+// the next tick (disabling synchronously would drop a named
+// submitter's value from the entry list). The spinner is a
+// border-drawn ::after overlay (currentColor, no asset/data-URI,
+// CSP-safe) positioned absolute so the button never changes size
+// — no layout jump in table cells or the POS cart panel. Busy
+// colours are captured by live.js into --pf-busy-* before
+// disabling, so the CTA keeps its identity (primary/danger/
+// secondary/POS checkout, dark + tenant primary themes) instead
+// of greying out like a plain disabled button; the var()
+// fallbacks are the primary tokens for any path that sets the
+// class without capture.
+func TestStyleSubmitBusy(t *testing.T) {
+	for _, want := range []string{
+		"@keyframes pf-spin {\n  to { transform: rotate(360deg); }\n}",
+		"button.is-busy, button.is-busy:hover, button.is-busy:active {",
+		"position: relative;",
+		"cursor: progress;",
+		"color: var(--pf-busy-color, var(--color-on-accent));",
+		"background: var(--pf-busy-bg, var(--color-accent));",
+		"border-color: var(--pf-busy-border, var(--color-accent));",
+		"button.is-busy::after {",
+		"content: \"\";",
+		"position: absolute;",
+		// Geometry pinned (PR #269 review B1): the ring must fit
+		// inside the button's inline padding zone so it never
+		// covers the label on narrow short-label submits
+		// (btn-sm «انقل»: 12px padding, 14px font). The absolute
+		// ::after's containing block is the padding box, so the
+		// 1px border is NOT available: inset + ring must stay
+		// under the padding alone. .7em ring at 2px inset ends
+		// at 2px+.7em — btn-sm 2+9.8=11.8px < 12px padding,
+		// normal button 2+10.5=12.5px < 16px (15px font). The
+		// earlier .8em ended at 13.2px on btn-sm, intruding
+		// 1.2px past the padding onto the label's final ل tail;
+		// the original 1em at var(--space-2)=8px intruded ~9px.
+		"inset-inline-end: 2px;",
+		"width: .7em;",
+		"height: .7em;",
+		"border: 2px solid currentColor;",
+		"border-top-color: transparent;",
+		"border-radius: 50%;",
+		"animation: pf-spin .7s linear infinite;",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing submit-busy rule %q", want)
+		}
+	}
+	// The spinner rule itself must stay layout-neutral: absolute
+	// overlay only, no width/height/padding/margin-inline that
+	// would resize the button or shift neighbours (margin-top
+	// centres the ring without a transform, so reduced motion's
+	// static ring stays centred).
+	for _, r := range cssRules(t, StyleCSS) {
+		if r.selector != "button.is-busy::after" {
+			continue
+		}
+		for _, banned := range []string{"padding", "margin-inline", "margin-left", "margin-right", "float"} {
+			if strings.Contains(r.body, banned) {
+				t.Errorf("spinner rule uses %q; overlay must not shift layout: %s", banned, r.body)
+			}
+		}
+		if !strings.Contains(r.body, "margin-top: -.35em;") {
+			t.Errorf("spinner rule lost margin-top centring: %s", r.body)
+		}
+	}
+	// live.js wiring pins: deferred disable (entry-list safety),
+	// bfcache restore, opt-out. Behaviour is asserted in
+	// static/live.test.js; these keep the hooks from vanishing.
+	for _, want := range []string{
+		"data-no-busy",
+		"is-busy",
+		"aria-busy",
+		"pageshow",
+		"--pf-busy-bg",
+	} {
+		if !strings.Contains(LiveJS, want) {
+			t.Errorf("live.js missing submit-busy wiring %q", want)
 		}
 	}
 }
@@ -913,6 +1011,10 @@ var (
 	pinnedSettleRules = map[string]string{
 		".shell-apps[open] .shell-apps-grid, .shell-notifications[open] .shell-drawer, .shell-user-menu[open] .shell-drawer, .shell-prefs[open] form, body.pos-page dialog.dim-dialog:modal, body.pos-page dialog.pos-returns-dialog:modal": "pf-settle var(--duration-base) var(--ease-out)",
 		"body.pos-page dialog.dim-dialog::backdrop, body.pos-page dialog.pos-returns-dialog::backdrop":                                                                                                                                      "pf-backdrop-fade var(--duration-base) var(--ease-out)",
+		// PR-C: the submit busy spinner — the only infinite
+		// animation, linear (a rotation must not ease), scoped
+		// to the busy submitter's pseudo-element.
+		"button.is-busy::after": "pf-spin .7s linear infinite",
 	}
 	// The only animation longhands allowed anywhere, and only
 	// inside the reduced-motion kill switch, at these values.
@@ -928,20 +1030,24 @@ var (
 )
 
 // settleAnimationViolations is the general form of the settle
-// pin: exactly the two named keyframes, exactly the two pinned
-// animation shorthands on exactly the two pinned grouped
-// selectors (normalized exact equality), no animation longhand
-// or vendor prefix outside the reduced-motion kill switch, and
-// the kill switch itself carrying its three pinned longhands.
+// pin: exactly the three named keyframes (PR-B settle/backdrop
+// + PR-C pf-spin), exactly the three pinned animation
+// shorthands on exactly the three pinned selectors (normalized
+// exact equality), no animation longhand or vendor prefix
+// outside the reduced-motion kill switch, and the kill switch
+// itself carrying its three pinned longhands. The kill switch
+// (*, *::before, *::after) also freezes the spinner under
+// reduced motion: duration .01ms + iteration 1 leaves a static
+// ring, still paired with aria-busy + disabled.
 func settleAnimationViolations(t *testing.T, css string) []string {
 	t.Helper()
 	var violations []string
 	names := keyframesRe.FindAllStringSubmatch(cssCommentRe.ReplaceAllString(css, ""), -1)
-	if len(names) != 2 {
-		violations = append(violations, "keyframes count is not exactly 2 (pf-settle, pf-backdrop-fade)")
+	if len(names) != 3 {
+		violations = append(violations, "keyframes count is not exactly 3 (pf-settle, pf-backdrop-fade, pf-spin)")
 	}
 	for _, m := range names {
-		if m[1] != "pf-settle" && m[1] != "pf-backdrop-fade" {
+		if m[1] != "pf-settle" && m[1] != "pf-backdrop-fade" && m[1] != "pf-spin" {
 			violations = append(violations, "unpinned keyframes "+m[1])
 		}
 	}
@@ -982,17 +1088,17 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 			// however well scoped it looks.
 			selector := strings.ReplaceAll(r.selector, " ,", ",")
 			if want, ok := pinnedSettleRules[selector]; !ok {
-				violations = append(violations, "animated rule "+r.selector+" is not exactly one of the two pinned grouped settle selectors")
+				violations = append(violations, "animated rule "+r.selector+" is not exactly one of the three pinned animated selectors")
 			} else if value != want {
-				violations = append(violations, "animation "+value+" is not the pinned settle shorthand for "+r.selector)
+				violations = append(violations, "animation "+value+" is not the pinned shorthand for "+r.selector)
 			}
 		}
 		if strings.Contains(r.body, "transform:") || strings.Contains(r.body, "opacity:") {
 			violations = append(violations, "settle rule "+r.selector+" pins transform/opacity at rest; from-only keyframes must end at identity")
 		}
 	}
-	if shorthands != 2 {
-		violations = append(violations, "animation shorthand count is not exactly 2 (settle + backdrop fade)")
+	if shorthands != 3 {
+		violations = append(violations, "animation shorthand count is not exactly 3 (settle + backdrop fade + busy spinner)")
 	}
 	for prop := range killSwitchLonghands {
 		if !killSeen[prop] {

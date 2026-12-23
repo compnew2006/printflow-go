@@ -52,6 +52,13 @@
 // Esc closes all and returns focus to the summary. Selects mirror
 // their chosen option into title= so a long machine/price label
 // ellipsised by the custom select is still readable in full.
+//
+// Submit busy state (open-UI polish PR-C): a POST submit marks its
+// submitter busy (in-button spinner + aria-busy, see style.css) and
+// guards against double submits until the server-rendered next
+// page arrives — busy only, never a fake success check. See the
+// submit handler below for the exclusions and the deferred-disable
+// entry-list rule.
 (function () {
   'use strict';
 
@@ -155,6 +162,145 @@
     }
     syncTitle();
     select.addEventListener('change', syncTitle);
+  });
+
+  // Submit busy state (open-UI polish PR-C): pattern adapted
+  // (primary CTA morphs to an in-button spinner while in flight),
+  // busy only — the server-rendered next page is the success
+  // signal, a failed submit re-renders its error on a fresh DOM,
+  // so there is deliberately no success check and no timeout
+  // restore (a slow proof upload must not re-enable into a
+  // duplicate submit; busy lasts until navigation). Registered
+  // on document (bubble) so it runs after any form-level handler:
+  // an already-prevented submit is left untouched, and the
+  // deferred tick re-checks defaultPrevented for a handler
+  // registered after this one.
+  //
+  // CRITICAL entry-list rule: the submitter is disabled on the
+  // next tick, never synchronously. Disabling inside the submit
+  // handler drops the submitter's name/value from the entry list
+  // the browser constructs after the event (verified headless:
+  // sync disable lost decision=approve, setTimeout(0) kept it;
+  // storefront_request.html's approve/reject buttons carry
+  // name="decision", and that page is shell-excluded today, but
+  // the rule must hold wherever this file loads). The guard flag
+  // + spinner class + aria-busy apply synchronously, so the
+  // one-tick window cannot double-submit.
+  //
+  // Exclusions: GET forms (search/filter/report period — 18 in
+  // the templates), target/formTarget other than _self,
+  // data-no-busy opt-out (for any future POST that answers with
+  // a download instead of a page; today's CSV/backup downloads
+  // are GET anchors, no POST form downloads), and submits
+  // already prevented. No checkValidity call: the submit event
+  // only fires after interactive validation passes (or on a
+  // novalidate form, where submission proceeds anyway) — either
+  // way the request is going out. POS F9 requestSubmit() passes
+  // no submitter, so the form's own submit button is the
+  // fallback; the pos.js checkout.submit() fallback for engines
+  // without requestSubmit bypasses the submit event entirely
+  // (no busy state, sale unchanged). The guard is per-form: a
+  // second submitter on the same form is prevented, but two
+  // different forms may be busy simultaneously (no global lock;
+  // each navigates on its own response). Known limit: disabling
+  // the focused submitter drops focus to <body> — accepted,
+  // because the next server-rendered page replaces the DOM and
+  // keeping a disabled-but-focused button is not possible;
+  // aria-busy announces the state meanwhile.
+  var busyForms = [];
+  function restoreBusy(form) {
+    var btn = form.__printflowBusyButton;
+    var wasDisabled = form.__printflowBusyWasDisabled;
+    form.__printflowBusy = false;
+    form.__printflowBusyButton = null;
+    form.__printflowBusyWasDisabled = false;
+    form.removeAttribute('aria-busy');
+    if (btn) {
+      btn.classList.remove('is-busy');
+      btn.removeAttribute('aria-busy');
+      // Restore the prior disabled state, never blindly enable:
+      // a button already disabled before the submit (F9 fallback
+      // checkout button held disabled by pos.js, programmatic
+      // submit) must not become enabled by a bfcache restore or
+      // a late-prevent.
+      btn.disabled = !!wasDisabled;
+      btn.style.removeProperty('--pf-busy-bg');
+      btn.style.removeProperty('--pf-busy-color');
+      btn.style.removeProperty('--pf-busy-border');
+    }
+    var i = busyForms.indexOf(form);
+    if (i !== -1) {
+      busyForms.splice(i, 1);
+    }
+  }
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!form || event.defaultPrevented) {
+      return;
+    }
+    if (form.__printflowBusy) {
+      event.preventDefault();
+      return;
+    }
+    var submitter = event.submitter || null;
+    // Read attributes, never form.method/form.target: named
+    // controls shadow those properties (the POS checkout form's
+    // <select name="method"> makes form.method the select
+    // element — found headless when F9 checkout never went busy;
+    // a name="target" control exists too).
+    var method = (submitter && submitter.formMethod) ||
+      (form.getAttribute && form.getAttribute('method')) || '';
+    if (String(method).toLowerCase() !== 'post') {
+      return;
+    }
+    var target = (submitter && submitter.formTarget) ||
+      (form.getAttribute && form.getAttribute('target')) || '';
+    if (target && target !== '_self') {
+      return;
+    }
+    if (form.hasAttribute && form.hasAttribute('data-no-busy')) {
+      return;
+    }
+    var btn = submitter || (form.querySelector &&
+      form.querySelector(
+        'button[type="submit"], input[type="submit"], button:not([type])'));
+    form.__printflowBusy = true;
+    form.__printflowBusyButton = btn || null;
+    form.__printflowBusyWasDisabled = !!(btn && btn.disabled);
+    form.setAttribute('aria-busy', 'true');
+    busyForms.push(form);
+    if (btn) {
+      // Capture the button's live colours before disabling so
+      // .is-busy keeps its identity instead of the grey disabled
+      // palette (variant, dark theme and tenant primary alike).
+      if (window.getComputedStyle) {
+        var cs = window.getComputedStyle(btn);
+        btn.style.setProperty('--pf-busy-bg', cs.backgroundColor);
+        btn.style.setProperty('--pf-busy-color', cs.color);
+        btn.style.setProperty('--pf-busy-border', cs.borderTopColor);
+      }
+      btn.classList.add('is-busy');
+      btn.setAttribute('aria-busy', 'true');
+    }
+    setTimeout(function () {
+      if (event.defaultPrevented) {
+        // A later handler cancelled the submission: restore
+        // instead of leaving a stuck busy button.
+        restoreBusy(form);
+        return;
+      }
+      if (btn && form.__printflowBusy) {
+        btn.disabled = true;
+      }
+    }, 0);
+  });
+  // bfcache back: the restored page still carries the busy state
+  // from before navigation — clear it so the form is usable.
+  window.addEventListener('pageshow', function (event) {
+    if (!event.persisted) {
+      return;
+    }
+    busyForms.slice().forEach(restoreBusy);
   });
 
   // Scroll affordance (UI polish Group B): the production board
