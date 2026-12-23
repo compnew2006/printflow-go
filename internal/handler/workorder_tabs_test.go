@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -366,8 +367,15 @@ func TestExternalLineShowsTrueCost(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST external status = %d, want 200; body: %s", resp.StatusCode, respBody)
 	}
-	wantRow := "<tr><td>طباعة عند الغير</td><td>1</td><td>1010.00</td><td>1212.00</td></tr>"
-	if !strings.Contains(string(respBody), wantRow) {
+	// Since #277 each editable draft row starts with a delete-action
+	// cell (line ID and CSRF token vary), then the data cells. The
+	// pattern pins the whole row: delete form for a numeric line ID
+	// immediately followed by label, qty, true cost 1010.00 and
+	// after-profit 1212.00 as contiguous cells ending the row.
+	wantRow := regexp.MustCompile(
+		`<tr><td><form method="post" action="/work-orders/new/lines/[0-9]+/delete">(?s:.*?)</form></td>` +
+			`<td>طباعة عند الغير</td><td>1</td><td>1010\.00</td><td>1212\.00</td></tr>`)
+	if !wantRow.Match(respBody) {
 		t.Fatalf("draft line row missing %q; body: %s", wantRow, respBody)
 	}
 	var lineTotal int64
@@ -402,7 +410,7 @@ func TestExternalLineShowsTrueCost(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200; body: %s", status, body)
 	}
-	if !strings.Contains(body, wantRow) {
+	if !wantRow.MatchString(body) {
 		t.Fatalf("historical draft line row missing %q; body: %s", wantRow, body)
 	}
 }
