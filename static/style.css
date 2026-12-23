@@ -5393,3 +5393,53 @@ body.pos-page dialog.pos-returns-dialog::backdrop {
   [dir] .shell-user-menu[open] .shell-drawer,
   [dir] .shell-prefs[open] form { transform-origin: top center; }
 }
+
+/* ---- Submit busy state (open-UI polish PR-C, 2026-12-23)
+   Pattern adapted, nothing copied (gallery has no licence):
+   the primary CTA morphs to an in-button spinner while the
+   request is in flight. Busy only — no fake success check;
+   the server-rendered next page is the success signal, and a
+   failed submit re-renders with its error on a fresh DOM.
+   live.js adds .is-busy + aria-busy on submit, guards double
+   submits, and disables the submitter on the next tick
+   (disabling inside the submit handler would drop a named
+   submitter's value from the entry list). The spinner is a
+   border-drawn ::after overlay in currentColor — no asset or
+   data-URI, CSP-safe, aria-hidden by construction (pseudo
+   content is not announced; aria-busy + disabled carry the
+   state, the label stays readable). Absolute overlay at the
+   inline end, so the button never changes size: no layout
+   jump in table cells, form grids or the POS cart panel.
+   margin-top centres the ring without a transform, so under
+   reduced motion (kill switch collapses duration/iteration
+   on *::after) the static ring stays centred. Busy colours
+   are captured by live.js into --pf-busy-* before disabling,
+   so the CTA keeps its identity (primary/danger/secondary/
+   POS checkout, dark + tenant primary) instead of greying
+   out like a plain disabled button; fallbacks are the
+   primary tokens. pf-spin is the sheet's only infinite,
+   linear animation (a rotation must not ease) — pinned with
+   the PR-B settle rules in TestStyleSubmitBusy. */
+@keyframes pf-spin {
+  to { transform: rotate(360deg); }
+}
+button.is-busy, button.is-busy:hover, button.is-busy:active {
+  position: relative;
+  cursor: progress;
+  color: var(--pf-busy-color, var(--color-on-accent));
+  background: var(--pf-busy-bg, var(--color-accent));
+  border-color: var(--pf-busy-border, var(--color-accent));
+}
+button.is-busy::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  top: 50%;
+  width: 1em;
+  height: 1em;
+  margin-top: -.5em;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: pf-spin .7s linear infinite;
+}
