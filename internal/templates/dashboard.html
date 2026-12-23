@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1>لوحة التحكم</h1>
-{{if .IsSuperAdmin}}<section class="card"><h2>حساب الإدارة العامة</h2><p>الحساب ده بيدير المطابع نفسها، ومالوش مطبعة خاصة بيه. اعمل مطبعة من إدارة المطابع، وبعدين سجّل خروج وادخل بمعرّف المطبعة وحساب الأدمن بتاعها عشان تشتغل على أوامر الشغل ونقطة البيع وباقي الأقسام.</p><p><a class="btn" href="/admin/tenants">إدارة المطابع</a></p></section>
-<section class="kpi-grid" aria-label="نظرة المنصة">
+{{if .IsSuperAdmin}}{{if eq .PlatformShops 0}}<section class="card empty-state"><h2>لسه مفيش مطابع</h2><p>حساب الإدارة العامة بيدير المطابع نفسها ومالوش مطبعة خاصة بيه. ابدأ بإنشاء أول مطبعة، وبعدين سجّل خروج وادخل بمعرّفها وحساب الأدمن بتاعها عشان تشتغل على أوامر الشغل ونقطة البيع وباقي الأقسام.</p><p><a class="btn" href="/admin/tenants#create">إنشاء أول مطبعة</a></p></section>{{else}}<section class="card"><h2>حساب الإدارة العامة</h2><p>الحساب ده بيدير المطابع نفسها، ومالوش مطبعة خاصة بيه. اعمل مطبعة من إدارة المطابع، وبعدين سجّل خروج وادخل بمعرّف المطبعة وحساب الأدمن بتاعها عشان تشتغل على أوامر الشغل ونقطة البيع وباقي الأقسام.</p><p><a class="btn" href="/admin/tenants">إدارة المطابع</a></p></section>{{end}}
+<section class="kpi-grid kpi-grid--platform" aria-label="نظرة المنصة">
 {{range .PlatformKPIs}}<div class="kpi-card"><span class="kpi-label">{{.Label}}</span><span class="kpi-value">{{.Value}}</span></div>
 {{end}}</section>{{end}}
 {{if not .IsSuperAdmin}}<section class="kpi-grid" aria-label="مؤشرات">
@@ -20,7 +20,7 @@
 {{range .Checklist}}<li{{if .Done}} class="is-done"{{end}}><span class="checklist-mark" aria-hidden="true">{{if .Done}}✓{{else}}○{{end}}</span> <a href="{{.Href}}">{{.Label}}</a></li>
 {{end}}</ul>
 </section>{{end}}
-<nav class="tile-grid" aria-label="أقسام النظام">
+{{if not .IsSuperAdmin}}<nav class="tile-grid" aria-label="أقسام النظام">
 {{range .Tiles}}<a class="tile" href="{{.Href}}">{{.Label}}</a>
-{{end}}</nav>
+{{end}}</nav>{{end}}
 {{end}}

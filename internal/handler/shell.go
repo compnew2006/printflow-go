@@ -168,6 +168,7 @@ type shellData struct {
 	SubBar        []shellNavItem
 	Favorites     []shellNavItem
 	Notifications []string
+	IsSuperAdmin  bool
 	Suggestions   []string
 }
 type shellApp struct {
@@ -273,6 +274,7 @@ func (s *Server) renderShell(r *http.Request, user *auth.User) (string, string, 
 		Path:      r.URL.Path,
 	}
 	if user.Role == "super_admin" {
+		data.IsSuperAdmin = true
 		data.OrgName = "إدارة المنصة"
 		data.Groups = shellGroups(shellPlatformNav, nil, user, false, r.URL.Path)
 	} else {
