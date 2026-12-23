@@ -74,5 +74,17 @@ assert.strictEqual(ev.defaultPrevented, true, 'Ctrl+Enter handled explicitly');
 assert.strictEqual(guarded.submitted, 1, 'Ctrl+Enter submits once');
 ev = press({ tagName: 'SELECT' }, { metaKey: true });
 assert.strictEqual(guarded.submitted, 2, 'Cmd+Enter submits once');
+// In a textarea plain Enter is a newline (above), Ctrl+Enter submits.
+ev = press({ tagName: 'TEXTAREA' }, { ctrlKey: true });
+assert.strictEqual(ev.defaultPrevented, true, 'Ctrl+Enter in textarea handled');
+assert.strictEqual(guarded.submitted, 3, 'Ctrl+Enter in textarea submits once');
+
+// Enter confirming an IME composition belongs to the input method:
+// never prevented, never a submit — even with Ctrl held.
+ev = press({ tagName: 'INPUT', type: 'text' }, { isComposing: true });
+assert.strictEqual(ev.defaultPrevented, false, 'composing Enter untouched');
+ev = press({ tagName: 'INPUT', type: 'text' }, { isComposing: true, ctrlKey: true });
+assert.strictEqual(ev.defaultPrevented, false, 'composing Ctrl+Enter untouched');
+assert.strictEqual(guarded.submitted, 3, 'composing Enter never submits');
 
 console.log('workorder.test.js: ok');

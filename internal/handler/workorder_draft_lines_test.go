@@ -67,8 +67,11 @@ func TestWorkOrderDraftLineDelete(t *testing.T) {
 		t.Fatalf("draft lines render no delete action; body: %s", body)
 	}
 	var lineID int64
+	var draftPublicID string
 	if err := sqldb.QueryRow(
-		"SELECT id FROM invoice_lines WHERE label = 'سطر هيتحذف'").Scan(&lineID); err != nil {
+		`SELECT l.id, i.public_id FROM invoice_lines l
+		   JOIN invoices i ON i.id = l.invoice_id
+		  WHERE l.label = 'سطر هيتحذف'`).Scan(&lineID, &draftPublicID); err != nil {
 		t.Fatal(err)
 	}
 	_, page := getWorkOrder(t, ts, cookie)
@@ -89,6 +92,17 @@ func TestWorkOrderDraftLineDelete(t *testing.T) {
 	if !strings.Contains(string(respBody), "22.80") {
 		t.Fatalf("totals after delete must show 22.80; body: %s", respBody)
 	}
+	// Exactly one invoice.line_delete activity row, on this draft.
+	var activityRows int
+	if err := sqldb.QueryRow(
+		`SELECT COUNT(*) FROM activity_log
+		  WHERE action = 'invoice.line_delete' AND entity = 'invoice'
+		    AND entity_public_id = ?`, draftPublicID).Scan(&activityRows); err != nil {
+		t.Fatal(err)
+	}
+	if activityRows != 1 {
+		t.Fatalf("invoice.line_delete activity rows = %d, want 1", activityRows)
+	}
 	// Deleting the same line again is a clear 422, not a silent no-op.
 	_, page = getWorkOrder(t, ts, cookie)
 	resp2 := postForm(t, ts.URL+"/work-orders/new/lines/"+itoa(lineID)+"/delete",
@@ -100,6 +114,15 @@ func TestWorkOrderDraftLineDelete(t *testing.T) {
 	}
 	if n := draftLineCount(t, sqldb); n != 1 {
 		t.Fatalf("draft lines after re-delete = %d, want 1", n)
+	}
+	// The refused re-delete wrote no second activity row.
+	if err := sqldb.QueryRow(
+		"SELECT COUNT(*) FROM activity_log WHERE action = 'invoice.line_delete'",
+	).Scan(&activityRows); err != nil {
+		t.Fatal(err)
+	}
+	if activityRows != 1 {
+		t.Fatalf("invoice.line_delete rows after re-delete = %d, want 1", activityRows)
 	}
 }
 
@@ -138,6 +161,93 @@ func TestWorkOrderDraftLineDeleteRefusesFinalisedAndForeign(t *testing.T) {
 		b, _ := io.ReadAll(resp2.Body)
 		t.Fatalf("delete unknown line status = %d, want 422; body: %s", resp2.StatusCode, b)
 	}
+	// A real line on ANOTHER user's still-open draft: deleting it
+	// through admin's current draft must refuse and keep it (the
+	// guarded delete is scoped to the session draft, not just to
+	// "some draft somewhere").
+	seedRoleUser(t, sqldb, "0123456789abcdef01234510", "other1", "admin")
+	var otherID int64
+	if err := sqldb.QueryRow(
+		"SELECT id FROM users WHERE login = 'other1'").Scan(&otherID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := sqldb.Exec(
+		`INSERT INTO invoices (public_id, status, created_by, branch_id)
+		 VALUES ('foreigndraft000000000001', 'draft', ?, 1)`, otherID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignInvoiceID, _ := res.LastInsertId()
+	res, err = sqldb.Exec(
+		`INSERT INTO invoice_lines (invoice_id, label, qty, unit_price, line_total, pricing_json, branch_id)
+		 VALUES (?, 'سطر مسودة تانية', 1, 1000, 1000, '{"tab":"services"}', 1)`, foreignInvoiceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignLineID, _ := res.LastInsertId()
+	resp3 := postForm(t, ts.URL+"/work-orders/new/lines/"+itoa(foreignLineID)+"/delete",
+		url.Values{"csrf_token": {extractCSRFToken(t, page)}}, []*http.Cookie{cookie})
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusUnprocessableEntity {
+		b, _ := io.ReadAll(resp3.Body)
+		t.Fatalf("delete foreign draft line status = %d, want 422; body: %s", resp3.StatusCode, b)
+	}
+	var kept int
+	if err := sqldb.QueryRow(
+		"SELECT COUNT(*) FROM invoice_lines WHERE id = ?", foreignLineID).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 {
+		t.Fatalf("foreign draft line kept = %d, want 1", kept)
+	}
+}
+
+func TestWorkOrderDraftLineDeleteRefusesStorefrontLockedDraft(t *testing.T) {
+	sqldb := openTestDB(t)
+	ts := newDraftLineServer(t, sqldb)
+	cookie := loginAs(t, ts, "admin")
+	addServicesLine(t, ts, cookie, "سطر عرض متجر")
+	var lineID, invoiceID int64
+	if err := sqldb.QueryRow("SELECT id, invoice_id FROM invoice_lines").Scan(&lineID, &invoiceID); err != nil {
+		t.Fatal(err)
+	}
+	// Link the draft to an unconverted storefront request: the
+	// approved-quote lock must refuse the delete like AddLine does.
+	// (Status 'new': the schema CHECK only allows 'priced' with a
+	// quotation+order too; the guard counts any status != converted.)
+	res, err := sqldb.Exec(
+		"INSERT INTO customers (public_id, name) VALUES ('sfdeletecustomer00000001', 'عميل متجر')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerID, _ := res.LastInsertId()
+	if _, err := sqldb.Exec(
+		`INSERT INTO storefront_requests
+		   (public_id, customer_id, branch_id, work_type, description, qty, needed_by, status, invoice_id)
+		 VALUES ('sfdeleterequest000000001', ?, 1, 'كروت', 'طلب', 1, '2099-01-10', 'new', ?)`,
+		customerID, invoiceID); err != nil {
+		t.Fatal(err)
+	}
+	_, page := getWorkOrder(t, ts, cookie)
+	resp := postForm(t, ts.URL+"/work-orders/new/lines/"+itoa(lineID)+"/delete",
+		url.Values{"csrf_token": {extractCSRFToken(t, page)}}, []*http.Cookie{cookie})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("delete storefront-locked line status = %d, want 422; body: %s", resp.StatusCode, b)
+	}
+	if n := draftLineCount(t, sqldb); n != 1 {
+		t.Fatalf("storefront-locked line count = %d, want 1 (kept)", n)
+	}
+	var activityRows int
+	if err := sqldb.QueryRow(
+		"SELECT COUNT(*) FROM activity_log WHERE action = 'invoice.line_delete'",
+	).Scan(&activityRows); err != nil {
+		t.Fatal(err)
+	}
+	if activityRows != 0 {
+		t.Fatalf("invoice.line_delete rows for refused delete = %d, want 0", activityRows)
+	}
 }
 
 func TestWorkOrderPageExplainsStockDeductionAndEnterGuard(t *testing.T) {
@@ -146,12 +256,18 @@ func TestWorkOrderPageExplainsStockDeductionAndEnterGuard(t *testing.T) {
 	cookie := loginAs(t, ts, "admin")
 	_, body := getWorkOrder(t, ts, cookie)
 	for _, want := range []string{
-		// When stock IS deducted (BOM products only, once).
+		// When stock IS deducted (BOM-linked lines only, once) —
+		// including a sized-pricing line linked to a BOM catalog
+		// product, which the blanket "pricing lines never deduct"
+		// wording used to hide.
 		"وصفة خامات",
 		"جاهز للتسليم",
-		// Pricing lines do NOT deduct; sheets are costing/warning.
-		"ما بتخصمش من مخزون الورق تلقائيًا",
-		"صرف يدوي",
+		"سطر «تسعير بالمقاس» لو اخترت له منتج كتالوج له وصفة خامات (BOM) بيخصم مرة واحدة",
+		// Pricing lines WITHOUT a catalog product do NOT deduct;
+		// sheets are costing/warning only.
+		"سطور التسعير من غير منتج كتالوج (أوفست/ديجيتال وغيرها) ما بتخصمش من مخزون الورق تلقائيًا",
+		// Manual issue is only for what was not auto-deducted.
+		"الصرف اليدوي من صفحة «الخامات والمخزون» للي ما اتخصمش تلقائيًا بس",
 		// Enter guard wiring + hint.
 		`data-no-enter-submit`,
 		`/static/workorder.js`,
@@ -164,6 +280,21 @@ func TestWorkOrderPageExplainsStockDeductionAndEnterGuard(t *testing.T) {
 	// Every pricing line form carries the guard (12 tabs).
 	if n := strings.Count(body, `data-no-enter-submit`); n < 12 {
 		t.Fatalf("data-no-enter-submit count = %d, want >= 12 (one per line form)", n)
+	}
+	// Beside the finalise button the same qualification repeats:
+	// BOM-linked sized lines deduct, unlinked pricing lines don't,
+	// manual issue only for the rest.
+	addServicesLine(t, ts, cookie, "سطر للقفل")
+	_, body = getWorkOrder(t, ts, cookie)
+	for _, want := range []string{
+		"احفظ واقفل الفاتورة",
+		"ومنها سطر «تسعير بالمقاس» لو اخترت له منتج كده",
+		"سطور التسعير من غير منتج كتالوج (أوفست/ديجيتال) ما بتخصمش تلقائيًا",
+		"الصرف اليدوي من «الخامات والمخزون» للي ما اتخصمش بس",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("finalise stock note missing %q", want)
+		}
 	}
 }
 

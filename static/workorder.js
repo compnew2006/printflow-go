@@ -14,7 +14,10 @@
 // allowed on the explicit submit button/input (keyboard users
 // activate the focused button with Enter — that IS the explicit
 // submit) and in textareas (newline). Ctrl/Cmd+Enter is the
-// explicit keyboard submit from anywhere in the form.
+// explicit keyboard submit from a field, a dropdown or a textarea
+// (plain Enter in a textarea still just adds a newline). Enter
+// that confirms an IME composition (ev.isComposing) is never
+// touched — it belongs to the input method, not the form.
 (function () {
   'use strict';
 
@@ -22,18 +25,21 @@
   for (var i = 0; i < forms.length; i++) {
     (function (form) {
       form.addEventListener('keydown', function (ev) {
-        if (ev.key !== 'Enter') {
+        if (ev.key !== 'Enter' || ev.isComposing) {
           return;
         }
         var target = ev.target || {};
         var tag = target.tagName || '';
-        if (tag === 'TEXTAREA' || tag === 'BUTTON') {
+        if (tag === 'BUTTON') {
           return;
         }
         if (tag === 'INPUT' && (target.type === 'submit' || target.type === 'button')) {
           return;
         }
-        if (tag !== 'INPUT' && tag !== 'SELECT') {
+        if (tag === 'TEXTAREA' && !ev.ctrlKey && !ev.metaKey) {
+          return; // plain Enter in a textarea is a newline
+        }
+        if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') {
           return;
         }
         ev.preventDefault();
