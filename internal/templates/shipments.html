@@ -10,7 +10,7 @@
 <main>
 <h1>الشحن والتسليم</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <p class="meta-line">أمر الشغل: <bdi class="order-code" title="{{.OrderPublicID}}">{{.OrderShortID}}</bdi>{{if .InvoiceNumber}} — فاتورة {{.InvoiceNumber}}{{end}}{{if .CustomerName}} — {{.CustomerName}}{{end}}</p>
 <p class="meta-line">مرحلة الشغل دلوقتي: <strong>{{.Stage}}</strong> (تغيير الشحنة ما بيحرّكش المرحلة ولا بيبعت رسالة لوحده)</p>

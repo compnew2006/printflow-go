@@ -9,7 +9,7 @@
 <body class="obligations-page">
 <main>
 <h1>الالتزامات المتكررة</h1>
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <p class="note">إيجار، اشتراكات، أي مبلغ بيتكرر. لما تدفع، بيتم تسجيله مصروف عادي وبيتقدّم تاريخ الاستحقاق فترة واحدة.</p>
 
 {{if .CanCreate}}<form class="form-grid form-grid--3 form-section" method="post" action="/obligations">

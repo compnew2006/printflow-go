@@ -9,7 +9,7 @@
 <body class="installation-calendar-page">
 <main>
 <h1>تقويم التركيب</h1>
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <form class="filter-bar" method="get" action="/installation-calendar">
 <label>الشهر <input type="month" name="month" value="{{.Month}}">

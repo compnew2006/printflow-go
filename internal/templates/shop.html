@@ -35,7 +35,7 @@
 {{else}}
 <p class="lede">اطلب شغل طباعة مخصص من غير ما تعمل حساب: املأ الطلب، وهنسعّره ونبعتلك بروفة تعتمدها قبل التنفيذ. الدفع في المحل أو تحويل بنكي بعد الاعتماد.</p>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 {{range .Banners}}<section class="card banner-card">
 <h2>{{.Title}}</h2>

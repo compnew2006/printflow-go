@@ -448,11 +448,12 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	// JS — a transition has no from-state when display flips
 	// from none, and @starting-style would leave non-Chromium
 	// engines abrupt), and PR-C added pf-spin for the submit
-	// busy spinner. Bodies/selectors are pinned in
-	// TestStylePopoverSettle / TestStyleSubmitBusy; any fourth
-	// keyframes fails here.
-	if n := len(keyframesRe.FindAllString(cssCommentRe.ReplaceAllString(StyleCSS, ""), -1)); n != 3 {
-		t.Errorf("style.css has %d @keyframes, want exactly 3 (pf-settle, pf-backdrop-fade, pf-spin)", n)
+	// busy spinner, and PR-D added pf-alert-in for the
+	// error/notice enter. Bodies/selectors are pinned in
+	// TestStylePopoverSettle / TestStyleSubmitBusy /
+	// TestStyleCompletionAlertEmpty; any fifth keyframes fails.
+	if n := len(keyframesRe.FindAllString(cssCommentRe.ReplaceAllString(StyleCSS, ""), -1)); n != 4 {
+		t.Errorf("style.css has %d @keyframes, want exactly 4 (pf-settle, pf-backdrop-fade, pf-spin, pf-alert-in)", n)
 	}
 
 	// Press feedback on every tappable surface. Buttons keep
@@ -885,6 +886,11 @@ func TestStylePopoverSettleGuardMutations(t *testing.T) {
 		"spinner retimed":            strings.Replace(StyleCSS, "animation: pf-spin .7s linear infinite;", "animation: pf-spin 2s linear infinite;", 1),
 		"spinner elsewhere":          StyleCSS + "\n.tile::after{animation:pf-spin .7s linear infinite}",
 		"spinner longhand":           StyleCSS + "\nbutton.is-busy::after{animation-duration:2s}",
+		// PR-D alert enter: pinned to exact p.error/p.notice
+		// (static .warning pricing/draft notes must not animate).
+		"alert selector broadened": strings.Replace(StyleCSS, "p.error, p.notice {", "p.error, p.notice, .warning {", 1),
+		"alert retimed":            strings.Replace(StyleCSS, "animation: pf-alert-in var(--duration-base) var(--ease-out);", "animation: pf-alert-in 2s linear;", 1),
+		"alert elsewhere":          StyleCSS + "\n.warning{animation:pf-alert-in var(--duration-base) var(--ease-out)}",
 	}
 	for name, css := range bad {
 		if got := settleAnimationViolations(t, css); len(got) == 0 {
@@ -991,6 +997,82 @@ func TestStyleSubmitBusy(t *testing.T) {
 	}
 }
 
+// Open-UI polish PR-D (2026-12-23): completion recede, alert
+// enter, empty-state anchor. Patterns adapted (Asana Shot 0315:
+// completing the final checklist item crossfades/morphs and the
+// content slides up; Shop Shot 0364: animated empty state) —
+// no upstream code/text/assets/colours (gallery has no
+// licence), and no mascot/celebration: calm ERP. Honest limit:
+// the checklist is server-rendered, so there is no in-place
+// morph/collapse without JS (none added for this) and no load
+// animation (it would replay on every dashboard visit);
+// instead done rows recede visually and carry transition
+// properties ready for any future in-place state change.
+// No strikethrough: a done step's link stays useful (review /
+// edit), so it recedes by weight + muted colour only and
+// returns to accent-text on hover/focus. Muted text stays
+// >=4.5:1: light #52645a on the done-row mix (#f8f9f7) is
+// 5.97:1 and on the empty mix (#f5f7f5) 5.86:1; dark #b9c8be
+// on #1e2721 / #1f2822 is 8.83:1 / 8.71:1. The filled done
+// mark pairs --color-accent with --color-on-accent (the button
+// pairing, tenant-derived), never a fixed colour.
+func TestStyleCompletionAlertEmpty(t *testing.T) {
+	for _, want := range []string{
+		// Checklist: pending = hollow ring + semibold link;
+		// done = filled mark, muted regular-weight link on a
+		// subtle wash. The pending ○ glyph is transparent —
+		// the ring itself is the mark (aria-hidden either way).
+		".checklist li {\n  transition: color var(--duration-base) var(--ease-out),\n    background-color var(--duration-base) var(--ease-out);\n}",
+		".checklist-mark {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  height: 1.25rem;\n  border: 2px solid var(--color-control-border);\n  border-radius: 50%;\n  color: transparent;\n  font-size: var(--text-xs);\n  line-height: 1;\n  transition: color var(--duration-base) var(--ease-out),\n    background-color var(--duration-base) var(--ease-out),\n    border-color var(--duration-base) var(--ease-out);\n}",
+		".checklist li.is-done {\n  background: color-mix(in srgb, var(--color-surface-muted) 40%, var(--color-surface));\n}",
+		".checklist li.is-done .checklist-mark {\n  background: var(--color-accent);\n  border-color: var(--color-accent);\n  color: var(--color-on-accent);\n}",
+		".checklist li.is-done a { font-weight: 400; }",
+		".checklist li.is-done a:hover,\n.checklist li.is-done a:focus-visible { color: var(--color-accent-text); }",
+		// Wizard checklist shares the recede (its badge already
+		// carries ✓ تمت/لسه as text).
+		".setup-table tr.is-done a { color: var(--color-text-muted); font-weight: 400; }",
+		".setup-table tr.is-done a:hover,\n.setup-table tr.is-done a:focus-visible { color: var(--color-accent-text); }",
+		// Alert enter: from-only fade + 2px drop, p-scoped to
+		// the error/notice summaries (static .warning/.alert--*
+		// notes and inline span.warning never animate).
+		"@keyframes pf-alert-in {\n  from { opacity: 0; transform: translateY(-2px); }\n}",
+		"p.error, p.notice {\n  animation: pf-alert-in var(--duration-base) var(--ease-out);\n}",
+		// Empty anchor: dashed ring + centre dot, CSS shapes
+		// only (no emoji/asset/data-URI), on the existing
+		// .empty / .empty-row / .pos-empty surfaces — no
+		// template churn, Arabic text unchanged. Static, not
+		// looping: an empty list is a resting state.
+		".empty::before,\ntbody tr.empty-row td::before,\nbody.pos-page .pos-empty::before {\n  content: \"\";\n  display: block;\n  width: 2.25rem;\n  height: 2.25rem;\n  margin: 0 auto var(--space-3);\n  border: 2px dashed var(--color-control-border);\n  border-radius: 50%;\n  background: radial-gradient(circle, var(--color-control-border) 0 3px, transparent 4px);\n}",
+		// Compact surfaces keep no anchor: kanban columns and
+		// the POS cart would bloat; print never shows it.
+		"[data-kanban-column] .empty::before,\ntbody tr.empty-row.pos-cart-empty td::before { content: none; }",
+		"@media print {\n  .empty::before,\n  tbody tr.empty-row td::before,\n  body.pos-page .pos-empty::before { content: none; }\n}",
+	} {
+		if !strings.Contains(StyleCSS, want) {
+			t.Errorf("style.css missing completion/alert/empty rule %q", want)
+		}
+	}
+	// No strikethrough on done links (still useful), and no
+	// opacity recede (it would drop muted text under 4.5:1).
+	for _, r := range cssRules(t, StyleCSS) {
+		if strings.Contains(r.selector, ".checklist") || strings.Contains(r.selector, ".setup-table") {
+			if strings.Contains(r.body, "line-through") {
+				t.Errorf("done checklist rule %q strikes through a still-useful link", r.selector)
+			}
+			if strings.Contains(r.body, "opacity:") {
+				t.Errorf("checklist rule %q recedes via opacity (contrast risk)", r.selector)
+			}
+		}
+	}
+	// The alert animation is covered by the reduced-motion
+	// kill switch (duration collapsed, delay zeroed — pinned
+	// in settleAnimationViolations); from-only keyframes leave
+	// the resting state at natural identity.
+	for _, v := range settleAnimationViolations(t, StyleCSS) {
+		t.Error(v)
+	}
+}
+
 var (
 	// Vendor-prefixed keyframes count too: @-webkit-keyframes
 	// slipped past a literal "@keyframes" count (PR #268 review).
@@ -1015,6 +1097,10 @@ var (
 		// animation, linear (a rotation must not ease), scoped
 		// to the busy submitter's pseudo-element.
 		"button.is-busy::after": "pf-spin .7s linear infinite",
+		// PR-D: error/notice summary enter (fade + 2px drop).
+		// p-scoped so inline span.warning and static .warning /
+		// .alert--* notes never animate on load.
+		"p.error, p.notice": "pf-alert-in var(--duration-base) var(--ease-out)",
 	}
 	// The only animation longhands allowed anywhere, and only
 	// inside the reduced-motion kill switch, at these values.
@@ -1030,8 +1116,8 @@ var (
 )
 
 // settleAnimationViolations is the general form of the settle
-// pin: exactly the three named keyframes (PR-B settle/backdrop
-// + PR-C pf-spin), exactly the three pinned animation
+// pin: exactly the four named keyframes (PR-B settle/backdrop
+// + PR-C pf-spin + PR-D pf-alert-in), exactly the four pinned animation
 // shorthands on exactly the three pinned selectors (normalized
 // exact equality), no animation longhand or vendor prefix
 // outside the reduced-motion kill switch, and the kill switch
@@ -1043,11 +1129,11 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 	t.Helper()
 	var violations []string
 	names := keyframesRe.FindAllStringSubmatch(cssCommentRe.ReplaceAllString(css, ""), -1)
-	if len(names) != 3 {
-		violations = append(violations, "keyframes count is not exactly 3 (pf-settle, pf-backdrop-fade, pf-spin)")
+	if len(names) != 4 {
+		violations = append(violations, "keyframes count is not exactly 4 (pf-settle, pf-backdrop-fade, pf-spin, pf-alert-in)")
 	}
 	for _, m := range names {
-		if m[1] != "pf-settle" && m[1] != "pf-backdrop-fade" && m[1] != "pf-spin" {
+		if m[1] != "pf-settle" && m[1] != "pf-backdrop-fade" && m[1] != "pf-spin" && m[1] != "pf-alert-in" {
 			violations = append(violations, "unpinned keyframes "+m[1])
 		}
 	}
@@ -1088,7 +1174,7 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 			// however well scoped it looks.
 			selector := strings.ReplaceAll(r.selector, " ,", ",")
 			if want, ok := pinnedSettleRules[selector]; !ok {
-				violations = append(violations, "animated rule "+r.selector+" is not exactly one of the three pinned animated selectors")
+				violations = append(violations, "animated rule "+r.selector+" is not exactly one of the four pinned animated selectors")
 			} else if value != want {
 				violations = append(violations, "animation "+value+" is not the pinned shorthand for "+r.selector)
 			}
@@ -1097,8 +1183,8 @@ func settleAnimationViolations(t *testing.T, css string) []string {
 			violations = append(violations, "settle rule "+r.selector+" pins transform/opacity at rest; from-only keyframes must end at identity")
 		}
 	}
-	if shorthands != 3 {
-		violations = append(violations, "animation shorthand count is not exactly 3 (settle + backdrop fade + busy spinner)")
+	if shorthands != 4 {
+		violations = append(violations, "animation shorthand count is not exactly 4 (settle + backdrop fade + busy spinner + alert enter)")
 	}
 	for prop := range killSwitchLonghands {
 		if !killSeen[prop] {

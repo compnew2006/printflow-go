@@ -10,8 +10,8 @@
 <main>
 <h1>نقطة البيع (الكاشير)</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 {{if .UnlinkedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.UnlinkedMethods}}» مش مربوطة بمحفظة خزينة — البيع بيها هيترفض ومش هيتسجل. اربطها بمحفظة من «إعدادات نقطة البيع» تحت.</p>{{end}}
 {{if .MismatchedMethods}}<p class="error">تنبيه: وسيلة الدفع «{{.MismatchedMethods}}» مربوطة بمحفظة بنكية مش خزنة كاش — البيع الكاش بيها هيترفض ومش هيتسجل لحد ما تربطها بخزنة كاش من «إعدادات نقطة البيع» تحت. الحركات القديمة زي ما هي ومش هتتنقل.</p>{{end}}
 {{if .AutoLinkMethods}}<p class="notice">وسائل الدفع «{{.AutoLinkMethods}}» هتتربط تلقائيًا بمحافظ الخزينة (خزنة الكاشير والحساب البنكي) أول ما تفتح الوردية — مش محتاج تربط حاجة يدويًا.</p>{{end}}

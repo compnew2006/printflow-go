@@ -10,7 +10,7 @@
 <main>
 <h1>{{.Name}}</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <nav class="tabs">
 <a href="/customers/{{.PublicID}}?tab=overview"{{if eq .Tab "overview"}} class="active"{{end}}>نظرة عامة</a>

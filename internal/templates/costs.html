@@ -21,7 +21,7 @@
 <button type="submit">اعرض الفترة</button>
 </form>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 {{if not .Error}}
 <p class="summary">الفترة: {{.From}} لحد {{.To}} — إجمالي تكاليف الشغل الخارجي: <strong>{{.Total}} جنيه</strong></p>

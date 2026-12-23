@@ -17,7 +17,7 @@
 </header>
 {{end}}<h1>فاتورة</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <div class="meta-grid">
 {{if .Finalised}}<p class="meta-line">رقم الفاتورة: <bdi>{{.Number}}</bdi></p>{{else}}<p class="warning">مسودة — لسه ما اتقفلتش، فمفيش رقم فاتورة لحد دلوقتي</p>{{end}}

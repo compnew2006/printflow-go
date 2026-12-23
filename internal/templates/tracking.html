@@ -10,7 +10,7 @@
 <main>
 <h1>تتبع أوامر الشغل{{if .LateOnly}} — المتأخرة بس{{end}}</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <p class="filters">
 <a href="/work-orders"{{if and (not .LateOnly) (not .Board)}} class="active" aria-current="page"{{end}}>كل الأوامر</a>
@@ -21,7 +21,7 @@
 {{if .Board}}
 <h2>لوحة الإنتاج</h2>
 <p class="note">اسحب بطاقة الشغلانة لعمود المرحلة اللي عايز تنقلها ليها. النقل بيتم بنفس قواعد الصلاحيات والمراحل بتاعة القائمة، واللوحة بتتحدث لوحدها لما أي مرحلة تتغير.</p>
-<p class="error" data-kanban-error hidden></p>
+<p class="error" role="alert" data-kanban-error hidden></p>
 <div data-kanban-board data-scroll-fade tabindex="0" role="region" aria-label="لوحة الإنتاج" data-csrf-token="{{.CSRFToken}}">
 {{range .Columns}}<section class="card" data-kanban-column="{{.Canonical}}">
 <h3><span class="stage {{.StageClass}}">{{.Display}}</span> (<span data-kanban-count>{{len .Orders}}</span>)</h3>

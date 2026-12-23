@@ -11,7 +11,7 @@
 <h1>تقارير نقطة البيع</h1>
 <p class="filters pos-nav"><a href="/pos">نقطة البيع</a></p>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <form method="get" action="/pos/reports" class="search-form">
 <label>من يوم

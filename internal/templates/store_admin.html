@@ -12,8 +12,8 @@
 <p class="lede">محتوى صفحة المتجر العامة: الإعلان والواجهة والبانرات وأعمالنا والأسئلة الشائعة ومناطق التوصيل وكوبونات الخصم. المنتجات نفسها من نقطة البيع — هنا بس تصنيفها في المتجر.</p>
 {{if .ShopPath}}<p><a class="btn" href="{{.ShopPath}}" target="_blank" rel="noopener">افتح صفحة المتجر</a>
 <a class="btn btn-secondary" href="/storefront-requests">طلبات المتجر</a></p>{{end}}
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 
 <section class="card">
 <h2>إعدادات المتجر</h2>
