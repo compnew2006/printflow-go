@@ -76,9 +76,10 @@ func TestActivityAnonymousAndWorkshopGate(t *testing.T) {
 			t.Fatalf("activity page missing %q; body: %s", want, body)
 		}
 	}
-	// The shell live client is an external same-origin script (CSP-safe);
-	// strip it so the ban still catches inline/other scripts.
+	// The shell live/validate clients are external same-origin scripts
+	// (CSP-safe); strip them so the ban still catches inline/other scripts.
 	body = strings.ReplaceAll(body, `<script src="/static/live.js" defer></script>`, "")
+	body = strings.ReplaceAll(body, `<script src="/static/validate.js" defer></script>`, "")
 	for _, banned := range []string{"<style", "style=", "<script"} {
 		if strings.Contains(body, banned) {
 			t.Fatalf("activity page contains %q (CSP); body: %s", banned, body)
