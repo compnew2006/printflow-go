@@ -40,8 +40,8 @@
 <button type="submit">ابحث</button>
 </form>{{end}}
 <span class="shell-user">أهلاً {{.UserName}}{{if .RoleLabel}} <span class="shell-role">{{.RoleLabel}}</span>{{end}}</span>
-<details class="shell-notifications"><summary>الإشعارات{{if .Notifications}} ({{len .Notifications}}){{end}}</summary><div class="shell-drawer">{{range .Notifications}}<p>{{.}}</p>{{else}}<p>مفيش إشعارات جديدة.</p>{{end}}<a href="/follow-ups">المتابعات</a></div></details>
-<details class="shell-user-menu"><summary>{{.UserName}}</summary><div class="shell-drawer"><p>{{.RoleLabel}}</p><a href="/settings">إعدادات المؤسسة</a><a href="/change-password">تغيير كلمة السر</a><form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form></div></details>
+<details class="shell-notifications"><summary>الإشعارات{{if .Notifications}} ({{len .Notifications}}){{end}}</summary><div class="shell-drawer">{{range .Notifications}}<p>{{.}}</p>{{else}}<p>مفيش إشعارات جديدة.</p>{{end}}{{if not .IsSuperAdmin}}<a href="/follow-ups">المتابعات</a>{{end}}</div></details>
+<details class="shell-user-menu"><summary>{{.UserName}}</summary><div class="shell-drawer"><p>{{.RoleLabel}}</p>{{if not .IsSuperAdmin}}<a href="/settings">إعدادات المؤسسة</a>{{end}}<a href="/change-password">تغيير كلمة السر</a><form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">تسجيل الخروج</button></form></div></details>
 {{if .ShowPrefs}}<details class="shell-prefs">
 <summary>العرض</summary>
 <form method="post" action="/preferences">
