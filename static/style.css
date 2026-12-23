@@ -5455,3 +5455,111 @@ button.is-busy::after {
   border-radius: 50%;
   animation: pf-spin .7s linear infinite;
 }
+
+/* ---- Completion recede + alert enter + empty anchor
+   (open-UI polish PR-D, 2026-12-23)
+   Patterns adapted, nothing copied (gallery has no licence):
+   Asana Shot 0315 (completing the final checklist item
+   crossfades/morphs, height collapses, content slides up) and
+   Shop Shot 0364 (animated empty state), calmed for an ERP —
+   no mascot, no celebration. Honest adaptation limit: the
+   setup checklist is server-rendered, so the DOM does not
+   persist across the navigation that completes a step; an
+   in-place morph/collapse would need JS, which is not added
+   for this, and a load animation would replay on every
+   dashboard visit. Instead done rows recede clearly (filled
+   mark, muted regular-weight link on a subtle wash; pending
+   keeps the hollow ring + semibold accent link) and carry
+   transition properties ready for any future in-place state
+   change. No strikethrough: a done step's link stays useful
+   for review/edit, so hover/focus returns it to accent-text.
+   No opacity recede either — it would drop muted text under
+   4.5:1 (muted on the done wash: light 5.97:1, dark 8.83:1;
+   on the empty mix: light 5.86:1, dark 8.71:1). The filled
+   mark pairs --color-accent with --color-on-accent, the
+   button pairing, so a tenant primary re-themes it safely.
+   The wizard checklist (.setup-table) shares the recede; its
+   badge already carries the state as text.
+   Alerts: only the announced summaries enter (fade + 2px
+   drop, from-only, --duration-base/--ease-out, reduced
+   motion collapses it via the kill switch), scoped by the
+   live role itself. Bare p.error/p.notice is not summary-only
+   — it also carries static/in-form notes (dashboard due
+   obligations, POS payment-method warnings, login hint, scan
+   result, shop announcement, in-form duplicates) which must
+   never animate on load, so the selector is
+   p.error[role="alert"] / p.notice[role="status"], never the
+   bare classes (PR #270 review B1). The two non-summary role
+   carriers animate on genuine appearance: the JS-filled
+   kanban error box (hidden until filled) and the suppliers
+   wallet-focus in-form error, which is the single announced
+   copy on that path (top summary stays bare there).
+   pf-alert-in is the fourth pinned keyframes
+   (TestStyleCompletionAlertEmpty + the settle guard);
+   announce scope + total role counts are pinned in templates
+   (TestOpenUIAlertAnnounceScope).
+   Empty states: the existing .empty/.empty-row/.pos-empty
+   dashed panels gain one quiet visual anchor — a dashed ring
+   with a centre dot, CSS shapes only (no emoji, asset or
+   data-URI, CSP-safe), Arabic text unchanged, no template
+   churn. Static, not looping: an empty list is a resting
+   state, and a perpetual animation would nag. Kanban columns
+   and the POS cart stay compact (no anchor), print never
+   shows it. */
+.checklist li {
+  transition: color var(--duration-base) var(--ease-out),
+    background-color var(--duration-base) var(--ease-out);
+}
+.checklist-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.25rem;
+  border: 2px solid var(--color-control-border);
+  border-radius: 50%;
+  color: transparent;
+  font-size: var(--text-xs);
+  line-height: 1;
+  transition: color var(--duration-base) var(--ease-out),
+    background-color var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out);
+}
+.checklist li.is-done {
+  background: color-mix(in srgb, var(--color-surface-muted) 40%, var(--color-surface));
+}
+.checklist li.is-done .checklist-mark {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.checklist li.is-done a { font-weight: 400; }
+.checklist li.is-done a:hover,
+.checklist li.is-done a:focus-visible { color: var(--color-accent-text); }
+.setup-table tr.is-done a { color: var(--color-text-muted); font-weight: 400; }
+.setup-table tr.is-done a:hover,
+.setup-table tr.is-done a:focus-visible { color: var(--color-accent-text); }
+@keyframes pf-alert-in {
+  from { opacity: 0; transform: translateY(-2px); }
+}
+p.error[role="alert"], p.notice[role="status"] {
+  animation: pf-alert-in var(--duration-base) var(--ease-out);
+}
+.empty::before,
+tbody tr.empty-row td::before,
+body.pos-page .pos-empty::before {
+  content: "";
+  display: block;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: 0 auto var(--space-3);
+  border: 2px dashed var(--color-control-border);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--color-control-border) 0 3px, transparent 4px);
+}
+[data-kanban-column] .empty::before,
+tbody tr.empty-row.pos-cart-empty td::before { content: none; }
+@media print {
+  .empty::before,
+  tbody tr.empty-row td::before,
+  body.pos-page .pos-empty::before { content: none; }
+}

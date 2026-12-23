@@ -21,7 +21,7 @@
 <button type="submit">اعرض التقرير</button>
 </form>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 {{if .HasSummary}}
 <p class="report-period">الفترة: {{.From}} لحد {{.To}} — وفترة المقارنة نفس عدد الأيام بالظبط: {{.PrevFrom}} لحد {{.PrevTo}}. المبالغ بـ{{.CurrencySymbol}}.</p>

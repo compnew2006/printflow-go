@@ -25,8 +25,8 @@
   <a href="#tab-sized">تسعير بالمقاس</a>
 </nav>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Suggestion}}<p class="notice">{{.Suggestion}}</p>{{end}}
 {{if .Warning}}<p class="warning">{{.Warning}}</p>{{end}}
 

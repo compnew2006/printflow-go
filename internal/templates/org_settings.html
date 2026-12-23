@@ -10,7 +10,7 @@
 <main>
 <h1>إعدادات المنظمة</h1>
 <p class="lede">بيانات المطبعة اللي بتظهر على الفواتير ونسخة الطباعة وصفحة المتجر وبوابة العميل. سيب أي خانة فاضية لو مش عايزها تظهر.</p>
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 {{if .Saved}}<p class="summary">اتحفظت الإعدادات.</p>{{end}}
 {{if .HasLogo}}<p><img class="org-logo" src="/settings/logo" alt="شعار المنظمة"></p>{{end}}
 <form class="form-grid" method="post" action="/settings" enctype="multipart/form-data">

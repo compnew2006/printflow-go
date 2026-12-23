@@ -10,7 +10,7 @@
 <main>
 <h1>مسح باركود الورشة</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 {{if .Scanned}}<p class="notice">اتسجل المسح لأمر الشغل {{.OrderPublicID}} — دقايق الشغل المقاسة لحد دلوقتي: <strong>{{.LabourLabel}}</strong> (المسحات بتتقاس بداية ونهاية، والمسحة اللي لسه مالهاش نهاية ما بتتحسبش لحد ما تتقفل)</p>
 <p class="note">المسح قياس بس — ما بيحرّكش مرحلة الشغل ولا بيغيّر أي سعر.</p>

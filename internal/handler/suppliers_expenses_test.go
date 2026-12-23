@@ -84,6 +84,12 @@ func TestSuppliersListAndCreate(t *testing.T) {
 	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "اسم المورد مطلوب") {
 		t.Fatalf("blank-name create status = %d, want 422 Arabic; body: %s", status, body)
 	}
+	// Create path announces exactly once, on the top summary
+	// (PR #270 B2: no in-form alert exists on this path).
+	if n := strings.Count(body, `role="alert"`); n != 1 ||
+		!strings.Contains(body, `<p class="error" role="alert">اسم المورد مطلوب`) {
+		t.Fatalf("blank-name create role=alert count = %d, want 1 on top summary; body: %s", n, body)
+	}
 }
 
 // TestExpensesListAndCreate: the list shows expenses and their total;

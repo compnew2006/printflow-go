@@ -42,7 +42,7 @@
 <button type="submit">فلتر</button>
 </form>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <p class="summary">إجمالي النتائج: {{.Total}} — صفحة {{.Page}} من {{.Pages}} ({{.PageSize}} في الصفحة)</p>
 

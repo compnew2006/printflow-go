@@ -11,7 +11,7 @@
 <h1>المستخدمون والصلاحيات</h1>
 <p class="note">المفاتيح دي بتتفحص على السيرفر مع كل طلب — إطفاء مفتاح بيمنع الشاشة أو العملية فعلًا من الطلب اللي بعده على طول.</p>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <form class="filter-bar" method="get" action="/users">
 <label>بحث بالاسم أو اسم الدخول أو الدور

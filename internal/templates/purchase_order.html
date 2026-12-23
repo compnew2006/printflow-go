@@ -10,7 +10,7 @@
 <main>
 <h1>أمر شراء — {{.SupplierName}}</h1>
 
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 
 <p class="meta-line">الحالة: <span class="badge">{{.StatusLabel}}</span></p>
 <p class="meta-line">مرجع تأكيد المورد: {{.ConfirmationRef}}</p>
