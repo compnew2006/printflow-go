@@ -436,6 +436,85 @@ function submitAssertions() {
     flushTimers();
     assert.ok(!blankBtn.classes.has('is-busy'), 'formTarget=_blank untouched');
   }
+
+  // A second, DIFFERENT submitter on the same form (approve then
+  // reject, or a second stage-move button) is prevented too: the
+  // guard is per-form, not per-button. The second button itself
+  // stays untouched — only the first submitter carries busy.
+  {
+    const { docListeners, flushTimers } = runSubmit();
+    const first = fakeButton('decision', 'approve');
+    const second = fakeButton('decision', 'reject');
+    const form = fakeForm({ button: first });
+    docListeners.submit(submitEvent(form, first));
+    flushTimers();
+    const ev = submitEvent(form, second);
+    docListeners.submit(ev);
+    assert.strictEqual(ev.defaultPrevented, true,
+      'second different button on same form prevented');
+    assert.ok(!second.classes.has('is-busy'), 'second button not marked busy');
+    assert.strictEqual(second.disabled, false, 'second button not disabled');
+    assert.strictEqual(first.disabled, true, 'first button still busy-disabled');
+  }
+
+  // Two different forms may be busy at the same time (documented
+  // behaviour: the guard is per-form, there is no global lock —
+  // e.g. two stage-move rows submitted in quick succession each
+  // navigate on their own response). Both restore on bfcache.
+  {
+    const { docListeners, winListeners, flushTimers } = runSubmit();
+    const formA = fakeForm({});
+    const formB = fakeForm({});
+    const evA = submitEvent(formA);
+    const evB = submitEvent(formB);
+    docListeners.submit(evA);
+    docListeners.submit(evB);
+    assert.strictEqual(evA.defaultPrevented, false, 'first form proceeds');
+    assert.strictEqual(evB.defaultPrevented, false,
+      'second form not blocked by first form busy state');
+    assert.ok(formA.button.classes.has('is-busy'), 'form A busy');
+    assert.ok(formB.button.classes.has('is-busy'), 'form B busy simultaneously');
+    flushTimers();
+    assert.strictEqual(formA.button.disabled, true);
+    assert.strictEqual(formB.button.disabled, true);
+    winListeners.pageshow({ persisted: true });
+    assert.strictEqual(formA.button.disabled, false, 'pageshow restores form A');
+    assert.strictEqual(formB.button.disabled, false, 'pageshow restores form B');
+    assert.ok(!formA.button.classes.has('is-busy'));
+    assert.ok(!formB.button.classes.has('is-busy'));
+  }
+
+  // Restore must return the button to its PRIOR disabled state,
+  // not blindly enable it: a button already disabled before the
+  // submit (e.g. the F9 fallback checkout button disabled by
+  // pos.js while the cart is empty, or a programmatic submit)
+  // must still be disabled after a bfcache restore or a
+  // late-prevent — busy state never grants enablement.
+  {
+    const { docListeners, winListeners, flushTimers } = runSubmit();
+    const btn = fakeButton();
+    btn.disabled = true;
+    const form = fakeForm({ button: btn });
+    docListeners.submit(submitEvent(form));
+    assert.ok(btn.classes.has('is-busy'));
+    flushTimers();
+    assert.strictEqual(btn.disabled, true);
+    winListeners.pageshow({ persisted: true });
+    assert.ok(!btn.classes.has('is-busy'), 'pageshow removes is-busy');
+    assert.strictEqual(btn.disabled, true,
+      'pageshow restores prior disabled state, does not enable');
+
+    const btn2 = fakeButton();
+    btn2.disabled = true;
+    const form2 = fakeForm({ button: btn2 });
+    const ev2 = submitEvent(form2);
+    docListeners.submit(ev2);
+    ev2.preventDefault(); // later handler cancels
+    flushTimers();
+    assert.ok(!btn2.classes.has('is-busy'), 'late-prevent removes is-busy');
+    assert.strictEqual(btn2.disabled, true,
+      'late-prevent restores prior disabled state, does not enable');
+  }
 }
 
 async function main() {

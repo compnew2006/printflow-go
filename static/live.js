@@ -199,17 +199,31 @@
   // no submitter, so the form's own submit button is the
   // fallback; the pos.js checkout.submit() fallback for engines
   // without requestSubmit bypasses the submit event entirely
-  // (no busy state, sale unchanged).
+  // (no busy state, sale unchanged). The guard is per-form: a
+  // second submitter on the same form is prevented, but two
+  // different forms may be busy simultaneously (no global lock;
+  // each navigates on its own response). Known limit: disabling
+  // the focused submitter drops focus to <body> — accepted,
+  // because the next server-rendered page replaces the DOM and
+  // keeping a disabled-but-focused button is not possible;
+  // aria-busy announces the state meanwhile.
   var busyForms = [];
   function restoreBusy(form) {
     var btn = form.__printflowBusyButton;
+    var wasDisabled = form.__printflowBusyWasDisabled;
     form.__printflowBusy = false;
     form.__printflowBusyButton = null;
+    form.__printflowBusyWasDisabled = false;
     form.removeAttribute('aria-busy');
     if (btn) {
       btn.classList.remove('is-busy');
       btn.removeAttribute('aria-busy');
-      btn.disabled = false;
+      // Restore the prior disabled state, never blindly enable:
+      // a button already disabled before the submit (F9 fallback
+      // checkout button held disabled by pos.js, programmatic
+      // submit) must not become enabled by a bfcache restore or
+      // a late-prevent.
+      btn.disabled = !!wasDisabled;
       btn.style.removeProperty('--pf-busy-bg');
       btn.style.removeProperty('--pf-busy-color');
       btn.style.removeProperty('--pf-busy-border');
@@ -252,6 +266,7 @@
         'button[type="submit"], input[type="submit"], button:not([type])'));
     form.__printflowBusy = true;
     form.__printflowBusyButton = btn || null;
+    form.__printflowBusyWasDisabled = !!(btn && btn.disabled);
     form.setAttribute('aria-busy', 'true');
     busyForms.push(form);
     if (btn) {
