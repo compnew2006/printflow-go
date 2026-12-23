@@ -564,12 +564,21 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	}
 	// General form, so a later rule cannot reintroduce either
 	// bug: ANY button/.btn :hover selector that sets a real
-	// (non-none) box-shadow must exclude :disabled and live
-	// inside the fine-pointer media query. (box-shadow: none
-	// rules like .btn-ghost:hover are exempt; non-button
-	// hover shadows like the active tab pill are out of
-	// scope.) Selector lists are split on top-level commas
-	// only — commas inside :not(...) do not split.
+	// (non-none) box-shadow must exclude :disabled and
+	// .btn-ghost, exclude [aria-disabled="true"] when it
+	// targets a .btn* class, and live inside the fine-pointer
+	// media query. The class match covers every .btn variant
+	// (.btn-primary/-secondary/-success/-danger/-ghost/-sm/
+	// -icon/…): variants compose with .btn, so an ungated
+	// .btn-primary:hover shadow would shadow a disabled
+	// primary, and a .btn:not(:disabled):hover shadow would
+	// still shadow ghost and aria-disabled .btn anchors.
+	// (box-shadow: none rules like .btn-ghost:hover are
+	// exempt — the existing variant hovers set colour only,
+	// so none trips this; non-button hover shadows like the
+	// active tab pill are out of scope.) Selector lists are
+	// split on top-level commas only — commas inside
+	// :not(...) do not split.
 	splitSelectors := func(sel string) []string {
 		var parts []string
 		depth, start := 0, 0
@@ -588,7 +597,40 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 		}
 		return append(parts, strings.TrimSpace(sel[start:]))
 	}
-	buttonish := regexp.MustCompile(`(^|[\s>+~])button([\s.:#\[]|$)` + `|\.btn([^\w-]|$)`)
+	// Positive matching strips :not(...) first, so an
+	// explicitly non-button selector (a:not(.btn):hover) is
+	// not flagged, and the bare-button part's
+	// :not(.btn-ghost) does not trigger the aria-disabled
+	// requirement — that state is .btn-only styling, while a
+	// bare <button> disables via :disabled. Exclusions are
+	// still checked against the unstripped selector.
+	stripNot := func(sel string) string {
+		var b strings.Builder
+		for i := 0; i < len(sel); {
+			if !strings.HasPrefix(sel[i:], ":not(") {
+				b.WriteByte(sel[i])
+				i++
+				continue
+			}
+			i += len(":not")
+			depth := 0
+			for i < len(sel) {
+				switch sel[i] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+				i++
+				if depth == 0 {
+					break
+				}
+			}
+		}
+		return b.String()
+	}
+	buttonish := regexp.MustCompile(`(^|[\s>+~])button([\s.:#\[]|$)` + `|\.btn[-\w]*`)
+	btnClass := regexp.MustCompile(`\.btn[-\w]*`)
 	shadowDecl := regexp.MustCompile(`box-shadow:\s*([^;]+);`)
 	for _, r := range rules {
 		realShadow := false
@@ -607,7 +649,8 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 			}
 		}
 		for _, part := range splitSelectors(r.selector) {
-			if !strings.Contains(part, ":hover") || !buttonish.MatchString(part) {
+			positive := stripNot(part)
+			if !strings.Contains(part, ":hover") || !buttonish.MatchString(positive) {
 				continue
 			}
 			if !hoverGated {
@@ -616,6 +659,13 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 			}
 			if !strings.Contains(part, ":not(:disabled)") {
 				t.Errorf("button hover shadow %q does not exclude :disabled; disabled buttons would shadow on hover", part)
+			}
+			if !strings.Contains(part, ":not(.btn-ghost)") {
+				t.Errorf("button hover shadow %q does not exclude .btn-ghost; ghost buttons would shadow on hover", part)
+			}
+			if btnClass.MatchString(positive) &&
+				!strings.Contains(part, `:not([aria-disabled="true"])`) {
+				t.Errorf("button hover shadow %q does not exclude [aria-disabled=\"true\"]; aria-disabled .btn anchors would shadow on hover", part)
 			}
 		}
 	}
