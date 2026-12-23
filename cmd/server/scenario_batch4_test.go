@@ -532,7 +532,7 @@ func TestScenarioBatch4_Notifications_InvoiceIssuedAndOrderReadyViaFakeGateway(t
 
 	invoiceID, orderID := scenarioMakeLinkedInvoice(t, shop, "عميل الإشعارات", "01000000131", "شغلانة الإشعارات", "100.00")
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "finalised invoice").
-		requireContains(t, "رقم الفاتورة: 1", "invoice number issued")
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "invoice number issued")
 
 	reqs := waitGatewayRequests(t, fake, 1, "invoice-issued notification")
 	issued := reqs[0]
@@ -626,7 +626,7 @@ func TestScenarioBatch4_Notifications_GatewayFailureDoesNotRollback(t *testing.T
 
 	invoiceID, orderID := scenarioMakeLinkedInvoice(t, shop, "عميل فشل البوابة", "01000000151", "شغلانة فشل البوابة", "100.00")
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "invoice after failed notify").
-		requireContains(t, "رقم الفاتورة: 1", "finalise stands despite gateway 500").
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "finalise stands despite gateway 500").
 		requireContains(t, "الحالة: مقفولة", "invoice finalised despite gateway 500")
 
 	scenarioWalkToReady(t, owner, orderID)

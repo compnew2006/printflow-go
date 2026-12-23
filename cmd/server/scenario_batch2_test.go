@@ -325,7 +325,7 @@ func TestScenario_Limits_WorkOrdersMonthEnforced(t *testing.T) {
 	scenarioSetLimits(t, shop, map[string]string{"max_work_orders_month": "500"})
 	scenarioFinalise(t, shop.owner, invoiceID)
 	shop.owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "invoice after raise").
-		requireContains(t, "رقم الفاتورة: 1", "invoice number issued after raise")
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "invoice number issued after raise")
 	tracking := shop.owner.get("/work-orders").requireStatus(t, http.StatusOK, "GET /work-orders after raise").
 		requireNotContains(t, "مفيش أوامر شغل", "order exists after raise")
 	if !regexp.MustCompile(`data-order-id="[0-9a-f]+"`).MatchString(tracking.body) {
@@ -694,7 +694,7 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	invoiceID := scenarioDraftInvoiceID(t, owner)
 	scenarioFinalise(t, owner, invoiceID)
 	owner.get("/invoices/"+invoiceID).requireStatus(t, http.StatusOK, "finalised invoice view").
-		requireContains(t, "رقم الفاتورة: 1", "invoice number issued").
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "invoice number issued").
 		requireContains(t, "الحالة: مقفولة", "finalised status").
 		requireContains(t, `المجموع قبل الخصم: <span class="money">1212.00</span> جنيه`, "invoice gross 1212.00").
 		requireContains(t, `خصم <span class="pct">10%</span>: <span class="money">-121.20</span> جنيه`, "invoice discount 121.20").
@@ -705,7 +705,7 @@ func TestScenario_Pricing_DiscountVariant1243(t *testing.T) {
 	// Print copy: same grand (and every total), no forms.
 	owner.get("/invoices/"+invoiceID+"/print").
 		requireStatus(t, http.StatusOK, "invoice print view").
-		requireContains(t, "رقم الفاتورة: 1", "print number").
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "print number").
 		requireContains(t, `المجموع قبل الخصم: <span class="money">1212.00</span> جنيه`, "print gross 1212.00").
 		requireContains(t, `خصم <span class="pct">10%</span>: <span class="money">-121.20</span> جنيه`, "print discount 121.20").
 		requireContains(t, `المجموع قبل الضريبة: <span class="money">1090.80</span> جنيه`, "print net 1090.80").
@@ -827,7 +827,7 @@ func TestScenario_Invoice_DraftFinalisePrintCSV(t *testing.T) {
 	// Finalised view: number 1, locked status, no finalise form.
 	finalised := owner.get("/invoices/"+invoiceID).
 		requireStatus(t, http.StatusOK, "finalised invoice view")
-	finalised.requireContains(t, "رقم الفاتورة: 1", "invoice number issued").
+	finalised.requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "invoice number issued").
 		requireContains(t, "الحالة: مقفولة", "finalised status").
 		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "finalised grand").
 		requireNotContains(t, "قفل الفاتورة وإصدار الرقم", "no finalise form after finalise")
@@ -835,7 +835,7 @@ func TestScenario_Invoice_DraftFinalisePrintCSV(t *testing.T) {
 	// Print view: same number and totals, no forms.
 	owner.get("/invoices/"+invoiceID+"/print").
 		requireStatus(t, http.StatusOK, "invoice print view").
-		requireContains(t, "رقم الفاتورة: 1", "print number").
+		requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "print number").
 		requireContains(t, "بند الفاتورة", "print line").
 		requireContains(t, `الإجمالي: <span class="money">114.00</span> جنيه`, "print grand").
 		requireNotContains(t, "<form", "print view has no forms")
@@ -854,7 +854,7 @@ func TestScenario_Invoice_DraftFinalisePrintCSV(t *testing.T) {
 	owner.post("/invoices/"+invoiceID+"/finalise", url.Values{}).
 		requireStatus(t, http.StatusUnprocessableEntity, "double finalise").
 		requireContains(t, "اتقفلت قبل كده", "double finalise message")
-	owner.get("/invoices/"+invoiceID).requireContains(t, "رقم الفاتورة: 1", "number unchanged")
+	owner.get("/invoices/"+invoiceID).requireContains(t, "رقم الفاتورة: <bdi>1</bdi>", "number unchanged")
 }
 
 // --- Permission switches -----------------------------------------------------
