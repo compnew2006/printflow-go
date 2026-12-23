@@ -60,6 +60,12 @@ var ErrInvoiceDiscountLocked = errors.New("الفاتورة اتقفلت — م�
 // the same transaction as the guarded UPDATE — is the integrity rule.
 var ErrInvoiceCustomerNotFound = errors.New("العميل المختار مش موجود — اختار العميل من القايمة")
 
+// ErrInvoiceLineNotInDraft is returned when a draft-line delete
+// names a line that is not on that draft invoice: already deleted,
+// on another invoice, or the invoice is no longer a draft (finalised
+// lines are locked). Nothing is deleted.
+var ErrInvoiceLineNotInDraft = errors.New("السطر ده مش موجود في المسودة الحالية — يمكن اتحذف قبل كده أو الفاتورة اتقفلت")
+
 // ErrInvoiceCustomerLocked is returned when a customer change is
 // attempted on an invoice that is no longer a draft: finalising
 // locks the customer link with the lines and the discount, so debt,
@@ -334,6 +340,63 @@ func (s *Store) AddLine(ctx context.Context, invoiceID int64, line LineInput) er
 			return fmt.Errorf("read invoice %d: %w", invoiceID, err)
 		}
 		return fmt.Errorf("لا يمكن إضافة بند لفاتورة ليست مسودة")
+	}
+	return nil
+}
+
+// DeleteDraftLine removes one line from a draft invoice (live tour
+// 2026-12-23: draft lines had no visible delete, so a mistyped line
+// could only be abandoned with the whole draft). The DELETE is
+// guarded in one statement — line on THIS invoice and invoice still
+// a draft — so a finalised invoice's lines can never be deleted
+// through it and a concurrent finalise cannot slip a delete past
+// the lock. A storefront-linked draft keeps its approved-quote lock
+// (guardStorefrontInvoice, the AddLine rule). The activity entry
+// (invoice.line_delete) commits or rolls back with the delete;
+// actorID <= 0 (seed/test) skips it, like the other draft edits.
+// Totals are always recomputed from the remaining lines at read
+// time, so nothing else needs adjusting.
+func (s *Store) DeleteDraftLine(ctx context.Context, invoiceID, lineID, actorID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete draft line: %w", err)
+	}
+	defer tx.Rollback()
+	if err := guardStorefrontInvoice(ctx, tx, invoiceID); err != nil {
+		return err
+	}
+	var publicID string
+	var branchID int64
+	err = tx.QueryRowContext(ctx,
+		"SELECT public_id, branch_id FROM invoices WHERE id = ?", invoiceID,
+	).Scan(&publicID, &branchID)
+	if err == sql.ErrNoRows {
+		return ErrInvoiceNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read invoice %d: %w", invoiceID, err)
+	}
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM invoice_lines
+		 WHERE id = ? AND invoice_id = ?
+		   AND EXISTS (SELECT 1 FROM invoices
+		               WHERE id = invoice_lines.invoice_id AND status = ?)`,
+		lineID, invoiceID, InvoiceStatusDraft)
+	if err != nil {
+		return fmt.Errorf("delete draft line: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("draft line delete rows affected: %w", err)
+	}
+	if affected == 0 {
+		return ErrInvoiceLineNotInDraft
+	}
+	if err := s.logCreateTx(ctx, tx, actorID, "invoice.line_delete", "invoice", publicID, branchID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete draft line: %w", err)
 	}
 	return nil
 }

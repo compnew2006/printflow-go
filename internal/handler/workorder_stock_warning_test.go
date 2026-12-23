@@ -72,7 +72,10 @@ func TestWorkOrderOffsetWarnsOnInsufficientPaperStock(t *testing.T) {
 	if resp2.StatusCode != http.StatusOK {
 		t.Fatalf("POST2 status = %d, want 200; body: %s", resp2.StatusCode, respBody2)
 	}
-	if strings.Contains(string(respBody2), "مخزون الورق") {
+	// The page now always explains when stock is deducted
+	// («مخزون الورق: سطور التسعير…»), so pin the WARNING's own
+	// wording, not the topic words.
+	if strings.Contains(string(respBody2), "تحذير: مخزون الورق المختار") {
 		t.Fatalf("sufficient stock must not warn; body: %s", respBody2)
 	}
 	if n := draftLineCount(t, sqldb); n != 2 {
