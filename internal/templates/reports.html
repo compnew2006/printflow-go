@@ -60,7 +60,7 @@
 <div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
-<tr><th>المكون</th><th class="num">عدد الحركات</th><th class="num">المبلغ</th></tr>
+<tr><th>المكون</th><th class="num">عدد الحركات</th><th class="num">المبلغ ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .Collections}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td><td class="num">{{.Amount}}</td></tr>
@@ -74,7 +74,7 @@
 <div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
-<tr><th>المحفظة</th><th class="num">الرصيد الافتتاحي</th><th class="num">رصيد أول الفترة</th><th class="num">وارد الفترة</th><th class="num">صادر الفترة</th><th class="num">رصيد آخر الفترة</th><th class="num">الرصيد الحالي</th></tr>
+<tr><th>المحفظة</th><th class="num">الرصيد الافتتاحي ({{.CurrencySymbol}})</th><th class="num">رصيد أول الفترة ({{.CurrencySymbol}})</th><th class="num">وارد الفترة ({{.CurrencySymbol}})</th><th class="num">صادر الفترة ({{.CurrencySymbol}})</th><th class="num">رصيد آخر الفترة ({{.CurrencySymbol}})</th><th class="num">الرصيد الحالي ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .Wallets}}<tr><td>{{.Name}}</td><td class="num">{{.Opening}}</td><td class="num">{{.StartBalance}}</td><td class="num">{{.PeriodIn}}</td><td class="num">{{.PeriodOut}}</td><td class="num">{{.EndBalance}}</td><td class="num">{{.CurrentBalance}}</td></tr>
@@ -87,7 +87,7 @@
 <div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
-<tr><th>العميل</th><th class="num">عدد الفواتير</th><th class="num">الإجمالي</th></tr>
+<tr><th>العميل</th><th class="num">عدد الفواتير</th><th class="num">الإجمالي ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .TopCustomers}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td><td class="num">{{.Amount}}</td></tr>
@@ -100,7 +100,7 @@
 <div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
-<tr><th>الخدمة</th><th class="num">عدد البنود</th><th class="num">المبيعات قبل الخصم والضريبة</th></tr>
+<tr><th>الخدمة</th><th class="num">عدد البنود</th><th class="num">المبيعات قبل الخصم والضريبة ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .TopServices}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td><td class="num">{{.Amount}}</td></tr>
@@ -142,7 +142,7 @@
 <div class="table-wrap" tabindex="0">
 <table class="report-table">
 <thead>
-<tr><th>فاتورة</th><th>العميل</th><th class="num">الإيراد (بنود معروفة التكلفة)</th><th class="num">استردادات POS</th><th class="num">تكلفة الخامة</th><th class="num">أفرخ مخصومة</th><th class="num">تكاليف تانية</th><th class="num">الربح (بنود معروفة التكلفة)</th><th class="num">تكلفة غير معروفة (بره الحساب)</th></tr>
+<tr><th>فاتورة</th><th>العميل</th><th class="num">الإيراد (بنود معروفة التكلفة) ({{.CurrencySymbol}})</th><th class="num">استردادات POS ({{.CurrencySymbol}})</th><th class="num">تكلفة الخامة ({{.CurrencySymbol}})</th><th class="num">أفرخ مخصومة</th><th class="num">تكاليف تانية ({{.CurrencySymbol}})</th><th class="num">الربح (بنود معروفة التكلفة) ({{.CurrencySymbol}})</th><th class="num">تكلفة غير معروفة (بره الحساب) ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
 {{range .Jobs}}<tr><td class="num">{{.Number}}</td><td>{{.Customer}}</td><td class="num">{{.Revenue}}</td><td class="num">{{.Refunds}}</td><td class="num">{{.MaterialCost}}</td><td class="num">{{.ConsumedSheets}}</td><td class="num">{{.OtherCost}}</td><td class="num">{{.Profit}}</td><td class="num">{{.Unknown}}</td></tr>

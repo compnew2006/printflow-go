@@ -101,7 +101,7 @@ func TestDashboardSalesTodayConvertsForeignInvoice(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET / = %d; body: %s", status, body)
 	}
-	if !strings.Contains(body, `class="kpi-value">5125.00<`) {
+	if !strings.Contains(body, `class="kpi-value">5125.00 جنيه<`) {
 		t.Fatalf("sales-today KPI missing converted 5125.00; body: %s", body)
 	}
 }

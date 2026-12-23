@@ -131,7 +131,10 @@ func visibleTiles(simple bool) []dashboardTile {
 // that may not see pricing (workshop/designer). A query failure —
 // e.g. a super-admin session whose system DB has no tenant tables —
 // renders "—" for that card, never a faked 0 and never a 500.
-func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmounts bool) []kpiCard {
+// Money cards carry the tenant's configured currency symbol beside
+// the amount (owner round 2026-12-23: bare amounts although the
+// shop currency is set); count cards stay bare.
+func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmounts bool, currencySymbol string) []kpiCard {
 	branch := func(col string) (string, []any) {
 		if sc.CrossBranch {
 			return "", nil
@@ -150,7 +153,7 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmo
 			log.Printf("dashboard KPI %s: %v", label, err)
 			return kpiCard{Label: label, Value: "—"}
 		}
-		return kpiCard{Label: label, Value: money.Piaster(v).String()}
+		return kpiCard{Label: label, Value: money.Piaster(v).String() + " " + currencySymbol}
 	}
 	// moneyValueCard is moneyCard for a figure computed by the store
 	// (the receivables total shares TotalCustomerDebt's definition
@@ -167,7 +170,7 @@ func dashboardKPIs(sqldb *sql.DB, user *auth.User, sc store.BranchScope, hideAmo
 			log.Printf("dashboard KPI %s: %v", label, err)
 			return kpiCard{Label: label, Value: "—"}
 		}
-		return kpiCard{Label: label, Value: v.String()}
+		return kpiCard{Label: label, Value: v.String() + " " + currencySymbol}
 	}
 	countCard := func(label, query string, args ...any) kpiCard {
 		var v int64
@@ -277,6 +280,13 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 			}
 		}
 	}
+	// Configured currency symbol for the money KPI cards; a read
+	// failure (e.g. super-admin system DB) degrades to the default
+	// symbol, display only — same rule as currencySymbolFor.
+	currencySymbol := store.DefaultCurrencySymbol
+	if o, err := st.OrgSettings(ctx); err == nil && o.CurrencySymbol != "" {
+		currencySymbol = o.CurrencySymbol
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = dashboardTemplate.ExecuteTemplate(w, "layout", struct {
 		Title          string
@@ -296,7 +306,7 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		Title:          "لوحة التحكم",
 		Name:           user.Name,
 		CSRFToken:      csrfToken,
-		KPIs:           dashboardKPIs(sqldb, user, sc, prefs.HideAmounts),
+		KPIs:           dashboardKPIs(sqldb, user, sc, prefs.HideAmounts, currencySymbol),
 		Tiles:          tilesFor(user, prefs.SimpleMode),
 		IsSuperAdmin:   user.Role == "super_admin",
 		PlatformKPIs:   platformKPIs(sqldb, user),

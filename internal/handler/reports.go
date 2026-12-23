@@ -214,9 +214,8 @@ func (s *Server) ReportsPage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		page := buildReportsPage(current, previous, prevFrom, prevTo, sc)
+		page := buildReportsPage(current, previous, prevFrom, prevTo, sc, currencySymbolFor(r, st))
 		page.Index = index
-		page.CurrencySymbol = currencySymbolFor(r, st)
 		jobs, jobTotals, err := st.JobProfitability(r.Context(), sc, from, to)
 		if err != nil {
 			log.Printf("job profitability: %v", err)
@@ -274,10 +273,11 @@ func reportPeriodParams(r *http.Request, now time.Time) (from, to string) {
 	return from, to
 }
 
-func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, sc store.BranchScope) reportsPage {
+func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, sc store.BranchScope, currencySymbol string) reportsPage {
 	page := reportsPage{
 		From: cur.From, To: cur.To, PrevFrom: prevFrom, PrevTo: prevTo,
 		HasSummary:            true,
+		CurrencySymbol:        currencySymbol,
 		CollectionsTotal:      cur.CollectionsTotal.String(),
 		CostUnknownLines:      cur.CostUnknownLines,
 		CostUnknownLabel:      arabicCountLabel(cur.CostUnknownLines, "بند", "بندان", "بنود"),
@@ -292,7 +292,7 @@ func buildReportsPage(cur, prev store.MonthlySummary, prevFrom, prevTo string, s
 	}
 	moneyRow := func(label string, c, p money.Piaster) reportRow {
 		return reportRow{
-			Label: label, Current: c.String(), Previous: p.String(),
+			Label: label + " (" + currencySymbol + ")", Current: c.String(), Previous: p.String(),
 			Change:      percentChange(int64(c), int64(p)),
 			CurrentBar:  barWidth(int64(c), int64(p), true),
 			PreviousBar: barWidth(int64(c), int64(p), false),
