@@ -168,6 +168,13 @@ func main() {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(static.PosJS))
 	})
+	// The work-order pricing client (Enter guard on line forms),
+	// embedded and served like live.js: same-origin, so CSP
+	// default-src 'self' allows it.
+	mux.HandleFunc("GET /static/workorder.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.WorkorderJS))
+	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	// robots.txt (Task 38): default deny-all; PRINTFLOW_ROBOTS_ALLOW
 	// opens crawling for a public marketing site only.
@@ -183,6 +190,7 @@ func main() {
 	mux.HandleFunc("POST /stages/{stageID}", srv.StageSettingsUpdate)
 	mux.HandleFunc("GET /work-orders/new", srv.WorkOrderNew)
 	mux.HandleFunc("POST /work-orders/new/lines", srv.WorkOrderAddLine)
+	mux.HandleFunc("POST /work-orders/new/lines/{lineID}/delete", srv.WorkOrderDeleteLine)
 	mux.HandleFunc("POST /work-orders/new/discount", srv.WorkOrderSetDiscount)
 	mux.HandleFunc("POST /work-orders/new/customer", srv.WorkOrderSetCustomer)
 	mux.HandleFunc("GET /invoices", srv.InvoicesList)
