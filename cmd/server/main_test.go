@@ -232,7 +232,7 @@ func TestRealServerAdminTenantsWired(t *testing.T) {
 		t.Errorf("anonymous GET /admin/tenants: status = %d Location = %q, want 302 /login",
 			resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if strings.Contains(string(body), "Tenant A") || strings.Contains(string(body), "إدارة المستأجرين") {
+	if strings.Contains(string(body), "Tenant A") || strings.Contains(string(body), "إدارة المطابع") {
 		t.Errorf("anonymous GET /admin/tenants leaked tenant data:\n%s", body)
 	}
 
@@ -310,7 +310,7 @@ func TestRealServerAdminTenantsWired(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("super-admin GET /admin/tenants: status = %d, want 200; body: %s", resp.StatusCode, body)
 	}
-	if !strings.Contains(string(body), "إدارة المستأجرين") || !strings.Contains(string(body), "Tenant A") {
+	if !strings.Contains(string(body), "إدارة المطابع") || !strings.Contains(string(body), "Tenant A") {
 		t.Fatalf("super-admin GET /admin/tenants: body lacks the tenants page / seeded tenant:\n%s", body)
 	}
 

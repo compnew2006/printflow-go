@@ -103,12 +103,13 @@ func TestSuperAdminCreatesTenant(t *testing.T) {
 	}
 
 	form := url.Values{
-		"name":           {"Tenant C"},
-		"slug":           {"cc"},
-		"plan":           {"default"},
-		"admin_login":    {"admin-c"},
-		"admin_password": {"pass-c-123"},
-		"csrf_token":     {adminCSRFToken(t, env.ts, cookie)},
+		"name":                   {"Tenant C"},
+		"slug":                   {"cc"},
+		"plan":                   {"default"},
+		"admin_login":            {"admin-c"},
+		"admin_password":         {"pass-c-123"},
+		"admin_password_confirm": {"pass-c-123"},
+		"csrf_token":             {adminCSRFToken(t, env.ts, cookie)},
 	}
 	resp := postForm(t, env.ts.URL+"/admin/tenants", form, []*http.Cookie{cookie})
 	respBody, _ := io.ReadAll(resp.Body)
@@ -169,6 +170,7 @@ func TestTenantAdminCannotOpenSuperAdminPage(t *testing.T) {
 	form := url.Values{
 		"name": {"Tenant X"}, "slug": {"xx"}, "plan": {"default"},
 		"admin_login": {"admin-x"}, "admin_password": {"pass-x-123"},
+		"admin_password_confirm": {"pass-x-123"},
 	}
 	resp := postForm(t, env.ts.URL+"/admin/tenants", form, []*http.Cookie{cookie})
 	resp.Body.Close()
@@ -306,6 +308,7 @@ func TestAdminTenantsCSRFProtection(t *testing.T) {
 	resp := postForm(t, env.ts.URL+"/admin/tenants", url.Values{
 		"name": {"Tenant X"}, "slug": {"xx"}, "plan": {"default"},
 		"admin_login": {"admin-x"}, "admin_password": {"pass-x-123"},
+		"admin_password_confirm": {"pass-x-123"},
 	}, []*http.Cookie{cookie})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
@@ -385,12 +388,12 @@ func TestCreateTenantValidation(t *testing.T) {
 		name string
 		form url.Values
 	}{
-		{"empty name", url.Values{"name": {""}, "slug": {"cc"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}}},
-		{"empty slug", url.Values{"name": {"Tenant C"}, "slug": {""}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}}},
-		{"bad slug", url.Values{"name": {"Tenant C"}, "slug": {"A"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}}},
-		{"duplicate slug", url.Values{"name": {"Tenant A2"}, "slug": {"aa"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}}},
-		{"unknown plan", url.Values{"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"no-such-plan"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}}},
-		{"empty admin password", url.Values{"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {""}}},
+		{"empty name", url.Values{"name": {""}, "slug": {"cc"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}, "admin_password_confirm": {"pass-c-123"}}},
+		{"empty slug", url.Values{"name": {"Tenant C"}, "slug": {""}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}, "admin_password_confirm": {"pass-c-123"}}},
+		{"bad slug", url.Values{"name": {"Tenant C"}, "slug": {"A"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}, "admin_password_confirm": {"pass-c-123"}}},
+		{"duplicate slug", url.Values{"name": {"Tenant A2"}, "slug": {"aa"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}, "admin_password_confirm": {"pass-c-123"}}},
+		{"unknown plan", url.Values{"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"no-such-plan"}, "admin_login": {"admin-c"}, "admin_password": {"pass-c-123"}, "admin_password_confirm": {"pass-c-123"}}},
+		{"empty admin password", url.Values{"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"default"}, "admin_login": {"admin-c"}, "admin_password": {""}, "admin_password_confirm": {""}}},
 	}
 	for _, tc := range cases {
 		tc.form["csrf_token"] = []string{adminCSRFToken(t, env.ts, cookie)}
@@ -452,7 +455,8 @@ func TestSuperAdminMustChangeBlocksAdminTenants(t *testing.T) {
 	resp = postForm(t, env.ts.URL+"/admin/tenants", url.Values{
 		"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"default"},
 		"admin_login": {"admin-c"}, "admin_password": {"pass-c-123"},
-		"csrf_token": {csrfToken},
+		"admin_password_confirm": {"pass-c-123"},
+		"csrf_token":             {csrfToken},
 	}, []*http.Cookie{cookie})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/change-password" {
@@ -524,7 +528,8 @@ func TestSuperAdminMustChangeBlocksAdminTenants(t *testing.T) {
 	resp = postForm(t, env.ts.URL+"/admin/tenants", url.Values{
 		"name": {"Tenant C"}, "slug": {"cc"}, "plan": {"default"},
 		"admin_login": {"admin-c"}, "admin_password": {"pass-c-123"},
-		"csrf_token": {adminCSRFToken(t, env.ts, cookie)},
+		"admin_password_confirm": {"pass-c-123"},
+		"csrf_token":             {adminCSRFToken(t, env.ts, cookie)},
 	}, []*http.Cookie{cookie})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/tenants" {
