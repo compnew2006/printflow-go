@@ -166,7 +166,7 @@ func TestCustomerCreateHappyPathAndBlankName422(t *testing.T) {
 		"balance":         {"999999"},
 		"opening_balance": {"999999"},
 	}, cookie)
-	if status != http.StatusSeeOther || location != "/customers" {
+	if status != http.StatusSeeOther || location != "/customers?msg=created" {
 		t.Fatalf("create status/location = %d/%q, want 303 /customers; body: %s", status, location, body)
 	}
 	var balance int64

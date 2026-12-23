@@ -339,6 +339,33 @@ func (s *Server) renderShell(r *http.Request, user *auth.User) (string, string, 
 	return open.String(), closeBuf.String(), true
 }
 
+// tenantShopName is the tenant's real shop name (the tenants row
+// name in registry mode), or "" when there is none — legacy mode,
+// no session, or a lookup failure. Callers that need a display
+// fallback add their own; callers that prefill a form field use
+// this so a generic fallback is never written as data.
+func (s *Server) tenantShopName(r *http.Request) string {
+	if s.Reg == nil {
+		return ""
+	}
+	c, err := r.Cookie(auth.SessionCookieName)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	_, slug, err := s.Reg.SessionDB(c.Value)
+	if err != nil || slug == "" || slug == "system" {
+		return ""
+	}
+	var name string
+	err = s.Reg.SystemDB().QueryRowContext(r.Context(),
+		"SELECT name FROM tenants WHERE slug = ?", slug).Scan(&name)
+	if err != nil {
+		log.Printf("shell org name: %v", err)
+		return ""
+	}
+	return name
+}
+
 // shellOrgName is the tenant's display name for the top bar: the
 // tenants row name in registry mode (org settings may supersede it
 // later), the storefront's legacy fallback otherwise.
@@ -346,24 +373,10 @@ func (s *Server) shellOrgName(r *http.Request) string {
 	if s.Reg == nil {
 		return "المطبعة"
 	}
-	c, err := r.Cookie(auth.SessionCookieName)
-	if err != nil || c.Value == "" {
-		return "PrintFlow"
+	if name := s.tenantShopName(r); name != "" {
+		return name
 	}
-	_, slug, err := s.Reg.SessionDB(c.Value)
-	if err != nil || slug == "" || slug == "system" {
-		return "PrintFlow"
-	}
-	var name string
-	err = s.Reg.SystemDB().QueryRowContext(r.Context(),
-		"SELECT name FROM tenants WHERE slug = ?", slug).Scan(&name)
-	if err != nil || name == "" {
-		if err != nil {
-			log.Printf("shell org name: %v", err)
-		}
-		return "PrintFlow"
-	}
-	return name
+	return "PrintFlow"
 }
 
 // shellAllowed reports whether the menu item gated by screen.op is

@@ -168,12 +168,31 @@ func (s *Server) POSShiftDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 type posReportsPage struct {
-	Error      string
-	From       string
-	To         string
-	ByMethod   []posReportRowView
-	ByTerminal []posReportRowView
-	ByDay      []posReportRowView
+	Error string
+	From  string
+	To    string
+	// PeriodLabel states the period actually shown: empty bounds
+	// mean all time, which the empty filter inputs alone never
+	// said (inner tour 2026-12-23).
+	PeriodLabel string
+	ByMethod    []posReportRowView
+	ByTerminal  []posReportRowView
+	ByDay       []posReportRowView
+}
+
+// posReportPeriodLabel renders the shown period in Arabic for any
+// from/to combination (both empty = all time).
+func posReportPeriodLabel(from, to string) string {
+	switch {
+	case from == "" && to == "":
+		return "كل الفترة"
+	case from != "" && to != "":
+		return "من " + from + " لحد " + to
+	case from != "":
+		return "من " + from + " لآخر يوم"
+	default:
+		return "من أول يوم لحد " + to
+	}
 }
 
 // POSReportsPage serves GET /pos/reports?from=&to= (pos.view):
@@ -190,6 +209,7 @@ func (s *Server) POSReportsPage(w http.ResponseWriter, r *http.Request) {
 			From: strings.TrimSpace(r.URL.Query().Get("from")),
 			To:   strings.TrimSpace(r.URL.Query().Get("to")),
 		}
+		page.PeriodLabel = posReportPeriodLabel(page.From, page.To)
 		status := http.StatusOK
 		report, err := st.POSSalesReport(r.Context(), sc, page.From, page.To)
 		if err != nil {

@@ -51,6 +51,7 @@ type movementRow struct {
 
 type treasuryPage struct {
 	Error        string
+	Notice       string
 	Query        string
 	Wallets      []walletRow
 	TotalBalance string
@@ -216,7 +217,7 @@ func (s *Server) TreasuryWalletCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", form)
 			return
 		}
-		http.Redirect(w, r, "/treasury", http.StatusSeeOther)
+		http.Redirect(w, r, "/treasury?msg=created", http.StatusSeeOther)
 	})(w, r)
 }
 
@@ -311,6 +312,7 @@ func (s *Server) renderTreasury(w http.ResponseWriter, r *http.Request, st *stor
 	}
 	data := form
 	data.Error = errMsg
+	data.Notice = createdNotice(r, errMsg, "اتعملت محفظة الخزينة بنجاح.")
 	data.Query = q
 	data.TotalBalance = totalBalance.String()
 	data.Total = total

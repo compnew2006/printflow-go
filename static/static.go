@@ -41,6 +41,13 @@ var PosJS string
 //go:embed workorder.js
 var WorkorderJS string
 
+// ValidateJS is the Arabic browser-validation client, served
+// embedded at /static/validate.js like live.js: same-origin, so
+// CSP default-src 'self' allows it and no inline script is needed.
+//
+//go:embed validate.js
+var ValidateJS string
+
 // RobotsTXT is the default-deny robots.txt (Task 38), served at
 // /robots.txt unless PRINTFLOW_ROBOTS_ALLOW opens crawling.
 //

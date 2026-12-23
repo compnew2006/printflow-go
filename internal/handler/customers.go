@@ -56,6 +56,7 @@ type customerRow struct {
 
 type customersPage struct {
 	Error     string
+	Notice    string
 	Query     string
 	Customers []customerRow
 	Total     int
@@ -257,10 +258,12 @@ func (s *Server) CustomerCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Post/Redirect/Get back to the list, keeping the search the
-		// user was looking at (B2) when there was one.
-		target := "/customers"
+		// user was looking at (B2) when there was one, with the
+		// success notice code (inner tour 2026-12-23: creating
+		// landed silently).
+		target := "/customers?msg=created"
 		if q := strings.TrimSpace(r.FormValue("q")); q != "" {
-			target += "?q=" + url.QueryEscape(q)
+			target = "/customers?q=" + url.QueryEscape(q) + "&msg=created"
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
 	})(w, r)
@@ -380,6 +383,18 @@ func (s *Server) loadViewableCustomer(w http.ResponseWriter, r *http.Request, st
 // viewer's branch scope (opening + finalised grands − payments, the
 // profile-header formula — profile reconciled in PR #95), so the
 // list can never disagree with a profile opened from it.
+// createdNotice is the shared post-create success confirmation
+// (inner tour 2026-12-23): create POSTs redirect with ?msg=created
+// and the list page shows the Arabic notice once. Whitelist only —
+// any other msg value renders nothing, never an echo; an error
+// re-render never shows it.
+func createdNotice(r *http.Request, errMsg, text string) string {
+	if errMsg == "" && r.URL.Query().Get("msg") == "created" {
+		return text
+	}
+	return ""
+}
+
 func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string) {
 	sc, ok := sessionBranchScope(w, r, sqldb)
 	if !ok {
@@ -409,6 +424,7 @@ func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *sto
 	}
 	data := customersPage{
 		Error:     errMsg,
+		Notice:    createdNotice(r, errMsg, "اتضاف العميل بنجاح."),
 		Query:     q,
 		Total:     total,
 		TotalDebt: debt.String(),

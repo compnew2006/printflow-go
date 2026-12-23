@@ -373,16 +373,17 @@
 <p class="note">كل وسيلة دفع مربوطة بمحفظة خزينة، والبيع بيها بيتنزل في المحفظة دي. الوسيلة اللي مش مربوطة البيع بيها بيترفض لحد ما تتربط.</p>
 {{range .SettingsMethods}}
 {{$linked := .WalletPublicID}}
-<form method="post" action="/pos/methods/{{.PublicID}}/wallet" class="pos-form-grid pos-method-form">
+<form method="post" action="/pos/methods/{{.PublicID}}/wallet" class="pos-form-grid pos-method-form" data-pos-wallet-link>
 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <p class="pos-method-head"><strong>{{.Name}}</strong>{{if ne .Name .Kind}} <span class="badge badge--info">{{.Kind}}</span>{{end}}{{if .CashBankMismatch}} <span class="badge badge--danger">مربوطة بمحفظة بنكية «{{.WalletName}}» — اربطها بخزنة كاش</span>{{else if .WalletName}} <span class="badge badge--success">مربوطة بمحفظة «{{.WalletName}}»</span>{{else if .AutoLinkPending}} <span class="badge badge--warning">هتتربط تلقائيًا عند فتح الوردية</span>{{else}} <span class="badge badge--danger">مش مربوطة بمحفظة</span>{{end}}</p>
 <label>محفظة الخزينة
-<select name="wallet" required>
+<select name="wallet" required data-pos-wallet-select>
 <option value="">اختار محفظة</option>
 {{range $.Wallets}}<option value="{{.PublicID}}"{{if eq .PublicID $linked}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
 </label>
-<button type="submit">اربط بالمحفظة</button>
+<button type="submit" data-pos-wallet-submit>اربط بالمحفظة</button>
+<p class="note" data-pos-wallet-hint{{if .WalletPublicID}} hidden{{end}}>{{if $.Wallets}}اختار محفظة من القائمة الأول عشان زر الربط يشتغل.{{else}}مفيش محافظ خزينة في الفرع ده لسه — اعمل محفظة من صفحة الخزينة الأول وبعدين ارجع اربطها هنا.{{end}}</p>
 </form>
 {{end}}
 

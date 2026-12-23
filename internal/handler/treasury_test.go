@@ -64,7 +64,7 @@ func TestTreasuryCreateWalletAndMovement(t *testing.T) {
 		"kind":            {"cash"},
 		"opening_balance": {"1000.50"},
 	}, cookie)
-	if status != http.StatusSeeOther || location != "/treasury" {
+	if status != http.StatusSeeOther || location != "/treasury?msg=created" {
 		t.Fatalf("create wallet = %d/%q, want 303 /treasury; body: %s", status, location, body)
 	}
 	var opening int64

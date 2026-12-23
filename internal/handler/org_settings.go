@@ -88,9 +88,13 @@ type currencyRow struct {
 }
 
 type orgSettingsPage struct {
-	Error          string
-	Saved          bool
-	Name           string
+	Error string
+	Saved bool
+	Name  string
+	// NamePrefilled: Name came from the tenant (shop) name because
+	// org settings carried none yet — display only until saved,
+	// and the page says so (inner tour 2026-12-23).
+	NamePrefilled  bool
 	TaxNumber      string
 	Phone          string
 	Mobile         string
@@ -110,6 +114,16 @@ func (s *Server) renderOrgSettings(w http.ResponseWriter, r *http.Request, st *s
 		page.Error = errMsg
 	} else if o, err := st.OrgSettings(r.Context()); err == nil {
 		page.Name, page.TaxNumber, page.Phone = o.Name, o.TaxNumber, o.Phone
+		if page.Name == "" {
+			// The shop already has a name (the tenant row); an
+			// empty org field next to it read as missing data.
+			// Prefill for display — saving is still the user's
+			// explicit act, and the generic legacy fallback is
+			// never prefilled (tenantShopName returns "").
+			if shop := s.tenantShopName(r); shop != "" {
+				page.Name, page.NamePrefilled = shop, true
+			}
+		}
 		page.Mobile, page.Address, page.HasLogo = o.Mobile, o.Address, o.HasLogo
 		page.VATPercent, page.BaseCurrency, page.CurrencySymbol = vatPercentLabel(o.VATBps), o.BaseCurrency, o.CurrencySymbol
 	} else {

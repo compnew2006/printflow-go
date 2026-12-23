@@ -175,6 +175,12 @@ func main() {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(static.WorkorderJS))
 	})
+	// The Arabic validation client, embedded and served like
+	// live.js: same-origin, so CSP default-src 'self' allows it.
+	mux.HandleFunc("GET /static/validate.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(static.ValidateJS))
+	})
 	mux.HandleFunc("GET /favicon.ico", handler.Favicon)
 	// robots.txt (Task 38): default deny-all; PRINTFLOW_ROBOTS_ALLOW
 	// opens crawling for a public marketing site only.

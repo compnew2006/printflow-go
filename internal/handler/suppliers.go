@@ -72,7 +72,8 @@ type supplierTxnRow struct {
 }
 
 type suppliersPage struct {
-	Error string
+	Error  string
+	Notice string
 	// AnnounceError puts role="alert" on the top error summary.
 	// It is set on every error path EXCEPT the wallet-focus
 	// payment error, whose in-form copy already carries
@@ -156,7 +157,7 @@ func (s *Server) SupplierCreate(w http.ResponseWriter, r *http.Request) {
 				"حصلت مشكلة من عندنا — حاول تاني بعد شوية", name, phone, nil)
 			return
 		}
-		http.Redirect(w, r, "/suppliers", http.StatusSeeOther)
+		http.Redirect(w, r, "/suppliers?msg=created", http.StatusSeeOther)
 	})(w, r)
 }
 
@@ -180,6 +181,7 @@ func (s *Server) renderSuppliers(w http.ResponseWriter, r *http.Request, st *sto
 	}
 	data := suppliersPage{
 		Error:     errMsg,
+		Notice:    createdNotice(r, errMsg, "اتضاف المورد بنجاح."),
 		Query:     q,
 		Total:     total,
 		TotalOwed: owed.String(),
