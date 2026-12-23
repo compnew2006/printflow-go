@@ -23,6 +23,7 @@
 </label>
 <button type="submit">اعرض</button>
 </form>
+{{if .PeriodLabel}}<p class="report-period">الفترة المعروضة: {{.PeriodLabel}}.</p>{{end}}
 <p>الصافي = المبيعات ناقص الاستردادات (الرسوم جوه مبلغ البيع أصلًا، وبتظهر لوحدها للمراجعة). سيب التاريخ فاضي لعرض كل الفترة.</p>
 
 <section class="pos-panel pos-report-methods">

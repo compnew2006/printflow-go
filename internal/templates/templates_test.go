@@ -62,13 +62,14 @@ func TestAllEmbeddedTemplatesParse(t *testing.T) {
 		}
 		// No template may carry an inline style/script (CSP
 		// default-src 'self'); the only scripts allowed are the
-		// same-origin external clients live/kanban/pos/workorder.js.
+		// same-origin external clients live/kanban/pos/workorder/validate.js.
 		rest := strings.ReplaceAll(src, `<script src="/static/live.js" defer></script>`, "")
 		rest = strings.ReplaceAll(rest, `<script src="/static/kanban.js" defer></script>`, "")
 		rest = strings.ReplaceAll(rest, `<script src="/static/pos.js" defer></script>`, "")
 		rest = strings.ReplaceAll(rest, `<script src="/static/workorder.js" defer></script>`, "")
+		rest = strings.ReplaceAll(rest, `<script src="/static/validate.js" defer></script>`, "")
 		if strings.Contains(rest, "<script") {
-			t.Errorf("%s carries a script other than live/kanban/pos/workorder.js", name)
+			t.Errorf("%s carries a script other than live/kanban/pos/workorder/validate.js", name)
 		}
 	}
 }

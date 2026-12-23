@@ -17,6 +17,35 @@
   var tendered = document.querySelector('#pos-tendered');
   var checkout = document.querySelector('#pos-checkout-form');
 
+  // Wallet-link forms (inner tour 2026-12-23): the link button
+  // stayed enabled with the empty placeholder (or no wallets at
+  // all) picked, so clicking it only produced the browser's
+  // English validation bubble. Disable it until a real wallet is
+  // chosen and keep the Arabic hint visible meanwhile. The server
+  // renders the button enabled so a no-JS browser can still link
+  // (the server validates with an Arabic error); this only
+  // tightens the JS path.
+  var walletForms = document.querySelectorAll('[data-pos-wallet-link]');
+  for (var w = 0; w < walletForms.length; w++) {
+    (function (form) {
+      var select = form.querySelector('[data-pos-wallet-select]');
+      var submit = form.querySelector('[data-pos-wallet-submit]');
+      var hint = form.querySelector('[data-pos-wallet-hint]');
+      if (!select || !submit) {
+        return;
+      }
+      var sync = function () {
+        var valid = select.value !== '';
+        submit.disabled = !valid;
+        if (hint) {
+          hint.hidden = valid;
+        }
+      };
+      select.addEventListener('change', sync);
+      sync();
+    })(walletForms[w]);
+  }
+
   // Dialogs: close the server-rendered open fallback, wire the
   // openers/closers, and auto-open one the server marked (returns
   // search results after a GET ?rq= round-trip).

@@ -68,21 +68,23 @@ func TestOpenUIAlertAnnounceScope(t *testing.T) {
 	if alerts != 40 {
 		t.Errorf("top .Error role=alert summaries = %d, want 40", alerts)
 	}
-	if statuses != 5 {
-		t.Errorf("top .Notice role=status summaries = %d, want 5", statuses)
+	// 8 notice summaries: the original 5 + customers/suppliers/
+	// treasury post-create success notices (inner tour 2026-12-23).
+	if statuses != 8 {
+		t.Errorf("top .Notice role=status summaries = %d, want 8", statuses)
 	}
 	// Total live-role occurrences are pinned as an allowlist:
 	// 43 role="alert" = 40 top summaries + kanban box +
 	// suppliers in-form wallet-focus error + suppliers
-	// conditional top summary; 5 role="status" = the notice
+	// conditional top summary; 8 role="status" = the notice
 	// summaries. Adding a live role to any static p.error /
 	// p.notice note (which would also make it animate via the
 	// role-scoped pf-alert-in selector) fails here.
 	if totalAlerts != 43 {
 		t.Errorf(`total role="alert" occurrences = %d, want 43 (40 summaries + kanban + suppliers in-form + suppliers conditional top)`, totalAlerts)
 	}
-	if totalStatuses != 5 {
-		t.Errorf(`total role="status" occurrences = %d, want 5 (notice summaries only)`, totalStatuses)
+	if totalStatuses != 8 {
+		t.Errorf(`total role="status" occurrences = %d, want 8 (notice summaries only)`, totalStatuses)
 	}
 	// Suppliers: top role is handler-gated so exactly one copy
 	// announces per path; the in-form wallet-focus error keeps

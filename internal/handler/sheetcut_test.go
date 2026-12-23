@@ -99,9 +99,10 @@ func TestSheetCutCalculatorExactExample(t *testing.T) {
 		t.Fatalf("SVG piece rects = %d, want 48; body: %s", n, body)
 	}
 	// CSP-safe: no inline style/script anywhere on the page.
-	// The shell live client is an external same-origin script (CSP-safe);
-	// strip it so the ban still catches inline/other scripts.
+	// The shell live/validate clients are external same-origin scripts
+	// (CSP-safe); strip them so the ban still catches inline/other scripts.
 	body = strings.ReplaceAll(body, `<script src="/static/live.js" defer></script>`, "")
+	body = strings.ReplaceAll(body, `<script src="/static/validate.js" defer></script>`, "")
 	for _, banned := range []string{"<style", "style=", "<script"} {
 		if strings.Contains(body, banned) {
 			t.Fatalf("page contains CSP-blocked %q; body: %s", banned, body)

@@ -33,6 +33,21 @@ closer.closest = () => dialog;
 const keys = ['1', '2', '.', '.', '5', '⌫', 'C', '7'].map((k) => el({ 'data-pos-key': k }));
 let keydown = null;
 const byId = { 'pos-product-search': search, 'pos-tendered': tendered, 'pos-checkout-form': checkout, 'dim-x': dialog };
+function walletForm(initial) {
+  const select = el({ 'data-pos-wallet-select': '' });
+  select.value = initial;
+  const submit = el({ 'data-pos-wallet-submit': '' });
+  const hint = el({ 'data-pos-wallet-hint': '' });
+  const parts = {
+    '[data-pos-wallet-select]': select,
+    '[data-pos-wallet-submit]': submit,
+    '[data-pos-wallet-hint]': hint,
+  };
+  return { select, submit, hint, form: { querySelector: (sel) => parts[sel] || null } };
+}
+const unlinkedForm = walletForm('');
+const linkedForm = walletForm('wallet-1');
+
 const documentStub = {
   querySelector(sel) {
     if (sel.startsWith('#')) return byId[sel.slice(1)] || null;
@@ -44,6 +59,7 @@ const documentStub = {
     if (sel === '[data-pos-open]') return [opener];
     if (sel === '[data-pos-close]') return [closer];
     if (sel === '[data-pos-dialog]') return [dialog];
+    if (sel === '[data-pos-wallet-link]') return [unlinkedForm.form, linkedForm.form];
     return [];
   },
   getElementById(id) { return byId[id] || null; },
@@ -73,4 +89,16 @@ assert.ok(prevented >= 2, 'F2/F9 preventDefault');
 
 for (const k of keys) k.listeners.click.call(k);
 assert.strictEqual(tendered.value, '7', 'numpad appends, one dot, backspace, clear');
+assert.strictEqual(unlinkedForm.submit.disabled, true, 'link button disabled until a wallet is picked');
+assert.strictEqual(unlinkedForm.hint.hidden, false, 'hint visible while unpicked');
+unlinkedForm.select.value = 'wallet-1';
+unlinkedForm.select.listeners.change.call(unlinkedForm.select);
+assert.strictEqual(unlinkedForm.submit.disabled, false, 'picking a wallet enables the link button');
+assert.strictEqual(unlinkedForm.hint.hidden, true, 'hint hides once picked');
+unlinkedForm.select.value = '';
+unlinkedForm.select.listeners.change.call(unlinkedForm.select);
+assert.strictEqual(unlinkedForm.submit.disabled, true, 'clearing the pick disables again');
+assert.strictEqual(linkedForm.submit.disabled, false, 'valid preselected link stays enabled');
+assert.strictEqual(linkedForm.hint.hidden, true, 'valid preselected link hides hint');
+
 console.log('pos.test.js ok');

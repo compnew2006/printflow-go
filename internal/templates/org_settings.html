@@ -17,6 +17,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>اسم المنظمة
 <input type="text" name="name" value="{{.Name}}" maxlength="200" placeholder="مثال: مطبعة الأركان">
+{{if .NamePrefilled}}<span class="native-input-hint">اتعبى من اسم المطبعة — عدّله لو عايز اسم مختلف على الفواتير، ودوس حفظ عشان يتثبت.</span>{{end}}
 </label>
 <label>الرقم الضريبي
 <input type="text" name="tax_number" value="{{.TaxNumber}}" maxlength="50" placeholder="مثال: 123-456-789" dir="ltr">

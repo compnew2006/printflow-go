@@ -376,10 +376,14 @@ func TestTrackingLiveRowsAndExternalScript(t *testing.T) {
 		if !strings.Contains(body, `<script src="/static/live.js" defer></script>`) {
 			t.Fatalf("%s tracking page missing external live.js; body: %s", login, body)
 		}
-		// Zero inline script: the one script tag is the external
-		// file, and there are no inline event handlers.
-		if n := strings.Count(body, "<script"); n != 1 {
-			t.Fatalf("%s tracking page has %d script tags, want exactly 1 (external live.js)", login, n)
+		// Zero inline script: the two script tags are the shell's
+		// external live.js + validate.js clients, and there are no
+		// inline event handlers.
+		if !strings.Contains(body, `<script src="/static/validate.js" defer></script>`) {
+			t.Fatalf("%s tracking page missing external validate.js; body: %s", login, body)
+		}
+		if n := strings.Count(body, "<script"); n != 2 {
+			t.Fatalf("%s tracking page has %d script tags, want exactly 2 (external live.js + validate.js)", login, n)
 		}
 		for _, inline := range []string{"<script>", "onclick=", "onload="} {
 			if strings.Contains(body, inline) {

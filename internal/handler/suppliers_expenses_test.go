@@ -64,7 +64,7 @@ func TestSuppliersListAndCreate(t *testing.T) {
 		"phone":      {"01012345678"},
 		"balance":    {"999999"},
 	}, cookie)
-	if status != http.StatusSeeOther || location != "/suppliers" {
+	if status != http.StatusSeeOther || location != "/suppliers?msg=created" {
 		t.Fatalf("create status/location = %d/%q, want 303 /suppliers; body: %s", status, location, body)
 	}
 	var balance int64
