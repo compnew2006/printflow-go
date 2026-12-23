@@ -874,3 +874,30 @@
     startPolling();
   };
 })();
+
+// Platform tenants form (owner live tour 2026-12-23): suggest a slug
+// from a Latin shop name until the user edits the slug himself, and
+// show/hide the tenant-admin password. Progressive enhancement only —
+// the form works unchanged without JS, confirm is checked server-side.
+(function () {
+  var name = document.querySelector('[data-slug-source]');
+  var slug = document.querySelector('[data-slug-suggest]');
+  if (name && slug) {
+    var touched = slug.value !== '';
+    slug.addEventListener('input', function () { touched = true; });
+    name.addEventListener('input', function () {
+      if (touched) return;
+      slug.value = name.value.toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+    });
+  }
+  document.querySelectorAll('[data-password-toggle]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var input = btn.parentElement.querySelector('input');
+      if (!input) return;
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'إخفاء' : 'إظهار';
+    });
+  });
+})();
