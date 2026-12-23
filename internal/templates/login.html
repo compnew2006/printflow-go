@@ -11,7 +11,7 @@
 <p class="auth-brand">PrintFlow</p>
 <h1>تسجيل الدخول</h1>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-{{if .FirstLoginHint}}<p class="notice">أول مرة؟ بيانات الدخول الأولية (معرّف المطبعة system واسم المستخدم admin وكلمة المرور) موجودة في الملف ده على جهازك:<br><code dir="ltr">{{.FirstLoginHint}}</code><br>هتغيّر كلمة المرور عند أول دخول والملف هيتمسح لوحده.</p>{{end}}
+{{if .FirstLoginHint}}<p class="notice first-login-hint">أول مرة؟ بيانات الدخول الأولية (معرّف المطبعة <bdi dir="ltr">system</bdi> واسم المستخدم <bdi dir="ltr">admin</bdi> وكلمة المرور) موجودة في الملف ده على جهازك:<code class="first-login-path" dir="ltr">{{.FirstLoginHint}}</code>هتغيّر كلمة المرور عند أول دخول والملف هيتمسح لوحده.</p>{{end}}
 <form method="post" action="/login">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <label>معرّف المطبعة

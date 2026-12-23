@@ -2786,6 +2786,44 @@ body.error-page {
   .error-card { padding: var(--space-6) var(--space-5); }
 }
 
+/* Login first-screen polish (owner note 2026-12-23, v0.6.5): the
+   first-login hint's long English path spilled out of the notice
+   box on the left — a bare inline <code> with no break rule,
+   inside a flex-centred card that could not shrink below its
+   min-content. The path is now its own LTR-isolated block that
+   wraps anywhere (path segments have no spaces and one segment
+   can exceed the card), the auth/error cards may shrink below
+   min-content so content wraps inside them at any width, and
+   brand/title/hint/fields share one spacing rhythm. Tokens only;
+   identity colours and copy unchanged. */
+body.auth-page main { width: min(100%, 26rem); min-width: 0; }
+.error-card { min-width: 0; }
+body.auth-page .auth-brand { margin-bottom: var(--space-2); }
+body.auth-page .error, body.auth-page .alert--info { margin-bottom: var(--space-5); }
+.first-login-hint {
+  padding: var(--space-4);
+  margin-bottom: var(--space-5);
+  overflow-wrap: anywhere;
+}
+.first-login-path {
+  display: block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
+  max-width: 100%;
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+body.auth-page button[type="submit"] { margin-top: var(--space-3); }
+
 /* ---- 25. Reports + remaining detail (polish PR 6) ---------------- */
 /* Reports/VAT, purchase-order detail, quotations detail aspects,
    invoice print copy and work ticket — the templates PRs 2–5 did
