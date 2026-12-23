@@ -521,6 +521,7 @@ label {
 }
 
 label:has(> :is(input, select, textarea)[required]:not([type="checkbox"]):not([type="radio"]):not([type="file"]))::before,
+label:has(> .password-field > input[required])::before,
 .required-mark {
   content: "* ";
   color: var(--color-required);
@@ -5620,3 +5621,5 @@ tbody tr.empty-row.pos-cart-empty td::before { content: none; }
 @media (max-width: 45rem) { .tenant-create-form { grid-template-columns: minmax(0, 1fr); } }
 .password-field { display: flex; gap: var(--space-2); }
 .password-field input { flex: 1; min-width: 0; }
+/* Required star also when the input is wrapped (password-field). */
+label:has(input[required]) > .password-field { margin-top: var(--space-1); }

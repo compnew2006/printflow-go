@@ -29,7 +29,8 @@ func TestPlatformTenantsFormPolish(t *testing.T) {
 		"إدارة المطابع", `id="create"`,
 		`<input type="password" name="admin_password" autocomplete="new-password"`,
 		`<input type="password" name="admin_password_confirm" autocomplete="new-password"`,
-		`data-slug-suggest`,
+		`data-slug-suggest`, `data-password-toggle`,
+		`<script src="/static/live.js" defer></script>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("tenants page lacks %q", want)
