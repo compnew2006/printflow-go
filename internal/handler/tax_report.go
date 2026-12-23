@@ -85,10 +85,10 @@ func vatPeriods(r *http.Request) (from, to, prevFrom, prevTo string, err error) 
 	return from, to, prevFrom, prevTo, err
 }
 
-func vatRows(cur, prev store.VATSummary) []reportRow {
+func vatRows(cur, prev store.VATSummary, currencySymbol string) []reportRow {
 	moneyRow := func(label string, c, p money.Piaster) reportRow {
 		return reportRow{
-			Label: label, Current: c.String(), Previous: p.String(),
+			Label: label + " (" + currencySymbol + ")", Current: c.String(), Previous: p.String(),
 			Change: percentChange(int64(c), int64(p)),
 		}
 	}
@@ -141,7 +141,7 @@ func (s *Server) VATReportPage(w http.ResponseWriter, r *http.Request) {
 			CurrencySymbol: currencySymbolFor(r, st),
 			From:           from, To: to, PrevFrom: prevFrom, PrevTo: prevTo,
 			HasSummary:         true,
-			Rows:               vatRows(current, previous),
+			Rows:               vatRows(current, previous, currencySymbolFor(r, st)),
 			InputNoWalletCount: current.InputNoWalletCount,
 			InputNoWalletLabel: arabicCountLabel(current.InputNoWalletCount, "مصروف", "مصروفان", "مصروفات"),
 			InputNoWalletVAT:   current.InputNoWalletVAT.String(),

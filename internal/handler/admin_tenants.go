@@ -13,7 +13,9 @@ package handler
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -45,6 +47,49 @@ func isLimitKey(key string) bool {
 	return false
 }
 
+// limitMBKeys are the form fields for the two byte limits, edited
+// in ميجا (owner round 2026-12-23: the form showed raw bytes,
+// 1073741824). They map to the stored byte keys; the legacy byte
+// keys keep working for existing clients, but submitting both
+// units for one limit is ambiguous and rejected.
+var limitMBKeys = map[string]string{
+	"max_storage_mb": "max_storage_bytes",
+	"max_file_mb":    "max_file_bytes",
+}
+
+// megabytesValue renders a byte limit as the ميجا number the form
+// edits. Division by 2^20 is exact in float64 for any realistic
+// limit and FormatFloat's shortest form parses back to the same
+// bytes, so saving an untouched form never drifts the limit —
+// an odd byte count shows a long decimal rather than a rounded
+// value that would silently change it.
+func megabytesValue(bytes int64) string {
+	return strconv.FormatFloat(float64(bytes)/(1<<20), 'f', -1, 64)
+}
+
+// arabicBytesLabel is the readable current value beside the ميجا
+// input: 1073741824 -> «1 جيجا», 20971520 -> «20 ميجا». Display
+// only, rounded to two decimals; the input keeps the exact value.
+func arabicBytesLabel(bytes int64) string {
+	trim := func(v float64) string {
+		s := strconv.FormatFloat(v, 'f', 2, 64)
+		s = strings.TrimRight(s, "0")
+		return strings.TrimRight(s, ".")
+	}
+	switch {
+	case bytes == 0:
+		return "0 ميجا"
+	case bytes >= 1<<30:
+		return trim(float64(bytes)/(1<<30)) + " جيجا"
+	case bytes >= 1<<20:
+		return trim(float64(bytes)/(1<<20)) + " ميجا"
+	case bytes >= 1<<10:
+		return trim(float64(bytes)/(1<<10)) + " كيلوبايت"
+	default:
+		return fmt.Sprintf("%d بايت", bytes)
+	}
+}
+
 // adminTenantRow is one tenant on the management page, with its
 // effective limits (plan defaults plus overrides) for the limits form.
 type adminTenantRow struct {
@@ -68,6 +113,14 @@ func planLabel(name string) string {
 	return name
 }
 func (row adminTenantRow) PlanLabel() string { return planLabel(row.Plan) }
+
+// StorageMB/FileMB are the byte limits as the ميجا numbers the
+// form edits; StorageLabel/FileLabel are the readable Arabic
+// current values beside them.
+func (row adminTenantRow) StorageMB() string    { return megabytesValue(row.Limits.MaxStorageBytes) }
+func (row adminTenantRow) FileMB() string       { return megabytesValue(row.Limits.MaxFileBytes) }
+func (row adminTenantRow) StorageLabel() string { return arabicBytesLabel(row.Limits.MaxStorageBytes) }
+func (row adminTenantRow) FileLabel() string    { return arabicBytesLabel(row.Limits.MaxFileBytes) }
 func (row adminTenantRow) StatusLabel() string {
 	switch row.Status {
 	case "active":
@@ -362,8 +415,32 @@ func (s *Server) setTenantLimits(w http.ResponseWriter, r *http.Request) {
 		if key == auth.CSRFFormField {
 			continue
 		}
+		if byteKey, isMB := limitMBKeys[key]; isMB {
+			// The form edits byte limits in ميجا; store exact
+			// bytes under the plan key. Both units for one limit
+			// is ambiguous — reject instead of picking a winner.
+			if _, dup := overrides[byteKey]; dup {
+				s.renderAdminTenants(w, r, "حد المساحة اتبعت بالميجا والبايت مع بعض — ابعت وحدة واحدة بس", http.StatusBadRequest)
+				return
+			}
+			mb, err := strconv.ParseFloat(strings.TrimSpace(r.FormValue(key)), 64)
+			// float64(math.MaxInt64) rounds up to 2^63, so the
+			// bound is exactly 2^43 ميجا and mb at the bound
+			// would convert to 2^63 bytes, overflowing int64
+			// to a negative stored limit — reject >=, not >.
+			if err != nil || mb < 0 || math.IsNaN(mb) || math.IsInf(mb, 0) || mb >= float64(math.MaxInt64)/(1<<20) {
+				s.renderAdminTenants(w, r, "قيمة الحد بالميجا لازم تكون رقم موجب", http.StatusBadRequest)
+				return
+			}
+			overrides[byteKey] = int64(math.Round(mb * (1 << 20)))
+			continue
+		}
 		if !isLimitKey(key) {
 			s.renderAdminTenants(w, r, "مفتاح حد غير معروف: "+key, http.StatusBadRequest)
+			return
+		}
+		if _, dup := overrides[key]; dup {
+			s.renderAdminTenants(w, r, "حد المساحة اتبعت بالميجا والبايت مع بعض — ابعت وحدة واحدة بس", http.StatusBadRequest)
 			return
 		}
 		value, err := strconv.ParseInt(strings.TrimSpace(r.FormValue(key)), 10, 64)

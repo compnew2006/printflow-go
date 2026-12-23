@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,10 +89,15 @@ func scenarioSetLimits(t *testing.T, shop scenarioShop, overrides map[string]str
 		"max_invoices_month":    {"500"},
 		"max_branches":          {"3"},
 		"max_employees":         {"50"},
-		"max_storage_bytes":     {"1073741824"},
-		"max_file_bytes":        {"20971520"},
+		"max_storage_mb":        {"1024"},
+		"max_file_mb":           {"20"},
 	}
 	for k, v := range overrides {
+		// One unit per byte limit: a legacy byte override replaces
+		// the default ميجا field (both together is a 400).
+		if strings.HasSuffix(k, "_bytes") {
+			form.Del(strings.TrimSuffix(k, "_bytes") + "_mb")
+		}
 		form.Set(k, v)
 	}
 	shop.super.get("/admin/tenants").requireStatus(t, http.StatusOK, "GET /admin/tenants before limits")
@@ -99,9 +105,21 @@ func scenarioSetLimits(t *testing.T, shop scenarioShop, overrides map[string]str
 		requireStatus(t, http.StatusFound, "POST tenant limits").
 		requireLocation(t, "/admin/tenants", "POST tenant limits")
 	// The page now shows the saved values back to the super-admin.
+	// Byte-limit overrides (legacy keys) render in the ميجا fields
+	// with the exact ميجا value (2000 bytes = 0.0019073486328125).
 	page := shop.super.get("/admin/tenants").requireStatus(t, http.StatusOK, "GET /admin/tenants after limits")
 	for k, v := range overrides {
-		page.requireContains(t, `name="`+k+`" min="0" step="1" value="`+v+`"`,
+		field, step, shown := k, "1", v
+		if strings.HasSuffix(k, "_bytes") {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				t.Fatalf("override %s=%q not an integer: %v", k, v, err)
+			}
+			field = strings.TrimSuffix(k, "_bytes") + "_mb"
+			step = "any"
+			shown = strconv.FormatFloat(float64(n)/(1<<20), 'f', -1, 64)
+		}
+		page.requireContains(t, `name="`+field+`" min="0" step="`+step+`" value="`+shown+`"`,
 			"limits form shows saved "+k)
 	}
 }

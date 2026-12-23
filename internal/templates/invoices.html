@@ -11,9 +11,9 @@
 <h1>الفواتير</h1>
 
 <section class="kpi-row">
-<div class="kpi-card"><span>المتبقي للتحصيل</span><strong>{{.Receivable}} جنيه</strong><small>{{.OpenCount}} فاتورة مفتوحة</small></div>
-<div class="kpi-card"><span>اتحصّل</span><strong>{{.Collected}} جنيه</strong>{{if .CollectionRate}}<small>نسبة التحصيل {{.CollectionRate}}</small>{{end}}</div>
-<div class="kpi-card"><span>متأخر أكتر من 30 يوم</span><strong>{{.Overdue}} جنيه</strong><small>{{.OverdueCount}} فاتورة</small></div>
+<div class="kpi-card"><span>المتبقي للتحصيل</span><strong>{{.Receivable}} {{.CurrencySymbol}}</strong><small>{{.OpenCount}} فاتورة مفتوحة</small></div>
+<div class="kpi-card"><span>اتحصّل</span><strong>{{.Collected}} {{.CurrencySymbol}}</strong>{{if .CollectionRate}}<small>نسبة التحصيل {{.CollectionRate}}</small>{{end}}</div>
+<div class="kpi-card"><span>متأخر أكتر من 30 يوم</span><strong>{{.Overdue}} {{.CurrencySymbol}}</strong><small>{{.OverdueCount}} فاتورة</small></div>
 </section>
 
 <nav class="tabs">
@@ -33,12 +33,12 @@
 </form>
 
 <div class="table-wrap" tabindex="0">
-<table>
+<table class="invoices-table">
 <thead>
-<tr><th>رقم الفاتورة</th><th>العميل</th><th>الحالة</th><th>الدفع</th><th>التاريخ</th><th>الإجمالي (جنيه)</th><th>المدفوع (جنيه)</th><th>المتبقي (جنيه)</th></tr>
+<tr><th>رقم الفاتورة</th><th>العميل</th><th>الحالة</th><th>الدفع</th><th>التاريخ</th><th>الإجمالي ({{.CurrencySymbol}})</th><th>المدفوع ({{.CurrencySymbol}})</th><th>المتبقي ({{.CurrencySymbol}})</th></tr>
 </thead>
 <tbody>
-{{range .Rows}}<tr><td><a href="{{.URL}}">{{.Number}}</a></td><td>{{.CustomerName}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.PayStatus}}</td><td class="num"><bdi>{{.IssuedAt}}</bdi></td><td class="num">{{.Grand}}</td><td class="num">{{.Paid}}</td><td class="num">{{.Balance}}</td></tr>
+{{range .Rows}}<tr><td data-label="رقم الفاتورة"><a href="{{.URL}}">{{.Number}}</a></td><td data-label="العميل">{{.CustomerName}}</td><td data-label="الحالة"><span class="badge">{{.Status}}</span></td><td data-label="الدفع">{{.PayStatus}}</td><td class="num" data-label="التاريخ"><bdi>{{.IssuedAt}}</bdi></td><td class="num" data-label="الإجمالي ({{$.CurrencySymbol}})">{{.Grand}}</td><td class="num" data-label="المدفوع ({{$.CurrencySymbol}})">{{.Paid}}</td><td class="num" data-label="المتبقي ({{$.CurrencySymbol}})">{{.Balance}}</td></tr>
 {{else}}<tr class="empty-row"><td colspan="8">مفيش فواتير في التبويب ده</td></tr>
 {{end}}</tbody>
 </table>

@@ -72,8 +72,8 @@ func TestDashboardRequiresAuth(t *testing.T) {
 		t.Errorf("dashboard has %d KPI cards, want 4", n)
 	}
 	// KPI values are real aggregates (Task 38): on an empty tenant DB
-	// the money cards read 0.00 and the count cards read 0.
-	if n := strings.Count(html, `class="kpi-value">0.00<`); n != 2 {
+	// the money cards read 0.00 جنيه (configured symbol) and the count cards read 0.
+	if n := strings.Count(html, `class="kpi-value">0.00 جنيه<`); n != 2 {
 		t.Errorf("dashboard has %d zero money KPI values, want 2:\n%s", n, html)
 	}
 	if n := strings.Count(html, `class="kpi-value">0<`); n != 2 {
@@ -167,9 +167,9 @@ func TestDashboardKPIsAreReal(t *testing.T) {
 	resp.Body.Close()
 	html := string(body)
 	for _, want := range []string{
-		`class="kpi-value">1243.51<`, // مبيعات النهاردة (finalised only)
-		`class="kpi-value">1<`,       // أوامر شغل الشهر / تنبيهات نقص المخزون
-		`class="kpi-value">1500.00<`, // مستحقات العملاء (positive only)
+		`class="kpi-value">1243.51 جنيه<`, // مبيعات النهاردة (finalised only)
+		`class="kpi-value">1<`,            // أوامر شغل الشهر / تنبيهات نقص المخزون
+		`class="kpi-value">1500.00 جنيه<`, // مستحقات العملاء (positive only)
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboard lacks KPI %q:\n%s", want, html)
@@ -227,7 +227,7 @@ func TestDashboardReceivablesReconciledTenantWide(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	// Receivables = 500.00 + 25.00 = 525.00 (tenant-wide, reconciled).
-	if !strings.Contains(string(body), `class="kpi-value">525.00<`) {
+	if !strings.Contains(string(body), `class="kpi-value">525.00 جنيه<`) {
 		t.Fatalf("dashboard receivables missing reconciled tenant-wide 525.00; body: %s", body)
 	}
 }
