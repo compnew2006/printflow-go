@@ -32,8 +32,18 @@ func TestPOSCartFitsNarrowPanelWithoutTableScroll(t *testing.T) {
 }
 
 var (
-	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll|hidden)|overflow-wrap\s*:\s*normal|table-layout\s*:\s*auto|(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre))([\s;!}]|$)`)
+	cartBadDeclRe   = regexp.MustCompile(`(?i)(display\s*:\s*block|overflow(-x|-inline)?\s*:\s*(auto|scroll|hidden|clip)|overflow-wrap\s*:\s*normal|table-layout\s*:\s*auto|(white-space|text-wrap|text-wrap-mode)\s*:\s*(nowrap|pre))([\s;!}]|$)`)
 	cartImportantRe = regexp.MustCompile(`(?i)!\s*important`)
+	// Non-visible inline overflow on the cart table, its panel,
+	// or the side column containing both masks a clipped total
+	// instead of fitting it — clip/hidden hide it outright,
+	// auto/scroll put it behind an internal scroll (PR-E
+	// mutation 5: overflow-x: clip slipped past a regex that
+	// listed auto/scroll/hidden but not clip, and the panel /
+	// column selectors were not scanned at all). overflow-y is
+	// deliberately not matched: the sticky side column scrolls
+	// vertically by design.
+	cartOverflowRe = regexp.MustCompile(`(?i)overflow(-x|-inline)?\s*:\s*(clip|hidden|auto|scroll)([\s;!}]|$)`)
 	// Any @media prelude, and the spellings that cap width:
 	// max-width with any spacing/prefix (@media(max-width:…),
 	// @media screen and (max-width: …)), range syntax
@@ -137,6 +147,19 @@ func cartFitViolations(css string) []string {
 			violations = append(violations, "cart rule forces block/scroll/nowrap with !important:\n"+b)
 		}
 	}
+	// Inline overflow anywhere on the cart table, panel, or
+	// side column — before or after the fit, important or not:
+	// the panel/column have no fit rule overriding them, and a
+	// higher-specificity table rule could beat the fit, so the
+	// ban is unconditional (PR-E). The fit's own
+	// overflow-x: visible is the only inline overflow allowed.
+	for _, sel := range []string{".pos-cart-table", ".pos-cart", ".pos-col-side"} {
+		for _, b := range cssBlocksFor(css, sel) {
+			if cartOverflowRe.MatchString(b) {
+				violations = append(violations, "cart selector "+sel+" sets non-visible inline overflow, masking a clipped total:\n"+b)
+			}
+		}
+	}
 	return violations
 }
 
@@ -163,6 +186,15 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		"capped screen prefix":    static.StyleCSS + "\n@media screen and (max-width: 79.99rem){.pos-cart-table{padding:0}}",
 		"capped range syntax":     static.StyleCSS + "\n@media (width <= 79.99rem){.pos-cart-table{padding:0}}",
 		"capped max-device-width": static.StyleCSS + "\n@media (max-device-width:79.99rem){.pos-cart-table{padding:0}}",
+		// PR-E mutation 5: overflow-x: clip (and its spellings)
+		// on the table, panel, or side column masks clipping.
+		"cart table overflow-x clip":    static.StyleCSS + "\nbody.pos-page .pos-cart-table{overflow-x:clip}",
+		"cart panel overflow-x clip":    static.StyleCSS + "\nbody.pos-page .pos-cart{overflow-x:clip}",
+		"cart column overflow-x hidden": static.StyleCSS + "\nbody.pos-page .pos-col-side{overflow-x:hidden}",
+		"cart panel overflow shorthand": static.StyleCSS + "\n.pos-cart{overflow:clip}",
+		"cart table overflow-inline":    static.StyleCSS + "\n.pos-cart-table{overflow-inline:clip}",
+		"cart panel clip pre-fit":       ".pos-cart{overflow-x:clip !important}\n" + static.StyleCSS,
+		"cart table clip in media":      static.StyleCSS + "\n@media (min-width:64rem){.pos-cart-table{overflow-x:clip}}",
 	}
 	for name, css := range bad {
 		if got := cartFitViolations(css); len(got) == 0 {
@@ -179,6 +211,11 @@ func TestPOSCartFitGuardMutations(t *testing.T) {
 		// Same scoping for the alternate spellings: an unrelated
 		// range-syntax query cannot cap the cart either.
 		"unrelated range media": static.StyleCSS + "\n@media (width <= 56rem){.shell-apps-grid{transform-origin:top center}}",
+		// Visible inline overflow and vertical scrolling of the
+		// sticky column are the design, not masking.
+		"panel overflow-x visible": static.StyleCSS + "\n.pos-cart{overflow-x:visible}",
+		"column overflow-y auto":   static.StyleCSS + "\n.pos-col-side{overflow-y:auto}",
+		"page overflow-x clip":     static.StyleCSS + "\nhtml{overflow-x:clip}",
 	}
 	for name, css := range good {
 		if got := cartFitViolations(css); len(got) != 0 {
