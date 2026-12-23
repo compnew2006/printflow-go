@@ -139,10 +139,15 @@
   --leading-heading: 1.35;
   --leading-control: 1.4;
 
-  /* Motion: one ease, short durations; killed under reduced-motion. */
+  /* Motion: one ease, short durations, no bounce/overshoot;
+     killed under reduced-motion. Press feedback scales from
+     the centre (direction-neutral, so RTL needs no mirror):
+     .98 for controls/chips/nav, .99 for large link cards. */
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --duration-fast: 120ms;
   --duration-base: 180ms;
+  --press-scale: .98;
+  --press-scale-lg: .99;
 
   /* Controls: 40px standard, 36px compact — the audit density.
      --touch-min stays 44px for nav/list touch targets; POS keeps
@@ -322,6 +327,22 @@ td, .kpi-value, .totals, .price, input[type="number"] {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
   }
+  /* Press/hover transforms off entirely, not just instant.
+     Scoped to the press-feedback selectors: a blanket
+     transform:none would break positioning transforms
+     (toggle knob, summary chevrons). */
+  button:active, .btn:active, .btn-primary:active,
+  .filters a:active, .tabs a:active, .shell-chip:active,
+  .shell-nav-link:active, .shell-app:active, a.badge:active,
+  .shell-apps summary:active, .shell-notifications summary:active,
+  .shell-user-menu summary:active, .shell-prefs summary:active,
+  body.pos-page .pos-nav a:active, body.pos-page .pos-shift-chips a:active,
+  body.pos-page .pos-category-chips a:active,
+  body.pos-page .pos-numpad button:active,
+  .tile:active, .tile:hover,
+  .report-index-card:active, .report-index-card:hover {
+    transform: none !important;
+  }
 }
 
 /* ---- 3. Buttons -------------------------------------------------- */
@@ -369,14 +390,15 @@ button svg, .btn svg {
 button:hover, .btn:hover, .btn-primary:hover {
   background: var(--color-accent-hover);
   border-color: var(--color-accent-hover);
-  box-shadow: var(--shadow-sm);
+  /* Shadow lives in the fine-pointer hover block at the end
+     of the sheet: on touch, hover sticks after a tap. */
 }
 
 button:active, .btn:active, .btn-primary:active {
   background: var(--color-accent-active);
   border-color: var(--color-accent-active);
   box-shadow: none;
-  transform: translateY(1px);
+  transform: translateY(1px) scale(var(--press-scale));
 }
 
 button:focus-visible, .btn:focus-visible {
@@ -1102,11 +1124,10 @@ td label.check { margin-inline-end: var(--space-2); font-size: var(--text-sm); }
   color: var(--color-accent-text);
   background: var(--color-surface-hover);
   border-color: var(--color-accent);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
+  /* Lift + shadow: fine-pointer hover block at end of sheet. */
 }
 
-.tile:active { transform: translateY(0); }
+.tile:active { transform: translateY(0) scale(var(--press-scale-lg)); }
 
 /* Hidden fields must never take the visible input shape below. */
 input[type="hidden"] { display: none !important; }
@@ -1934,8 +1955,11 @@ body.workorder-page .tabs a {
   text-decoration: none;
   white-space: nowrap;
   /* No background transition: the :target active state below must
-     land instantly on the jump, not fade in after it. */
-  transition: border-color var(--duration-fast) var(--ease-out);
+     land instantly on the jump, not fade in after it. Transform
+     is here (this rule outranks the generic .tabs a transition)
+     so the press scale eases instead of snapping. */
+  transition: border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 body.workorder-page .tabs a:hover {
   background: var(--color-accent-soft);
@@ -4128,6 +4152,7 @@ body.pos-page .pos-numpad button:hover { background: var(--color-surface-hover);
 body.pos-page .pos-numpad button:active {
   background: var(--color-accent-soft);
   border-color: var(--color-accent);
+  transform: scale(var(--press-scale));
 }
 body.pos-page .pos-numpad button[data-pos-key="C"],
 body.pos-page .pos-numpad button[data-pos-key="⌫"] {
@@ -5221,4 +5246,75 @@ body.pos-page .pos-big-btn { min-width: 0; }
   body.pos-page .pos-form-grid .pos-big-btn { justify-self: start; width: auto; }
   .meta-grid { grid-template-columns: minmax(0, 1fr); }
   .ticket-table th { width: auto; }
+}
+
+/* ---- Motion + press feedback (open-UI polish PR-A, 2026-12-23)
+   Interaction patterns adapted to PrintFlow's own tokens; no
+   upstream code/text/assets/colours (the gallery has no
+   licence). Press = transform only, centre origin (RTL needs
+   no mirror), one ease-out, 120ms. Paint transitions already
+   on controls/links/cards stay as they were (buttons and
+   .report-index-card ease background/border/shadow with the
+   lift); the one state that must stay instant is the
+   work-order tab :target background, whose rule transitions
+   border-color + transform only. .kpi-card and
+   .pos-card are not interactive surfaces (the POS card's add
+   control is a <button>, covered above), so they do not move. */
+.filters a, .tabs a, .shell-chip, .shell-nav-link, .shell-app,
+a.badge, body.pos-page .pos-nav a, body.pos-page .pos-shift-chips a,
+body.pos-page .pos-category-chips a,
+.shell-apps summary, .shell-notifications summary,
+.shell-user-menu summary, .shell-prefs summary {
+  transform-origin: center;
+  transition: color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.filters a:active, .tabs a:active, .shell-chip:active,
+.shell-nav-link:active, .shell-app:active, a.badge:active,
+body.pos-page .pos-nav a:active, body.pos-page .pos-shift-chips a:active,
+body.pos-page .pos-category-chips a:active,
+.shell-apps summary:active, .shell-notifications summary:active,
+.shell-user-menu summary:active, .shell-prefs summary:active {
+  transform: scale(var(--press-scale));
+}
+.report-index-card {
+  transform-origin: center;
+  transition: border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+.report-index-card:active { transform: scale(var(--press-scale-lg)); }
+
+/* Hover lift + shadow only where a fine pointer can hover;
+   on touch these would stick after a tap. Colour hover rules
+   above stay unconditional. Ghost buttons keep no shadow.
+   Disabled is excluded explicitly: this block is last in the
+   sheet, so a bare button:hover would tie button:disabled's
+   box-shadow:none on specificity and win on order (and the
+   :not()s lift button hover above .btn-ghost:hover's
+   shadow:none, hence the ghost exclusion on both selectors,
+   not just the .btn one). */
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):not(.btn-ghost):hover,
+  .btn:not(.btn-ghost):not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow: var(--shadow-sm);
+  }
+  .tile:hover, .report-index-card:hover {
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
+  }
+  /* Press beats hover while both apply: the :hover:active
+     selectors repeat the hover selectors plus :active, so
+     they strictly outrank the hover shadow above (plain
+     button:active/.btn:active would lose to it). The plain
+     pair stays for press without hover. */
+  button:active, .btn:active,
+  button:not(:disabled):not(.btn-ghost):hover:active,
+  .btn:not(.btn-ghost):not(:disabled):not([aria-disabled="true"]):hover:active {
+    box-shadow: none;
+  }
+  .tile:hover:active, .report-index-card:hover:active {
+    transform: translateY(0) scale(var(--press-scale-lg));
+  }
 }
