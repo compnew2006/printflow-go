@@ -5411,13 +5411,17 @@ body.pos-page dialog.pos-returns-dialog::backdrop {
    inline end, so the button never changes size: no layout
    jump in table cells, form grids or the POS cart panel.
    Ring geometry fits the inline padding zone (PR #269 review
-   B1): .8em at 2px from the inline-end edge ends at 2px+.8em,
-   inside btn-sm's 12px padding + 1px border (14px font:
-   13.2px) and the normal button's 16px + 1px (15px font:
-   14px), so it never covers the label on narrow short-label
-   submits (btn-sm «انقل» in tracking); the earlier 1em ring
-   at var(--space-2) intruded past btn-sm padding onto the
-   label. Geometry values pinned in TestStyleSubmitBusy.
+   B1): the absolute ::after's containing block is the padding
+   box, so the 1px border is not available — inset + ring
+   must stay under the padding alone. .7em at 2px inset ends
+   at 2px+.7em: btn-sm (12px padding, 14px font) 11.8px < 12,
+   normal button (16px padding, 15px font) 12.5px < 16, so it
+   never covers the label on narrow short-label submits
+   (btn-sm «انقل» in tracking). The earlier .8em ended at
+   13.2px on btn-sm — 1.2px past the padding, its arc touching
+   the label's final ل tail; the original 1em ring at
+   var(--space-2) intruded ~9px. Geometry values pinned in
+   TestStyleSubmitBusy.
    margin-top centres the ring without a transform, so under
    reduced motion (kill switch collapses duration/iteration
    on *::after) the static ring stays centred. Busy colours
@@ -5443,9 +5447,9 @@ button.is-busy::after {
   position: absolute;
   inset-inline-end: 2px;
   top: 50%;
-  width: .8em;
-  height: .8em;
-  margin-top: -.4em;
+  width: .7em;
+  height: .7em;
+  margin-top: -.35em;
   border: 2px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;

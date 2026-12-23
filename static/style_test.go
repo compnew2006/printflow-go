@@ -936,14 +936,18 @@ func TestStyleSubmitBusy(t *testing.T) {
 		// Geometry pinned (PR #269 review B1): the ring must fit
 		// inside the button's inline padding zone so it never
 		// covers the label on narrow short-label submits
-		// (btn-sm «انقل»: 12px padding, 14px font). .8em ring at
-		// 2px from the inline-end edge ends at 2px+.8em — inside
-		// btn-sm's 12px+1px-border padding and the normal
-		// button's 16px+1px. The old 1em at var(--space-2)=8px
-		// intruded ~9px past btn-sm padding onto the label.
+		// (btn-sm «انقل»: 12px padding, 14px font). The absolute
+		// ::after's containing block is the padding box, so the
+		// 1px border is NOT available: inset + ring must stay
+		// under the padding alone. .7em ring at 2px inset ends
+		// at 2px+.7em — btn-sm 2+9.8=11.8px < 12px padding,
+		// normal button 2+10.5=12.5px < 16px (15px font). The
+		// earlier .8em ended at 13.2px on btn-sm, intruding
+		// 1.2px past the padding onto the label's final ل tail;
+		// the original 1em at var(--space-2)=8px intruded ~9px.
 		"inset-inline-end: 2px;",
-		"width: .8em;",
-		"height: .8em;",
+		"width: .7em;",
+		"height: .7em;",
 		"border: 2px solid currentColor;",
 		"border-top-color: transparent;",
 		"border-radius: 50%;",
@@ -967,7 +971,7 @@ func TestStyleSubmitBusy(t *testing.T) {
 				t.Errorf("spinner rule uses %q; overlay must not shift layout: %s", banned, r.body)
 			}
 		}
-		if !strings.Contains(r.body, "margin-top: -.4em;") {
+		if !strings.Contains(r.body, "margin-top: -.35em;") {
 			t.Errorf("spinner rule lost margin-top centring: %s", r.body)
 		}
 	}
