@@ -331,7 +331,7 @@ td, .kpi-value, .totals, .price, input[type="number"] {
      Scoped to the press-feedback selectors: a blanket
      transform:none would break positioning transforms
      (toggle knob, summary chevrons). */
-  button:active, .btn:active,
+  button:active, .btn:active, .btn-primary:active,
   .filters a:active, .tabs a:active, .shell-chip:active,
   .shell-nav-link:active, .shell-app:active, a.badge:active,
   .shell-apps summary:active, .shell-notifications summary:active,
@@ -1955,8 +1955,11 @@ body.workorder-page .tabs a {
   text-decoration: none;
   white-space: nowrap;
   /* No background transition: the :target active state below must
-     land instantly on the jump, not fade in after it. */
-  transition: border-color var(--duration-fast) var(--ease-out);
+     land instantly on the jump, not fade in after it. Transform
+     is here (this rule outranks the generic .tabs a transition)
+     so the press scale eases instead of snapping. */
+  transition: border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 body.workorder-page .tabs a:hover {
   background: var(--color-accent-soft);
@@ -5249,10 +5252,12 @@ body.pos-page .pos-big-btn { min-width: 0; }
    Interaction patterns adapted to PrintFlow's own tokens; no
    upstream code/text/assets/colours (the gallery has no
    licence). Press = transform only, centre origin (RTL needs
-   no mirror), one ease-out, 120ms. Background/border hover
-   stays instant as before — only colour (already transitioned
-   on links) and transform animate, so e.g. the work-order tab
-   :target state still lands immediately. .kpi-card and
+   no mirror), one ease-out, 120ms. Paint transitions already
+   on controls/links/cards stay as they were (buttons and
+   .report-index-card ease background/border/shadow with the
+   lift); the one state that must stay instant is the
+   work-order tab :target background, whose rule transitions
+   border-color + transform only. .kpi-card and
    .pos-card are not interactive surfaces (the POS card's add
    control is a <button>, covered above), so they do not move. */
 .filters a, .tabs a, .shell-chip, .shell-nav-link, .shell-app,
@@ -5283,16 +5288,32 @@ body.pos-page .pos-category-chips a:active,
 
 /* Hover lift + shadow only where a fine pointer can hover;
    on touch these would stick after a tap. Colour hover rules
-   above stay unconditional. Ghost buttons keep no shadow. */
+   above stay unconditional. Ghost buttons keep no shadow.
+   Disabled is excluded explicitly: this block is last in the
+   sheet, so a bare button:hover would tie button:disabled's
+   box-shadow:none on specificity and win on order (and the
+   :not()s lift button hover above .btn-ghost:hover's
+   shadow:none, hence the ghost exclusion on both selectors,
+   not just the .btn one). */
 @media (hover: hover) and (pointer: fine) {
-  button:hover, .btn:not(.btn-ghost):hover { box-shadow: var(--shadow-sm); }
+  button:not(:disabled):not(.btn-ghost):hover,
+  .btn:not(.btn-ghost):not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow: var(--shadow-sm);
+  }
   .tile:hover, .report-index-card:hover {
     box-shadow: var(--shadow-md);
     transform: translateY(-1px);
   }
-  /* Press beats hover while both apply (this block is last,
-     so without these the lift/shadow would win over :active). */
-  button:active, .btn:active { box-shadow: none; }
+  /* Press beats hover while both apply: the :hover:active
+     selectors repeat the hover selectors plus :active, so
+     they strictly outrank the hover shadow above (plain
+     button:active/.btn:active would lose to it). The plain
+     pair stays for press without hover. */
+  button:active, .btn:active,
+  button:not(:disabled):not(.btn-ghost):hover:active,
+  .btn:not(.btn-ghost):not(:disabled):not([aria-disabled="true"]):hover:active {
+    box-shadow: none;
+  }
   .tile:hover:active, .report-index-card:hover:active {
     transform: translateY(0) scale(var(--press-scale-lg));
   }

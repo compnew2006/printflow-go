@@ -517,6 +517,136 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 		}
 	}
 
+	// Button hover shadow vs disabled/press (review fix): the
+	// fine-pointer hover rule sits at EOF, after
+	// button:disabled { box-shadow: none }, so a bare
+	// button:hover (0,1,1) ties disabled and wins on order —
+	// a disabled button gained a shadow on hover. And
+	// .btn:not(.btn-ghost):hover (0,3,0) outranked the media
+	// block's button:active/.btn:active (max 0,2,0), so a
+	// hovered .btn kept its shadow while pressed. The hover
+	// selectors therefore exclude disabled (and ghost — the
+	// :not()s raise button hover above .btn-ghost:hover's
+	// shadow:none, so ghost must be excluded explicitly, not
+	// left to specificity), and the press rule repeats the
+	// hover selectors with :active appended so its
+	// specificity strictly beats the hover rule's.
+	const hoverBtn = "button:not(:disabled):not(.btn-ghost):hover"
+	const hoverBtnClass = ".btn:not(.btn-ghost):not(:disabled):not([aria-disabled=\"true\"]):hover"
+	hoverShadowPinned, pressShadowPinned := false, false
+	for _, r := range rules {
+		hoverGated := false
+		for _, m := range r.media {
+			if strings.Contains(m, "(hover: hover)") && strings.Contains(m, "(pointer: fine)") {
+				hoverGated = true
+			}
+		}
+		if hoverGated && !strings.Contains(r.selector, ":active") &&
+			strings.Contains(r.selector, hoverBtn) &&
+			strings.Contains(r.selector, hoverBtnClass) &&
+			strings.Contains(r.body, "box-shadow: var(--shadow-sm)") {
+			hoverShadowPinned = true
+		}
+		if hoverGated &&
+			strings.Contains(r.selector, hoverBtn+":active") &&
+			strings.Contains(r.selector, hoverBtnClass+":active") &&
+			strings.Contains(r.body, "box-shadow: none") {
+			pressShadowPinned = true
+		}
+	}
+	if !hoverShadowPinned {
+		t.Errorf("fine-pointer button hover shadow is not pinned to disabled/ghost-excluding selectors %q / %q",
+			hoverBtn, hoverBtnClass)
+	}
+	if !pressShadowPinned {
+		t.Errorf("fine-pointer press shadow:none does not outrank hover via %q / %q",
+			hoverBtn+":active", hoverBtnClass+":active")
+	}
+	// General form, so a later rule cannot reintroduce either
+	// bug: ANY button/.btn :hover selector that sets a real
+	// (non-none) box-shadow must exclude :disabled and live
+	// inside the fine-pointer media query. (box-shadow: none
+	// rules like .btn-ghost:hover are exempt; non-button
+	// hover shadows like the active tab pill are out of
+	// scope.) Selector lists are split on top-level commas
+	// only — commas inside :not(...) do not split.
+	splitSelectors := func(sel string) []string {
+		var parts []string
+		depth, start := 0, 0
+		for i := 0; i < len(sel); i++ {
+			switch sel[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			case ',':
+				if depth == 0 {
+					parts = append(parts, strings.TrimSpace(sel[start:i]))
+					start = i + 1
+				}
+			}
+		}
+		return append(parts, strings.TrimSpace(sel[start:]))
+	}
+	buttonish := regexp.MustCompile(`(^|[\s>+~])button([\s.:#\[]|$)` + `|\.btn([^\w-]|$)`)
+	shadowDecl := regexp.MustCompile(`box-shadow:\s*([^;]+);`)
+	for _, r := range rules {
+		realShadow := false
+		for _, m := range shadowDecl.FindAllStringSubmatch(r.body, -1) {
+			if strings.TrimSpace(m[1]) != "none" {
+				realShadow = true
+			}
+		}
+		if !realShadow {
+			continue
+		}
+		hoverGated := false
+		for _, m := range r.media {
+			if strings.Contains(m, "(hover: hover)") && strings.Contains(m, "(pointer: fine)") {
+				hoverGated = true
+			}
+		}
+		for _, part := range splitSelectors(r.selector) {
+			if !strings.Contains(part, ":hover") || !buttonish.MatchString(part) {
+				continue
+			}
+			if !hoverGated {
+				t.Errorf("button hover shadow %q is not inside @media (hover: hover) and (pointer: fine) (media: %v)",
+					part, r.media)
+			}
+			if !strings.Contains(part, ":not(:disabled)") {
+				t.Errorf("button hover shadow %q does not exclude :disabled; disabled buttons would shadow on hover", part)
+			}
+		}
+	}
+
+	// Work-order tabs: body.workorder-page .tabs a outranks the
+	// generic .tabs a transition, so its own transition must
+	// carry transform or the press scale snaps instead of
+	// easing. Background stays untransitioned so the :target
+	// active state still lands instantly on the jump.
+	workorderTabs := false
+	for _, r := range rules {
+		if r.selector != "body.workorder-page .tabs a" || len(r.media) != 0 {
+			continue
+		}
+		workorderTabs = true
+		m := regexp.MustCompile(`(?s)transition:\s*([^;]+);`).FindStringSubmatch(r.body)
+		if m == nil {
+			t.Errorf("work-order tabs rule lost its transition: %s", r.body)
+			continue
+		}
+		if !strings.Contains(m[1], "transform") {
+			t.Errorf("work-order tabs transition %q lacks transform; press feedback snaps", m[1])
+		}
+		if strings.Contains(m[1], "background") {
+			t.Errorf("work-order tabs transition %q animates background; :target state must land instantly", m[1])
+		}
+	}
+	if !workorderTabs {
+		t.Errorf("body.workorder-page .tabs a rule not found")
+	}
+
 	// Reduced motion: durations collapse AND the press/hover
 	// transforms themselves are neutralised, scoped to those
 	// selectors — never a blanket transform:none, which would
@@ -537,10 +667,17 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	}
 	for _, want := range []string{
 		"transition-duration: .01ms !important;",
-		"button:active", ".btn:active", ".tile:active", ".tile:hover",
+		"button:active", ".btn:active", ".btn-primary:active",
+		".tile:active", ".tile:hover",
 		".report-index-card:active", ".report-index-card:hover",
 		".filters a:active", ".tabs a:active", ".shell-chip:active",
 		".shell-nav-link:active", ".shell-app:active", "a.badge:active",
+		// Topbar summaries and POS nav/shift chips press too;
+		// pin them so dropping them from the list fails here.
+		".shell-apps summary:active", ".shell-notifications summary:active",
+		".shell-user-menu summary:active", ".shell-prefs summary:active",
+		"body.pos-page .pos-nav a:active",
+		"body.pos-page .pos-shift-chips a:active",
 		"body.pos-page .pos-category-chips a:active",
 		"body.pos-page .pos-numpad button:active",
 		"transform: none !important;",
