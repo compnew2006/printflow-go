@@ -25,9 +25,36 @@ func TestStylePlatformDashboardGuards(t *testing.T) {
 	if media < 0 {
 		t.Fatal("style.css lacks wide-screen drawer media query")
 	}
+	// Extract the media block by brace counting: drawer width rules
+	// must live inside it, with no copy anywhere outside (before or
+	// after), or narrow-screen pinning loses on specificity again.
+	rest := StyleCSS[media:]
+	open := strings.Index(rest, "{")
+	depth, end := 0, -1
+	for i := open; i < len(rest); i++ {
+		switch rest[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = i
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		t.Fatal("wide-screen media query block is unbalanced")
+	}
+	block, outside := rest[open:end], StyleCSS[:media]+rest[end:]
 	for _, sel := range []string{".shell-user-menu .shell-drawer", ".shell-notifications .shell-drawer"} {
-		if i := strings.Index(StyleCSS, sel); i < media {
-			t.Errorf("%s width rule at %d is outside the wide-screen media query at %d", sel, i, media)
+		if !strings.Contains(block, sel) {
+			t.Errorf("%s width rule is not inside the wide-screen media query", sel)
+		}
+		if strings.Contains(outside, sel+" {") {
+			t.Errorf("%s width rule also exists outside the wide-screen media query", sel)
 		}
 	}
 }
