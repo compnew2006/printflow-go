@@ -5623,3 +5623,14 @@ tbody tr.empty-row.pos-cart-empty td::before { content: none; }
 .password-field input { flex: 1; min-width: 0; }
 /* Required star also when the input is wrapped (password-field). */
 label:has(input[required]) > .password-field { margin-top: var(--space-1); }
+/* Platform dashboard (owner live tour 2026-12-23): the four platform
+   KPI cards stay 4-up / 2-up, never 3+orphan; header drawers fit
+   their content instead of one wide box for both. */
+.kpi-grid--platform { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 45rem) {
+  .kpi-grid--platform { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 56.01rem) {
+  .shell-user-menu .shell-drawer { width: min(14rem, calc(100vw - 3rem)); }
+  .shell-notifications .shell-drawer { width: min(20rem, calc(100vw - 3rem)); }
+}

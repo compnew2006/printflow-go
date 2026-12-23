@@ -291,6 +291,7 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		DueObligations int
 		IsSuperAdmin   bool
 		PlatformKPIs   []kpiCard
+		PlatformShops  int
 	}{
 		Title:          "لوحة التحكم",
 		Name:           user.Name,
@@ -299,6 +300,7 @@ func renderDashboard(w http.ResponseWriter, sqldb *sql.DB, user *auth.User, csrf
 		Tiles:          tilesFor(user, prefs.SimpleMode),
 		IsSuperAdmin:   user.Role == "super_admin",
 		PlatformKPIs:   platformKPIs(sqldb, user),
+		PlatformShops:  platformShopCount(sqldb, user),
 		SimpleMode:     prefs.SimpleMode,
 		HideAmounts:    prefs.HideAmounts,
 		Checklist:      checklist,
@@ -328,4 +330,18 @@ func platformKPIs(sqldb *sql.DB, user *auth.User) []kpiCard {
 		{"مطابع موقوفة", count("SELECT COUNT(*) FROM tenants WHERE status='suspended'")},
 		{"الخطط", count("SELECT COUNT(*) FROM plans")},
 	}
+}
+
+// platformShopCount is the tenant count behind the zero-tenant
+// first-run empty state; -1 (unknown / tenant user) never shows it.
+func platformShopCount(sqldb *sql.DB, user *auth.User) int {
+	if user.Role != "super_admin" {
+		return -1
+	}
+	var n int
+	if err := sqldb.QueryRow("SELECT COUNT(*) FROM tenants").Scan(&n); err != nil {
+		log.Printf("platform shop count: %v", err)
+		return -1
+	}
+	return n
 }
