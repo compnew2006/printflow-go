@@ -449,7 +449,7 @@ func TestStyleMotionPressFeedback(t *testing.T) {
 	// from none, and @starting-style would leave non-Chromium
 	// engines abrupt). Bodies/selectors are pinned in
 	// TestStylePopoverSettle; any third keyframes fails here.
-	if n := strings.Count(StyleCSS, "@keyframes"); n != 2 {
+	if n := len(keyframesRe.FindAllString(cssCommentRe.ReplaceAllString(StyleCSS, ""), -1)); n != 2 {
 		t.Errorf("style.css has %d @keyframes, want exactly 2 (pf-settle, pf-backdrop-fade)", n)
 	}
 
@@ -786,23 +786,14 @@ func TestStylePopoverSettle(t *testing.T) {
 			t.Errorf("style.css missing settle keyframes %q", want)
 		}
 	}
-	if strings.Contains(StyleCSS, "animation-fill-mode") {
-		t.Errorf("style.css gained animation-fill-mode; settle rest state must stay natural identity")
-	}
-
-	// The only animation shorthands in the sheet: token duration
-	// + the one ease-out, no fill/direction/iteration extras.
-	anim := regexp.MustCompile(`animation:\s*([^;]+);`).FindAllStringSubmatch(StyleCSS, -1)
-	if len(anim) != 2 {
-		t.Errorf("style.css has %d animation declarations, want 2 (settle + backdrop fade)", len(anim))
-	}
-	for _, m := range anim {
-		switch strings.TrimSpace(m[1]) {
-		case "pf-settle var(--duration-base) var(--ease-out)",
-			"pf-backdrop-fade var(--duration-base) var(--ease-out)":
-		default:
-			t.Errorf("animation %q is not a pinned settle shorthand", m[1])
-		}
+	// General form (mutation-tested below): exactly the two
+	// named keyframes and two pinned shorthands, no animation
+	// longhand/vendor prefix outside the reduced-motion kill
+	// switch — fill-mode included, so the rest state stays the
+	// natural identity — and the kill switch carrying its
+	// pinned duration/delay/iteration longhands.
+	for _, v := range settleAnimationViolations(t, StyleCSS) {
+		t.Error(v)
 	}
 
 	// Every panel animates only while open: shell panels via
@@ -830,19 +821,19 @@ func TestStylePopoverSettle(t *testing.T) {
 			t.Errorf("style.css missing settle rule %q", want)
 		}
 	}
-	// General form: no animated rule may target a panel that is
-	// not open/modal/backdrop, whatever selector a later edit uses.
-	for _, r := range cssRules(t, StyleCSS) {
-		if !strings.Contains(r.body, "animation:") {
-			continue
-		}
-		if !strings.Contains(r.selector, "[open]") &&
-			!strings.Contains(r.selector, ":modal") &&
-			!strings.Contains(r.selector, "::backdrop") {
-			t.Errorf("animated rule %q is not scoped to [open]/:modal/::backdrop", r.selector)
-		}
-		if strings.Contains(r.body, "transform:") || strings.Contains(r.body, "opacity:") {
-			t.Errorf("settle rule %q pins transform/opacity at rest; from-only keyframes must end at identity", r.selector)
+	// The <=56rem top-centre origin has the SAME specificity as
+	// the [dir="rtl"/"ltr"] corner rules ([dir] is one
+	// attribute selector either way), so it wins by source
+	// order alone: it must stay after every corner rule.
+	centre := strings.Index(StyleCSS, "[dir] .shell-apps[open] .shell-apps-grid,")
+	for _, corner := range []string{
+		"[dir=\"rtl\"] .shell-apps[open] .shell-apps-grid { transform-origin: top right; }",
+		"[dir=\"ltr\"] .shell-apps[open] .shell-apps-grid { transform-origin: top left; }",
+		"[dir=\"rtl\"] .shell-prefs[open] form { transform-origin: top left; }",
+		"[dir=\"ltr\"] .shell-prefs[open] form { transform-origin: top right; }",
+	} {
+		if centre < 0 || centre < strings.Index(StyleCSS, corner) {
+			t.Errorf("<=56rem top-centre origin must come after corner rule %q (equal specificity, source order decides)", corner)
 		}
 	}
 
@@ -855,23 +846,147 @@ func TestStylePopoverSettle(t *testing.T) {
 	}
 
 	// Reduced motion: the kill switch collapses animation
-	// duration too, and must name dialog::backdrop explicitly —
-	// * / *::before / *::after do not match ::backdrop, so the
-	// backdrop fade would otherwise run at full duration.
+	// duration (and zeroes delay — pinned in
+	// settleAnimationViolations), and must name
+	// dialog::backdrop explicitly — * / *::before / *::after
+	// do not match ::backdrop, so the backdrop fade would
+	// otherwise run at full duration.
 	if !strings.Contains(StyleCSS, "*, *::before, *::after, dialog::backdrop {") {
 		t.Errorf("reduced-motion kill switch does not cover dialog::backdrop")
 	}
-	reduced := ""
-	for _, r := range cssRules(t, StyleCSS) {
-		for _, m := range r.media {
-			if strings.Contains(m, "prefers-reduced-motion: reduce") {
-				reduced += r.selector + " {" + r.body + "}\n"
-			}
+}
+
+// The settle guard itself is mutation-tested (PR #268 review):
+// animation longhands and vendor prefixes must not bypass the
+// pinned shorthands/keyframes, and an animation-delay anywhere
+// outside the reduced-motion kill switch defeats reduced motion
+// (the element waits, then animates) even with duration collapsed.
+func TestStylePopoverSettleGuardMutations(t *testing.T) {
+	bad := map[string]string{
+		"longhands":              StyleCSS + "\n.shell-apps-grid{animation-name:pf-settle;animation-duration:2s;animation-timing-function:linear}",
+		"vendor keyframes":       StyleCSS + "\n@-webkit-keyframes pf-x{from{width:1px}}\n.shell-apps-grid{-webkit-animation-name:pf-x;-webkit-animation-duration:2s}",
+		"vendor shorthand":       StyleCSS + "\n.shell-apps-grid{-webkit-animation:pf-settle 2s}",
+		"backdrop delay":         StyleCSS + "\ndialog.dim-dialog::backdrop{animation-delay:1s}",
+		"extra keyframes":        StyleCSS + "\n@keyframes pf-x{from{opacity:0}}",
+		"unpinned shorthand":     StyleCSS + "\n.shell-apps-grid{animation:pf-settle 2s linear}",
+		"fill mode":              StyleCSS + "\n.shell-apps[open] .shell-apps-grid{animation-fill-mode:both}",
+		"kill-switch delay gone": strings.Replace(StyleCSS, "    animation-delay: 0ms !important;\n", "", 1),
+	}
+	for name, css := range bad {
+		if got := settleAnimationViolations(t, css); len(got) == 0 {
+			t.Errorf("%s: mutation not caught", name)
 		}
 	}
-	if !strings.Contains(reduced, "animation-duration: .01ms !important;") {
-		t.Errorf("reduced-motion block no longer collapses animation-duration")
+	good := map[string]string{
+		"origin tweak":  StyleCSS + "\n.shell-apps-grid{transform-origin:top center}",
+		"comment only":  StyleCSS + "\n/* animation-delay: 1s; @keyframes pf-x {} */",
+		"transition ok": StyleCSS + "\n.shell-apps-grid{transition:opacity var(--duration-base) var(--ease-out)}",
 	}
+	for name, css := range good {
+		if got := settleAnimationViolations(t, css); len(got) != 0 {
+			t.Errorf("%s: false positive %v", name, got)
+		}
+	}
+}
+
+var (
+	// Vendor-prefixed keyframes count too: @-webkit-keyframes
+	// slipped past a literal "@keyframes" count (PR #268 review).
+	keyframesRe = regexp.MustCompile(`(?i)@(?:-\w+-)?keyframes\s+([\w-]+)`)
+	// Any animation property: shorthand, longhand
+	// (animation-name/-duration/-delay/-fill-mode/…), or
+	// vendor-prefixed (-webkit-animation-*). Longhands slipped
+	// past the shorthand-only pin (PR #268 review).
+	animationPropRe  = regexp.MustCompile(`(?i)(?:^|[;{])\s*(-(?:webkit|moz|ms|o)-)?(animation(?:-[a-z-]+)?)\s*:\s*([^;}]+)`)
+	cssCommentRe     = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	pinnedShorthands = map[string]bool{
+		"pf-settle var(--duration-base) var(--ease-out)":        true,
+		"pf-backdrop-fade var(--duration-base) var(--ease-out)": true,
+	}
+	// The only animation longhands allowed anywhere, and only
+	// inside the reduced-motion kill switch, at these values.
+	// Delay is zeroed as well as banned outside: a delay would
+	// defeat reduced motion (wait, then animate) even with the
+	// duration collapsed, and zeroing it here keeps that true
+	// if a future pinned shorthand ever gains a delay.
+	killSwitchLonghands = map[string]string{
+		"animation-duration":        ".01ms !important",
+		"animation-delay":           "0ms !important",
+		"animation-iteration-count": "1 !important",
+	}
+)
+
+// settleAnimationViolations is the general form of the settle
+// pin: exactly the two named keyframes, exactly the two pinned
+// animation shorthands on [open]/:modal/::backdrop selectors,
+// no animation longhand or vendor prefix outside the
+// reduced-motion kill switch, and the kill switch itself
+// carrying its three pinned longhands.
+func settleAnimationViolations(t *testing.T, css string) []string {
+	t.Helper()
+	var violations []string
+	names := keyframesRe.FindAllStringSubmatch(cssCommentRe.ReplaceAllString(css, ""), -1)
+	if len(names) != 2 {
+		violations = append(violations, "keyframes count is not exactly 2 (pf-settle, pf-backdrop-fade)")
+	}
+	for _, m := range names {
+		if m[1] != "pf-settle" && m[1] != "pf-backdrop-fade" {
+			violations = append(violations, "unpinned keyframes "+m[1])
+		}
+	}
+	shorthands := 0
+	killSeen := map[string]bool{}
+	for _, r := range cssRules(t, css) {
+		reduced := false
+		for _, m := range r.media {
+			if strings.Contains(m, "prefers-reduced-motion: reduce") {
+				reduced = true
+			}
+		}
+		props := animationPropRe.FindAllStringSubmatch(r.body, -1)
+		if len(props) == 0 {
+			continue
+		}
+		if reduced {
+			for _, p := range props {
+				prop, value := strings.ToLower(p[2]), strings.Join(strings.Fields(p[3]), " ")
+				if p[1] != "" || killSwitchLonghands[prop] != value {
+					violations = append(violations, "reduced-motion rule "+r.selector+" has unpinned animation declaration "+p[1]+prop+": "+value)
+					continue
+				}
+				killSeen[prop] = true
+			}
+			continue
+		}
+		for _, p := range props {
+			prop, value := strings.ToLower(p[2]), strings.Join(strings.Fields(p[3]), " ")
+			if p[1] != "" || prop != "animation" {
+				violations = append(violations, "rule "+r.selector+" uses animation longhand/vendor prefix "+p[1]+prop+" (only the pinned shorthands may animate)")
+				continue
+			}
+			shorthands++
+			if !pinnedShorthands[value] {
+				violations = append(violations, "animation "+value+" is not a pinned settle shorthand")
+			}
+		}
+		if !strings.Contains(r.selector, "[open]") &&
+			!strings.Contains(r.selector, ":modal") &&
+			!strings.Contains(r.selector, "::backdrop") {
+			violations = append(violations, "animated rule "+r.selector+" is not scoped to [open]/:modal/::backdrop")
+		}
+		if strings.Contains(r.body, "transform:") || strings.Contains(r.body, "opacity:") {
+			violations = append(violations, "settle rule "+r.selector+" pins transform/opacity at rest; from-only keyframes must end at identity")
+		}
+	}
+	if shorthands != 2 {
+		violations = append(violations, "animation shorthand count is not exactly 2 (settle + backdrop fade)")
+	}
+	for prop := range killSwitchLonghands {
+		if !killSeen[prop] {
+			violations = append(violations, "reduced-motion kill switch missing "+prop+": "+killSwitchLonghands[prop])
+		}
+	}
+	return violations
 }
 
 type cssRule struct {
@@ -886,7 +1001,7 @@ type cssRule struct {
 // tracking is exact enough for guard tests.
 func cssRules(t *testing.T, css string) []cssRule {
 	t.Helper()
-	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	css = cssCommentRe.ReplaceAllString(css, "")
 	var rules []cssRule
 	var stack []string // preludes of open blocks
 	start := 0

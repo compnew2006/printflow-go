@@ -326,6 +326,9 @@ td, .kpi-value, .totals, .price, input[type="number"] {
   *, *::before, *::after, dialog::backdrop {
     transition-duration: .01ms !important;
     animation-duration: .01ms !important;
+    /* Zero delay too: a delay defeats reduced motion (wait,
+       then animate) even with the duration collapsed. */
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
   }
@@ -5380,8 +5383,10 @@ body.pos-page dialog.pos-returns-dialog::backdrop {
 }
 /* Narrow screens pin open panels to the viewport (the <=56rem
    rule above), so no summary corner anchors them; settle from
-   top centre instead. [dir] keeps specificity above the
-   corner rules. */
+   top centre instead. Same specificity as the corner rules
+   ([dir] is one attribute selector either way), so this wins
+   by source order alone and must stay after them (order
+   pinned in TestStylePopoverSettle). */
 @media (max-width: 56rem) {
   [dir] .shell-apps[open] .shell-apps-grid,
   [dir] .shell-notifications[open] .shell-drawer,
