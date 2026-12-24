@@ -355,7 +355,7 @@ func TestPreMigrationSessionLandsOnPublicPage(t *testing.T) {
 		t.Fatalf("GET / with pre-migration session status = %d, want 200 landing", resp.StatusCode)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(body), "landing-page") {
+	if !strings.Contains(string(body), "landing-page") || strings.Contains(string(body), "لوحة التحكم") {
 		t.Fatalf("GET / with pre-migration session is not the landing page:\n%s", body)
 	}
 }
@@ -403,6 +403,24 @@ func getHome(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int
 	defer resp.Body.Close()
 	_, _ = io.ReadAll(resp.Body)
 	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+// getHomeBody is getHome plus the body, for assertions that must
+// prove a revoked session sees the public landing page and not the
+// dashboard (both are 200 at / now).
+func getHomeBody(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	if sessionCookie != nil {
+		req.AddCookie(sessionCookie)
+	}
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
 }
 
 // getChangePassword calls GET /change-password with the session cookie
@@ -552,8 +570,9 @@ func TestMustChangeBlocksHomeUntilChanged(t *testing.T) {
 	if loc := logoutResp.Header.Get("Location"); loc != "/login" {
 		t.Fatalf("POST /logout while must-change Location = %q, want /login", loc)
 	}
-	if status, loc := getHome(t, env.ts, cookie); status != http.StatusOK || loc != "" {
-		t.Fatalf("GET / after logout status = %d Location = %q, want 200 landing", status, loc)
+	if status, body := getHomeBody(t, env.ts, cookie); status != http.StatusOK ||
+		!strings.Contains(body, "landing-page") || strings.Contains(body, "لوحة التحكم") {
+		t.Fatalf("GET / after logout status = %d, want 200 landing without dashboard", status)
 	}
 
 	// Log back in (still must_change=1, password unchanged) and change

@@ -44,7 +44,7 @@
     </ul>
   </section>
 
-  <section class="landing-section landing-pricing" id="pricing">
+  <section class="landing-section landing-pricing" id="pricing"{{if .PricingFocus}} tabindex="-1" autofocus{{end}}>
     <h2>الأسعار</h2>
     <p class="landing-pricing-lede">تجربة مجانية {{.TrialDays}} يوم على أي باقة. الاشتراك السنوي بسعر 10 شهور.</p>
     <fieldset class="billing-toggle">

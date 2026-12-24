@@ -272,7 +272,13 @@ func (s *Server) renderAdminTenants(w http.ResponseWriter, r *http.Request, errM
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	planRows, err := sysdb.Query("SELECT name FROM plans ORDER BY name")
+	// 'default' first so the create form's preselected plan is the
+	// historical one, then the published tiers in price order;
+	// any other plan an admin seeded follows alphabetically.
+	planRows, err := sysdb.Query(
+		`SELECT name FROM plans ORDER BY CASE name
+			WHEN 'default' THEN 0 WHEN 'basic' THEN 1
+			WHEN 'pro' THEN 2 WHEN 'business' THEN 3 ELSE 4 END, name`)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

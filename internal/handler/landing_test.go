@@ -149,3 +149,57 @@ func TestPricingPlansMatchSystemDB(t *testing.T) {
 		t.Error("pro limits differ from default")
 	}
 }
+
+// A signed-in user opening /pricing sees the prices (the landing
+// page with the pricing section focused), not their dashboard.
+func TestPricingSignedInSeesPrices(t *testing.T) {
+	srv := handler.New(openTestDB(t))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("GET /pricing", srv.Pricing)
+	mux.HandleFunc("/login", srv.Login)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	cookie := loginSession(t, ts)
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/pricing", nil)
+	req.AddCookie(cookie)
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK ||
+		!strings.Contains(string(body), "999 جنيه") ||
+		!strings.Contains(string(body), "autofocus") {
+		t.Fatalf("signed-in GET /pricing = %d, want 200 landing with focused pricing", resp.StatusCode)
+	}
+}
+
+// The create-tenant form preselects the historical 'default' plan:
+// it is the first option, then the published tiers in price order.
+func TestAdminTenantsPlanOrder(t *testing.T) {
+	env := newTenantEnv(t)
+	cookie := loginSuperAdmin(t, env.ts)
+	status, body := getAdminTenants(t, env.ts, cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET /admin/tenants status = %d", status)
+	}
+	order := []string{`value="default"`, `value="basic"`, `value="pro"`, `value="business"`}
+	last := -1
+	for _, v := range order {
+		i := strings.Index(body, v)
+		if i < 0 {
+			t.Fatalf("plan option %s missing from admin page", v)
+		}
+		if i < last {
+			t.Fatalf("plan options out of order at %s", v)
+		}
+		last = i
+	}
+	for _, label := range []string{"الأساسية", "الاحترافية", "الأعمال"} {
+		if !strings.Contains(body, label) {
+			t.Errorf("admin page lacks Arabic plan label %q", label)
+		}
+	}
+}

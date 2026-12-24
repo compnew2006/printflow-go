@@ -278,6 +278,10 @@ func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.H
 // user gets the dashboard shell (Task 9) exactly as before, through
 // RequireAuth (must-change redirect, shell, dashboard.view gate).
 func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
+	// Same URL serves public and private content depending on the
+	// session cookie: never let a cache replay one for the other.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie")
 	user, err := s.resolveUser(r)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)

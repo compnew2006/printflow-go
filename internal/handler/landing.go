@@ -71,17 +71,23 @@ var PricingPlans = []PricingPlan{
 		ID: "pro", Name: "الاحترافية", MonthlyEGP: 999, Featured: true,
 		Users: 5, Customers: 500, OrdersMonth: 500, InvoicesMonth: 500,
 		Branches: 3, Employees: 10, StorageBytes: 1 * gb, FileBytes: 20 * mb,
-		StorageLabel: "1 جيجا تخزين", FileLabel: "ملف لحد 20 ميجا",
+		StorageLabel: "1 جيجا تخزين", FileLabel: "ملف لحد 10 ميجا",
 		Blurb: "للمطبعة اللي شغلها اليومي كله على النظام.",
 	},
 	{
 		ID: "business", Name: "الأعمال", MonthlyEGP: 1999,
 		Users: 15, Customers: 2000, OrdersMonth: 2000, InvoicesMonth: 2000,
 		Branches: 10, Employees: 50, StorageBytes: 5 * gb, FileBytes: 50 * mb,
-		StorageLabel: "5 جيجا تخزين", FileLabel: "ملف لحد 50 ميجا",
+		StorageLabel: "5 جيجا تخزين", FileLabel: "ملف لحد 10 ميجا",
 		Blurb: "لفروع كتير وفريق أكبر وحجم شغل أعلى.",
 	},
 }
+
+// FileLabel advertises the effective upload cap: every upload path
+// caps a file at min(10MB, plan limit) today (uploads.go), so the
+// label says 10MB on every tier even though pro/business plan rows
+// allow more — advertising 20/50MB would sell a difference that
+// does not exist yet.
 
 // trialDays is the free-trial length shown on the landing page.
 const trialDays = 14
@@ -91,16 +97,30 @@ var landingTemplate = template.Must(template.New("landing").Parse(templates.Land
 // renderLanding serves the public marketing page. It reads no tenant
 // data and sets no cookie: an anonymous visit must never rotate the
 // login CSRF token (the favicon P0 lesson in auth.go).
-func renderLanding(w http.ResponseWriter) {
+func renderLanding(w http.ResponseWriter) { renderLandingFocus(w, false) }
+
+func renderLandingFocus(w http.ResponseWriter, pricingFocus bool) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = landingTemplate.Execute(w, struct {
-		Plans     []PricingPlan
-		TrialDays int
-	}{Plans: PricingPlans, TrialDays: trialDays})
+		Plans        []PricingPlan
+		TrialDays    int
+		PricingFocus bool
+	}{Plans: PricingPlans, TrialDays: trialDays, PricingFocus: pricingFocus})
 }
 
-// Pricing redirects /pricing to the pricing section of the landing
-// page, so the prices live in exactly one place.
+// Pricing serves /pricing: an anonymous visitor redirects to the
+// pricing section of the landing page (prices live in one place);
+// a signed-in user would land on the dashboard there, so they get
+// the landing page itself with the pricing section focused.
 func (s *Server) Pricing(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/#pricing", http.StatusFound)
+	user, err := s.resolveUser(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		http.Redirect(w, r, "/#pricing", http.StatusFound)
+		return
+	}
+	renderLandingFocus(w, true)
 }
