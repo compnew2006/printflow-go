@@ -107,8 +107,15 @@ type planOption struct{ Value, Label string }
 // planLabel/statusLabel keep raw English ids out of the Arabic UI
 // (owner audit 2026-12-14); unknown values pass through unchanged.
 func planLabel(name string) string {
-	if name == "default" {
+	switch name {
+	case "default":
 		return "الافتراضية"
+	case "basic":
+		return "الأساسية"
+	case "pro":
+		return "الاحترافية"
+	case "business":
+		return "الأعمال"
 	}
 	return name
 }

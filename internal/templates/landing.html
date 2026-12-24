@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintFlow — إدارة مطبعتك من التسعير لحد التسليم</title>
+<meta name="description" content="نظام إدارة مطابع بالعربي: تسعير، أوامر شغل ومراحل إنتاج، فواتير وخزينة ومخزون ورق، بوابة عميل ونقطة بيع — في برنامج واحد.">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="landing-page">
+<header class="landing-header">
+  <a class="landing-brand" href="/">PrintFlow</a>
+  <nav class="landing-nav" aria-label="أقسام الصفحة">
+    <a href="#features">المزايا</a>
+    <a href="#pricing">الأسعار</a>
+    <a class="landing-login" href="/login">تسجيل الدخول</a>
+  </nav>
+</header>
+<main>
+  <section class="landing-hero">
+    <h1>مطبعتك كلها في مكان واحد، من التسعير لحد التسليم</h1>
+    <p class="landing-lede">سعّر الشغلانة وانت شايف تكلفتها، تابعها في مراحل الإنتاج، واقفل فاتورتها وخزينتها — والعميل بيتابع طلبه من رابط خاص بيه، والورشة بتشتغل من غير ما تشوف الأسعار.</p>
+    {{/* TODO(owner): CTA points at /login until the owner supplies a
+         WhatsApp/contact number for trial requests. */}}
+    <p class="landing-cta-row">
+      <a class="btn landing-cta" href="/login">اطلب تجربة مجانية {{.TrialDays}} يوم</a>
+      <a class="landing-cta-alt" href="#pricing">شوف الأسعار</a>
+    </p>
+    <p class="landing-note">واجهة عربية كاملة، وبيشتغل على ويندوز وماك ولينكس من ملف واحد.</p>
+  </section>
+
+  <section class="landing-section" id="features">
+    <h2>إيه اللي بيعمله؟</h2>
+    <ul class="landing-features">
+      <li><strong>تسعير 11 نوع شغل</strong><span>أوفست وديجيتال وليزر وسلك سكرين وكرتون وغيرها، بخط حساب واحد: تكلفة، ربح، خصم، ضريبة.</span></li>
+      <li><strong>أوامر شغل ومراحل إنتاج</strong><span>كل شغلانة ماشية في مراحلها من الجديد لحد التسليم، وبتتحدث لحظيًا.</span></li>
+      <li><strong>فواتير وعروض أسعار</strong><span>عرض السعر بيتحول لفاتورة، والدفعات الجزئية وديون العملاء متابعة.</span></li>
+      <li><strong>خزينة ومصروفات</strong><span>محافظ وحركات، والرصيد محسوب من الحركات نفسها.</span></li>
+      <li><strong>مخزون ورق وخامات</strong><span>كتالوج ورق بأوزان ومقاسات، وحاسبة تقطيع للفرخ.</span></li>
+      <li><strong>بوابة عميل</strong><span>رابط خاص لكل عميل يشوف فيه عروضه وفواتيره وحالة طلبه، ويعتمد البروفة.</span></li>
+      <li><strong>نقطة بيع</strong><span>كاشير بورديات وفتح وقفل ومطابقة، على نفس فواتير النظام.</span></li>
+      <li><strong>صلاحيات على مقاس كل دور</strong><span>الورشة والمصمم بينقلوا الشغل لقدام من غير ما يشوفوا أي أسعار.</span></li>
+      <li><strong>فروع ومطابع متعددة</strong><span>كل مطبعة بياناتها لوحدها، وشغل كل فرع في نطاقه.</span></li>
+    </ul>
+  </section>
+
+  <section class="landing-section landing-pricing" id="pricing">
+    <h2>الأسعار</h2>
+    <p class="landing-pricing-lede">تجربة مجانية {{.TrialDays}} يوم على أي باقة. الاشتراك السنوي بسعر 10 شهور.</p>
+    <fieldset class="billing-toggle">
+      <legend class="visually-hidden">مدة الاشتراك</legend>
+      <label><input type="radio" name="billing" id="billing-monthly" checked> شهري</label>
+      <label><input type="radio" name="billing" id="billing-annual"> سنوي — شهرين هدية</label>
+    </fieldset>
+    <div class="pricing-grid">
+      {{range .Plans}}
+      <article class="pricing-card{{if .Featured}} pricing-featured{{end}}">
+        {{if .Featured}}<p class="pricing-badge">الأكثر اختيارًا</p>{{end}}
+        <h3>{{.Name}}</h3>
+        <p class="pricing-blurb">{{.Blurb}}</p>
+        <p class="pricing-price">
+          <span class="price-monthly">{{.MonthlyLabel}} جنيه <small>/ شهر</small></span>
+          <span class="price-annual">{{.AnnualLabel}} جنيه <small>/ سنة</small></span>
+        </p>
+        <ul class="pricing-limits">
+          <li>المستخدمون: {{.Users}}</li>
+          <li>الفروع: {{.Branches}}</li>
+          <li>{{.OrdersMonth}} أمر شغل شهريًا</li>
+          <li>{{.InvoicesMonth}} فاتورة شهريًا</li>
+          <li>العملاء: {{.Customers}}</li>
+          <li>الموظفون: {{.Employees}}</li>
+          <li>{{.StorageLabel}}</li>
+          <li>{{.FileLabel}}</li>
+        </ul>
+        <a class="btn pricing-cta" href="/login">اطلب تجربة مجانية</a>
+      </article>
+      {{end}}
+    </div>
+    <p class="landing-note">الأسعار بالجنيه المصري. كل الباقات فيها نفس المزايا، الفرق في حدود الاستخدام.</p>
+  </section>
+</main>
+<footer class="landing-footer">
+  <p>PrintFlow — نظام إدارة مطابع بالعربي.</p>
+  <p><a href="/login">تسجيل الدخول</a> · <a href="#pricing">الأسعار</a></p>
+</footer>
+</body>
+</html>

@@ -282,11 +282,14 @@ func TestLoginSetsCookieAndLogoutRevokes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer staleResp.Body.Close()
-	if staleResp.StatusCode != http.StatusFound {
-		t.Fatalf("GET / with revoked cookie status = %d, want 302", staleResp.StatusCode)
+	// A revoked cookie is just an anonymous visitor now: the public
+	// landing page, never the dashboard.
+	if staleResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / with revoked cookie status = %d, want 200 landing", staleResp.StatusCode)
 	}
-	if loc := staleResp.Header.Get("Location"); loc != "/login" {
-		t.Fatalf("GET / with revoked cookie Location = %q, want %q", loc, "/login")
+	staleBody, _ := io.ReadAll(staleResp.Body)
+	if !strings.Contains(string(staleBody), "landing-page") {
+		t.Fatalf("GET / with revoked cookie is not the landing page:\n%s", staleBody)
 	}
 }
 

@@ -40,7 +40,7 @@ func TestConfigDefaults(t *testing.T) {
 
 // TestRealServerCommandServesLogin runs the REAL server binary as a
 // subprocess and proves it actually serves HTTP: GET /login returns the
-// login form and GET / redirects an anonymous visitor to /login, while
+// login form and GET / serves an anonymous visitor the landing page, while
 // the process stays alive (it must not exit on its own after printing
 // that it is listening).
 func TestRealServerCommandServesLogin(t *testing.T) {
@@ -63,7 +63,8 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 		t.Fatalf("GET /login: body does not contain the login form:\n%s", body)
 	}
 
-	// GET / with no session -> 302 to /login.
+	// GET / with no session -> 200 public landing page with pricing,
+	// and no cookie (never rotates a login CSRF token).
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
@@ -71,16 +72,19 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
 	}
+	body, err = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("GET /: status = %d, want 302", resp.StatusCode)
-	}
-	loc, err := resp.Location()
 	if err != nil {
-		t.Fatalf("GET /: no Location header: %v", err)
+		t.Fatalf("read / body: %v", err)
 	}
-	if loc.Path != "/login" {
-		t.Fatalf("GET /: Location = %q, want /login", loc.Path)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /: status = %d, want 200 landing", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), "landing-page") || !strings.Contains(string(body), "999 جنيه") {
+		t.Fatalf("GET /: body is not the landing page with pricing:\n%s", body)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Fatalf("GET /: set cookies %v, want none", resp.Cookies())
 	}
 
 	// GET /favicon.ico -> 204, no Set-Cookie (FIX-2: the browser's

@@ -29,7 +29,7 @@ func TestRealServerSecurityHeadersAndStaticCSS(t *testing.T) {
 		wantStatus int
 	}{
 		{"/login", http.StatusOK},
-		{"/", http.StatusFound}, // anonymous -> /login
+		{"/", http.StatusOK}, // anonymous -> public landing page
 		{"/no-such-path", http.StatusNotFound},
 		{"/static/style.css", http.StatusOK},
 	} {
