@@ -142,6 +142,7 @@ func main() {
 	// redirect to /login — rotating the login CSRF token and breaking
 	// a form already open in the browser (Instinct finding 2 [P0]).
 	mux.HandleFunc("GET /{$}", srv.Home)
+	mux.HandleFunc("GET /pricing", srv.Pricing)
 	mux.HandleFunc("GET /search", srv.GlobalSearch)
 	// The one hand-written stylesheet, embedded (Task 9). Public:
 	// the login page needs it before any session exists. No external

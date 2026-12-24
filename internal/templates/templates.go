@@ -8,6 +8,12 @@ import _ "embed"
 //go:embed login.html
 var LoginHTML string
 
+// LandingHTML is the public marketing page (anonymous GET /):
+// features + published pricing, no tenant data, no cookie.
+//
+//go:embed landing.html
+var LandingHTML string
+
 //go:embed admin_tenants.html
 var AdminTenantsHTML string
 

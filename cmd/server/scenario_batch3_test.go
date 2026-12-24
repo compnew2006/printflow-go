@@ -1017,8 +1017,9 @@ func TestScenarioBatch3_Security_CrossTenantIDORAndSuspension(t *testing.T) {
 		t.Fatalf("suspended tenant login succeeded (302 to %q)", resp.location)
 	}
 	resp.requireContains(t, "غير صحيحة", "suspended login Arabic refusal")
-	locked.get("/").requireStatus(t, http.StatusFound, "suspended tenant has no session").
-		requireLocation(t, "/login", "suspended tenant has no session")
+	locked.get("/").requireStatus(t, http.StatusOK, "suspended tenant has no session").
+		requireContains(t, "landing-page", "suspended tenant has no session").
+		requireNotContains(t, "لوحة التحكم", "suspended tenant has no session")
 }
 
 // --- Assets + external-work costs -----------------------------------------------------

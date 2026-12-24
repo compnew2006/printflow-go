@@ -272,12 +272,25 @@ func (s *Server) requireAuth(next http.HandlerFunc, allowMustChange bool) http.H
 	}
 }
 
-// Home is the protected landing page (GET /): the dashboard shell
-// (Task 9) — layout + dashboard templates rendered through
-// html/template, with the 4 KPI cards, the 15 navigation tiles, and
-// the logout form carrying the per-session CSRF token from the
-// sessions row (see dashboard.go).
+// Home serves GET /: an anonymous visitor gets the public landing
+// page (features + published pricing, no tenant data, no cookie —
+// so it can never rotate a login CSRF token), while a signed-in
+// user gets the dashboard shell (Task 9) exactly as before, through
+// RequireAuth (must-change redirect, shell, dashboard.view gate).
 func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
+	// Same URL serves public and private content depending on the
+	// session cookie: never let a cache replay one for the other.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie")
+	user, err := s.resolveUser(r)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		renderLanding(w)
+		return
+	}
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r)
 		// dashboard.view screen switch (Task 32): enforced server-side

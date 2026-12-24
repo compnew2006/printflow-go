@@ -45,11 +45,13 @@ func TestPasswordChangeRevokesSessionsRotatesAndDeletesFirstLogin(t *testing.T) 
 	if rotated == nil || rotated.Value == "" || rotated.Value == current.Value {
 		t.Fatal("current session not rotated")
 	}
-	if status, loc := getHome(t, env.ts, other); status != http.StatusFound || loc != "/login" {
-		t.Fatalf("other session still valid: %d %q", status, loc)
-	}
-	if status, loc := getHome(t, env.ts, current); status != http.StatusFound || loc != "/login" {
-		t.Fatalf("old current token still valid: %d %q", status, loc)
+	// Revoked sessions see only the public landing page at /.
+	for name, c := range map[string]*http.Cookie{"other": other, "old current": current} {
+		status, body := getHomeBody(t, env.ts, c)
+		if status != http.StatusOK || !strings.Contains(body, "landing-page") ||
+			strings.Contains(body, "لوحة التحكم") {
+			t.Fatalf("%s session still valid: status %d", name, status)
+		}
 	}
 	if status, _ := getHome(t, env.ts, rotated); status != http.StatusOK {
 		t.Fatalf("rotated session home status %d", status)

@@ -324,10 +324,11 @@ func TestLoginSessionStoresTenantSlug(t *testing.T) {
 	}
 }
 
-// TestPreMigrationSessionRedirectsToLogin (MT3 fix round 1, finding
-// 1): a pre-migration session (empty tenant_slug) on the protected home
-// page redirects to /login instead of returning 500.
-func TestPreMigrationSessionRedirectsToLogin(t *testing.T) {
+// TestPreMigrationSessionLandsOnPublicPage (MT3 fix round 1, finding
+// 1): a pre-migration session (empty tenant_slug) on the home page
+// resolves to no user and gets the public landing page instead of
+// returning 500 or leaking a dashboard.
+func TestPreMigrationSessionLandsOnPublicPage(t *testing.T) {
 	env := newTenantEnv(t)
 
 	tdb, err := db.Open(env.dir + "/tenants/aa/app.db")
@@ -350,15 +351,12 @@ func TestPreMigrationSessionRedirectsToLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("GET / with pre-migration session status = %d, want 302", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / with pre-migration session status = %d, want 200 landing", resp.StatusCode)
 	}
-	loc, err := resp.Location()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loc.Path != "/login" {
-		t.Fatalf("GET / with pre-migration session redirects to %q, want /login", loc.Path)
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "landing-page") || strings.Contains(string(body), "لوحة التحكم") {
+		t.Fatalf("GET / with pre-migration session is not the landing page:\n%s", body)
 	}
 }
 
@@ -407,6 +405,24 @@ func getHome(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int
 	return resp.StatusCode, resp.Header.Get("Location")
 }
 
+// getHomeBody is getHome plus the body, for assertions that must
+// prove a revoked session sees the public landing page and not the
+// dashboard (both are 200 at / now).
+func getHomeBody(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	if sessionCookie != nil {
+		req.AddCookie(sessionCookie)
+	}
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
 // getChangePassword calls GET /change-password with the session cookie
 // without following redirects and returns its status and body.
 func getChangePassword(t *testing.T, ts *httptest.Server, sessionCookie *http.Cookie) (int, string) {
@@ -447,7 +463,6 @@ func postChangePassword(t *testing.T, ts *httptest.Server, sessionCookie *http.C
 	}
 	return postForm(t, ts.URL+"/change-password", form, []*http.Cookie{sessionCookie})
 }
-
 
 // rotatedSessionCookie returns the pf_session cookie a successful
 // password change rotates to (browser behaviour), or fallback.
@@ -555,8 +570,9 @@ func TestMustChangeBlocksHomeUntilChanged(t *testing.T) {
 	if loc := logoutResp.Header.Get("Location"); loc != "/login" {
 		t.Fatalf("POST /logout while must-change Location = %q, want /login", loc)
 	}
-	if status, loc := getHome(t, env.ts, cookie); status != http.StatusFound || loc != "/login" {
-		t.Fatalf("GET / after logout status = %d Location = %q, want 302 to /login", status, loc)
+	if status, body := getHomeBody(t, env.ts, cookie); status != http.StatusOK ||
+		!strings.Contains(body, "landing-page") || strings.Contains(body, "لوحة التحكم") {
+		t.Fatalf("GET / after logout status = %d, want 200 landing without dashboard", status)
 	}
 
 	// Log back in (still must_change=1, password unchanged) and change

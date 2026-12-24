@@ -8,7 +8,8 @@ import (
 )
 
 // TestDashboardRequiresAuth is Task 9's acceptance test: GET / without
-// a session redirects to /login; with a valid session it renders the
+// a session renders the public landing page (2026-12-24; the
+// dashboard itself never leaks); with a valid session it renders the
 // dashboard shell (لوحة التحكم) with the 4 KPI cards, all 16
 // navigation tiles (label + href), the external stylesheet link, and
 // the logout form carrying the per-session CSRF token.
@@ -17,18 +18,18 @@ func TestDashboardRequiresAuth(t *testing.T) {
 	ts := newTestServer(t, sqldb)
 	defer ts.Close()
 
-	// Anonymous GET / -> 302 Location: /login, no dashboard content.
+	// Anonymous GET / -> 200 landing page, no dashboard content.
 	resp, err := noRedirectClient().Get(ts.URL + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("anonymous GET / status = %d, want 302; body: %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("anonymous GET / status = %d, want 200 landing; body: %s", resp.StatusCode, body)
 	}
-	if loc := resp.Header.Get("Location"); loc != "/login" {
-		t.Fatalf("anonymous GET / Location = %q, want /login", loc)
+	if !strings.Contains(string(body), "landing-page") {
+		t.Fatalf("anonymous GET / is not the landing page:\n%s", body)
 	}
 	if strings.Contains(string(body), "لوحة التحكم") {
 		t.Fatalf("anonymous GET / leaked the dashboard:\n%s", body)

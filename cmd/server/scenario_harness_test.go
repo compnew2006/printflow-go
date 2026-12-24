@@ -405,7 +405,12 @@ func TestScenario_Auth_UnauthenticatedRedirectAndLogout(t *testing.T) {
 	shop := newScenarioShop(t)
 
 	anon := newScenarioClient(t, shop.base)
-	for _, path := range []string{"/", "/customers", "/treasury", "/reports", "/admin/tenants"} {
+	// The root is the public landing page now: 200, pricing, and
+	// still no shop data.
+	anon.get("/").requireStatus(t, http.StatusOK, "anon GET / landing").
+		requireContains(t, "999 جنيه", "anon GET / landing").
+		requireNotContains(t, "مطبعة السيناريو", "anon GET / landing")
+	for _, path := range []string{"/customers", "/treasury", "/reports", "/admin/tenants"} {
 		anon.get(path).requireStatus(t, http.StatusFound, "anon GET "+path).
 			requireLocation(t, "/login", "anon GET "+path).
 			requireNotContains(t, "مطبعة السيناريو", "anon GET "+path)
@@ -463,8 +468,9 @@ func TestScenario_Security_CSRFForgedPostRefused(t *testing.T) {
 		"password": {shop.ownerPassword}, "csrf_token": {"bogus-token-value"},
 	}).requireStatus(t, http.StatusForbidden, "forged POST /login").
 		requireContains(t, "انتهت صلاحية النموذج", "forged POST /login")
-	attacker.get("/").requireStatus(t, http.StatusFound, "attacker GET / after forged login").
-		requireLocation(t, "/login", "attacker GET / after forged login")
+	attacker.get("/").requireStatus(t, http.StatusOK, "attacker GET / after forged login").
+		requireContains(t, "landing-page", "attacker GET / after forged login").
+		requireNotContains(t, "مطبعة السيناريو", "attacker GET / after forged login")
 }
 
 // Five wrong passwords lock the login: the sixth attempt is refused
@@ -481,8 +487,9 @@ func TestScenario_Auth_WrongPasswordLockoutAfterFive(t *testing.T) {
 	attacker.login(shop.slug, shop.ownerLogin, shop.ownerPassword).
 		requireStatus(t, http.StatusTooManyRequests, "correct password while locked out").
 		requireContains(t, "محاولات كتير غلط — استنى شوية وحاول تاني", "correct password while locked out")
-	attacker.get("/").requireStatus(t, http.StatusFound, "locked-out GET /").
-		requireLocation(t, "/login", "locked-out GET /")
+	attacker.get("/").requireStatus(t, http.StatusOK, "locked-out GET /").
+		requireContains(t, "landing-page", "locked-out GET /").
+		requireNotContains(t, "مطبعة السيناريو", "locked-out GET /")
 }
 
 // Customers: create two كافيه customers, Arabic substring search

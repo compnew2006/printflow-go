@@ -5724,3 +5724,136 @@ body.invoices-page .invoices-table th:nth-child(8) { width: 12%; }
   }
   body.invoices-page .invoices-table tbody tr.empty-row td::before { content: none; }
 }
+
+/* ---- Landing page (public GET /, anonymous) ----------------------
+   Marketing page + published pricing. Scoped to body.landing-page;
+   reuses the design tokens, no external assets (CSP self). The
+   monthly/annual toggle is pure CSS (:has on the checked radio),
+   so it works with no JavaScript at all. */
+body.landing-page { background: var(--color-bg); color: var(--color-text); }
+body.landing-page .visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.landing-header {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-4); flex-wrap: wrap;
+  max-width: 72rem; margin-inline: auto;
+  padding: var(--space-4) var(--space-5);
+}
+.landing-brand {
+  font-size: var(--text-xl); font-weight: var(--weight-bold);
+  color: var(--color-accent-text); text-decoration: none;
+}
+.landing-nav { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+.landing-nav a {
+  color: var(--color-text); text-decoration: none; font-weight: var(--weight-medium);
+  display: inline-flex; align-items: center; min-height: var(--touch-min);
+}
+@media (hover: hover) and (pointer: fine) {
+  .landing-nav a:hover { color: var(--color-accent-text); }
+}
+.landing-nav .landing-login {
+  border: 1px solid var(--color-control-border); border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-4); min-height: var(--touch-min);
+  display: inline-flex; align-items: center;
+}
+body.landing-page main { max-width: 72rem; margin-inline: auto; padding-inline: var(--space-5); }
+.landing-hero { text-align: center; padding-block: var(--space-12) var(--space-10); }
+.landing-hero h1 {
+  font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: var(--leading-heading);
+  margin: 0 auto var(--space-4); max-width: 46rem; text-wrap: balance;
+}
+.landing-lede {
+  font-size: var(--text-lg); color: var(--color-text-muted);
+  max-width: 42rem; margin: 0 auto var(--space-6); text-wrap: balance;
+}
+.landing-cta-row {
+  display: flex; gap: var(--space-4); justify-content: center;
+  align-items: center; flex-wrap: wrap; margin: 0 0 var(--space-4);
+}
+.landing-cta { min-height: var(--touch-min); padding-inline: var(--space-6); font-size: var(--text-base); }
+.landing-cta-alt { color: var(--color-accent-text); font-weight: var(--weight-semibold); display: inline-flex; align-items: center; min-height: var(--touch-min); }
+.landing-note { color: var(--color-text-muted); font-size: var(--text-sm); }
+.landing-section { padding-block: var(--space-10); }
+.landing-section h2 {
+  font-size: var(--text-2xl); text-align: center; margin: 0 0 var(--space-8);
+}
+.landing-features {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
+.landing-features li {
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg); padding: var(--space-5);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .landing-features li:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+}
+.landing-features strong { display: block; margin-bottom: var(--space-2); font-size: var(--text-lg); }
+.landing-features span { color: var(--color-text-muted); }
+.landing-pricing-lede { text-align: center; color: var(--color-text-muted); margin: calc(-1 * var(--space-4)) 0 var(--space-5); }
+.billing-toggle {
+  border: 0; margin: 0 auto var(--space-8); padding: var(--space-1);
+  display: flex; gap: var(--space-1); width: fit-content; max-width: 100%;
+  background: var(--color-surface-muted); border-radius: var(--radius-pill);
+}
+.billing-toggle label {
+  display: inline-flex; align-items: center; min-height: var(--touch-min);
+  padding-inline: var(--space-5); border-radius: var(--radius-pill);
+  cursor: pointer; font-weight: var(--weight-medium); color: var(--color-text-muted);
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.billing-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.billing-toggle label:has(input:checked) {
+  background: var(--color-surface); color: var(--color-text);
+  box-shadow: var(--shadow-sm); font-weight: var(--weight-semibold);
+}
+.billing-toggle label:has(input:focus-visible) {
+  outline: 2px solid var(--color-focus); outline-offset: 2px;
+}
+.pricing-grid {
+  display: grid; gap: var(--space-5); align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+.pricing-card {
+  position: relative; display: flex; flex-direction: column;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl); padding: var(--space-6);
+  box-shadow: var(--shadow-sm);
+}
+.pricing-featured {
+  border: 2px solid var(--color-accent); box-shadow: var(--shadow-md);
+}
+.pricing-badge {
+  position: absolute; inset-block-start: calc(-1 * var(--space-3));
+  inset-inline-start: 50%; transform: translateX(50%);
+  margin: 0; padding: var(--space-1) var(--space-4);
+  background: var(--color-accent); color: var(--color-on-accent);
+  border-radius: var(--radius-pill); font-size: var(--text-sm);
+  font-weight: var(--weight-semibold); white-space: nowrap;
+}
+.pricing-card h3 { margin: 0 0 var(--space-2); font-size: var(--text-xl); }
+.pricing-blurb { color: var(--color-text-muted); margin: 0 0 var(--space-4); }
+.pricing-price { margin: 0 0 var(--space-5); font-size: var(--text-2xl); font-weight: var(--weight-bold); }
+.pricing-price small { font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-muted); }
+.landing-pricing .price-annual { display: none; }
+.landing-pricing:has(#billing-annual:checked) .price-annual { display: inline; }
+.landing-pricing:has(#billing-annual:checked) .price-monthly { display: none; }
+.pricing-limits { list-style: none; margin: 0 0 var(--space-6); padding: 0; display: grid; gap: var(--space-2); }
+.pricing-limits li { color: var(--color-text-muted); }
+.pricing-cta { margin-top: auto; min-height: var(--touch-min); width: 100%; }
+.landing-pricing .landing-note { text-align: center; margin-top: var(--space-6); }
+.landing-footer {
+  border-top: 1px solid var(--color-border); margin-top: var(--space-10);
+  padding: var(--space-6) var(--space-5); text-align: center;
+  color: var(--color-text-muted);
+}
+.landing-footer a { color: var(--color-accent-text); display: inline-flex; align-items: center; min-height: var(--touch-min); }
+@media (prefers-reduced-motion: reduce) {
+  .landing-features li:hover { transform: none; }
+}
