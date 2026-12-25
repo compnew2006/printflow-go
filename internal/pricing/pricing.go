@@ -5,6 +5,8 @@ package pricing
 
 import (
 	"errors"
+	"math"
+	"math/bits"
 
 	"printflow-go/internal/money"
 )
@@ -27,6 +29,31 @@ var ErrNegativeProfit = errors.New("pricing: profit percentage must be >= 0")
 // Negative VAT is rejected, never clamped.
 var ErrNegativeVAT = errors.New("pricing: VAT percentage must be >= 0")
 
+// ErrOverflow is returned when an exact result would exceed int64
+// piasters. Pricing guards itself: callers' business caps (the
+// handler caps one line's cost at 1e14 piasters and profitPct at
+// 1000) stay as product policy, but no caller — present or future —
+// can make Total or OffsetCost wrap silently. Overflow is rejected,
+// never clamped or wrapped.
+var ErrOverflow = errors.New("pricing: amount too large")
+
+// mulNonNeg returns a*b for a, b >= 0, or ok=false on int64 overflow.
+func mulNonNeg(a, b int64) (int64, bool) {
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	if hi != 0 || lo > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(lo), true
+}
+
+// addNonNeg returns a+b for a, b >= 0, or ok=false on int64 overflow.
+func addNonNeg(a, b int64) (int64, bool) {
+	if a > math.MaxInt64-b {
+		return 0, false
+	}
+	return a + b, true
+}
+
 // Total applies the pricing pipeline to cost:
 //
 //	afterProfit = cost + RoundHalfUp(cost*profitPct, 100)
@@ -37,7 +64,9 @@ var ErrNegativeVAT = errors.New("pricing: VAT percentage must be >= 0")
 // VAT is charged on the discounted net. cost, profitPct and vatPct
 // must all be >= 0; a negative value returns ErrNegativeCost,
 // ErrNegativeProfit or ErrNegativeVAT respectively (checked in that
-// order), with the money returns zeroed.
+// order), with the money returns zeroed. Any intermediate or final
+// amount that would exceed int64 returns ErrOverflow, zeroed — the
+// contract is enforced here, not delegated to callers.
 func Total(cost money.Piaster, profitPct int, discount money.Piaster, vatPct int) (afterProfit, net, vat, grand money.Piaster, err error) {
 	if cost < 0 {
 		return 0, 0, 0, 0, ErrNegativeCost
@@ -48,7 +77,15 @@ func Total(cost money.Piaster, profitPct int, discount money.Piaster, vatPct int
 	if vatPct < 0 {
 		return 0, 0, 0, 0, ErrNegativeVAT
 	}
-	afterProfit = cost + money.Piaster(money.RoundHalfUp(int64(cost)*int64(profitPct), 100))
+	profitProd, ok := mulNonNeg(int64(cost), int64(profitPct))
+	if !ok {
+		return 0, 0, 0, 0, ErrOverflow
+	}
+	after, ok := addNonNeg(int64(cost), money.RoundHalfUp(profitProd, 100))
+	if !ok {
+		return 0, 0, 0, 0, ErrOverflow
+	}
+	afterProfit = money.Piaster(after)
 	if discount < 0 {
 		discount = 0
 	}
@@ -56,7 +93,15 @@ func Total(cost money.Piaster, profitPct int, discount money.Piaster, vatPct int
 		discount = afterProfit
 	}
 	net = afterProfit - discount
-	vat = money.Piaster(money.RoundHalfUp(int64(net)*int64(vatPct), 100))
-	grand = net + vat
+	vatProd, ok := mulNonNeg(int64(net), int64(vatPct))
+	if !ok {
+		return 0, 0, 0, 0, ErrOverflow
+	}
+	vat = money.Piaster(money.RoundHalfUp(vatProd, 100))
+	grandSum, ok := addNonNeg(int64(net), int64(vat))
+	if !ok {
+		return 0, 0, 0, 0, ErrOverflow
+	}
+	grand = money.Piaster(grandSum)
 	return afterProfit, net, vat, grand, nil
 }
