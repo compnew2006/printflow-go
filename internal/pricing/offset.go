@@ -82,7 +82,9 @@ func (b OffsetBreakdown) Warnings() []string {
 
 // OffsetCost costs an offset job. Finishing services are summed into
 // TotalCost before profit — the original demo omitted them from the
-// total (audit bug B1), which this fixes.
+// total (audit bug B1), which this fixes. Every product and sum is
+// overflow-checked here (ErrOverflow): no caller cap is load-bearing
+// for correctness, however large the entered qty or rates.
 func OffsetCost(in OffsetInput) (OffsetBreakdown, error) {
 	if in.Qty <= 0 {
 		return OffsetBreakdown{}, fmt.Errorf("pricing: offset qty must be > 0, got %d", in.Qty)
@@ -108,36 +110,68 @@ func OffsetCost(in OffsetInput) (OffsetBreakdown, error) {
 			in.ItemW, in.ItemH, in.PaperW, in.PaperH)
 	}
 
-	pulls := (in.Qty + in.PiecesPerSheet - 1) / in.PiecesPerSheet
-	sheets := pulls + in.WasteSheets
+	// Ceil division written so Qty near MaxInt cannot wrap.
+	pulls := (in.Qty-1)/in.PiecesPerSheet + 1
+	sheets64, ok := addNonNeg(int64(pulls), int64(in.WasteSheets))
+	if !ok {
+		return OffsetBreakdown{}, ErrOverflow
+	}
+	sheets := int(sheets64)
 
-	var finishing money.Piaster
+	var finishing int64
 	for _, f := range in.Finishing {
 		if f.Rate < 0 {
 			return OffsetBreakdown{}, fmt.Errorf("pricing: finishing %q rate must be >= 0, got %d", f.Label, f.Rate)
 		}
+		var mult int64
 		switch f.Basis {
 		case "per_piece":
-			finishing += f.Rate * money.Piaster(in.Qty)
+			mult = int64(in.Qty)
 		case "per_sheet", "per_face":
 			// per_face: the rate already includes the chosen faces.
-			finishing += f.Rate * money.Piaster(sheets)
+			mult = int64(sheets)
 		case "flat":
-			finishing += f.Rate
+			mult = 1
 		default:
 			return OffsetBreakdown{}, fmt.Errorf("pricing: finishing %q has unknown basis %q", f.Label, f.Basis)
 		}
+		prod, ok := mulNonNeg(int64(f.Rate), mult)
+		if !ok {
+			return OffsetBreakdown{}, ErrOverflow
+		}
+		if finishing, ok = addNonNeg(finishing, prod); !ok {
+			return OffsetBreakdown{}, ErrOverflow
+		}
 	}
 
-	b := OffsetBreakdown{
+	paperCost, ok := mulNonNeg(int64(in.PaperPrice), int64(sheets))
+	if !ok {
+		return OffsetBreakdown{}, ErrOverflow
+	}
+	platePlus, ok := addNonNeg(int64(in.PlatePrice), int64(in.ImpressionPrice))
+	if !ok {
+		return OffsetBreakdown{}, ErrOverflow
+	}
+	printCost, ok := mulNonNeg(platePlus, int64(in.Colours))
+	if !ok {
+		return OffsetBreakdown{}, ErrOverflow
+	}
+	total, ok := addNonNeg(paperCost, printCost)
+	if !ok {
+		return OffsetBreakdown{}, ErrOverflow
+	}
+	if total, ok = addNonNeg(total, finishing); !ok {
+		return OffsetBreakdown{}, ErrOverflow
+	}
+
+	return OffsetBreakdown{
 		Pulls:                   pulls,
 		Sheets:                  sheets,
-		PaperCost:               in.PaperPrice * money.Piaster(sheets),
-		PrintCost:               (in.PlatePrice + in.ImpressionPrice) * money.Piaster(in.Colours),
-		FinishingCost:           finishing,
+		PaperCost:               money.Piaster(paperCost),
+		PrintCost:               money.Piaster(printCost),
+		FinishingCost:           money.Piaster(finishing),
+		TotalCost:               money.Piaster(total),
 		PiecesPerSheet:          in.PiecesPerSheet,
 		SuggestedPiecesPerSheet: SuggestPieces(in.ItemW, in.ItemH, in.PaperW, in.PaperH),
-	}
-	b.TotalCost = b.PaperCost + b.PrintCost + b.FinishingCost
-	return b, nil
+	}, nil
 }
