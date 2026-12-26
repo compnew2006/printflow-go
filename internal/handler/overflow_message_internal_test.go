@@ -57,20 +57,48 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			// Error variables routed through pricingErrMsg in this function.
-			routed := map[string]bool{}
+			// Positions where each error variable is routed through
+			// pricingErrMsg, and positions where it is (re)assigned.
+			// Name alone is not enough: a second pricing call reusing
+			// the same error variable name must route THAT assignment,
+			// not ride on an earlier pricingErrMsg(err, ...) (PR #290
+			// evaluation residual hole).
+			routedAt := map[string][]token.Pos{}
+			assignedAt := map[string][]token.Pos{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "pricingErrMsg" && len(call.Args) > 0 {
-					if arg, ok := call.Args[0].(*ast.Ident); ok {
-						routed[arg.Name] = true
+				switch node := n.(type) {
+				case *ast.CallExpr:
+					if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "pricingErrMsg" && len(node.Args) > 0 {
+						if arg, ok := node.Args[0].(*ast.Ident); ok {
+							routedAt[arg.Name] = append(routedAt[arg.Name], node.Pos())
+						}
+					}
+				case *ast.AssignStmt:
+					for _, lhs := range node.Lhs {
+						if id, ok := lhs.(*ast.Ident); ok {
+							assignedAt[id.Name] = append(assignedAt[id.Name], node.Pos())
+						}
 					}
 				}
 				return true
 			})
+			// routedAfter reports whether errVar is routed through
+			// pricingErrMsg after assignPos but before errVar is
+			// reassigned (which would overwrite this call's error).
+			routedAfter := func(errVar string, assignPos token.Pos) bool {
+				next := fn.Body.End()
+				for _, pos := range assignedAt[errVar] {
+					if pos > assignPos && pos < next {
+						next = pos
+					}
+				}
+				for _, pos := range routedAt[errVar] {
+					if pos > assignPos && pos < next {
+						return true
+					}
+				}
+				return false
+			}
 			// Count EVERY pricing.Total/OffsetCost call in the function,
 			// wherever it sits (return, argument, nested expression):
 			// the assignment check below only verifies plain assignments,
@@ -114,7 +142,7 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 					}
 					_ = i
 					errVar, ok := assign.Lhs[len(assign.Lhs)-1].(*ast.Ident)
-					if !ok || errVar.Name == "_" || !routed[errVar.Name] {
+					if !ok || errVar.Name == "_" || !routedAfter(errVar.Name, assign.Pos()) {
 						t.Errorf("%s: pricing.%s call in %s does not route its error through pricingErrMsg", name, sel.Sel.Name, fn.Name.Name)
 					} else {
 						verified++
