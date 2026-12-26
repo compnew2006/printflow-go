@@ -161,6 +161,22 @@ func TestRealServerCommandServesLogin(t *testing.T) {
 		t.Fatalf("GET /static/live.js: status = %d, want 200 with the live client; body: %s",
 			resp.StatusCode, body)
 	}
+	// The Arabic validation client is wired the same way: pages
+	// reference /static/validate.js, so the real server must serve
+	// it (200 with the embedded client), not 404.
+	resp, err = http.Get(base + "/static/validate.js")
+	if err != nil {
+		t.Fatalf("GET /static/validate.js: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read /static/validate.js body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "__printflowValidate") {
+		t.Fatalf("GET /static/validate.js: status = %d, want 200 with the validation client; body: %s",
+			resp.StatusCode, body)
+	}
 	resp, err = noRedirect.Get(base + "/orders/aaaaaaaaaaaaaaaaaaaaaaaa/status-fragment")
 	if err != nil {
 		t.Fatalf("GET status-fragment: %v", err)

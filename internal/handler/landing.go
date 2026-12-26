@@ -45,10 +45,16 @@ func (p PricingPlan) AnnualLabel() string  { return formatEGP(p.AnnualEGP()) }
 
 func formatEGP(n int) string {
 	s := itoa(n)
-	if len(s) <= 3 {
-		return s
+	// Group from the right in threes at every magnitude
+	// (1,000,000, not 1000,000).
+	var b []byte
+	for i, c := range []byte(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b = append(b, ',')
+		}
+		b = append(b, c)
 	}
-	return s[:len(s)-3] + "," + s[len(s)-3:]
+	return string(b)
 }
 
 const (
@@ -113,6 +119,11 @@ func renderLandingFocus(w http.ResponseWriter, pricingFocus bool) {
 // a signed-in user would land on the dashboard there, so they get
 // the landing page itself with the pricing section focused.
 func (s *Server) Pricing(w http.ResponseWriter, r *http.Request) {
+	// Same URL redirects or serves the page depending on the
+	// session cookie (like Home): never let a cache replay one
+	// variant for the other.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie")
 	user, err := s.resolveUser(r)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
