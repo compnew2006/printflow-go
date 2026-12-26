@@ -71,15 +71,14 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 	// and stay legal (a plain \b after pre also matched the
 	// hyphen in pre-wrap and banned it by mistake).
 	var (
-		breakNormalRe = regexp.MustCompile(`(?i)(overflow-wrap|word-wrap|word-break)\s*:\s*(normal|keep-all)\b`)
-		inlineRe      = regexp.MustCompile(`(?i)(^|[^a-z-])display\s*:\s*inline`)
-		rtlRe         = regexp.MustCompile(`(?i)(^|[^a-z-])direction\s*:\s*rtl\b`)
-		bidiRe        = regexp.MustCompile(`(?i)unicode-bidi\s*:\s*([a-z-]+)`)
-		maxNoneRe     = regexp.MustCompile(`(?i)max-(width|inline-size)\s*:\s*(none|initial|unset|revert)\b`)
-		noWrapRe      = regexp.MustCompile(`(?i)white-space\s*:\s*(nowrap|pre)(\s|;|}|!|$)`)
-		textNoWrapRe  = regexp.MustCompile(`(?i)text-wrap\s*:\s*nowrap\b`)
-		minWidthRe    = regexp.MustCompile(`(?i)min-(width|inline-size)\s*:\s*([^;}!]+)`)
-		zeroRe        = regexp.MustCompile(`^0(\.0+)?[a-z%]*$`)
+		inlineRe     = regexp.MustCompile(`(?i)(^|[^a-z-])display\s*:\s*inline`)
+		rtlRe        = regexp.MustCompile(`(?i)(^|[^a-z-])direction\s*:\s*rtl\b`)
+		bidiRe       = regexp.MustCompile(`(?i)unicode-bidi\s*:\s*([a-z-]+)`)
+		maxNoneRe    = regexp.MustCompile(`(?i)max-(width|inline-size)\s*:\s*(none|initial|unset|revert)\b`)
+		noWrapRe     = regexp.MustCompile(`(?i)white-space\s*:\s*(nowrap|pre)(\s|;|}|!|$)`)
+		textNoWrapRe = regexp.MustCompile(`(?i)text-wrap\s*:\s*nowrap\b`)
+		minWidthRe   = regexp.MustCompile(`(?i)min-(width|inline-size)\s*:\s*([^;}!]+)`)
+		zeroRe       = regexp.MustCompile(`^0(\.0+)?[a-z%]*$`)
 	)
 	banNoWrap := func(selector string, blocks []string) {
 		for _, block := range blocks {
@@ -109,7 +108,7 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 		}
 	}
 	for _, block := range pathBlocks {
-		if breakNormalRe.MatchString(block) {
+		if loginBreakNormalRe.MatchString(block) {
 			t.Errorf(".first-login-path rule un-breaks the path (normal/keep-all spills the box):\n%s", block)
 		}
 		if inlineRe.MatchString(block) {
@@ -129,16 +128,14 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 	}
 	banNoWrap(".first-login-path", pathBlocks)
 
-	// The hint box itself wraps long tokens instead of spilling,
-	// and neither it nor bare code (the path is a <code> and
-	// sets no white-space of its own, so a generic code rule —
-	// or a universal one — would win) may forbid wrapping.
-	hintBlocks := cssBlocksFor(css, ".first-login-hint")
-	if !strings.Contains(strings.Join(hintBlocks, "\n"), "overflow-wrap: anywhere") {
-		t.Errorf(".first-login-hint cascade missing overflow-wrap: anywhere:\n%s",
-			strings.Join(hintBlocks, "\n"))
+	// The hint box itself wraps long tokens instead of spilling
+	// (see firstLoginHintViolations), and neither bare code (the
+	// path is a <code> and sets no white-space of its own, so a
+	// generic code rule — or a universal one — would win) nor a
+	// universal rule may forbid wrapping.
+	for _, v := range firstLoginHintViolations(css) {
+		t.Error(v)
 	}
-	banNoWrap(".first-login-hint", hintBlocks)
 	banNoWrap("code", cssBlocksFor(css, "code"))
 	banNoWrap("*", cssBlocksFor(css, "*"))
 
@@ -170,5 +167,75 @@ func TestLoginFirstLoginHintPathIsolatedAndBreakable(t *testing.T) {
 	}
 	if !strings.Contains(ChangePasswordHTML, `<body class="auth-page">`) {
 		t.Error("change_password.html no longer shares the auth card shell")
+	}
+}
+
+// loginBreakNormalRe matches the break counter values banned on
+// both the hint box and the path inside it (word-wrap is the
+// legacy alias of overflow-wrap). One shared pattern so the two
+// levels cannot drift apart again: instinct781's PR #274
+// evaluation (2026-12-26) found the hint level checked presence
+// and nowrap only, so a later .first-login-hint rule setting
+// overflow-wrap: normal won the cascade uncaught — weak impact
+// while the path carries its own break rules, but a silent
+// regression the header comment already claimed was banned.
+var loginBreakNormalRe = regexp.MustCompile(`(?i)(overflow-wrap|word-wrap|word-break)\s*:\s*(normal|keep-all)\b`)
+
+// firstLoginHintViolations reports every .first-login-hint rule
+// that could stop the hint box wrapping long tokens: the cascade
+// must set overflow-wrap: anywhere, and no matching block may
+// reinstate a break counter value or forbid wrapping. Extracted
+// so the guard is mutation-tested below, like overflowViolations.
+func firstLoginHintViolations(css string) []string {
+	var violations []string
+	blocks := cssBlocksFor(css, ".first-login-hint")
+	if !strings.Contains(strings.Join(blocks, "\n"), "overflow-wrap: anywhere") {
+		violations = append(violations,
+			".first-login-hint cascade missing overflow-wrap: anywhere:\n"+
+				strings.Join(blocks, "\n"))
+	}
+	for _, block := range blocks {
+		if loginBreakNormalRe.MatchString(block) {
+			violations = append(violations,
+				".first-login-hint rule un-breaks the hint (normal/keep-all spills the box):\n"+block)
+		}
+		if noWrapRe.MatchString(block) {
+			violations = append(violations,
+				".first-login-hint rule forbids wrapping (hint spills the box):\n"+block)
+		}
+	}
+	return violations
+}
+
+// The hint guard itself is mutation-tested: each synthetic
+// stylesheet is the real one plus one later rule. A later
+// equal-specificity rule wins the cascade, so a counter value
+// there must be caught even though the original
+// overflow-wrap: anywhere is still present earlier.
+func TestLoginFirstLoginHintGuardMutations(t *testing.T) {
+	bad := map[string]string{
+		"later overflow-wrap normal": ".first-login-hint{overflow-wrap:normal}",
+		"later word-wrap normal":     ".first-login-hint{word-wrap:normal}",
+		"later word-break keep-all":  ".first-login-hint{word-break:keep-all}",
+		"compound hint normal":       "p.first-login-hint{overflow-wrap:normal}",
+		"media hint normal":          "@media (max-width:40rem){ .first-login-hint{overflow-wrap:normal} }",
+		"uppercase hint normal":      ".first-login-hint{OVERFLOW-WRAP:NORMAL}",
+		"later hint nowrap":          ".first-login-hint{white-space:nowrap}",
+	}
+	for name, rule := range bad {
+		if got := firstLoginHintViolations(static.StyleCSS + "\n" + rule); len(got) == 0 {
+			t.Errorf("%s: mutation not caught: %s", name, rule)
+		}
+	}
+	// Legitimate rules must not false-positive.
+	good := map[string]string{
+		"hint anywhere again": ".first-login-hint{overflow-wrap:anywhere}",
+		"hint pre-wrap wraps": ".first-login-hint{white-space:pre-wrap}",
+		"hint variant":        ".first-login-hint--compact{overflow-wrap:normal}",
+	}
+	for name, rule := range good {
+		if got := firstLoginHintViolations(static.StyleCSS + "\n" + rule); len(got) != 0 {
+			t.Errorf("%s: false positive %v for %s", name, got, rule)
+		}
 	}
 }
