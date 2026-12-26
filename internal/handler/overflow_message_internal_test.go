@@ -42,6 +42,7 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
+	verified := 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -70,6 +71,23 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 				}
 				return true
 			})
+			// Count EVERY pricing.Total/OffsetCost call in the function,
+			// wherever it sits (return, argument, nested expression):
+			// the assignment check below only verifies plain assignments,
+			// so any call outside one must surface as unverified.
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok &&
+					(sel.Sel.Name == "Total" || sel.Sel.Name == "OffsetCost") {
+					if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "pricing" {
+						calls++
+					}
+				}
+				return true
+			})
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				assign, ok := n.(*ast.AssignStmt)
 				if !ok {
@@ -87,7 +105,6 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 					if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "pricing" {
 						continue
 					}
-					calls++
 					// pricing.Total returns (…, err) last; OffsetCost
 					// returns (breakdown, err). Error is the last LHS
 					// for a single-call assignment.
@@ -99,6 +116,8 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 					errVar, ok := assign.Lhs[len(assign.Lhs)-1].(*ast.Ident)
 					if !ok || errVar.Name == "_" || !routed[errVar.Name] {
 						t.Errorf("%s: pricing.%s call in %s does not route its error through pricingErrMsg", name, sel.Sel.Name, fn.Name.Name)
+					} else {
+						verified++
 					}
 				}
 				return true
@@ -107,5 +126,8 @@ func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 	}
 	if calls == 0 {
 		t.Error("no pricing.Total/OffsetCost call sites found; guard is vacuous")
+	}
+	if verified != calls {
+		t.Errorf("only %d of %d pricing.Total/OffsetCost call sites verified routed through pricingErrMsg; a call in a return/argument/nested expression escapes the assignment check", verified, calls)
 	}
 }
