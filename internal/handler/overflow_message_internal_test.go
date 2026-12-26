@@ -36,6 +36,13 @@ func TestPricingErrMsgMapsOverflowToTooLarge(t *testing.T) {
 // in one file could be balanced by an unrelated pricingErrMsg line and
 // missed call sites in other files. End-to-end overflow is unreachable
 // past the handler caps, so this pins the wiring the unit test cannot.
+//
+// Known limits (PR #291 evaluation): the check is structural, not
+// path-sensitive — a pricingErrMsg call inside one branch satisfies it
+// even if another path skips it. Conversely, the per-assignment position
+// window can reject legitimate code that reassigns the same error name in
+// a nested block between the pricing call and its routing; rename the
+// inner variable if this guard fires on such a shape.
 func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
