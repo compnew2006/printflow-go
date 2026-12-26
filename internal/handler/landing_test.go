@@ -20,8 +20,8 @@ func assertPrivateNoStore(t *testing.T, resp *http.Response, what string) {
 	if got := resp.Header.Get("Cache-Control"); got != "private, no-store" {
 		t.Errorf("%s Cache-Control = %q, want %q", what, got, "private, no-store")
 	}
-	if got := resp.Header.Get("Vary"); got != "Cookie" {
-		t.Errorf("%s Vary = %q, want %q", what, got, "Cookie")
+	if got := resp.Header.Values("Vary"); len(got) != 1 || got[0] != "Cookie" {
+		t.Errorf("%s Vary = %q, want exactly [%q]", what, got, "Cookie")
 	}
 }
 
@@ -213,6 +213,11 @@ func TestPricingLabelThousandsSeparators(t *testing.T) {
 		if got := (handler.PricingPlan{MonthlyEGP: tc.egp}).MonthlyLabel(); got != tc.want {
 			t.Errorf("MonthlyLabel(%d) = %q, want %q", tc.egp, got, tc.want)
 		}
+	}
+	// AnnualLabel shares formatEGP; pin it directly too (annual is
+	// ten months, so 100,000/month labels 1,000,000/year).
+	if got := (handler.PricingPlan{MonthlyEGP: 100000}).AnnualLabel(); got != "1,000,000" {
+		t.Errorf("AnnualLabel(100000/mo) = %q, want %q", got, "1,000,000")
 	}
 }
 
