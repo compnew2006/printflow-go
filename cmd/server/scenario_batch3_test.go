@@ -824,11 +824,14 @@ func TestScenarioBatch3_VAT_FinaliseDatePeriod(t *testing.T) {
 		t.Helper()
 		page := owner.get("/reports/vat?from="+from+"&to="+to).
 			requireStatus(t, http.StatusOK, "GET VAT report "+from+".."+to)
-		m := regexp.MustCompile(`<td>` + label + `</td>\s*<td class="num">([^<]+)</td>`).FindStringSubmatch(page.body)
+		// Money rows carry the shop currency symbol since #279
+		// («ضريبة المخرجات (ج.م)»); tolerate the optional suffix so the
+		// scenario pins the value, not the exact label text.
+		m := regexp.MustCompile(`<td>` + label + `( \([^)]*\))?</td>\s*<td class="num">([^<]+)</td>`).FindStringSubmatch(page.body)
 		if m == nil {
 			t.Fatalf("VAT report %s..%s has no %q row:\n%s", from, to, label, page.body)
 		}
-		return m[1]
+		return m[2]
 	}
 
 	scenarioMustAddLine(t, owner, scenarioServicesLine("شغلانة الضريبة", "1", "100.00"))
