@@ -625,6 +625,16 @@ const maxWorkOrderCost = money.Piaster(100_000_000_000_000)
 
 const tooLargeMsg = "الأرقام كبيرة زيادة عن اللزوم — راجع الكمية والسعر ونسبة الربح وحاول تاني"
 
+// pricingErrMsg maps a pricing-package error to its user message:
+// overflow (pricing.ErrOverflow, PR #283) is a too-large problem, never
+// the negative-profit or bad-offset wording the other errors carry.
+func pricingErrMsg(err error, fallback string) string {
+	if errors.Is(err, pricing.ErrOverflow) {
+		return tooLargeMsg
+	}
+	return fallback
+}
+
 // rateExceedsCap reports whether rate × multiplier alone would exceed
 // maxWorkOrderCost, decided by division so the check itself cannot
 // overflow. It runs BEFORE the pricing package multiplies, so no
@@ -754,7 +764,7 @@ func finishBasisLineWithTrueCost(tab, label string, qty, profitPct int, basis, t
 	}
 	afterProfit, _, _, _, err := pricing.Total(basis, profitPct, 0, 0)
 	if err != nil {
-		return pricedLine{}, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول"
+		return pricedLine{}, pricingErrMsg(err, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول")
 	}
 	record["tab"] = tab
 	record["label"] = label
@@ -1087,14 +1097,14 @@ func priceOffsetLine(r *http.Request, sqldb *sql.DB, label string, qty, profitPc
 		ImpressionPrice: money.Piaster(impressionPrice), Finishing: finishing,
 	})
 	if err != nil {
-		return pricedLine{}, "فيه قيمة مش صح في حساب الأوفست — راجع الأرقام وحاول تاني"
+		return pricedLine{}, pricingErrMsg(err, "فيه قيمة مش صح في حساب الأوفست — راجع الأرقام وحاول تاني")
 	}
 	if costExceedsCap(breakdown.TotalCost) {
 		return pricedLine{}, tooLargeMsg
 	}
 	afterProfit, _, _, _, err := pricing.Total(breakdown.TotalCost, profitPct, 0, 0)
 	if err != nil {
-		return pricedLine{}, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول"
+		return pricedLine{}, pricingErrMsg(err, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول")
 	}
 	record := map[string]any{
 		"tab": "offset", "label": label, "qty": qty, "profit_pct": profitPct,
@@ -1221,7 +1231,7 @@ func priceDigitalLine(r *http.Request, label string, qty, profitPct int, finishi
 	}
 	afterProfit, _, _, _, err := pricing.Total(breakdown.Total, profitPct, 0, 0)
 	if err != nil {
-		return pricedLine{}, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول"
+		return pricedLine{}, pricingErrMsg(err, "نسبة الربح لازم تكون صفر أو أكتر — الربح السالب مش مقبول")
 	}
 	record := map[string]any{
 		"tab": "digital", "label": label, "qty": qty, "profit_pct": profitPct,
