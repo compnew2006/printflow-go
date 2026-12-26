@@ -11,6 +11,20 @@ import (
 	"printflow-go/internal/handler"
 )
 
+// assertPrivateNoStore pins the cache headers every response that
+// varies with the session cookie must carry (GET / and /pricing,
+// anonymous and signed-in alike): a shared cache must never replay
+// the public variant for a signed-in user or vice versa.
+func assertPrivateNoStore(t *testing.T, resp *http.Response, what string) {
+	t.Helper()
+	if got := resp.Header.Get("Cache-Control"); got != "private, no-store" {
+		t.Errorf("%s Cache-Control = %q, want %q", what, got, "private, no-store")
+	}
+	if got := resp.Header.Get("Vary"); got != "Cookie" {
+		t.Errorf("%s Vary = %q, want %q", what, got, "Cookie")
+	}
+}
+
 // Anonymous GET / is the public landing page: 200, features, the
 // three published prices (monthly + annual), the trial, a login
 // link — and no cookie at all, so it can never rotate a login CSRF
@@ -31,6 +45,7 @@ func TestLandingAnonymous(t *testing.T) {
 	if len(resp.Cookies()) != 0 {
 		t.Errorf("landing set cookies %v, want none", resp.Cookies())
 	}
+	assertPrivateNoStore(t, resp, "anonymous GET /")
 	for _, want := range []string{
 		"landing-page", "تسعير 11 نوع شغل", "بوابة عميل", "نقطة بيع",
 		"الأساسية", "الاحترافية", "الأعمال", "الأكثر اختيارًا",
@@ -70,6 +85,7 @@ func TestLandingSignedInGetsDashboard(t *testing.T) {
 	if strings.Contains(string(body), "landing-page") {
 		t.Error("signed-in user got the landing page instead of the dashboard")
 	}
+	assertPrivateNoStore(t, resp, "signed-in GET /")
 }
 
 // /pricing lands on the pricing section of the one landing page.
@@ -88,6 +104,7 @@ func TestPricingRedirectsToSection(t *testing.T) {
 		t.Fatalf("GET /pricing = %d %q, want 302 /#pricing",
 			resp.StatusCode, resp.Header.Get("Location"))
 	}
+	assertPrivateNoStore(t, resp, "anonymous GET /pricing")
 }
 
 // The published catalog and the seeded system plans are one truth:
@@ -173,6 +190,29 @@ func TestPricingSignedInSeesPrices(t *testing.T) {
 		!strings.Contains(string(body), "999 جنيه") ||
 		!strings.Contains(string(body), "autofocus") {
 		t.Fatalf("signed-in GET /pricing = %d, want 200 landing with focused pricing", resp.StatusCode)
+	}
+	assertPrivateNoStore(t, resp, "signed-in GET /pricing")
+}
+
+// Price labels group thousands at every magnitude, not just the
+// first separator (1,000,000, never 1000,000).
+func TestPricingLabelThousandsSeparators(t *testing.T) {
+	for _, tc := range []struct {
+		egp  int
+		want string
+	}{
+		{0, "0"},
+		{499, "499"},
+		{1000, "1,000"},
+		{1999, "1,999"},
+		{19990, "19,990"},
+		{100000, "100,000"},
+		{1000000, "1,000,000"},
+		{123456789, "123,456,789"},
+	} {
+		if got := (handler.PricingPlan{MonthlyEGP: tc.egp}).MonthlyLabel(); got != tc.want {
+			t.Errorf("MonthlyLabel(%d) = %q, want %q", tc.egp, got, tc.want)
+		}
 	}
 }
 

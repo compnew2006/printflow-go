@@ -376,13 +376,6 @@ func (s *Server) loadViewableCustomer(w http.ResponseWriter, r *http.Request, st
 	return cust, true
 }
 
-// renderCustomers renders the list at status, preserving the search
-// term from the request (query string on GET, the create form's hidden
-// q on a rejected POST) in the input and the pagination URLs. Row
-// balances and the total debt are the RECONCILED figures in the
-// viewer's branch scope (opening + finalised grands − payments, the
-// profile-header formula — profile reconciled in PR #95), so the
-// list can never disagree with a profile opened from it.
 // createdNotice is the shared post-create success confirmation
 // (inner tour 2026-12-23): create POSTs redirect with ?msg=created
 // and the list page shows the Arabic notice once. Whitelist only —
@@ -395,6 +388,13 @@ func createdNotice(r *http.Request, errMsg, text string) string {
 	return ""
 }
 
+// renderCustomers renders the list at status, preserving the search
+// term from the request (query string on GET, the create form's hidden
+// q on a rejected POST) in the input and the pagination URLs. Row
+// balances and the total debt are the RECONCILED figures in the
+// viewer's branch scope (opening + finalised grands − payments, the
+// profile-header formula — profile reconciled in PR #95), so the
+// list can never disagree with a profile opened from it.
 func (s *Server) renderCustomers(w http.ResponseWriter, r *http.Request, st *store.Store, sqldb *sql.DB, status int, errMsg, formName, formPhone string) {
 	sc, ok := sessionBranchScope(w, r, sqldb)
 	if !ok {
