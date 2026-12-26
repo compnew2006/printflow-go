@@ -3,7 +3,10 @@ package handler
 import (
 	"errors"
 	"fmt"
-	"os"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,19 +28,84 @@ func TestPricingErrMsgMapsOverflowToTooLarge(t *testing.T) {
 	}
 }
 
-// Structural guard (PR #287 evaluation follow-up): every pricing.Total /
-// pricing.OffsetCost call site in workorder.go must route its error through
-// pricingErrMsg, so a future call site cannot silently resurrect the
-// misleading overflow message. End-to-end overflow is unreachable past the
-// handler caps, so this pins the wiring the unit test cannot.
+// Structural guard (PR #287/#288 evaluation follow-up): every
+// pricing.Total / pricing.OffsetCost call site in this package must route
+// its own error variable through pricingErrMsg in the same function, so a
+// future call site cannot silently resurrect the misleading overflow
+// message. Per-call-site AST check across all package files — a text count
+// in one file could be balanced by an unrelated pricingErrMsg line and
+// missed call sites in other files. End-to-end overflow is unreachable
+// past the handler caps, so this pins the wiring the unit test cannot.
 func TestPricingCallSitesRouteThroughPricingErrMsg(t *testing.T) {
-	src, err := os.ReadFile("workorder.go")
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := strings.Count(string(src), "pricing.Total(") + strings.Count(string(src), "pricing.OffsetCost(")
-	routed := strings.Count(string(src), "pricingErrMsg(err,")
-	if calls == 0 || routed < calls {
-		t.Errorf("pricing call sites = %d, pricingErrMsg(err, ...) routings = %d; every call site must route its error", calls, routed)
+	calls := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			// Error variables routed through pricingErrMsg in this function.
+			routed := map[string]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "pricingErrMsg" && len(call.Args) > 0 {
+					if arg, ok := call.Args[0].(*ast.Ident); ok {
+						routed[arg.Name] = true
+					}
+				}
+				return true
+			})
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				assign, ok := n.(*ast.AssignStmt)
+				if !ok {
+					return true
+				}
+				for i, rhs := range assign.Rhs {
+					call, ok := rhs.(*ast.CallExpr)
+					if !ok {
+						continue
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok || (sel.Sel.Name != "Total" && sel.Sel.Name != "OffsetCost") {
+						continue
+					}
+					if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "pricing" {
+						continue
+					}
+					calls++
+					// pricing.Total returns (…, err) last; OffsetCost
+					// returns (breakdown, err). Error is the last LHS
+					// for a single-call assignment.
+					if len(assign.Rhs) != 1 || len(assign.Lhs) == 0 {
+						t.Errorf("%s: pricing.%s call in %s is not a plain assignment; route its error through pricingErrMsg", name, sel.Sel.Name, fn.Name.Name)
+						continue
+					}
+					_ = i
+					errVar, ok := assign.Lhs[len(assign.Lhs)-1].(*ast.Ident)
+					if !ok || errVar.Name == "_" || !routed[errVar.Name] {
+						t.Errorf("%s: pricing.%s call in %s does not route its error through pricingErrMsg", name, sel.Sel.Name, fn.Name.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if calls == 0 {
+		t.Error("no pricing.Total/OffsetCost call sites found; guard is vacuous")
 	}
 }
