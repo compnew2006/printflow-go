@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintFlow Go — نظام إدارة المطابع بالعربي | من التسعير لحد التسليم</title>
+<meta name="description" content="PrintFlow Go: نظام إدارة مطابع متعدد المستأجرين بالعربية RTL — تسعير 11 نوع شغل، مراحل ورشة من غير أسعار، عميل يتابع طلبه من رابط خاص، ملف واحد ~19 ميجا. أسعار معلنة 499–1,999 جنيه/شهر وتجربة 14 يوم.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_EG">
+<meta property="og:title" content="PrintFlow Go — نظام إدارة المطابع بالعربي">
+<meta property="og:description" content="من تسعير الشغلانة لحد تسليمها، في ملف واحد، وبالعربي. تسعير 11 نوع شغل، ورشة من غير أسعار، وعميل يتابع من رابط خاص.">
+<meta property="og:url" content="https://compnew2006.github.io/printflow-go/">
+<meta property="og:image" content="https://compnew2006.github.io/printflow-go/assets/dashboard.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://compnew2006.github.io/printflow-go/">
+<style>
+:root{--bg:#0f1419;--card:#1a222c;--text:#e8edf2;--muted:#9fb0c0;--accent:#2e9e5b;--warn:#e0a63c;--border:#2a3644}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.8}
+.wrap{max-width:960px;margin:0 auto;padding:24px 18px 64px}
+h1{font-size:2.2rem;margin:.2em 0}h2{margin-top:2.2em;border-bottom:1px solid var(--border);padding-bottom:.3em}
+.tag{font-size:1.25rem;color:var(--muted)}
+.honest{background:#2a2113;border:1px solid var(--warn);border-radius:10px;padding:12px 16px}
+img.shot{width:100%;border-radius:10px;border:1px solid var(--border)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}
+.card.featured{border-color:var(--accent)}
+.price{font-size:1.9rem;font-weight:700}.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:.95rem}
+th,td{border:1px solid var(--border);padding:8px;text-align:right;vertical-align:top}
+th{background:var(--card)}
+.cta{display:inline-block;background:var(--accent);color:#fff;padding:12px 28px;border-radius:8px;font-weight:700;text-decoration:none}
+.cta-slot{border:2px dashed var(--warn);border-radius:10px;padding:18px;text-align:center}
+a{color:#6fc3ff}footer{margin-top:3em;color:var(--muted);font-size:.9rem}
+.num{font-size:1.5rem;font-weight:700;color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>PrintFlow Go — نظام إدارة المطابع</h1>
+<p class="tag">من تسعير الشغلانة لحد تسليمها، في ملف واحد، وبالعربي.</p>
+<p class="honest"><strong>بصراحة من أول سطر:</strong> الإصدار الحالي v0.6.8، ولسه مفيش نشر إنتاجي عند عميل، والترخيص تجاري مغلق للتقييم فقط. الحدود مكتوبة بوضوح تحت — اقراها قبل ما تحكم.</p>
+<img class="shot" src="assets/dashboard.png" alt="لوحة تحكم PrintFlow Go ببيانات تجريبية">
+<p class="muted">لوحة التحكم ببيانات تجريبية (14 ديسمبر 2026).</p>
+</header>
+
+<h2>المشكلة</h2>
+<p>المطبعة بتسعّر من دماغها أو من إكسل، والشغلانة بتضيع بين التصميم والورشة والتسليم، والعميل بيتصل يسأل «خلصت؟»، والأسعار والربح مكشوفين لأي حد ماسك الدفتر.</p>
+
+<h2>الحل</h2>
+<div class="grid">
+<div class="card"><strong>تسعير 11 نوع شغل</strong><br>أوفست وديجيتال وليزر وسلك سكرين وكرتون وDTF وغيرها، في مسار واحد: تكلفة ← ربح ← خصم ← ضريبة 14%، والحساب على السيرفر بالقرش.</div>
+<div class="card"><strong>ورشة من غير أسعار</strong><br>6 مراحل شغل بتتحدث لحظيًا، والورشة والمصمم بينقّلوا الشغل من غير ما يشوفوا أي أسعار.</div>
+<div class="card"><strong>العميل يتابع بنفسه</strong><br>رابط خاص لكل عميل يتابع طلبه ويوافق على البروفة أو يرفضها بملاحظة.</div>
+<div class="card"><strong>كل مطبعة معزولة</strong><br>قاعدة بيانات SQLite منفصلة لكل مطبعة، وصاحب النظام بيدير الخطط والحدود من غير ما يشوف بيانات أي مطبعة.</div>
+<div class="card"><strong>فواتير وخزينة ومخزون</strong><br>عروض أسعار، خزينة ومصروفات، مخزون ورق وخامات، موظفين وعدادات ماكينات، كاشير POS، وتقارير.</div>
+<div class="card"><strong>فروع بصلاحيات</strong><br>الشغل والفواتير والمخزون مربوطة بالفرع، وموظف الفرع يشوف فرعه بس إلا بصلاحية صريحة.</div>
+</div>
+
+<h2>الأسعار</h2>
+<p>أسعار تجريبية معلنة بالجنيه المصري. التجربة <strong>14 يوم</strong> والإنشاء يدوي بمكالمة تأهيل — مفيش تسجيل ذاتي ومفيش دفع أونلاين. السنوي = 10 شهور.</p>
+<div class="grid">
+<div class="card"><h3>الأساسية</h3><div class="price">499 ج<span class="muted">/شهر</span></div><p class="muted">أو 4,990 ج سنويًا</p><ul><li>مستخدمين: 2</li><li>عملاء: 200</li><li>أوامر شغل وفواتير: 100/شهر</li><li>فرع واحد، 5 موظفين</li><li>تخزين 256 ميجا</li></ul></div>
+<div class="card featured"><h3>الاحترافية ⭐</h3><div class="price">999 ج<span class="muted">/شهر</span></div><p class="muted">أو 9,990 ج سنويًا</p><ul><li>مستخدمين: 5</li><li>عملاء: 500</li><li>أوامر شغل وفواتير: 500/شهر</li><li>3 فروع، 10 موظفين</li><li>تخزين 1 جيجا</li></ul></div>
+<div class="card"><h3>الأعمال</h3><div class="price">1,999 ج<span class="muted">/شهر</span></div><p class="muted">أو 19,990 ج سنويًا</p><ul><li>مستخدمين: 15</li><li>عملاء: 2,000</li><li>أوامر شغل وفواتير: 2,000/شهر</li><li>10 فروع، 50 موظف</li><li>تخزين 5 جيجا</li></ul></div>
+</div>
+<p class="muted">حد حجم الملف الواحد 10 ميجا في كل الخطط حاليًا.</p>
+<div class="cta-slot">
+<!-- TODO(المالك): وسيلة التواصل لزر «اطلب تجربة» لسه قرار معلّق — حط هنا لينك التواصل لما يتحدد. -->
+<strong>اطلب تجربة 14 يوم</strong><br>
+<span class="muted">[مكان زر «اطلب تجربة» — وسيلة التواصل تُضاف هنا بقرار المالك]</span>
+</div>
+
+<h2>أرقام مقاسة</h2>
+<p class="muted">اتقاست محليًا 27 ديسمبر 2026 على جهاز افتراضي مشترك ضعيف (1.5 vCPU) — أرضية متحفظة.</p>
+<div class="grid">
+<div class="card"><div class="num">18.6 ميجا</div>حجم الملف الواحد (7.4 مضغوط)</div>
+<div class="card"><div class="num">321 مللي ثانية</div>أول تشغيل بارد لحد أول رد</div>
+<div class="card"><div class="num">18.3 ميجا</div>ذاكرة وهو فاضي (28.3 بعد تحميل الصفحات)</div>
+<div class="card"><div class="num">0.8–4.1 مللي ثانية</div>رد السيرفر على الصفحات — زمن سيرفر على loopback ببيانات تجريبية، مش زمن وصول لمستخدم عبر الشبكة</div>
+<div class="card"><div class="num">902 اختبار</div>في 213 ملف، منها 48+ لعزل المستأجرين</div>
+<div class="card"><div class="num">3 اعتماديات</div>مباشرة بس — ملف واحد من غير قاعدة بيانات خارجية</div>
+</div>
+
+<h2>مقارنة عادلة</h2>
+<table>
+<tr><th>البُعد</th><th>إكسل / دفتر</th><th>ERP عام</th><th>PrintFlow Go</th></tr>
+<tr><td>تسعير شغلانة طباعة</td><td>يدوي كل مرة</td><td>يحتاج تخصيص</td><td>11 نوع شغل (2 متحقق، 9 مبدئي)</td></tr>
+<tr><td>متابعة الشغل</td><td>مكالمات وواتساب</td><td>بتهيئة</td><td>6 مراحل + رابط متابعة للعميل</td></tr>
+<tr><td>العربي RTL</td><td>تجربة متفاوتة</td><td>مش دايمًا أصلي</td><td>عربي مصري أولًا، ضريبة 14%</td></tr>
+<tr><td>التشغيل</td><td>صفر بنية، صفر حماية</td><td>سيرفر وصيانة</td><td>ملف واحد ~19 ميجا</td></tr>
+<tr><td>النضج</td><td>معروف</td><td>ناضج ومجرب واسعًا</td><td><strong>جديد: لسه مفيش نشر إنتاجي</strong></td></tr>
+</table>
+
+<h2>الحدود بصراحة</h2>
+<ul>
+<li>لسه مفيش نشر إنتاجي عند عميل — v0.6.8 للتقييم، والاستخدام التجاري محتاج ترخيص مكتوب.</li>
+<li>9 من 11 تبويب تسعير موسومة «تسعير مبدئي» في الواجهة؛ الأوفست والديجيتال بس متحقق منهم بالقرش.</li>
+<li>استيراد حضور Excel لسه stub (بيتحقق من الرفع بس)، والباركود بيطبع كنص مش صورة.</li>
+<li>مفيش بوابة دفع أونلاين، والسيرفر بيربط على loopback افتراضيًا.</li>
+<li>مفيش محاسبة مالية كاملة (قيود مزدوجة) — المتابعة تشغيلية: فواتير وخزينة وتقارير.</li>
+<li>الترخيص تجاري مغلق (Proprietary) — مش مفتوح المصدر.</li>
+</ul>
+
+<footer>
+<p><a href="https://github.com/compnew2006/printflow-go">المشروع على GitHub</a> · <a href="https://github.com/compnew2006/printflow-go/releases/tag/v0.6.8">إصدار v0.6.8</a> · © 2026 Noiemany Mostafa Mohamed — ترخيص تجاري مغلق، التقييم فقط.</p>
+<p>الصفحة دي من غير أي أدوات تتبع.</p>
+</footer>
+</div>
+</body>
+</html>
