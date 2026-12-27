@@ -72,7 +72,7 @@ PrintFlow Go بيجمع دورة الشغل كلها في مكان واحد:
 | ذاكرة وهو فاضي / بعد تحميل الصفحات | **18.3 / 28.3 ميجا** |
 | رد السيرفر على الصفحات (وسيط، بيانات تجريبية) | **0.8–4.1 مللي ثانية** — ده زمن السيرفر على loopback، مش زمن وصول الصفحة لمستخدم حقيقي عبر الشبكة |
 | اعتماديات مباشرة | **3 بس** (`modernc.org/sqlite` + `golang.org/x/crypto` + `mattn/go-isatty`) |
-| اختبارات آلية | **902 دالة اختبار في 213 ملف**، منها **48+ اختبار** اسمها صريح في عزل المستأجرين/IDOR |
+| اختبارات آلية | **902 دالة اختبار في 213 ملف**، منها **8 اختبارات** اسمها صريح في عزل المستأجرين/IDOR |
 | قاعدة بيانات مطبعة ببيانات تجريبية | 868 كيلوبايت |
 
 الترجمة العملية: ملف واحد ~19 ميجا، بيفتح في أقل من ثانية، وبيشتغل بعشرات الميجا رام، من غير ما تنزّل قاعدة بيانات ولا سيرفر ويب. بيشتغل على ويندوز وماك ولينكس (Go نقي، من غير CGO).
@@ -149,7 +149,7 @@ CGO_ENABLED=0 go vet ./...
 
 **PrintFlow Go** is a multi-tenant print-shop management system — Arabic RTL first, Egyptian pounds, 14% VAT — in a single static Go binary with one SQLite file per shop. It covers pricing for 11 kinds of print work (offset and digital verified to the piaster; 9 tabs honestly labelled "preliminary" in the UI), 6-stage work orders, a workshop role that never sees prices, a customer portal with proof approval, invoices/quotations, treasury, paper stock, employees, POS cashier, reports, and per-tenant limits. The system operator manages tenants and plans without seeing any shop's data.
 
-Measured locally on 2026-12-27 (shared 1.5 vCPU VM, loopback): 18.6 MB stripped binary (7.4 MB gzipped), 321 ms cold start including DB creation and migrations, 18.3 MB idle RSS, page medians 0.8–4.1 ms server-side on loopback with demo data (not user latency), 902 test functions in 213 files including 48+ explicitly named tenant-isolation/IDOR tests, 3 direct dependencies.
+Measured locally on 2026-12-27 (shared 1.5 vCPU VM, loopback): 18.6 MB stripped binary (7.4 MB gzipped), 321 ms cold start including DB creation and migrations, 18.3 MB idle RSS, page medians 0.8–4.1 ms server-side on loopback with demo data (not user latency), 902 test functions in 213 files including 8 explicitly named tenant-isolation/IDOR tests, 3 direct dependencies.
 
 Pricing (trial prices, EGP): 499 / 999 / 1,999 per month, annual = 10 months, 14-day trial, manual onboarding — no self-signup and no online payment gateway. Current release: [v0.6.8](https://github.com/compnew2006/printflow-go/releases/tag/v0.6.8). **Honest limits:** no production deployment yet, proprietary evaluation-only licence, Excel attendance import is a stub, barcode/QR prints as text, binds loopback by default. Contact slot for trial requests is pending the owner's decision — see the Arabic section above.
 
