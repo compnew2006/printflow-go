@@ -11,8 +11,9 @@
 ![Platforms: Windows | macOS | Linux](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-455A64)
 [![GitHub stars](https://img.shields.io/github/stars/compnew2006/printflow-go?style=flat&label=Stars)](https://github.com/compnew2006/printflow-go)
 
-<!-- GIF تجريبي: assets/demo.gif — يُضاف في PR منفصل -->
-![جولة سريعة في PrintFlow Go](assets/demo.gif)
+![جولة سريعة في PrintFlow Go — تصوير حقيقي من التطبيق ببيانات تجريبية: لوحة التحكم، تسعير أمر شغل، تتبع المراحل، الفواتير والخزينة](assets/demo.gif)
+
+*جولة حقيقية من التطبيق نفسه (بيانات تجريبية `-seed-demo`، مش واجهة مرسومة) — [نسخة MP4](assets/demo.mp4).*
 
 ![لوحة تحكم PrintFlow Go — بيانات تجريبية، بتاريخ 14 ديسمبر 2026](docs/assets/dashboard.png)
 
